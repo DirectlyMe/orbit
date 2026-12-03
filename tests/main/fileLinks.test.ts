@@ -1,0 +1,116 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest'
+import { openLink, resolveFileHref } from '../../src/main/fileLinks'
+
+const HOME = '/Users/example'
+
+describe('resolveFileHref', () => {
+  it('reads absolute, home, file: and folder-relative links, dropping the line an agent points at', () => {
+    expect(resolveFileHref('/Users/example/drafts/front-door.md', null, HOME)).toBe('/Users/example/drafts/front-door.md')
+    expect(resolveFileHref('~/notes/a.md', null, HOME)).toBe('/Users/example/notes/a.md')
+    expect(resolveFileHref('file:///Users/example/My%20Notes/a.md#top', null, HOME)).toBe('/Users/example/My Notes/a.md')
+    expect(resolveFileHref('src/a.ts#L12', '~/work/harbor', HOME)).toBe('/Users/example/work/harbor/src/a.ts')
+    expect(resolveFileHref('src/a.ts#L12-L20', '/repo', HOME)).toBe('/repo/src/a.ts')
+    expect(resolveFileHref('src/a.ts:42:7', '/repo', HOME)).toBe('/repo/src/a.ts')
+    expect(resolveFileHref('README.md:12', '/repo', HOME)).toBe('/repo/README.md')
+    expect(resolveFileHref('src/a.ts:12-20', '/repo', HOME)).toBe('/repo/src/a.ts')
+    expect(resolveFileHref('a.ts:L12', '/repo', HOME)).toBe('/repo/a.ts')
+    expect(resolveFileHref('docs/a.md?plain=1', '/repo', HOME)).toBe('/repo/docs/a.md')
+    expect(resolveFileHref('file:///Users/example/a.ts:12', null, HOME)).toBe('/Users/example/a.ts')
+    expect(resolveFileHref('../b/My%20File.md', '/repo/app', HOME)).toBe('/repo/b/My File.md')
+    expect(resolveFileHref('100%done.md', '/repo', HOME)).toBe('/repo/100%done.md')
+  })
+
+  it('names no file for another scheme, an anchor, a remote file: URL, a relative link without a folder, or junk', () => {
+    expect(resolveFileHref('mailto:a@b.co', '/repo', HOME)).toBeNull()
+    expect(resolveFileHref('vscode://file/x', '/repo', HOME)).toBeNull()
+    expect(resolveFileHref('#section', '/repo', HOME)).toBeNull()
+    expect(resolveFileHref('file://evil.example/share/a.md', null, HOME)).toBeNull()
+    expect(resolveFileHref('src/a.ts', null, HOME)).toBeNull()
+    expect(resolveFileHref('src/a.ts', 'relative/folder', HOME)).toBeNull()
+    expect(resolveFileHref('', '/repo', HOME)).toBeNull()
+    expect(resolveFileHref('/a\0b', null, HOME)).toBeNull()
+    expect(resolveFileHref(42, null, HOME)).toBeNull()
+  })
+})
+
+describe('openLink', () => {
+  const deps = (entry: { dir?: boolean } | null, openResult = '', links: Record<string, string> = {}) => ({
+    home: HOME,
+    realpath: vi.fn(async (p: string) => links[p] ?? p),
+    stat: vi.fn(async () => {
+      if (!entry) throw new Error('ENOENT')
+      return { isDirectory: () => entry.dir === true }
+    }),
+    openPath: vi.fn(async () => openResult),
+    reveal: vi.fn(),
+    openWeb: vi.fn(async () => {}),
+  })
+
+  it('sends a web link to the browser and touches no file', async () => {
+    const d = deps({})
+    await openLink('https://docs.google.com/document/d/1/edit?usp=drivesdk', '~/work', d)
+    expect(d.openWeb).toHaveBeenCalledWith('https://docs.google.com/document/d/1/edit?usp=drivesdk')
+    expect(d.realpath).not.toHaveBeenCalled()
+    expect(d.openPath).not.toHaveBeenCalled()
+  })
+
+  it('opens a document or source file in its default app', async () => {
+    const d = deps({})
+    await openLink('/Users/example/drafts/front-door.md', null, d)
+    expect(d.openPath).toHaveBeenCalledWith('/Users/example/drafts/front-door.md')
+    expect(d.reveal).not.toHaveBeenCalled()
+    await openLink('src/App.TSX', '~/work', d)
+    expect(d.openPath).toHaveBeenLastCalledWith('/Users/example/work/src/App.TSX')
+  })
+
+  it('opens a plain folder in Finder, and a document saved as a package in its app', async () => {
+    const d = deps({ dir: true })
+    await openLink('~/work/harbor', null, d)
+    expect(d.openPath).toHaveBeenCalledWith('/Users/example/work/harbor')
+    await openLink('~/Documents/deck.key', null, d)
+    expect(d.openPath).toHaveBeenLastCalledWith('/Users/example/Documents/deck.key')
+    expect(d.reveal).not.toHaveBeenCalled()
+  })
+
+  it('reveals, never opens, anything that could run: an app or other bundle, a script, an unknown type or folder', async () => {
+    for (const [href, entry] of [
+      ['/Applications/Evil.app', { dir: true }],
+      ['/tmp/run.command', {}],
+      ['/tmp/setup.sh', {}],
+      ['/tmp/tool.py', {}],
+      ['/tmp/a.unknownext', {}],
+      ['/tmp/noext', {}],
+      ['/tmp/Installer.pkg', { dir: true }],
+      ['/Applications/Unknown.thirdpartybundle', { dir: true }],
+    ] as const) {
+      const d = deps(entry)
+      await openLink(href, null, d)
+      expect(d.openPath, href).not.toHaveBeenCalled()
+      expect(d.reveal, href).toHaveBeenCalledWith(href)
+    }
+  })
+
+  it('judges and opens the real file behind a symlink, so a .md link to an app or script is revealed', async () => {
+    const toApp = deps({ dir: true }, '', { '/tmp/notes.md': '/Applications/Evil.app' })
+    await openLink('/tmp/notes.md', null, toApp)
+    expect(toApp.openPath).not.toHaveBeenCalled()
+    expect(toApp.reveal).toHaveBeenCalledWith('/Applications/Evil.app')
+    const toScript = deps({}, '', { '/tmp/notes.md': '/tmp/run.command' })
+    await openLink('/tmp/notes.md', null, toScript)
+    expect(toScript.openPath).not.toHaveBeenCalled()
+    expect(toScript.reveal).toHaveBeenCalledWith('/tmp/run.command')
+    const toDoc = deps({}, '', { '/Users/example/latest.md': '/Users/example/drafts/v3.md' })
+    await openLink('/Users/example/latest.md', null, toDoc)
+    expect(toDoc.openPath).toHaveBeenCalledWith('/Users/example/drafts/v3.md')
+  })
+
+  it("says why when the file is missing, the link names no file, or the app would not open it", async () => {
+    await expect(openLink('/nope/a.md', null, deps(null))).rejects.toThrow('No file at /nope/a.md')
+    await expect(openLink('src/a.ts', null, deps({}))).rejects.toThrow('Orbit cannot tell which file src/a.ts is')
+    await expect(openLink('mailto:a@b.co', '/repo', deps({}))).rejects.toThrow('Orbit cannot tell which file mailto:a@b.co is')
+    await expect(openLink('/a.md', null, deps({}, 'No application knows how to open it'))).rejects.toThrow(
+      'No application knows how to open it',
+    )
+  })
+})
