@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockedFolders, guardedPath } from '../../src/shared/folderAccess'
+import { blockedFolders, guardedFolderOf, guardedPath } from '../../src/shared/folderAccess'
 
 const HOME = '/Users/example'
 
@@ -63,5 +63,43 @@ describe('guardedPath', () => {
   it('is the folder each shown name stands for under home', () => {
     expect(guardedPath('~/Documents', HOME)).toBe('/Users/example/Documents')
     expect(guardedPath('~/Downloads', HOME)).toBe('/Users/example/Downloads')
+  })
+})
+
+describe('guardedFolderOf', () => {
+  it.each([
+    ['/Users/example/Documents', '~/Documents'],
+    ['/Users/example/Documents/code/orbit', '~/Documents'],
+    ['/Users/example/Desktop', '~/Desktop'],
+    ['/Users/example/Desktop/notes/today', '~/Desktop'],
+    ['/Users/example/Downloads/file.zip', '~/Downloads'],
+    ['/Users/example/documents/code', '~/Documents'],
+  ])('names the guarded folder %s is in: %s', (path, name) => {
+    expect(guardedFolderOf(path, HOME)).toBe(name)
+  })
+
+  it.each(['/Users/example/Documents-other', '/Users/example/Documents-other/app', '/Users/example/work/app', '/Users/example', '/tmp/Documents', '/tmp', '/Users/sam/Documents/app'])(
+    'names none for %s',
+    (path) => {
+      expect(guardedFolderOf(path, HOME)).toBeNull()
+    },
+  )
+
+  it.each([
+    ['/Users/example/./Documents/app', '~/Documents'],
+    ['/Users/example/x/../Documents/app', '~/Documents'],
+    ['/Users/example//Documents//app', '~/Documents'],
+    ['/Users/example/Desktop/../Downloads/', '~/Downloads'],
+    ['/Users/example/x/../../example/Desktop', '~/Desktop'],
+  ])('reads %s written out plainly: %s', (path, name) => {
+    expect(guardedFolderOf(path, HOME)).toBe(name)
+  })
+
+  it.each(['/Users/example/Documents/../work', '/Users/example/Documents/..', '/Users/example/./Documents-other'])('names none for %s written out plainly', (path) => {
+    expect(guardedFolderOf(path, HOME)).toBeNull()
+  })
+
+  it('reads under the home it is given', () => {
+    expect(guardedFolderOf('/Users/sam/Documents/app', '/Users/sam')).toBe('~/Documents')
   })
 })
