@@ -1,0 +1,146 @@
+{
+  "thread": {
+    "id": "00000001-0000-7000-8000-000000000011",
+    "environments": null,
+    "extra": null,
+    "sessionId": "00000001-0000-7000-8000-000000000011",
+    "forkedFromId": null,
+    "attachedToThreadId": null,
+    "parentThreadId": null,
+    "preview": "User message 1",
+    "ephemeral": false,
+    "section": null,
+    "sectionEnteredAt": null,
+    "projectId": null,
+    "historyMode": "paginated",
+    "modelProvider": "openai",
+    "model": "gpt-6.1-terra",
+    "reasoningEffort": "high",
+    "createdAt": 1741888893,
+    "updatedAt": 1741888899,
+    "recencyAt": 1741888899,
+    "status": {
+      "type": "notLoaded"
+    },
+    "path": "/Users/placeholder/fixture/rollout.jsonl",
+    "cwd": "/Users/placeholder/fixture",
+    "cliVersion": "0.171.0-alpha.13.2",
+    "originator": "orbit",
+    "source": "vscode",
+    "canAcceptDirectInput": null,
+    "threadSource": null,
+    "agentNickname": null,
+    "agentRole": null,
+    "gitInfo": null,
+    "name": null,
+    "daybreakEnabled": null,
+    "daybreakProgramPropagationEnrolled": null,
+    "turns": [
+      {
+        "id": "00000001-0000-7000-8000-000000000012",
+        "rootTurnId": "00000001-0000-7000-8000-000000000012",
+        "items": [
+          {
+            "type": "userMessage",
+            "id": "00000001-0000-7000-8000-000000000013",
+            "clientId": null,
+            "content": [
+              {
+                "type": "text",
+                "text": "User message 1",
+                "text_elements": []
+              }
+            ],
+            "startedAtMs": 1741888895529,
+            "completedAtMs": 1741888895529
+          },
+          {
+            "type": "agentMessage",
+            "moderation": null,
+            "id": "msg_000000000000000000000000000000000000000000000024",
+            "text": "Assistant reply 1",
+            "phase": "final_answer",
+            "memoryCitation": null,
+            "delivery": null,
+            "questions": null,
+            "startedAtMs": 1741888896893,
+            "completedAtMs": 1741888896983
+          }
+        ],
+        "itemsView": "full",
+        "status": "completed",
+        "error": null,
+        "startedAt": 1741888893,
+        "completedAt": 1741888897,
+        "durationMs": 3419
+      },
+      {
+        "id": "00000001-0000-7000-8000-000000000014",
+        "rootTurnId": "00000001-0000-7000-8000-000000000014",
+        "items": [
+          {
+            "type": "userMessage",
+            "id": "00000001-0000-7000-8000-000000000015",
+            "clientId": null,
+            "content": [
+              {
+                "type": "text",
+                "text": "User message 2",
+                "text_elements": []
+              }
+            ],
+            "startedAtMs": 1741888897198,
+            "completedAtMs": 1741888897199
+          },
+          {
+            "type": "reasoning",
+            "id": "rs_000000000000000000000000000000000000000000000002",
+            "summary": [],
+            "content": [],
+            "startedAtMs": 1741888898419,
+            "completedAtMs": 1741888898419
+          }
+        ],
+        "itemsView": "full",
+        "status": "interrupted",
+        "error": null,
+        "startedAt": 1741888897,
+        "completedAt": 1741888899,
+        "durationMs": 2514
+      },
+      {
+        "id": "00000001-0000-7000-8000-000000000016",
+        "rootTurnId": "00000001-0000-7000-8000-000000000016",
+        "items": [
+          {
+            "type": "userMessage",
+            "id": "00000001-0000-7000-8000-000000000017",
+            "clientId": null,
+            "content": [
+              {
+                "type": "text",
+                "text": "User message 3",
+                "text_elements": []
+              }
+            ],
+            "startedAtMs": 1741888899716,
+            "completedAtMs": 1741888899716
+          }
+        ],
+        "itemsView": "full",
+        "status": "interrupted",
+        "error": null,
+        "startedAt": 1741888899,
+        "completedAt": null,
+        "durationMs": null
+      }
+    ]
+  },
+  "readState": {
+    "firstUnread": {
+      "type": "turn",
+      "turnId": "00000001-0000-7000-8000-000000000012"
+    },
+    "revision": "00000001-0000-4000-8000-0000000000c8"
+  }
+}
