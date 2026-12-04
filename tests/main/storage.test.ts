@@ -18,8 +18,7 @@ describe('storage locations', () => {
   })
 
   it('follow the same overrides the providers and Orbit read', () => {
-    process.env['ORBIT_HOME'] = '/Users/example/orbit-dev'
-    const env = { CLAUDE_PROJECTS_DIR: '/Users/example/alt/claude', CODEX_HOME: '/Volumes/work/codex' }
+    const env = { CLAUDE_PROJECTS_DIR: '/Users/example/alt/claude', CODEX_HOME: '/Volumes/work/codex', ORBIT_HOME: '/Users/example/orbit-dev' }
     expect(storageDir('claude', env)).toBe('/Users/example/alt/claude')
     expect(storageDir('codex', env)).toBe('/Volumes/work/codex/sessions')
     expect(storageLocations(env, '/Users/example')).toEqual([
@@ -32,7 +31,7 @@ describe('storage locations', () => {
   })
 
   it('a folder whose name only starts like the home folder keeps its full path', () => {
-    expect(storageLocations({ CLAUDE_PROJECTS_DIR: '/Users/examplewick/projects' }, '/Users/example')[0]).toEqual({ kind: 'claude', path: '/Users/examplewick/projects' })
+    expect(storageLocations({ CLAUDE_PROJECTS_DIR: '/Users/example2/projects' }, '/Users/example')[0]).toEqual({ kind: 'claude', path: '/Users/example2/projects' })
   })
 
   it('only the four kinds are accepted from the renderer', () => {
