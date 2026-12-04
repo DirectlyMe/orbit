@@ -8,7 +8,8 @@ import type { Thread } from '../../../../src/main/providers/codex/protocol/v2/Th
 import type { ThreadListParams } from '../../../../src/main/providers/codex/protocol/v2/ThreadListParams'
 import type { ThreadListResponse } from '../../../../src/main/providers/codex/protocol/v2/ThreadListResponse'
 import { listClaudeSessions, readDesktopMetadata } from '../../../../src/main/outside/sources/claude'
-import { CODEX_MAX_PAGES, CODEX_PAGE_SIZE, listArchivedCodexIds, listCodexSessions } from '../../../../src/main/outside/sources/codex'
+import { listArchivedCodexIds, listCodexSessions } from '../../../../src/main/outside/sources/codex'
+import { CODEX_MAX_PAGES, CODEX_PAGE_SIZE } from '../../../../src/main/providers/codex/pages'
 
 const SESSIONS = {
   recent: '00000009-0000-4000-8000-b6d656abb757',
