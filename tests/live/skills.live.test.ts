@@ -613,7 +613,7 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('skills and commands through 
       expect(seen.unexpected).toEqual([])
     })
 
-    // DEMO-43: a turn/start past its deadline may still land under the roots it was sent with. Meanwhile a session in
+    // A turn/start past its deadline may still land under the roots it was sent with. Meanwhile a session in
     // the same folder sends and lists at once, without setting the roots again; another folder's list fails at once (the
     // catalog lists from disk), and its turn waits for the landing. The late turn is made by holding the app-server's
     // answer to the first turn/start, and every line about its thread, until those checks are done.
@@ -830,7 +830,7 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('skills and commands through 
       return getRun(db, runId)!
     }
     try {
-      const run = await sup.startRun(null, 'claude', { text: '/loop 1m say LOOP-TICK', images: [] }, { folder, model: HAIKU })
+      const run = await sup.startRun('claude', { text: '/loop 1m say LOOP-TICK', images: [] }, { folder, model: HAIKU })
       runId = run.id
       expect((await settled(runId)).status).toBe('idle')
       const nativeRef = getRun(db, runId)!.nativeRef!
@@ -950,7 +950,7 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('skills and commands through 
       return getRun(db, runId)!
     }
     try {
-      const run = await sup.startRun(null, 'claude', { text: '/loop 1m say LOOP-TICK', images: [] }, { folder, model: HAIKU })
+      const run = await sup.startRun('claude', { text: '/loop 1m say LOOP-TICK', images: [] }, { folder, model: HAIKU })
       runId = run.id
       expect((await settled(runId)).status).toBe('idle')
       nativeRef = getRun(db, runId)!.nativeRef!
