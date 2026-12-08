@@ -63,6 +63,13 @@ describe('readCoworkSetup', () => {
     expect(await readCoworkSetup(orbitHome, env)).toEqual({ found: false, plugins: [], tasks: [], errors: [] })
   })
 
+  it('is found for an org that holds only agent sessions, and not for an empty agent folder', async () => {
+    mkdirSync(join(coworkOrg, 'agent'), { recursive: true })
+    expect((await readCoworkSetup(orbitHome, env)).found).toBe(false)
+    writeFileSync(join(coworkOrg, 'agent', 'local_00000009-0000-4000-8000-41788214c150.json'), '{}')
+    expect((await readCoworkSetup(orbitHome, env)).found).toBe(true)
+  })
+
   it('lists plugins and tasks, each marked by whether Claude Code has it', async () => {
     seedCoworkPlugins()
     write(join(claudeDir, 'plugins', 'installed_plugins.json'), installed('productivity@knowledge-work-plugins'))
