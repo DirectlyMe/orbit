@@ -16,10 +16,10 @@ import { setAppStates, upsertExternalSession } from '../../../src/main/store/ext
 import { observeAppTitle, renameInOrbit, setSync, titleOf } from '../../../src/main/store/sessionTitles'
 import type { ChangeEvent, Provider } from '../../../src/shared/types'
 
-const REF = '00000009-0000-4000-8000-b6d656abb757'
+const REF = '00000003-0000-4000-8000-000000000001'
 const OTHER = '6c1f0b2e-93d4-4a57-9e1c-0b5f7a2d8c31'
 const DESKTOP = 'local_8d0c2f4e-5b6a-4c3d-9e2f-1a0b3c4d5e6f'
-const THREAD = '00000009-0000-7000-8000-d8603bf69b74'
+const THREAD = '00000000-0000-7000-8000-000000000107'
 const SOCKET = '/tmp/placeholder/inbox.sock'
 const START = 'Tue Dec 1 10:00:00 2026'
 
@@ -108,9 +108,19 @@ describe('pushing to Gemini', () => {
   it('is renamed in Orbit only: the Antigravity CLI takes no rename, so nothing is posted or pending', async () => {
     renameInOrbit(db, 'gemini', REF, 'Gemini session')
     const { push, post } = pusher()
-    expect(await push.push('gemini', REF)).toEqual({ orbitOnly: true })
+    expect(await push.push('gemini', REF)).toEqual({ orbitOnly: true, why: 'Gemini takes no renames from Orbit' })
     expect(post).not.toHaveBeenCalled()
     expect(row('gemini', REF)).toMatchObject({ title: 'Gemini session', sync: null })
+  })
+})
+
+describe('pushing to the dot', () => {
+  it("is renamed in Orbit only: the dot's name is ChatGPT's, so nothing is posted or pending", async () => {
+    renameInOrbit(db, 'dot', 'room-1', 'My dot')
+    const { push, post } = pusher()
+    expect(await push.push('dot', 'room-1')).toEqual({ orbitOnly: true, why: "your dot's name is set in ChatGPT" })
+    expect(post).not.toHaveBeenCalled()
+    expect(row('dot', 'room-1')).toMatchObject({ title: 'My dot', sync: null })
   })
 })
 
@@ -119,7 +129,7 @@ describe('pushing to Claude', () => {
     claudeSession(REF, null)
     renameInOrbit(db, 'claude', REF, 'Terminal session')
     const { push, post } = pusher()
-    expect(await push.push('claude', REF)).toEqual({ orbitOnly: true })
+    expect(await push.push('claude', REF)).toEqual({ orbitOnly: true, why: 'this session is not in Claude desktop' })
     expect(post).not.toHaveBeenCalled()
     expect(row()).toMatchObject({ sync: null })
   })
