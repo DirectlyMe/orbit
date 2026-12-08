@@ -84,7 +84,7 @@ const callLine = (id: string, { useId = `toolu_${id}`, at = NOW - 3_600_000, ses
     type: 'assistant',
     ...(sessionId ? { sessionId } : {}),
     timestamp: new Date(at).toISOString(),
-    message: { content: [{ type: 'tool_use', id: useId, name: 'mcp__claude_ai_Linear__save_issue', input: { team: 'Intelligence', title: `Ticket ${id}` } }] },
+    message: { content: [{ type: 'tool_use', id: useId, name: 'mcp__claude_ai_Linear__save_issue', input: { team: 'Example Team', title: `Ticket ${id}` } }] },
   }) + '\n'
 
 /** That call's result line. */
@@ -371,12 +371,10 @@ describe('scanSessionTickets', () => {
   it('reads only sessions of the providers it has sources for, before the limit', async () => {
     const paths = new Map<string, string>()
     // A newer Codex run would take the only slot were candidates not filtered by provider first.
-    db.exec('PRAGMA foreign_keys = OFF')
-    db.prepare("INSERT INTO runs (id, step_id, provider, status, native_ref, started_at, last_event_at) VALUES ('r1', 's', 'codex', 'idle', 'codex-ref', ?, ?)").run(
+    db.prepare("INSERT INTO runs (id, instruction, provider, status, native_ref, started_at, last_event_at) VALUES ('r1', 'Placeholder', 'codex', 'idle', 'codex-ref', ?, ?)").run(
       NOW,
       NOW,
     )
-    db.exec('PRAGMA foreign_keys = ON')
     const s = session()
     add(s, created('SAMPLE-5021'), paths)
     expect((await scanSessionTickets(db, recordSources(paths), { now: () => NOW, limit: 1 })).tickets).toBe(true)
@@ -385,12 +383,10 @@ describe('scanSessionTickets', () => {
   })
 
   it('never reads a Gemini session for tickets, nor lets one take a slot', async () => {
-    db.exec('PRAGMA foreign_keys = OFF')
-    db.prepare("INSERT INTO runs (id, step_id, provider, status, native_ref, started_at, last_event_at) VALUES ('r1', 's', 'gemini', 'idle', 'gemini-ref', ?, ?)").run(
+    db.prepare("INSERT INTO runs (id, instruction, provider, status, native_ref, started_at, last_event_at) VALUES ('r1', 'Placeholder', 'gemini', 'idle', 'gemini-ref', ?, ?)").run(
       NOW,
       NOW,
     )
-    db.exec('PRAGMA foreign_keys = ON')
     const recordPath = vi.fn(async () => null)
     const paths = new Map<string, string>()
     const s = session()
@@ -541,7 +537,7 @@ describe('subagent records', () => {
     const s = session()
     const other = session({ lastActivityAt: NOW - 120_000 })
     const sources = recordSources(paths, { subRecords: subagentRecords })
-    const agents = Object.fromEntries(['a', 'b', 'c', 'd'].map((x, i) => [`agent-${x}.jsonl`, created(`SAMPLE-5007${i}`, { sessionId: s.nativeRef })]))
+    const agents = Object.fromEntries(['a', 'b', 'c', 'd'].map((x, i) => [`agent-${x}.jsonl`, created(`SAMPLE-507${i}`, { sessionId: s.nativeRef })]))
     const sizes = Object.values(agents).map((text) => Buffer.byteLength(text))
     const budget = Math.max(...sizes)
     const head = filler('Delegating')

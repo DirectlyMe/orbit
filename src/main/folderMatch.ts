@@ -12,9 +12,7 @@ import { stmt } from './store/db'
  * The wrong-folder check: before a new session starts, the prompt is matched against each recent folder's history
  * (its names and its past sessions' names and first messages), and a folder other than the one picked is suggested
  * only when it is a confident match. No model call: the words a folder's sessions use, weighed by how few folders use
- * them, tell an Orbit prompt from a legal one well enough, and a miss costs nothing. The constants below were tuned on
- * Chad's own history (2026-12-04): 3 nudges in 111 past prompts, each one naming Orbit from the vault, and 3 of the 5
- * Orbit prompts started in the legal folder by mistake caught.
+ * them, distinguish prompts for different projects.
  */
 
 /** Common English words, too frequent anywhere to say which folder a prompt belongs to. */
@@ -156,9 +154,9 @@ export function checkFolder(db: DatabaseSync, picked: string, prompt: string): s
 
 // Each session once: an outside session Orbit took over is its run.
 const HISTORY_SQL = `SELECT text FROM (
-  SELECT coalesce(r.title, r.generated_title, '') || char(10) || substr(s.instruction, 1, ${MESSAGE_CHARS}) AS text,
+  SELECT coalesce(r.title, r.generated_title, '') || char(10) || substr(r.instruction, 1, ${MESSAGE_CHARS}) AS text,
          coalesce(r.last_event_at, r.started_at, 0) AS at
-    FROM runs r JOIN steps s ON s.id = r.step_id WHERE r.folder = ?
+    FROM runs r WHERE r.folder = ?
   UNION ALL
   SELECT coalesce(title, '') || char(10) || substr(first_message, 1, ${MESSAGE_CHARS}), last_activity_at
     FROM external_sessions WHERE folder = ? AND run_id IS NULL
