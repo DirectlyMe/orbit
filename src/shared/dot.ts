@@ -1,14 +1,14 @@
 import { onUnlessOff } from './onOff'
 
 /**
- * The ChatGPT dot (experimental, DEMO-311): OpenAI's always-on personal agent, one long-lived conversation reached
+ * The ChatGPT dot (experimental): OpenAI's always-on personal agent, one long-lived conversation reached
  * through ChatGPT's own messaging with the Codex sign-in. Spec: docs/superpowers/specs/2026-12-07-dot-bridge-design.md.
  */
 
 /** The setting that turns the dot on or off: unset (on when a dot is found), 'on', or 'off'. */
 export const DOT_ENABLED_KEY = 'dot.enabled'
 
-/** The setting for Orbit's batched updates to the dot ("Needs you" and "Done" lines): on unless turned off. */
+/** The setting for Orbit's batched updates to the dot ("Needs you", "Done" and "Agent work" lines): on unless turned off. */
 export const DOT_UPDATES_KEY = 'dot.updates'
 
 /** Codex's threadSource on a thread a ChatGPT dot created on this Mac (its local tasks). */

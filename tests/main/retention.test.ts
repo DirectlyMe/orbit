@@ -138,7 +138,7 @@ describe('consumed task input text', () => {
     input('waiting')
     pruneDatabase(db, EDGE)
     // A suggestion accepted long after its batch still names the session and turn its todo came from.
-    applyBatch(db, [{ op: { op: 'add', text: 'Send the export', due: null, from: id }, disposition: 'apply' }], { fromChad: false, batchId: 'b' })
+    applyBatch(db, [{ op: { op: 'add', text: 'Send the export', due: null, from: id, kind: 'yours' }, disposition: 'apply' }], { fromChad: false, batchId: 'b' })
     expect(db.prepare('SELECT source_provider, source_ref, source_turn FROM todos').all()).toEqual([
       { source_provider: 'claude', source_ref: INPUT_SESSION, source_turn: 'turn-1' },
     ])
@@ -233,7 +233,7 @@ describe('ticket scans no pass reads any more', () => {
     appendEvent(db, runId, { type: 'message', role: 'user', text: 'File this', final: true })
     session('dismissed', NOW - DAY, { state: 'dismissed' })
     scan('dismissed')
-    const ticket = { id: 'DEMO-1', title: 'A ticket', description: null, url: null, status: 'Todo', statusType: 'unstarted' as const, updatedAt: '2026-08-01T00:00:00.000Z' }
+    const ticket = { id: 'DEMO-4001', title: 'A ticket', description: null, url: null, status: 'Todo', statusType: 'unstarted' as const, updatedAt: '2026-08-01T00:00:00.000Z' }
     recordTickets(db, 'claude', 'dismissed', { created: [{ ticket, at: EDGE - DAY, createdAt: EDGE - DAY }], seen: [] }, EDGE - DAY)
     const tables = ['external_sessions', 'runs', 'events', 'linear_tickets', 'session_tickets']
     const before = tables.map(rows)
@@ -243,7 +243,7 @@ describe('ticket scans no pass reads any more', () => {
 
   it('reads a gone session that is listed again from the start, without a second copy of its tickets', () => {
     scan('back-again')
-    const ticket = { id: 'DEMO-2', title: 'Made by the session', description: 'Why', url: 'https://linear.app/x/DEMO-2', status: 'Done', statusType: 'completed' as const, updatedAt: '2026-08-01T00:00:00.000Z' }
+    const ticket = { id: 'DEMO-4002', title: 'Made by the session', description: 'Why', url: 'https://linear.app/x/DEMO-4002', status: 'Done', statusType: 'completed' as const, updatedAt: '2026-08-01T00:00:00.000Z' }
     const finds = { created: [{ ticket, at: EDGE - DAY, createdAt: EDGE - DAY }], seen: [] }
     recordTickets(db, 'claude', 'back-again', finds, EDGE - DAY)
     expect(pruneDatabase(db, EDGE).ticketScans).toBe(1)
@@ -255,7 +255,7 @@ describe('ticket scans no pass reads any more', () => {
     // The whole record read again finds the same creation: nothing changes and nothing is added.
     expect(recordTickets(db, 'claude', 'back-again', finds, NOW)).toBe(false)
     expect([rows('linear_tickets'), rows('session_tickets')]).toEqual(stored)
-    expect(ticketsForSession(db, 'claude', 'back-again').map((t) => t.id)).toEqual(['DEMO-2'])
+    expect(ticketsForSession(db, 'claude', 'back-again').map((t) => t.id)).toEqual(['DEMO-4002'])
   })
 })
 

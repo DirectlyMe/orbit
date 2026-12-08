@@ -22,7 +22,7 @@ Goals:
 - Manual todos with optional due date and optional goal.
 - A persistent For You agent session fed batches of finished turns; it replies with list edits Orbit validates and applies. Its provider and model are preferences: Claude (default model Haiku 5.5) or ChatGPT Codex (default model GPT-6.1 Terra), so someone who works mostly in ChatGPT runs it there.
 - A preference for how much it may do: **Edits the list** (default) or **Suggests only**.
-- Chad can tell For You things in plain language from the tab ("remind me about Northwind Thursday").
+- The user can tell For You things in plain language from the tab ("remind me about Northwind Thursday").
 
 Non-goals:
 - Notifications, badges outside the app, scheduled pings. For You is the stopgap until those exist.
@@ -93,7 +93,7 @@ interface SessionSource {
 
 ### Data (SQLite, `schema.sql`; pre-launch, so tables are added in place)
 
-- `todos`: `id`, `text`, `due_on` (date, nullable), `goal_id` (nullable), `origin` (`manual` | `session`), `source_provider`, `source_ref` (native ref, nullable), `source_turn` (turn key, nullable), `state` (`open` | `done` | `dismissed`), `created_by` (`chad` | `for_you`), `created_at`, `closed_at`, `closed_by` (`chad` | `for_you`, nullable), `deleted_at` (soft delete).
+- `todos`: `id`, `text`, `due_on` (date, nullable), `goal_id` (nullable), `origin` (`manual` | `session`), `source_provider`, `source_ref` (native ref, nullable), `source_turn` (turn key, nullable), `state` (`open` | `done` | `dismissed`), `created_by` (`user` | `for_you`), `created_at`, `closed_at`, `closed_by` (`user` | `for_you`, nullable), `deleted_at` (soft delete).
 - `todo_suggestions`: see section 7, Modes.
 - `todo_events`: append-only history of every change (`todo_id`, `kind`: added | edited | closed | reopened | merged | dismissed, `by`, `before` JSON, `after` JSON, `batch_id`, `at`). Undo replays the inverse of one event.
 - IPC and bridge in the existing pattern: `todos.list`, `todos.create`, `todos.update`, `todos.close`, `todos.reopen`, `todos.undo(eventId)`; change events broadcast as `{ kind: 'todos' }`.
@@ -155,15 +155,15 @@ The session replies with one JSON object (fenced or bare); anything else is a fa
 ```json
 { "reply": "string or null",
   "ops": [
-    { "op": "add", "text": "...", "due": "YYYY-MM-DD or null", "from": "<todo_input id or null>" },
+    { "op": "add", "text": "...", "kind": "yours|agent|check", "due": "YYYY-MM-DD or null", "from": "<todo_input id or null>" },
     { "op": "close", "id": "<todo id>", "why": "..." },
     { "op": "merge", "keep": "<todo id>", "drop": ["<todo id>"] },
-    { "op": "edit", "id": "<todo id>", "text": "... or omitted", "due": "YYYY-MM-DD, null, or omitted" }
+    { "op": "edit", "id": "<todo id>", "text": "... or omitted", "due": "YYYY-MM-DD, null, or omitted", "kind": "yours|agent|check, or omitted" }
   ] }
 ```
 
 - Validation: ids exist and are open; `add` text 1 to 200 characters; at most 20 ops per batch; an `add` whose text matches an open item (case and spacing folded) is dropped. Invalid ops are dropped and logged; valid ones in the same batch still apply.
-- **Follow-up, not Needs you**: the prompt tells it to add only things Chad would come back to later (deferred work, separate PRs, checks only he can do, people to follow up with), never the agent's own step list, and never a question the session is waiting on him for right now (that is Needs you on the board).
+- **Follow-up, not Needs you**: the prompt tells it to add only things Chad would come back to later (deferred work, separate PRs, checks of a change, people to follow up with), never the agent's own step list, and never a question the session is waiting on Chad for right now (that is Needs you on the board).
 - **Manual todos are Chad's**: the session may edit text or due dates of manual todos only when Chad asks through Tell For You; it may never close, merge or dismiss them on its own. When it thinks one is done it proposes a close, shown as a suggestion in either mode.
 
 ### Settings
