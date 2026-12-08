@@ -80,7 +80,7 @@ describe('TicketChip', () => {
     vi.useFakeTimers()
     render(
       <TicketChip
-        tickets={[ticket('SAMPLE-5001', 'started', { description: 'Atlas cannot migrate views' }), ticket('SAMPLE-5002', 'completed', { description: null })]}
+        tickets={[ticket('SAMPLE-5001', 'started', { description: 'Save the last completed batch to resume an import' }), ticket('SAMPLE-5002', 'completed', { description: null })]}
        
       />,
     )
@@ -92,7 +92,7 @@ describe('TicketChip', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveTextContent('SAMPLE-5001')
     expect(rows[0]).toHaveTextContent('In Progress')
-    expect(rows[0]).toHaveTextContent('Atlas cannot migrate views')
+    expect(rows[0]).toHaveTextContent('Save the last completed batch to resume an import')
     // No description: its title stands in.
     expect(rows[1]).toHaveTextContent('SAMPLE-5002')
     expect(rows[1]).toHaveTextContent('Done')
@@ -106,21 +106,21 @@ describe('TicketChip', () => {
     render(
       <OpenExternal.Provider value={openExternal}>
         <div onClick={outer}>
-          <TicketChip tickets={[ticket('DEMO-9', 'started', { description: 'Board host filter beside the search bar' })]} />
+          <TicketChip tickets={[ticket('DEMO-4009', 'started', { description: 'Board host filter beside the search bar' })]} />
         </div>
       </OpenExternal.Provider>,
     )
-    const chip = screen.getByRole('button', { name: 'Linear ticket DEMO-9, In Progress' })
+    const chip = screen.getByRole('button', { name: 'Linear ticket DEMO-4009, In Progress' })
     expect(chip).not.toHaveAttribute('aria-haspopup')
     fireEvent.mouseEnter(chip.parentElement!)
     act(() => vi.advanceTimersByTime(300))
     const row = within(screen.getByRole('tooltip')).getByRole('listitem')
-    expect(row).toHaveTextContent('DEMO-9')
+    expect(row).toHaveTextContent('DEMO-4009')
     expect(row).toHaveTextContent('In Progress')
     expect(row).toHaveTextContent('Board host filter beside the search bar')
-    expect(chip).toHaveAccessibleDescription('DEMO-9 title. Opens in Linear')
+    expect(chip).toHaveAccessibleDescription('DEMO-4009 title. Opens in Linear')
     fireEvent.click(chip)
-    expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://linear.app/example-workspace/issue/DEMO-9/slug')
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://linear.app/example-workspace/issue/DEMO-4009/slug')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(outer).not.toHaveBeenCalled()
   })
@@ -157,7 +157,13 @@ describe('TicketChip', () => {
     fireEvent.click(chip)
     expect(chip).toHaveAttribute('aria-expanded', 'true')
     const items = within(screen.getByRole('menu', { name: 'Linear tickets' })).getAllByRole('menuitem')
-    expect(items.map((i) => i.textContent)).toEqual(['SAMPLE-5001 · In Progress · SAMPLE-5001 title', 'SAMPLE-5002 · Backlog · SAMPLE-5002 title'])
+    // Named by id, state and title; each row shows what the hover list shows (id, state, description), read too.
+    expect(items.map((i) => i.getAttribute('aria-label'))).toEqual(['SAMPLE-5001 · In Progress · SAMPLE-5001 title', 'SAMPLE-5002 · Backlog · SAMPLE-5002 title'])
+    expect(items.map((i) => i.textContent)).toEqual(['SAMPLE-5001In ProgressSAMPLE-5001 description', 'SAMPLE-5002BacklogSAMPLE-5002 description'])
+    expect(items[0]).toHaveAccessibleDescription('SAMPLE-5001 description')
+    // Shown on the row, so no hover tooltip repeats it.
+    fireEvent.mouseEnter(items[0]!)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
     fireEvent.click(items[1]!)
     expect(openExternal).toHaveBeenCalledWith('https://linear.app/example-workspace/issue/SAMPLE-5002/slug')
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
