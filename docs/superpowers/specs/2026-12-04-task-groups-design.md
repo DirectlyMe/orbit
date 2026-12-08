@@ -1,6 +1,6 @@
 # Task groups: group, screen, send
 
-Date: 2026-12-04. Owner: Chad. Ticket: DEMO-69. Status: decisions taken, ready to plan.
+Date: 2026-12-04. Owner: Chad. Status: decisions taken, ready to plan.
 
 ## 1. Intent
 
@@ -44,7 +44,7 @@ Anti-goals (failure even if it works):
 
 ## 3. What exists today (evidence)
 
-- Tasks rows: `todos` (`src/main/store/schema.sql`), `created_by` `chad | for_you`, `origin` `manual | session`,
+- Tasks rows: `todos` (`src/main/store/schema.sql`), `created_by` `user | for_you`, `origin` `manual | session`,
   `source_provider`/`source_ref`/`source_turn`. The source turn's text is in `todo_inputs.final_text` (cleared after
   the retention window). The page is `src/renderer/foryou/ForYou.tsx`, capped at `max-width: 880px`
   (`ForYou.module.css` `.page`).
@@ -83,7 +83,7 @@ My call: housekeeping, because a grader that wrote the work is not an eval.
 ### Data (schema.sql; pre-launch, columns added in place by the existing ALTER pattern in db.ts)
 
 - `task_groups`: `id`, `name` (1 to 60 characters), `folder` (nullable: where its manual tasks run), `created_by`
-  (`chad | housekeeping`), `created_at`, `board_group_id` (nullable: the Home group of its latest send),
+  (`user | housekeeping`), `created_at`, `board_group_id` (nullable: the Home group of its latest send),
   `deleted_at` (soft delete).
 - `todos` gains `group_id` (nullable), `run_id` (nullable: the session it was last sent to) and `sent_at`.
 - `task_screens`, append-only (triggers refuse update and delete, as `todo_events`): `id`, `todo_id`, `verdict`
@@ -119,13 +119,14 @@ Done this week
 ```
 
 - `.page` loses its 880px cap and fills the content area at the board's padding.
-- Group cards in a grid (`repeat(auto-fill, minmax(340px, 1fr))`), on the board's card surface and tokens (no grey
-  fills, no stripes). A card: name (inline rename), count, More menu (Rename, Dissolve), its open tasks as compact
-  rows (the same `TodoRow`, due day in the needs-you color when due), then its foot: **Screen and send** while it has
+- Group cards one per row at the page's full width (the 340px grid truncated task text), on the board's
+  card surface and tokens (no grey fills, no stripes). A card: name (inline rename), count, More menu (Rename,
+  Dissolve), its open tasks as the same one-line `TodoRow` the ungrouped lists use (tags and source on the text's
+  line; due day in the needs-you color when due), then its foot: **Screen and send** while it has
   unsent open tasks, and "Sent: N · Open on Home" once it was sent (opens Home with its group in view).
 - Tasks in a group show only in its card; Due and Open list the tasks in no group, as today.
 - A row's More menu gains **Move to**: each group, New group..., No group.
-- A group whose tasks are all closed leaves the grid; it is kept (soft) for its history.
+- A group whose tasks are all closed leaves the group list; it is kept (soft) for its history.
 
 ### Group similar
 
@@ -144,9 +145,9 @@ Opens a dialog for the group:
 ```
 Send "Retry and release"                       Claude · Opus 5.5 · high (your default)
  [x] Separate PR for the retry logic     Auto   Ready      ~/github/orbit
- [ ] Check the flaky watcher test        Auto   Not needed: fixed in DEMO-66 (8e1f...)
+ [ ] Check the flaky watcher test        Auto   Not needed: the test has been fixed
  [ ] Tidy the bakeoff output             Auto   Needs detail: which output?  [Use rewrite]
- [x] Ask Jack about the queue            Manual            Folder: [~/github/orbit v]
+ [x] Ask Morgan about the queue            Manual            Folder: [~/github/orbit v]
                                                          [Cancel]  [Send 2 sessions]
 ```
 
@@ -222,7 +223,7 @@ when none were screened.
 - Send: one session per ticked task on the default choice, Home group made for two or more, joined when live,
   first-message shape, partial failure, held rows.
 - Tasks session: `screened_out` and `for_tasks` in batch messages.
-- Renderer: Auto and Manual tags, verdict tags, group cards and grid, Due/Open showing only ungrouped tasks, Move to,
+- Renderer: Auto and Manual tags, verdict tags, group cards and their list, Due/Open showing only ungrouped tasks, Move to,
   the dialog's ticks and Use rewrite, full-width page. Screenshots in the fixture preview before any claim.
 
 ## 7. Decisions taken
