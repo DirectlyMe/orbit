@@ -13,6 +13,7 @@ const row = (id: string, title: string): OutsideRow => ({
   sync: null,
   firstMessage: 'Placeholder ask',
   folder: null,
+  extraFolders: [],
   lastActivityAt: '2026-11-30T12:00:00.000Z',
   lastTurn: 'completed',
   recordActivityAt: null,
@@ -78,7 +79,7 @@ describe('FamilyTabs', () => {
     expect(tab.textContent).toBe('SAMPLE-7601Placeholder child, Working')
     // No button of its own inside the tab: a click is the tab's.
     expect(tab.querySelector('button')).toBeNull()
-    expect(screen.getByRole('tab', { name: /Placeholder parent/ }).textContent).not.toContain('INT-')
+    expect(screen.getByRole('tab', { name: /Placeholder parent/ }).textContent).not.toContain('SAMPLE-')
   })
 
   it('a session working in background shows that icon and says so with its job count', () => {
