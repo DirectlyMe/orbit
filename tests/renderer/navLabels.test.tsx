@@ -18,11 +18,11 @@ const at = (minsAgo: number) => new Date(NOW - minsAgo * 60_000).toISOString()
 const session = (id: string, title: string, over: Partial<OutsideRow> = {}): OutsideRow =>
   outsideRow({ id, title, folder: '~/work/harbor', lastActivityAt: at(2), recordActivityAt: at(2), seenAt: at(0), cardKey: `claude:${id}`, ...over })
 
-const ticket: LinearTicket = { id: 'DEMO-7', title: 'Vendor review', description: null, url: null, status: null, statusType: 'started', updatedAt: null }
+const ticket: LinearTicket = { id: 'DEMO-4007', title: 'Vendor review', description: null, url: null, status: null, statusType: 'started', updatedAt: null }
 const outside = [
   session('s1', 'Vendor review', { tickets: [ticket] }),
   session('s2', 'Release notes'),
-  session('s2c', 'Changelog wording', { parentId: 's2', tickets: [{ ...ticket, id: 'DEMO-8' }] }),
+  session('s2c', 'Changelog wording', { parentId: 's2', tickets: [{ ...ticket, id: 'DEMO-4008' }] }),
   session('s3', 'Pricing tiers'),
   session('s4', 'Discount rules'),
 ]
@@ -86,7 +86,7 @@ describe('Top nav icons in the pinned row', () => {
     expect(within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: /Changelog wording/ })).toBeInTheDocument()
     for (const tab of tabs) expect(tab.querySelector('svg')).not.toBeNull()
     // Every title is screen-reader text alone.
-    for (const words of ['Vendor review', 'Pricing model', 'Release notes', 'Changelog wording', 'DEMO-7', 'DEMO-8']) {
+    for (const words of ['Vendor review', 'Pricing model', 'Release notes', 'Changelog wording', 'DEMO-4007', 'DEMO-4008']) {
       for (const tab of tabs) for (const el of within(tab).queryAllByText(words)) expect(el.className).toMatch(/hidden/)
     }
   })
@@ -96,7 +96,7 @@ describe('Top nav icons in the pinned row', () => {
     render(<App bridge={bridge} />)
     const tab = await waitFor(() => tabsIn('Pinned')[0])
     expect(within(tab).getByText('Vendor review').className).not.toMatch(/hidden/)
-    expect(within(tab).getByText('DEMO-7').className).not.toMatch(/hidden/)
+    expect(within(tab).getByText('DEMO-4007').className).not.toMatch(/hidden/)
   })
 })
 
@@ -349,7 +349,7 @@ describe('The left rail in the app', () => {
     const set = bridge.settings.set.bind(bridge.settings)
     vi.spyOn(bridge.settings, 'set').mockImplementation((k, value) => (k === 'ui.railLabels' ? Promise.reject(new Error('disk full')) : set(k, value)))
     render(<App bridge={bridge} />)
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^Agents/ })).toHaveAttribute('aria-selected', 'true'))
     const toggles = within(within(await openSettingsSection('General')).getByRole('radiogroup', { name: 'Left nav labels' }))
     fireEvent.click(toggles.getByRole('radio', { name: 'Icons' }))
     expect(await screen.findByText('Not saved: disk full')).toBeInTheDocument()
