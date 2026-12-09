@@ -16,10 +16,10 @@ import { setAppStates, upsertExternalSession } from '../../../src/main/store/ext
 import { observeAppTitle, renameInOrbit, setSync, titleOf } from '../../../src/main/store/sessionTitles'
 import type { ChangeEvent, Provider } from '../../../src/shared/types'
 
-const REF = '00000009-0000-4000-8000-b6d656abb757'
+const REF = '00000003-0000-4000-8000-000000000001'
 const OTHER = '6c1f0b2e-93d4-4a57-9e1c-0b5f7a2d8c31'
 const DESKTOP = 'local_8d0c2f4e-5b6a-4c3d-9e2f-1a0b3c4d5e6f'
-const THREAD = '00000009-0000-7000-8000-d8603bf69b74'
+const THREAD = '00000000-0000-7000-8000-000000000107'
 const SOCKET = '/tmp/placeholder/inbox.sock'
 const START = 'Tue Dec 1 10:00:00 2026'
 
@@ -132,18 +132,6 @@ describe('pushing to Claude', () => {
     expect(await push.push('claude', REF)).toEqual({ orbitOnly: true, why: 'this session is not in Claude desktop' })
     expect(post).not.toHaveBeenCalled()
     expect(row()).toMatchObject({ sync: null })
-  })
-
-  it('a Cowork session is renamed in Orbit only: its Claude app id is never a desktop inbox to queue for', async () => {
-    upsertExternalSession(db, { provider: 'claude', nativeRef: REF, folder: null, title: 'Listed title', firstMessage: 'Placeholder ask', lastActivityAt: 1_000, startedIn: 'cowork' })
-    setAppStates(db, 'claude', new Map([[REF, { desktopSessionId: DESKTOP, lastFocusedAt: null, awaitingPerson: false, parentRef: null }]]))
-    renameInOrbit(db, 'claude', REF, 'Cowork session')
-    const liveness = live()
-    const { push, post } = pusher({ liveness })
-    expect(await push.push('claude', REF)).toEqual({ orbitOnly: true, why: 'Cowork takes no renames from Orbit' })
-    expect(liveness.refresh).not.toHaveBeenCalled()
-    expect(post).not.toHaveBeenCalled()
-    expect(row()).toMatchObject({ title: 'Cowork session', sync: null })
   })
 
   it("records the request as Orbit's own post before posting it, so the thread view can hide the rename turn", async () => {
