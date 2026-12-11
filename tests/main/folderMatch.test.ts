@@ -28,7 +28,7 @@ describe('words', () => {
   })
 })
 
-/** Chad-like folders: each with its names and a few past sessions (a name, then the first message). */
+/** Example folders: each with its names and a few past sessions (a name, then the first message). */
 const ORBIT: FolderHistory = {
   folder: '/w/orbit',
   names: ['orbit'],
@@ -61,25 +61,25 @@ const JUNIPER: FolderHistory = {
     'Lesson export\nExport a lesson to PDF for print',
   ],
 }
-const TRON: FolderHistory = {
-  folder: '/w/tron',
-  names: ['tron'],
+const ORCHARD: FolderHistory = {
+  folder: '/w/orchard',
+  names: ['orchard'],
   sessions: [
     'Morning brief\nThe morning brief misses calendar events',
     'Calendar sync\nCalendar sync duplicates recurring events',
     'Inbox sweep\nSweep the inbox into the morning brief',
   ],
 }
-const SWARM: FolderHistory = {
-  folder: '/w/swarm',
-  names: ['swarm'],
+const BEACON: FolderHistory = {
+  folder: '/w/beacon',
+  names: ['beacon'],
   sessions: [
     'Scanner findings\nDedupe scanner findings across repos',
     'Finding severity\nSet the severity of each scanner finding',
     'Pentest report\nExport the pentest report with its findings',
   ],
 }
-const FOLDERS = [ORBIT, LEGAL, JUNIPER, TRON, SWARM]
+const FOLDERS = [ORBIT, LEGAL, JUNIPER, ORCHARD, BEACON]
 
 /** Words only Orbit's sessions use, several of them by two sessions or more. */
 const ORBIT_PROMPT = 'the model picker in the composer forgets the effort level for codex'
@@ -90,7 +90,7 @@ describe('scores', () => {
     // model, picker, composer and codex are each used by two or more Orbit sessions (1 each), effort by one (0.5);
     // forgets and level by none. Every one is Orbit's alone, so each weighs log(5 folders / 1).
     expect(got.get('/w/orbit')).toBeCloseTo(4.5 * Math.log(5), 10)
-    for (const other of ['/w/legal', '/w/juniper', '/w/tron', '/w/swarm']) expect(got.get(other)).toBe(0)
+    for (const other of ['/w/legal', '/w/juniper', '/w/orchard', '/w/beacon']) expect(got.get(other)).toBe(0)
   })
 
   it('counts a word every folder uses for nothing', () => {
@@ -148,15 +148,15 @@ describe('suggestFolder', () => {
   })
 
   it('keeps a prompt naming the folder picked even when that name scores next to nothing', () => {
-    // Legal's repository is named section, a word three other folders' sessions use too: naming it adds little to
+    // Legal's repository is named cypress, a word three other folders' sessions use too: naming it adds little to
     // Legal's score, far below MARGIN, so only the name rule keeps the prompt where it is.
-    const mention = (h: FolderHistory) => ({ ...h, sessions: [...h.sessions, 'Example sync\nSync with the Example team'] })
-    const histories = [ORBIT, { ...LEGAL, names: ['legal', 'section'] }, mention(JUNIPER), mention(TRON), mention(SWARM)]
-    const prompt = `for section: ${ORBIT_PROMPT}`
+    const mention = (h: FolderHistory) => ({ ...h, sessions: [...h.sessions, 'Cypress sync\nSync with the Cypress team'] })
+    const histories = [ORBIT, { ...LEGAL, names: ['legal', 'cypress'] }, mention(JUNIPER), mention(ORCHARD), mention(BEACON)]
+    const prompt = `for cypress: ${ORBIT_PROMPT}`
     const got = scores(histories, prompt)
     expect(got.get('/w/orbit')!).toBeGreaterThanOrEqual(MARGIN * got.get('/w/legal')!)
     expect(suggestFolder(histories, '/w/legal', prompt)).toBeNull()
-    // Picked elsewhere, where section is only a word its sessions used, the prompt is Orbit's.
+    // Picked elsewhere, where cypress is only a word its sessions used, the prompt is Orbit's.
     expect(suggestFolder(histories, '/w/juniper', prompt)).toBe('/w/orbit')
   })
 
@@ -179,8 +179,8 @@ describe('suggestFolder', () => {
     expect(suggestFolder(histories, worktree.folder, ORBIT_PROMPT)).toBeNull()
     // And a folder inside the one picked is never suggested either.
     const pkg: FolderHistory = { ...ORBIT, folder: '/w/legal/tools/orbit-copy', names: ['orbit-copy'] }
-    expect(suggestFolder([LEGAL, JUNIPER, TRON, SWARM, pkg], '/w/juniper', ORBIT_PROMPT)).toBe('/w/legal/tools/orbit-copy')
-    expect(suggestFolder([LEGAL, JUNIPER, TRON, SWARM, pkg], '/w/legal', ORBIT_PROMPT)).toBeNull()
+    expect(suggestFolder([LEGAL, JUNIPER, ORCHARD, BEACON, pkg], '/w/juniper', ORBIT_PROMPT)).toBe('/w/legal/tools/orbit-copy')
+    expect(suggestFolder([LEGAL, JUNIPER, ORCHARD, BEACON, pkg], '/w/legal', ORBIT_PROMPT)).toBeNull()
   })
 
   it('suggests a folder with fewer than MIN_SESSIONS sessions only when the prompt names it', () => {
@@ -249,12 +249,12 @@ describe('folderNames', () => {
 
   it("names a folder by its last name, its package's name without the scope, and its git origin's repository", () => {
     const f = folderWith('web', {
-      'package.json': JSON.stringify({ name: '@example/roadmap-web', version: '1.0.0' }),
+      'package.json': JSON.stringify({ name: '@example-org/roadmap-web', version: '1.0.0' }),
       '.git/config':
         '[core]\n\tbare = false\n[remote "upstream"]\n\turl = git@github.com:someone/upstream-repo.git\n' +
-        '[remote "origin"]\n\turl = git@github.com:example-org/sample-app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n',
+        '[remote "origin"]\n\turl = git@github.com:example-org/cypress.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n',
     })
-    expect(folderNames(f)).toEqual(['web', 'roadmap-web', 'section'])
+    expect(folderNames(f)).toEqual(['web', 'roadmap-web', 'cypress'])
   })
 
   it('reads an https origin without .git, and a package name with no scope', () => {
@@ -314,7 +314,8 @@ describe('checkFolder', () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'orbit-folder-check-'))
-    process.env['ORBIT_HOME'] = root
+    // The data root beside the folders, not around them: recent folders leave out everything inside it.
+    process.env['ORBIT_HOME'] = join(root, 'data')
     db = openDb(dbPath())
     for (const h of FOLDERS) {
       const name = h.names[0]!
@@ -325,7 +326,7 @@ describe('checkFolder', () => {
     for (const s of ORBIT.sessions) run(dirs['orbit']!, s.split('\n')[1]!)
     for (const s of JUNIPER.sessions) run(dirs['juniper']!, s.split('\n')[1]!)
     let n = 0
-    for (const h of [LEGAL, TRON, SWARM]) {
+    for (const h of [LEGAL, ORCHARD, BEACON]) {
       for (const s of h.sessions) {
         const [title, first] = s.split('\n')
         upsertExternalSession(db, { provider: 'codex', nativeRef: `ref-${n}`, folder: dirs[h.names[0]!]!, title: title!, firstMessage: first!, lastActivityAt: 1000 + n })
