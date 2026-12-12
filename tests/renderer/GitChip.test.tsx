@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Board } from '../../src/renderer/board/Board'
 import { GitChip } from '../../src/renderer/board/GitChip'
-import { EMPTY_LAYOUT, keptOnBoard } from '../../src/shared/board'
+import { EMPTY_LAYOUT, pinnedOnBoard } from '../../src/shared/board'
 import type { GitProgress } from '../../src/shared/git'
 import { sessionFamilies } from '../../src/shared/outside'
 import type { OutsideRow, Worktree } from '../../src/shared/types'
@@ -129,7 +129,7 @@ describe('the session card', () => {
   const session = (over: Partial<OutsideRow> & Pick<OutsideRow, 'id'>): OutsideRow =>
     outsideRow({ folder: '~/work/harbor', lastActivityAt: at(2), recordActivityAt: at(2), ...over })
   const show = (outside: OutsideRow[]) =>
-    render(<Board now={NOW} families={sessionFamilies(outside, NOW, keptOnBoard(EMPTY_LAYOUT))} />)
+    render(<Board now={NOW} families={sessionFamilies(outside, NOW, pinnedOnBoard(EMPTY_LAYOUT))} />)
   /** The card's foot line: the span that holds the folder. */
   const footOf = (card: Element) => card.querySelector('[title="~/work/harbor"]')!.parentElement!
 
@@ -142,7 +142,7 @@ describe('the session card', () => {
     const foot = footOf(card)
     expect(foot.tagName).toBe('SPAN')
     expect(chip.parentElement).toBe(foot)
-    expect(foot.textContent).toBe('Claudevale · feature · 2 uncommittedBranch feature, 2 uncommitted · 2m ago')
+    expect(foot.textContent).toBe('Claudeharbor · feature · 2 uncommittedBranch feature, 2 uncommitted · 2m ago')
     // The title row keeps its worktree badge beside the host mark; the chip is not in that corner.
     const badge = card.querySelector('[data-worktree="fix-login"]')!
     expect(badge.nextElementSibling).toBe(card.querySelector('[data-host]'))
@@ -154,7 +154,7 @@ describe('the session card', () => {
     const card = screen.getByRole('listitem', { name: 'Plain ask' })
     const foot = footOf(card)
     // As before git: the provider for screen readers, then folder · age.
-    expect(foot.textContent).toBe('Claudevale · 2m ago')
+    expect(foot.textContent).toBe('Claudeharbor · 2m ago')
     expect(foot).not.toHaveAttribute('title')
     expect(card.querySelectorAll('[title="~/work/harbor"]')).toHaveLength(1)
     expect(card.querySelector('[title="~/work/harbor"]')!.textContent).toBe('harbor')
