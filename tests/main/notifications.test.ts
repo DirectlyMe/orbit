@@ -208,6 +208,37 @@ describe('Notifications from sessions', () => {
     ])
   })
 
+  it("lists one Needs you notice per session, its newest, unread again, leaving other sessions' and its sent ones", () => {
+    const store = launch('0.1.0', NONE)
+    const needsYou = (body: string, link = 'orbit://session/claude/abc') => ({ ...notice('Needs you', body), link, needsYou: true })
+    store.addSessionNotice(needsYou('Approval'), at('2026-12-10T15:00:00Z'))
+    store.addSessionNotice(notice('Halfway', 'Tests written.'), at('2026-12-10T15:01:00Z'))
+    store.addSessionNotice(needsYou('Approval', 'orbit://session/codex/other'), at('2026-12-10T15:02:00Z'))
+    store.markAllRead()
+    store.addSessionNotice(needsYou('Asked in text'), at('2026-12-10T15:03:00Z'))
+    expect(store.list().map((n) => (n.kind === 'session' ? [n.body, n.link, n.read] : null))).toEqual([
+      ['Asked in text', 'orbit://session/claude/abc', false],
+      ['Approval', 'orbit://session/codex/other', true],
+      ['Tests written.', 'orbit://session/claude/abc', true],
+    ])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM session_notices WHERE needs_you = 1').get()).toEqual({ n: 2 })
+  })
+
+  it("a session's Needs you copies kept before they replaced each other go at the next launch, its newest and sent ones staying", () => {
+    const insert = db.prepare('INSERT INTO session_notices (title, body, session, link, created_at, needs_you) VALUES (?, ?, ?, ?, ?, ?)')
+    insert.run('Needs you', 'Approval', 'Fix the flaky suite', 'orbit://session/claude/abc', at('2026-12-10T15:00:00Z'), 1)
+    insert.run('Halfway', 'Tests written.', 'Fix the flaky suite', 'orbit://session/claude/abc', at('2026-12-10T15:00:30Z'), 0)
+    insert.run('Needs you', 'Asked in text', 'Fix the flaky suite', 'orbit://session/claude/abc', at('2026-12-10T15:01:00Z'), 1)
+    insert.run('Needs you', 'Approval', 'Other', 'orbit://session/codex/other', at('2026-12-10T15:02:00Z'), 1)
+    const store = launch('0.1.0', NONE)
+    expect(store.list().map((n) => (n.kind === 'session' ? [n.id, n.body] : null))).toEqual([
+      ['session:4', 'Approval'],
+      ['session:3', 'Asked in text'],
+      ['session:2', 'Tests written.'],
+    ])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM session_notices').get()).toEqual({ n: 3 })
+  })
+
   it('lists them with releases, newest first: a release by the start of its day', () => {
     launch('0.1.108', history(...releasesUpTo(108)))
     const store = launch('0.1.110', history({ ...release('0.1.110'), date: '2026-12-10' }, { ...release('0.1.109'), date: '2026-12-08' }, ...releasesUpTo(108)))

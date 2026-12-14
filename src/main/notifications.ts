@@ -109,7 +109,9 @@ interface NoticeRow {
  * dev build (version 0.1.0) changes nothing.
  *
  * Sessions' notifications (the notify tool, and a session entering Needs you) are kept as sent in the session_notices
- * table, the newest MAX_NOTIFICATIONS of them, each unread until marked read.
+ * table, the newest MAX_NOTIFICATIONS of them, each unread until marked read. A session's Needs you notices are one: each
+ * new one replaces its older ones, so the bell says what waits on Chad rather than every approval a session ever asked
+ * for.
  *
  * A downloaded update waiting for a restart (`ready`) is listed first while it waits, unread until marked read (the
  * version read is kept in the settings table), and goes once the restart installs it.
@@ -153,9 +155,13 @@ export class Notifications {
     }
   }
 
-  /** Keeps a notification about a session, unread, letting the oldest past MAX_NOTIFICATIONS go. */
+  /**
+   * Keeps a notification about a session, unread, letting the oldest past MAX_NOTIFICATIONS go. A Needs you notice
+   * replaces the session's (its link's) older ones.
+   */
   addSessionNotice(notice: SessionNotice, at: number = Date.now()): void {
     transaction(this.db, () => {
+      if (notice.needsYou) stmt(this.db, 'DELETE FROM session_notices WHERE needs_you = 1 AND link = ?').run(notice.link)
       const { lastInsertRowid } = stmt(this.db, 'INSERT INTO session_notices (title, body, session, link, created_at, needs_you) VALUES (?, ?, ?, ?, ?, ?)').run(
         notice.title,
         notice.body,
