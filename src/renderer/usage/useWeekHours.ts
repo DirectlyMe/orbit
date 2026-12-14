@@ -22,7 +22,7 @@ const sameHours = (a: WeekHours, b: WeekHours): boolean =>
 const WeekHoursContext = createContext<WeekHours | null | undefined>(undefined)
 
 /**
- * Reads this week's agent and human hours once for every composer under it: at once, every minute while the window
+ * Reads this week's agent and human hours once for the usage bar and Settings: at once, every minute while the window
  * shows, and on a usage, schedule, default agent or hidden providers change. Only the newest read lands; a read that fails keeps what showed.
  */
 export function WeekHoursProvider({ bridge, children }: { bridge: Pick<OrbitBridge, 'hours' | 'onChange'>; children: ReactNode }) {

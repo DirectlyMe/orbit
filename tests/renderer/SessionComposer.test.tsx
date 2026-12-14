@@ -15,7 +15,6 @@ import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { ModelsProvider } from '../../src/renderer/state/useModels'
 import { AgentsProvider } from '../../src/renderer/state/useAgents'
 import { DotProvider } from '../../src/renderer/state/useDot'
-import { WeekHoursProvider } from '../../src/renderer/usage/useWeekHours'
 import { DOT_PREVIEWS } from '../../src/renderer/fixtures/orbit.fixture'
 import { dotDisplayName } from '../../src/shared/dot'
 import { everyAgent } from '../../src/shared/agents'
@@ -178,9 +177,19 @@ describe('SessionComposer', () => {
     expect(await screen.findByRole('button', { name: 'Folder: picked' })).toBeInTheDocument()
     expect(mode.chooseFolder).toHaveBeenCalled()
     // Full access.
-    fireEvent.click(screen.getByRole('button', { name: 'Permissions: Auto' }))
-    fireEvent.click(within(screen.getByRole('menu', { name: 'Permissions' })).getByRole('menuitem', { name: 'Full access' }))
-    expect(screen.getByRole('button', { name: 'Permissions: Full access' })).toBeInTheDocument()
+    const auto = screen.getByRole('button', { name: 'Permissions: Auto' })
+    expect(auto).toHaveTextContent(/^$/)
+    const shield = auto.querySelector('svg')?.outerHTML
+    expect(shield).toBeDefined()
+    fireEvent.click(auto)
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Permissions' })).getByRole('menuitemradio', { name: 'Full access' }))
+    const full = screen.getByRole('button', { name: 'Permissions: Full access' })
+    expect(full).toHaveTextContent(/^$/)
+    expect(full.querySelector('svg')).toBeInTheDocument()
+    expect(full.querySelector('svg')?.outerHTML).not.toBe(shield)
+    fireEvent.click(full)
+    expect(screen.getByRole('menuitemradio', { name: 'Full access' })).toBeChecked()
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Permissions' }), { key: 'Escape' })
 
     type('Ship it')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
@@ -227,7 +236,7 @@ describe('SessionComposer', () => {
     render(<SessionComposer mode={startMode({ settings })} />)
     await screen.findByRole('button', { name: 'Folder: harbor' })
     fireEvent.click(screen.getByRole('button', { name: 'Permissions: Auto' }))
-    fireEvent.click(within(screen.getByRole('menu', { name: 'Permissions' })).getByRole('menuitem', { name: 'Full access' }))
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Permissions' })).getByRole('menuitemradio', { name: 'Full access' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Not saved: Disk full')
     expect(screen.getByRole('button', { name: 'Permissions: Auto' })).toBeInTheDocument()
   })
@@ -1581,23 +1590,6 @@ describe('SessionComposer in tell mode (Tasks)', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Choose folder…' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Extra folder ~/.ssh is a protected folder')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-  })
-
-  it("shows no week's ratio, which a reply's box beside it does", async () => {
-    const bridge = createFixtureBridge({ hours: { weekStart: Date.now() - 3_600_000, agentMs: 1, humanMs: 1, ratio: 1, previousRatio: null } })
-    render(
-      <WeekHoursProvider bridge={bridge}>
-        <div aria-label="Reply box" role="region">
-          <SessionComposer mode={{ kind: 'reply', model: null, provider: 'claude', folder: '/w', onReply: async () => {} }} />
-        </div>
-        <div aria-label="Tell box" role="region">
-          <SessionComposer mode={tell()} />
-        </div>
-      </WeekHoursProvider>,
-    )
-    // The reply's ratio shows once the week's hours are in, so the tell box has had them too.
-    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Reply box' })).getByRole('group', { name: /hours/ })).toBeInTheDocument())
-    expect(within(screen.getByRole('region', { name: 'Tell box' })).queryByRole('group', { name: /hours/ })).not.toBeInTheDocument()
   })
 })
 

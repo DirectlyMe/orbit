@@ -85,8 +85,8 @@ export function App({ bridge = window.orbit }: { bridge?: OrbitBridge }) {
           <OpenRouterProvider bridge={bridge}>
             {/* Pickers and Settings read the models main discovered, and Chad's checklist of them, from one place. */}
             <ModelsProvider bridge={bridge}>
-              {/* The composers' `/` and `@` menus list commands and files through them. Every composer's hours ratio reads this week's hours
-                  from one place, and the usage corner and Settings' Providers tab read usage from one place. */}
+              {/* The composers' `/` and `@` menus list commands and files through them. The usage corner and Settings
+                  share one read of the week's hours and one of provider usage. */}
               <CommandList.Provider value={bridge.commands.list}>
                 <FileList.Provider value={bridge.files.list}>
                   {/* The composers' extra folder chips: which are gone, after a send or save failed. */}

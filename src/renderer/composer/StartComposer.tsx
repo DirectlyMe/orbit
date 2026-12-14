@@ -181,6 +181,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
           {/* A child session never runs on a provider that keeps one conversation of its own (the dot). */}
           <ModelPicker choice={picks.choice} onChange={picks.setPicked} disabled={sending} openRequest={modelRequest} offerOneConversation={!child} />
           <EffortPicker
+            compact
             model={picks.choice.model}
             provider={picks.choice.provider}
             effort={picks.choice.effort}

@@ -64,15 +64,18 @@
   flex-wrap: wrap;
 }
 
-/* A reply's session cost and the week's agents-to-you hours ratio, together just before the mic and Send. */
-.end {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--gap-xs);
+/* Reserve just enough for a folder before wrapping the row, then let its name use all the spare room.
+   The full path stays on the trigger. Only its label shrinks, never the icon or menu. */
+.pickers > .folder {
+  flex: 1 1 128px;
+  max-width: max-content;
+  min-width: 0;
 }
 
-/* Quiet words (CostChip and RatioChip set their type and tone), like a reply's fixed model and folder. */
-.ratio,
+.folder > button {
+  max-width: 100%;
+}
+
 .cost {
   padding: 0 var(--padding-xs);
   font-variant-numeric: tabular-nums;
@@ -80,6 +83,9 @@
 }
 
 .fact {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 var(--padding-xs);
   white-space: nowrap;
 }
@@ -122,7 +128,7 @@
   min-width: 200px;
 }
 
-/* The row's right end: cost and ratio, the mic and Send (or Stop), side by side on one line. */
+/* The row's right end: cost, the mic and Send (or Stop), side by side on one line. */
 .actions {
   flex: none;
 }
@@ -134,6 +140,11 @@
 .row :is([data-hierarchy='ghost'], [data-hierarchy='secondary']):not(:hover, [aria-expanded='true'], :disabled) {
   --fg-primary: var(--text-link);
   --border-interactive-secondary-enabled: var(--text-link);
+}
+
+/* Match the open dropdown next to an icon-only menu. */
+.row [data-icon-only][data-hierarchy='ghost'][aria-expanded='true']:not(:disabled) {
+  background: var(--bg-interactive-ghost-focus);
 }
 
 /* Send's hover leans toward the theme's text (lighter on a dark theme, darker on a light one), so its glyph only gains

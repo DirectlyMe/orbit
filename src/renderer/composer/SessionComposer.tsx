@@ -91,7 +91,7 @@ export type ComposerMode =
       delegationRunId?: string
       /** The session's earlier prompts, oldest first, read when Up is pressed: what Up and Down step through. */
       prompts?(): readonly string[]
-      /** What the session's work cost, its own and its side sessions', shown just before the week's ratio; none without it. */
+      /** What the session's work cost, its own and its side sessions', shown with the send controls; none without it. */
       cost?: Pick<CostChipProps, 'own' | 'sides'>
       /** The session's extra folders, absolute, as saved; none when absent. They show as chips. */
       extraFolders?: string[]
