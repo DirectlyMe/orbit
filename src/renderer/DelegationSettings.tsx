@@ -1,4 +1,4 @@
-import { DropdownSelect, InputControlItem, Table, Text } from '@orbit/design-system'
+import { DropdownSelect, InputControlItem, RadioGroup, Table, Text } from '@orbit/design-system'
 import { foundMissing } from '../shared/agents'
 import {
   DELEGATION_KEY, STRATEGIES, delegationRoles, parseDelegation, type DelegationRole, type DelegationSettings, type DelegationStrategy,
@@ -16,12 +16,18 @@ import { useSettingsChoice } from './state/useSettingsChoice'
 import styles from './Settings.module.css'
 
 export const STRATEGY_HINT: Record<DelegationStrategy, string> = {
-  off: 'Work directly unless you ask for a side session.',
-  conservative: 'Delegate only well-defined, independent tasks.',
-  balanced: 'Plan the work, delegate suitable tasks and check the results.',
-  economy: 'Delegate most execution. Keep planning, difficult decisions and review with the lead.',
+  off: 'No worker usage unless you ask for help',
+  conservative: 'Keep most usage with your model. Hand off isolated steps',
+  balanced: 'Split larger tasks and token usage with lower-cost workers',
+  economy: 'Shift most work, including fixes, to one lower-cost worker',
 }
-const OPTIONS = STRATEGIES.map((value) => ({ value, label: capitalize(value) }))
+
+const REPORT_EXAMPLE: Record<DelegationStrategy, string> = {
+  off: 'Your model researches, writes and checks the report itself.',
+  conservative: 'Your model writes the report and might ask a worker to verify the figures.',
+  balanced: 'Workers gather sources. Your model weighs the evidence and writes the report.',
+  economy: 'A worker researches, drafts and revises the report. Your model checks the result.',
+}
 
 export const CROSS_NOTICE = 'Delegated tasks can share prompts and project data with other providers.'
 const ROLES: Record<DelegationRole, string> = { lead: 'Lead', execute: 'Execute', review: 'Review' }
@@ -50,15 +56,36 @@ export function DelegationPanel({ settings }: { settings: OrbitBridge['settings'
   if (!loaded) return error ? <SettingsError error={error} /> : null
   return (
     <>
+      <div className={styles.themeLevel}>
+        <Text variant="body-title-sm">Automatic model delegation</Text>
+        <Text variant="body-sm" tone="secondary">
+          Choose how your model should share work. Here’s what each mode could mean for a report.
+        </Text>
+        <RadioGroup aria-label="Default delegation" className={styles.themeList}>
+          {STRATEGIES.map((strategy) => (
+            <InputControlItem
+              key={strategy}
+              className={styles.strategy}
+              aria-label={capitalize(strategy)}
+              aria-description={STRATEGY_HINT[strategy] + '. ' + REPORT_EXAMPLE[strategy]}
+              state={strategy === value.strategy ? 'selected' : 'enabled'}
+              onToggle={() => save({ strategy })}
+              label={
+                <span className={styles.strategyCopy}>
+                  <Text as="span" variant="body-sm" tone="primary">
+                    <b>{capitalize(strategy)}</b> · {STRATEGY_HINT[strategy]}
+                  </Text>
+                  <Text as="span" variant="body-sm" tone="secondary">{REPORT_EXAMPLE[strategy]}</Text>
+                </span>
+              }
+            />
+          ))}
+        </RadioGroup>
+        <Text variant="body-sm" tone="secondary">
+          <b>Usage</b> · Your model decides when to delegate. Sharing context and checking results use extra tokens. Even Economy can cost more, especially on small tasks.
+        </Text>
+      </div>
       <div className={styles.group}>
-        <div className={styles.row}>
-          <Text variant="body-sm">Automatic model delegation</Text>
-          <DropdownSelect
-            name="Default delegation" options={OPTIONS} size="xs" hierarchy="secondary"
-            value={value.strategy} onValueChange={(v) => save({ strategy: v as DelegationStrategy })}
-          />
-        </div>
-        <Text variant="body-sm" tone="secondary">{STRATEGY_HINT[value.strategy]}</Text>
         <div className={styles.row}>
           <Text variant="body-sm">Allow cross-provider delegation</Text>
           <DropdownSelect
@@ -71,9 +98,12 @@ export function DelegationPanel({ settings }: { settings: OrbitBridge['settings'
         </Text>
         {error && <SettingsError error={error} />}
       </div>
-      <Text variant="body-sm" tone="secondary">
-        The selected lead assigns tasks. Reviewers are asked to inspect work without editing. Workers inherit the lead’s permissions. During delegation, Claude and Antigravity queue follow-ups as separate turns.
-      </Text>
+      <div className={styles.themeLevel}>
+        <Text variant="body-title-sm">Model roles</Text>
+        <Text variant="body-sm" tone="secondary">
+          Leads assign work. Executors carry it out. Reviewers are asked to check it without editing. All workers inherit the lead’s permissions.
+        </Text>
+      </div>
       <Table aria-label="Delegation roles" paddingY="padding-xs" className={styles.roles}>
         <Table.Head>
           <Table.Row>
@@ -110,6 +140,9 @@ export function DelegationPanel({ settings }: { settings: OrbitBridge['settings'
           })}
         </Table.Body>
       </Table>
+      <Text variant="body-sm" tone="secondary">
+        During delegation, Claude and Antigravity queue follow-ups as separate turns.
+      </Text>
     </>
   )
 }

@@ -99,6 +99,12 @@ function Picker({ choice, disabled, settings, configure, strategy, onPick }: Bas
             { label: `Default (${capitalize(settings.strategy)})`, selected: !strategy, onSelect: () => onPick(undefined) },
             ...STRATEGIES.map((value) => ({
               label: capitalize(value),
+              content: (
+                <span className={styles.delegationChoice}>
+                  <Text as="span" variant="body-emphasis-sm" tone="inherit">{capitalize(value)}</Text>
+                  <Text as="span" variant="body-xs" tone="secondary">{STRATEGY_HINT[value]}.</Text>
+                </span>
+              ),
               tooltip: STRATEGY_HINT[value],
               selected: strategy === value,
               disabled: !eligible && value !== 'off',

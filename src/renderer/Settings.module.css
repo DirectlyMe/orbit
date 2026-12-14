@@ -388,6 +388,21 @@
   gap: var(--padding-sm);
 }
 
+.strategy {
+  composes: themeRow;
+}
+
+.strategy[data-variant] {
+  height: auto;
+  padding-block: var(--padding-sm);
+}
+
+.strategyCopy {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+
 .roles tbody tr {
   border-top: var(--border-width-thin) solid var(--border-primary);
 }
