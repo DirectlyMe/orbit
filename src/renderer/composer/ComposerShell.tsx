@@ -10,7 +10,6 @@ import type { SessionRef } from '../../shared/thread'
 import type { useAction } from '../state/useAction'
 import { SettingsError } from '../HousekeepingPicker'
 import { ShiftAdded, useAddToShift, type ShiftAdd } from '../shifts/ShiftLinks'
-import { RatioChip } from '../usage/RatioChip'
 import type { VoiceAnswer } from '../voice/useTurnVoice'
 import type { ComposerVoice } from '../voice/useComposerVoice'
 import { useVoiceFor } from '../voice/VoiceProvider'
@@ -55,7 +54,7 @@ export interface ComposerShellProps extends ShellProps {
   commands: { target: CommandTarget | null; files?: CommandTarget | null; filesVersion?: string; fileExtras?: readonly string[]; orbit: OrbitCommand[] }
   /** A line above the box, such as what a child session starts under. */
   lead?: ReactNode
-  /** A reply's session cost, kept with the week's ratio at the row's right end. */
+  /** A reply's session cost, at the row's right end. */
   cost?: ReactNode
   /**
    * Sends the trimmed text and the attached files (empty when none); a rejection keeps both, and so does resolving
@@ -79,8 +78,6 @@ export interface ComposerShellProps extends ShellProps {
   prompts?: (() => readonly string[]) | undefined
   /** The promptHistory store this box's sent prompts are kept in; absent: the one every composer but Tasks' shares. */
   sentStore?: string
-  /** The week's ratio at the row's right end; false where it says nothing (Tasks, whose session costs no one's hours). */
-  ratio?: boolean
   /** Bumped to send what the box holds now, as Send would. */
   resend?: number
   /** Where the session can take extra folders: the `+` menu's Add folder (PlusMenu, useExtraFolders). None without it. */
@@ -131,7 +128,6 @@ export function ComposerShell({
   onVoiceStart,
   sentStore,
   prompts = () => sentPrompts(sentStore),
-  ratio = true,
   resend = 0,
   draft,
   folders,
@@ -301,13 +297,10 @@ export function ComposerShell({
             {attach && <PlusMenu focusBox={() => slash.boxProps.ref.current?.focus()} attachments={attachments} folders={folders} disabled={sending} label={label} />}
             {pickers}
           </HStack>
-          {/* The row's right end: the session's cost and the week's ratio, then voice and Send. It never wraps, and stays
+          {/* The row's right end: the session's cost, then voice and Send. It never wraps, and stays
               on the row's first line however the controls before it wrap (extra-folder chips), so it never moves. */}
           <HStack gap="gap-xs" align="center" className={styles.actions}>
-            <span className={styles.end}>
-              {cost}
-              {ratio && <RatioChip className={styles.ratio} />}
-            </span>
+            {cost}
             {shift && (
               <HoverTooltip inline focusable={false} content="Add to a shift">
                 <Button

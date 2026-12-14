@@ -1,27 +1,17 @@
 import { HoverTooltip, Text } from '@orbit/design-system'
+import { Timer } from 'lucide-react'
 import { memo } from 'react'
+import type { WeekHours } from '../../shared/schedule'
 import { formatMoment, formatRatio, hoursSummary } from './format'
-import { useWeekHours } from './useWeekHours'
+import styles from './UsageCorner.module.css'
 
-/**
- * The composer's live ratio, with this week's hours and last week's final ratio on hover. Memoized: it sits in the
- * composer's row, which renders on every key, and it changes only with the hours (its context), never with the text.
- */
-export const RatioChip = memo(function RatioChip({ className }: { className?: string }) {
-  const hours = useWeekHours()
-  if (hours === undefined) return null
-  if (hours === null) {
-    return (
-      <Text as="span" variant="body-sm" tone="tertiary" className={className} style={{ visibility: 'hidden' }} aria-hidden>
-        n/a
-      </Text>
-    )
-  }
+/** This week's agent-to-human hours ratio, with the hours and last week's ratio on hover. */
+export const RatioChip = memo(function RatioChip({ hours }: { hours: WeekHours }) {
   const ratio = formatRatio(hours.ratio)
   return (
     <HoverTooltip
       inline
-      className={className}
+      className={styles.item}
       aria-label={hours.ratio === null ? 'Agents and your hours this week: no ratio yet' : `Agents worked ${ratio} your hours this week`}
       content={
         <>
@@ -33,7 +23,8 @@ export const RatioChip = memo(function RatioChip({ className }: { className?: st
         </>
       }
     >
-      <Text as="span" variant="body-sm" tone="tertiary" aria-hidden>
+      <Timer size={14} className={styles.mark} aria-hidden />
+      <Text as="span" variant="body-emphasis-sm" tone="tertiary" className={styles.value} aria-hidden>
         {ratio}
       </Text>
     </HoverTooltip>

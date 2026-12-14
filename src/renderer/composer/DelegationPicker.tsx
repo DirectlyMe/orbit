@@ -1,16 +1,14 @@
-import { Button, Dropdown, DropdownMenuFooter, HoverTooltip, Text, useDropdown } from '@orbit/design-system'
-import { Network } from 'lucide-react'
+import { DropdownMenuFooter, Text } from '@orbit/design-system'
+import { Network, UserRound, UserRoundPlus, UserRoundX, UsersRound } from 'lucide-react'
 import { createContext, useCallback, useContext, useMemo } from 'react'
 import { DELEGATION_KEY, STRATEGIES, delegationRoles, delegationRunKey, isDelegationStrategy, parseDelegation, type DelegationSettings, type DelegationStrategy } from '../../shared/delegation'
 import { modelKey, modelLabel } from '../../shared/models'
 import { capitalize } from '../../shared/text'
 import type { AgentChoice, ChangeEvent, OrbitBridge } from '../../shared/types'
 import { CROSS_NOTICE, STRATEGY_HINT, useDelegationModels } from '../DelegationSettings'
-import { MenuList } from '../MenuList'
 import { useBridgeRead } from '../state/useBridgeRead'
 import { useSettingsChoice } from '../state/useSettingsChoice'
-import dialog from '../dialog.module.css'
-import composer from './Composer.module.css'
+import { RunMenu, SettingLabel } from './RunSettings'
 import styles from './SessionComposer.module.css'
 
 type Bridge = Pick<OrbitBridge, 'settings' | 'onChange'>
@@ -63,8 +61,14 @@ function SessionPicker({ runId, ...props }: Base & { runId: string }) {
   )
 }
 
+const symbols = {
+  off: <UserRound />,
+  conservative: <UserRoundPlus />,
+  balanced: <UsersRound />,
+  economy: <Network />,
+}
+
 function Picker({ choice, disabled, settings, configure, strategy, onPick }: Base & { strategy: Override; onPick(next: Override): void }) {
-  const { rootRef, triggerRef, open, setOpen, close } = useDropdown()
   const models = useDelegationModels(settings?.crossProvider ?? false)
   if (!settings) return null
   const key = modelKey(choice.model, choice.provider)
@@ -73,54 +77,40 @@ function Picker({ choice, disabled, settings, configure, strategy, onPick }: Bas
   const blocked = !eligible && selected !== 'off'
   const reason = `${modelLabel(choice.model, choice.provider)} isn’t enabled as a lead.`
   const shown = blocked ? 'Unavailable' : capitalize(selected)
-  const hint = blocked ? reason : `Delegation: ${shown}`
-  const trigger = {
-    ref: triggerRef,
-    'aria-label': `Delegation: ${shown}`,
-    'aria-haspopup': 'menu' as const,
-    'aria-expanded': open,
-    disabled,
-    onClick: () => setOpen(!open),
-  }
   return (
-    <div ref={rootRef} className={dialog.menuRoot}>
-      <HoverTooltip content={hint} focusable={false}>
-        {selected === 'off'
-          ? <Button {...trigger} hierarchy="ghost" size="sm" iconOnly className={styles.round} startIcon={<Network />} />
-          : <Dropdown {...trigger} hierarchy="ghost" size="sm" icon={<Network />} label={shown} />}
-      </HoverTooltip>
-      {open && (
-        <MenuList
-          label="Delegation"
-          className={styles.delegationMenu}
-          disabledClassName={composer.missingOption}
-          onClose={close}
-          items={[
-            { label: `Default (${capitalize(settings.strategy)})`, selected: !strategy, onSelect: () => onPick(undefined) },
-            ...STRATEGIES.map((value) => ({
-              label: capitalize(value),
-              content: (
-                <span className={styles.delegationChoice}>
-                  <Text as="span" variant="body-emphasis-sm" tone="inherit">{capitalize(value)}</Text>
-                  <Text as="span" variant="body-xs" tone="secondary">{STRATEGY_HINT[value]}.</Text>
-                </span>
-              ),
-              tooltip: STRATEGY_HINT[value],
-              selected: strategy === value,
-              disabled: !eligible && value !== 'off',
-              onSelect: () => onPick(value),
-            })),
-            { label: 'Configure models…', onSelect: configure },
-          ]}
-          footer={
-            <DropdownMenuFooter>
-              <Text variant="body-sm" tone="secondary">
-                {!eligible ? reason : settings.crossProvider ? CROSS_NOTICE : 'Tasks stay with the selected provider.'}
-              </Text>
-            </DropdownMenuFooter>
-          }
-        />
-      )}
-    </div>
+    <RunMenu
+      name="Delegation"
+      shown={shown}
+      icon={blocked ? <UserRoundX /> : symbols[selected]}
+      description={blocked ? reason : undefined}
+      disabled={disabled}
+      items={[
+        { label: `Default (${capitalize(settings.strategy)})`, selected: !strategy, onSelect: () => onPick(undefined) },
+        ...STRATEGIES.map((value) => ({
+          label: capitalize(value),
+          content: (
+            <SettingLabel icon={symbols[value]}>
+              <span className={styles.delegationChoice}>
+                <Text as="span" variant="body-emphasis-sm" tone="inherit">{capitalize(value)}</Text>
+                <Text as="span" variant="body-xs" tone="secondary">{STRATEGY_HINT[value]}.</Text>
+              </span>
+            </SettingLabel>
+          ),
+          tooltip: STRATEGY_HINT[value],
+          selected: strategy === value,
+          disabled: !eligible && value !== 'off',
+          onSelect: () => onPick(value),
+        })),
+        { label: 'Configure models…', onSelect: configure },
+      ]}
+      menuClassName={styles.delegationMenu}
+      footer={
+        <DropdownMenuFooter>
+          <Text variant="body-sm" tone="secondary">
+            {!eligible ? reason : settings.crossProvider ? CROSS_NOTICE : 'Tasks stay with the selected provider.'}
+          </Text>
+        </DropdownMenuFooter>
+      }
+    />
   )
 }
