@@ -8,6 +8,7 @@ import { SessionNames } from './sessionNames'
 import type { OrbitLink } from '../shared/orbitLinks'
 import { ImageViewer } from './thread/LocalImages'
 import { ClaudeVersionProvider } from './composer/claudeVersion'
+import { ScreenshotProvider } from './composer/Screenshots'
 import { GoneFolders } from './composer/FolderSet'
 import { CommandList, FileList } from './composer/useSlashMenu'
 import type { BoardFocus } from './board/Board'
@@ -92,7 +93,9 @@ export function App({ bridge = window.orbit }: { bridge?: OrbitBridge }) {
                   <GoneFolders.Provider value={bridge.sessions.goneFolders}>
                     <WeekHoursProvider bridge={bridge}>
                       <UsageProvider bridge={bridge}>
-                        <Shell bridge={bridge} />
+                        <ScreenshotProvider bridge={bridge}>
+                          <Shell bridge={bridge} />
+                        </ScreenshotProvider>
                       </UsageProvider>
                     </WeekHoursProvider>
                   </GoneFolders.Provider>

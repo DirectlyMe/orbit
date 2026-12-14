@@ -1,9 +1,12 @@
 import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { realpath, stat } from 'node:fs/promises'
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import type { DatabaseSync } from 'node:sqlite'
+import { DesktopScreenshots, clipboardImage } from './screenshots'
+import { guardedPath } from '../shared/folderAccess'
+import { mayTouchInBackground } from './backgroundAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
@@ -463,6 +466,35 @@ export function registerIpc(
   void launch?.then(tellRereads, tellRereads)
   // The launch, as a page follows it: answers once `ready` settles, or fails with it.
   handle('orbit:launched', () => {})
+
+  const desktop = guardedPath('~/Desktop', homedir())
+  const shots = new DesktopScreenshots(desktop, () => broadcast({ kind: 'screenshots' }))
+  const desktopKey = 'composer.desktopScreenshots'
+  const desktopEnabled = () => getSetting(db, desktopKey) === 'on' && mayTouchInBackground(desktop)
+  handle('orbit:screenshots:hasClipboardImage', () => clipboard.has('image/png'))
+  handle('orbit:screenshots:desktop', async (_e, enabled: unknown) => {
+    if (enabled === false) {
+      setSetting(db, desktopKey, 'off')
+      shots.stop()
+    }
+    if (enabled !== true && !desktopEnabled()) return { enabled: false, shot: null }
+    try {
+      const shot = await shots.latest()
+      if (enabled === true) {
+        grantFolder(desktop)
+        setSetting(db, desktopKey, 'on')
+      }
+      return { enabled: true, shot }
+    } catch {
+      shots.stop()
+      throw new Error('Allow Orbit to access your Desktop in System Settings → Privacy & Security → Files and Folders.')
+    }
+  })
+  handle('orbit:screenshots:read', (_e, name: unknown) => {
+    if (name === undefined) return clipboardImage(clipboard)
+    if (!desktopEnabled()) throw new Error('Desktop screenshots are off.')
+    return shots.read(name)
+  })
   /** A write that tells every window `event` once it succeeds. */
   const mutate = <A extends unknown[], R>(channel: string, fn: (...args: A) => R, event: ChangeEvent) =>
     handle(channel, (_e, ...args) => {
