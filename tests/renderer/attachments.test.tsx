@@ -122,14 +122,15 @@ describe('attaching images to a message', () => {
     expect(thumbs()[0]).toHaveAttribute('src', dataUrl('menu-picked'))
   })
 
-  it('with only files to add, + opens the file picker at once, and picked images attach', async () => {
+  it('without folders, Attach files still opens the file picker and picked images attach', async () => {
     render(<SessionComposer mode={replyMode()} />)
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
     // Any file can be picked: the picker narrows to no type.
     expect(input).not.toHaveAttribute('accept')
     expect(input).toHaveAttribute('multiple')
     const click = vi.spyOn(input, 'click')
-    fireEvent.click(screen.getByRole('button', { name: 'Attach files' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Attach files' }))
     expect(click).toHaveBeenCalledTimes(1)
     pick([new File(['jpeg-bytes'], 'photo.jpg', { type: 'image/jpeg' })])
     await waitFor(() => expect(thumbs()).toHaveLength(1))
@@ -726,7 +727,7 @@ describe('quick screenshot attachment', () => {
     fireEvent.focus(window)
     const paste = await screen.findByRole('button', { name: 'Paste image' })
     expect(read).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Attach files' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled()
     fireEvent.click(paste)
     expect(box()).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
@@ -758,39 +759,32 @@ describe('quick screenshot attachment', () => {
 
   it('keeps the file picker available after Desktop access is denied', async () => {
     const bridge = createFixtureBridge()
-    vi.spyOn(bridge.screenshots, 'desktop').mockImplementation(async (enabled) => {
-      if (enabled) throw new Error('Desktop access denied')
-      return { enabled: false, shot: null }
-    })
+    vi.spyOn(bridge.screenshots, 'last').mockRejectedValue(new Error('Desktop access denied'))
     const mode = replyWithFolders()
     render(<ScreenshotProvider bridge={bridge}><SessionComposer mode={mode} /></ScreenshotProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Show Desktop screenshots' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Paste last screenshot' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Desktop access denied')
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('menuitem', { name: 'Attach files' })).toBeInTheDocument()
   })
 
-  it('enables Desktop captures from +, keeps the clipboard available and turns Desktop access off again', async () => {
+  it.each([replyMode, replyWithFolders])('reads the last screenshot only when selected, even with a clipboard image', async (mode) => {
     const bridge = createFixtureBridge()
     vi.spyOn(bridge.screenshots, 'hasClipboardImage').mockResolvedValue(true)
-    const shot = { name: 'Screenshot.png', modified: Date.now() }
-    const desktop = vi.spyOn(bridge.screenshots, 'desktop').mockImplementation(async (enabled = false) => ({ enabled, shot: enabled ? shot : null }))
-    const read = vi.spyOn(bridge.screenshots, 'read').mockResolvedValue(new Uint8Array([65]).buffer)
-    const mode = replyWithFolders()
-    render(<ScreenshotProvider bridge={bridge}><SessionComposer mode={mode} /></ScreenshotProvider>)
-    const menu = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    const last = vi.spyOn(bridge.screenshots, 'last').mockResolvedValue(new Uint8Array([65]).buffer)
+    const clipboard = vi.spyOn(bridge.screenshots, 'read')
+    render(<ScreenshotProvider bridge={bridge}><SessionComposer mode={mode()} /></ScreenshotProvider>)
+    type('see this')
     await screen.findByRole('button', { name: 'Paste image' })
-    menu()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Show Desktop screenshots' }))
-    expect(desktop).toHaveBeenCalledWith(true)
-    fireEvent.click(await screen.findByRole('button', { name: 'Attach latest screenshot' }))
-    await waitFor(() => expect(thumbs()).toHaveLength(1))
-    expect(read).toHaveBeenCalledWith(shot.name)
-    menu()
-    expect(screen.getByRole('menuitem', { name: 'Paste image' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide Desktop screenshots' }))
-    await screen.findByRole('button', { name: 'Paste image' })
-    expect(desktop).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(last).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Paste last screenshot' }))
+    expect(last).toHaveBeenCalledTimes(1)
+    expect(clipboard).not.toHaveBeenCalled()
+    expect(await screen.findByRole('img', { name: 'Attached image 1' })).toHaveAttribute('src', dataUrl('A'))
+    expect(box()).toHaveValue('see this')
+    expect(box()).toHaveFocus()
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })

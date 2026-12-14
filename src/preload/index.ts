@@ -8,8 +8,8 @@ import type { VoiceEvent } from '../shared/voice'
 const orbit: OrbitBridge = {
   screenshots: {
     hasClipboardImage: () => ipcRenderer.invoke('orbit:screenshots:hasClipboardImage'),
-    desktop: (enabled) => ipcRenderer.invoke('orbit:screenshots:desktop', enabled),
-    read: (name) => ipcRenderer.invoke('orbit:screenshots:read', name),
+    read: () => ipcRenderer.invoke('orbit:screenshots:read'),
+    last: () => ipcRenderer.invoke('orbit:screenshots:last'),
   },
   commands: {
     list: (target, refreshPlugins) => ipcRenderer.invoke('orbit:commands:list', target, refreshPlugins),

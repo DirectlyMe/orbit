@@ -47,7 +47,7 @@ mac:
     NSSpeechRecognitionUsageDescription: Orbit transcribes your dictation on this Mac.
     # Folder access is asked for when a session first needs a folder, never up front.
     NSDocumentsFolderUsageDescription: Sessions you start in Orbit read and edit projects in your Documents folder.
-    NSDesktopFolderUsageDescription: Orbit can attach recent screenshots when you enable Desktop screenshots. Sessions can also read and edit projects on your Desktop.
+    NSDesktopFolderUsageDescription: Orbit reads your latest screenshot when you choose Paste last screenshot. Sessions can also read and edit projects on your Desktop.
     NSDownloadsFolderUsageDescription: Sessions you start in Orbit read files in your Downloads folder.
     NSRemovableVolumesUsageDescription: Sessions you start in Orbit read and edit projects on removable drives.
     NSNetworkVolumesUsageDescription: Sessions you start in Orbit read and edit projects on network drives.
