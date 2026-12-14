@@ -212,11 +212,14 @@ function holdFamily(was: SessionFamily | undefined, family: SessionFamily): Sess
  * them within its band (the dot's leading card, then pinned cards, then the rest; byBandThenNewest), in arrangeBoard's
  * newest-first order. The rows on a card are held the same way: a group's
  * members and a session's side sessions keep their rows while they stay in their column. With nothing shown yet this is
- * arrangeBoard's order.
+ * arrangeBoard's order. Previous work is not held: nothing in it works, so holding it would only freeze the order its cards
+ * arrived in (one marked done hours after its last activity stays above one that ages in later with older activity), so
+ * its cards, their members and side sessions are always newest activity first (Chad, 2026-12-14).
  */
 export function steadyOrder(shown: BoardCard[], cards: BoardCard[]): BoardCard[] {
   const was = new Map(shown.map((c) => [c.key, c]))
-  const held = cards.map((c): BoardCard => {
+  const previous = cards.filter((c) => c.column === 'previous')
+  const held = cards.filter((c) => c.column !== 'previous').map((c): BoardCard => {
     const prev = was.get(c.key)
     if (c.kind === 'session') return { ...c, family: holdFamily(prev?.kind === 'session' ? prev.family : undefined, c.family) }
     const prevMembers = prev?.kind === 'group' ? prev.members : []
@@ -224,8 +227,8 @@ export function steadyOrder(shown: BoardCard[], cards: BoardCard[]): BoardCard[]
     const members = keepPlaces(prevMembers, c.members, (m) => `${m.placement.column}|${m.row.cardKey}`)
     return { ...c, members: members.map((m) => holdFamily(prevMember.get(m.row.cardKey), m)) }
   })
-  // Stable: within each band the cards keep keepPlaces' order.
-  return keepPlaces(shown, held, (c) => `${c.column}|${c.pinned}|${c.key}`).sort((a, b) => band(b) - band(a))
+  // Stable: within each band the cards keep keepPlaces' order (Previous work's, arrangeBoard's).
+  return [...keepPlaces(shown, held, (c) => `${c.column}|${c.pinned}|${c.key}`), ...previous].sort((a, b) => band(b) - band(a))
 }
 
 /** What a card is called: a group's label, else its session's title. */
