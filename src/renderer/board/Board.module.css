@@ -340,6 +340,7 @@
 }
 
 .approveButton.approveButton:not(:disabled) {
+  --border-interactive-secondary-hover: var(--fg-system-warning);
   color: var(--fg-system-warning);
 }
 
