@@ -189,7 +189,10 @@
   grid-column-start: 1;
 }
 
-/* OpenRouter's Key line: the field, Save and Remove side by side; the field as tall as the lines' other controls. */
+/*
+ * OpenRouter's Key line: Key set, Edit and Remove side by side, or the field, Save and Cancel; the field as tall as the
+ * lines' other controls.
+ */
 .keyForm {
   display: flex;
   align-items: center;
