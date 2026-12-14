@@ -298,7 +298,7 @@ export function ComposerShell({
         />
         <div className={styles.row}>
           <HStack gap="gap-xs" align="center" className={styles.pickers}>
-            {attach && <PlusMenu run={run} focusBox={() => slash.boxProps.ref.current?.focus()} attachments={attachments} folders={folders} disabled={sending} label={label} />}
+            {attach && <PlusMenu focusBox={() => slash.boxProps.ref.current?.focus()} attachments={attachments} folders={folders} disabled={sending} label={label} />}
             {pickers}
           </HStack>
           {/* The row's right end: the session's cost and the week's ratio, then voice and Send. It never wraps, and stays

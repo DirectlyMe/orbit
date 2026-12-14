@@ -948,6 +948,14 @@ describe("/goal is the agent's own command, never Orbit's", () => {
 })
 
 describe("SessionComposer's extra folders", () => {
+  function expectFileMenu() {
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Paste last screenshot' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Add folder' })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Add' }), { key: 'Escape' })
+  }
+
   /** The `+` menu's folder rows: open the menu, then Add folder. */
   const openFolderRows = async () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add' }))
@@ -989,7 +997,7 @@ describe("SessionComposer's extra folders", () => {
     render(<SessionComposer mode={startMode()} />)
     await screen.findByRole('button', { name: 'Folder: vale' })
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    expect(within(screen.getByRole('menu', { name: 'Add' })).getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Attach files', 'Add folder'])
+    expect(within(screen.getByRole('menu', { name: 'Add' })).getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Attach files', 'Add folder', 'Paste last screenshot'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add folder' }))
     const rows = screen.getByRole('menu', { name: 'Add folder' })
     // The main folder is not offered: it is already the session's.
@@ -1146,8 +1154,7 @@ describe("SessionComposer's extra folders", () => {
     const dot = dotDisplayName(DOT_PREVIEWS.ready!)
     await pick(dot)
     expect(chips()).toEqual([])
-    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
+    expectFileMenu()
     await pick('Opus 5.5')
     expect(chips().map((c) => c.textContent)).toEqual(['notes'])
     await pick(dot)
@@ -1271,7 +1278,7 @@ describe("SessionComposer's extra folders", () => {
     })
     const editFolders = edit({ recent: folders })
     const { rerender } = render(<SessionComposer mode={reply({ editFolders: undefined })} />)
-    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument()
+    expectFileMenu()
     rerender(<SessionComposer mode={reply({ editFolders })} />)
     // Nothing is read until Chad looks for a folder.
     await act(async () => undefined)
@@ -1397,12 +1404,10 @@ describe("SessionComposer's extra folders", () => {
 
   it('the dot, and a session Orbit cannot set folders on, offer no Add folder: + attaches files', () => {
     const { unmount } = render(<SessionComposer mode={reply({ provider: 'dot', model: null, folder: null })} />)
-    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument()
+    expectFileMenu()
     unmount()
     render(<SessionComposer mode={reply({ editFolders: undefined })} />)
-    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument()
+    expectFileMenu()
   })
 })
 
@@ -1523,7 +1528,7 @@ describe('SessionComposer in tell mode (Tasks)', () => {
     const { rerender } = render(<SessionComposer mode={mode} />)
     expect(chips()).toEqual(['site'])
     fireEvent.click(screen.getByRole('button', { name: 'Add (Tell Tasks)' }))
-    expect(within(screen.getByRole('menu', { name: 'Add' })).getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Attach files', 'Add folder'])
+    expect(within(screen.getByRole('menu', { name: 'Add' })).getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Attach files', 'Add folder', 'Paste last screenshot'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add folder' }))
     // Tasks has no main folder: every recent one not added yet is offered.
     await waitFor(() =>
@@ -1559,7 +1564,7 @@ describe('SessionComposer in tell mode (Tasks)', () => {
     expect(onSetExtraFolders).not.toHaveBeenCalled()
     // Read: the row turns on where it is (the menu stays open on it).
     rerender(<SessionComposer mode={tell({ extraFolders: ['/Users/me/site'], onSetExtraFolders })} />)
-    expect(within(screen.getByRole('menu', { name: 'Add' })).getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Attach files', 'Add folder'])
+    expect(within(screen.getByRole('menu', { name: 'Add' })).getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Attach files', 'Add folder', 'Paste last screenshot'])
     // The recent folders, read when the menu opened, are in by now.
     await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Add folder' })).not.toHaveAttribute('aria-disabled'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add folder' }))

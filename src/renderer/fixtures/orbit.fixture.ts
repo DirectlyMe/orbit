@@ -1050,7 +1050,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     },
     screenshots: {
       hasClipboardImage: async () => false,
-      desktop: async (enabled = false) => ({ enabled, shot: null }),
+      last: async () => { throw new Error('No screenshots found on your Desktop.') },
       read: async () => { throw new Error('No image available') },
     },
     files: {

@@ -346,8 +346,10 @@ describe('ThreadView', () => {
   it('a session Orbit does not run offers no Add folder', async () => {
     showFolders(thread({ ref: OUTSIDE_REF, run: null }), OUTSIDE_REF)
     await screen.findByRole('heading', { name: 'Tidy the release script' })
-    expect(screen.getByRole('button', { name: 'Attach files' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByRole('menuitem', { name: 'Attach files' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Paste last screenshot' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Add folder' })).not.toBeInTheDocument()
   })
 
   it('a session whose folder git has read shows the git chip on the meta line after the folder', async () => {
