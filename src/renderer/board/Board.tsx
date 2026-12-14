@@ -108,12 +108,12 @@ export type BoardOrder = Map<Provider | null, BoardCard[]>
 export const useBoardOrder = (): BoardOrder => useState<BoardOrder>(() => new Map())[0]
 
 /**
- * Previous work, Recent · Idle, Working and Needs you: every session Orbit tracks, placed
- * by time and by what it waits on (arrangeBoard), the dot's card first, then pinned cards, then newest first in each
- * column, each card
- * keeping its place while it stays in its column (steadyOrder). A side session sits on the card of the session that
- * started it, not on a card of its own; sessions Chad grouped sit on their group's card, in its most pressing member's
- * column. Nothing moves because Chad clicked it; a session card dragged onto another groups the two.
+ * Previous work, Recent · Idle, Working and Needs you: every session Orbit tracks, placed by time and by what it waits
+ * on (arrangeBoard), the dot's card first, then pinned cards, then newest first in each column, each card keeping its
+ * place while it stays in its column (steadyOrder; Previous work is always newest first). A side session sits on the
+ * card of the session that started it, not on a card of its own; sessions Chad grouped sit on their group's card, in
+ * its most pressing member's column. Nothing moves because Chad clicked it; a session card dragged onto another groups
+ * the two.
  */
 export function Board({
   families = NO_FAMILIES,

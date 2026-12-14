@@ -21,7 +21,7 @@ import { CardIcon, DoneCheck, PinButton, ReasonTag } from './status'
 export interface GroupCardProps {
   /**
    * The group's card: lifted to its most pressing member, its members newest first (arrangeBoard), each keeping its row
-   * while it stays in its column (steadyOrder).
+   * while it stays in its column, except on a card in Previous work (steadyOrder).
    */
   card: Extract<BoardCard, { kind: 'group' }>
   now: number
