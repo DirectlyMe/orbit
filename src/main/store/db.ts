@@ -285,6 +285,8 @@ export function migrate(db: DatabaseSync): void {
   ])
   // session_notices shipped before it kept which were Needs you's: those it kept then show as news, and age out.
   addMissingColumns(db, 'session_notices', [{ column: 'needs_you', decl: 'INTEGER NOT NULL DEFAULT 0' }])
+  // Before a session's Needs you notice replaced its older ones (Notifications.addSessionNotice), each was kept: keep the newest.
+  db.exec('DELETE FROM session_notices WHERE needs_you = 1 AND id NOT IN (SELECT MAX(id) FROM session_notices WHERE needs_you = 1 GROUP BY link)')
   // task_groups shipped before extra folders.
   addMissingColumns(db, 'task_groups', [{ column: 'extra_folders', decl: 'TEXT' }])
   // todo_events shipped before close reasons.
