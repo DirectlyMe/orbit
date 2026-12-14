@@ -155,9 +155,12 @@
   border-radius: var(--border-radius-2xs);
 }
 
-/* Every card's title is one line; the full text is its tooltip. */
+/* Every card's title is one line; the full text is its tooltip. It never outgrows the button or row holding it: in a
+   column-flex button (.open) a block child is sized at its full text width, not the button's, and pushed the column's
+   track (and the board's scroll) wider. */
 .titleLine {
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -270,10 +273,13 @@
   opacity: 1;
 }
 
-/* A card's foot line: one run of text that wraps at spaces, inline parts (the git chip) flowing with its words. */
+/* A card's foot line: one run of text that wraps at spaces, inline parts (the git chip) flowing with its words. Its
+   width is what the chip and the icons leave, never less than a few characters: a card too narrow for that wraps the
+   foot (the icons drop below) instead of letting the words run under the icons. */
 .meta {
   display: block;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 10ch;
 }
 
 .meta > svg {
@@ -300,8 +306,9 @@
 
 .foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--gap-md);
+  gap: var(--gap-sm) var(--gap-md);
   min-width: 0;
 }
 
