@@ -145,6 +145,11 @@
 }
 
 .delegationMenu {
-  composes: menu;
-  width: 268px;
+  width: 336px;
+}
+
+.delegationChoice {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
 }

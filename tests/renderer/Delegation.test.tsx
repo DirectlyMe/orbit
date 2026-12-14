@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { DelegationPanel } from '../../src/renderer/DelegationSettings'
@@ -18,8 +18,15 @@ describe('Automatic model delegation', () => {
     fireEvent.click(await button('Delegation: Off'))
     expect(screen.getByText(/share prompts and project data/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Configure models…' }))
-    fireEvent.click(await button('Default delegation: Off'))
-    fireEvent.click(screen.getByRole('option', { name: 'Balanced' }))
+    expect(await screen.findByRole('radio', { name: 'Off' })).toBeChecked()
+    expect(within(screen.getByRole('radio', { name: 'Conservative' })).getByText(/verify the figures/)).toBeVisible()
+    expect(within(screen.getByRole('radio', { name: 'Off' })).getByText(/Your model researches/)).toBeVisible()
+    expect(within(screen.getByRole('radio', { name: 'Balanced' })).getByText(/Workers gather sources/)).toBeVisible()
+    expect(within(screen.getByRole('radio', { name: 'Economy' })).getByText(/drafts and revises/)).toBeVisible()
+    expect(screen.getByText(/Even Economy can cost more/)).toBeVisible()
+    fireEvent.click(screen.getByRole('radio', { name: 'Balanced' }))
+    expect(screen.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Balanced' })).toHaveAccessibleDescription(/token usage with lower-cost workers/)
     expect(checked('Opus 5.5 · Lead')).toBeChecked()
     expect(checked('GPT-6.2 Astra · Review')).toBeChecked()
     expect(checked('GPT-6.2 Sol · Execute')).toBeChecked()
@@ -44,6 +51,7 @@ describe('Automatic model delegation', () => {
     const start = vi.spyOn(bridge.sessions, 'start')
     render(<App bridge={bridge} />)
     fireEvent.click(await button('Delegation: Off'))
+    expect(within(screen.getByRole('menuitemradio', { name: 'Economy' })).getByText(/including fixes, to one lower-cost worker/)).toBeVisible()
     pick('Economy')
     const box = screen.getByRole('combobox', { name: 'Message' })
     fireEvent.change(box, { target: { value: 'Check the UI' } })
