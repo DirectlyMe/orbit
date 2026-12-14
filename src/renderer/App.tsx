@@ -14,7 +14,7 @@ import type { BoardFocus } from './board/Board'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { boardCardKey, boardFamilies, groupCardKey, pinnedOnBoard, oneRowPerCard, sessionCardKey } from '../shared/board'
+import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey } from '../shared/board'
 import { familyMembers, familyOf, rowTitle, sideSessionsUnder } from '../shared/outside'
 import { sectionTodos } from '../shared/todos'
 import { ForYou } from './foryou/ForYou'
@@ -256,14 +256,19 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewedMember = family && viewedId ? familyMembers(family).find((m) => m.row.id === viewedId) : undefined
   // Only a card with side sessions (or one about to join) shows tabs.
   const tabbed = family !== null && (family.children.length > 0 || pending !== null)
-  // The card the open session sits on, as the board pins it: its group's when the session is grouped, named by the group.
-  const pinKey = family && boardCardKey(orbit.boardLayout, family.row.cardKey)
+  // A direct pin still points to the same child if its parent leaves the board or its own card joins a group.
+  const directPinKey = viewedRow && childPinKey(viewedRow.cardKey)
+  const pinKey = viewedRow && directPinKey && (viewedRow.parentId || viewedRow.dotTask || orbit.boardLayout.pinned.includes(directPinKey)
+    ? directPinKey
+    : boardCardKey(orbit.boardLayout, viewedRow.cardKey))
   const pinGroup = orbit.boardLayout.groups.find((g) => groupCardKey(g.id) === pinKey)
 
-  // Pinned cards as tabs, from the same cards the board shows; the one standing for what shows is the selected tab.
+  // A group tab can remain selected alongside its member's family tabs, which stand in for any explicit child pins.
   const pins = useMemo(() => pinnedTabs(families, orbit.boardLayout), [families, orbit.boardLayout])
   const shownKey = viewKey(view)
-  const pinnedSelected = pins.find((p) => p.selects.includes(shownKey))?.card.key ?? null
+  const pinnedSelected = !tabbed && directPinKey && orbit.boardLayout.pinned.includes(directPinKey)
+    ? directPinKey
+    : pins.find((p) => p.card.kind !== 'child' && p.selects.includes(shownKey))?.card.key ?? null
   // Settings covers the content area while the view under it stays mounted, hidden: an unsent draft, its attachments
   // and a live voice conversation are all still there on Back. Any change of view (a search hit, a link) leaves Settings
   // for it, and so does picking a tab, a pin or a hit for the view already under it.
@@ -628,23 +633,22 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             // session done goes back to the board once saved; a side session's stays on its thread, as
                             // reopening does.
                             card={
-                              family && pinKey
+                              family && viewedMember && pinKey
                                 ? {
-                                    done: viewedMember?.placement.done ?? false,
-                                    // The dot is never done (sessionPlacement), and a session just started is not listed
-                                    // yet: neither shows a check. The dot's pin stays, as the pin is also its tab.
+                                    done: viewedMember.placement.done,
+                                    // The dot is never done (sessionPlacement), so it shows no check.
                                     onSetDone:
-                                      viewedMember && !PROVIDER_TRAITS[viewedMember.row.provider].oneConversation
+                                      !PROVIDER_TRAITS[viewedMember.row.provider].oneConversation
                                         ? (done) => orbit.setRowDone(viewedMember.row, done, done && viewedId === family.row.id ? () => void orbit.select(BOARD) : undefined)
                                         : undefined,
                                     pinTitle: pinGroup?.label,
                                     // Pinned as the board keeps it: by its card's key, or by its own from before it was
                                     // grouped. Unpinning clears both, so the thread can always undo what it shows.
-                                    pinned: pinnedOnBoard(orbit.boardLayout)(family.row),
+                                    pinned: orbit.boardLayout.pinned.includes(pinKey) || Boolean(pinGroup && orbit.boardLayout.pinned.includes(viewedMember.row.cardKey)),
                                     onPin: async (pinned) => {
                                       await orbit.board.pin(pinKey, pinned)
-                                      if (!pinned && family.row.cardKey !== pinKey && orbit.boardLayout.pinned.includes(family.row.cardKey)) {
-                                        await orbit.board.pin(family.row.cardKey, false)
+                                      if (!pinned && pinGroup && orbit.boardLayout.pinned.includes(viewedMember.row.cardKey)) {
+                                        await orbit.board.pin(viewedMember.row.cardKey, false)
                                       }
                                     },
                                   }

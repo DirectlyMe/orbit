@@ -7,7 +7,7 @@ import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orb
 import { FLASH_MS } from '../../src/renderer/state/useFocusFlash'
 import { PinnedRow } from '../../src/renderer/tabs/PinnedRow'
 import { pinnedTabs } from '../../src/renderer/tabs/pinnedTabs'
-import { pinnedOnBoard, sessionCardKey } from '../../src/shared/board'
+import { childPinKey, pinnedOnBoard, sessionCardKey } from '../../src/shared/board'
 import { PREVIOUS_MS, RECENT_MS, sessionFamilies } from '../../src/shared/outside'
 import type { BoardLayout, OutsideRow } from '../../src/shared/types'
 import { outsideRow } from './helpers'
@@ -278,6 +278,35 @@ describe('The pinned row in the app', () => {
   })
 
   describe("the pin in a thread's bar", () => {
+    it('returns from Home to the pinned child, even when a sibling needs attention', async () => {
+      const start = seed([], { 'ui.selected': 'session:outside:s2quiet' })
+      const bridge = createFixtureBridge({
+        ...start,
+        // The child used to have its own board card in this group while its parent was absent.
+        board: { ...start.board, groupOf: { ...groupOf, 'claude:s2quiet': 'quiet' } },
+        outside: [...outside, session('s2quiet', 'Release checklist', { parentId: 's2' })],
+      })
+      render(<App bridge={bridge} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Pin Release checklist' }))
+      await screen.findByRole('button', { name: 'Unpin Release checklist' })
+
+      fireEvent.click(navTab('Home'))
+      await shownView(bridge, 'board')
+      expect(await screen.findByRole('button', { name: 'Open Changelog wording' })).toBeInTheDocument()
+      fireEvent.click(pinTab('Release checklist'))
+      await shownView(bridge, 'session:outside:s2quiet')
+      await pollUntil(() => expect(selectedIn(familyRow()).map(tooltipOf)).toEqual(['Release checklist']))
+      expect(queryPinRow()).not.toBeInTheDocument()
+      expect(await bridge.board.layout()).toMatchObject({ pinned: [childPinKey('claude:s2quiet')] })
+
+      fireEvent.click(tabTitled(familyRow(), 'Release notes'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Pin Release notes' }))
+      await screen.findByRole('button', { name: 'Unpin Release notes' })
+      fireEvent.click(tabTitled(familyRow(), 'Release checklist'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Unpin Release checklist' }))
+      await waitFor(async () => expect((await bridge.board.layout()).pinned).toEqual(['claude:s2']))
+    })
+
     it('pins and unpins the session card, which joins and leaves the pinned row', async () => {
       const bridge = createFixtureBridge(seed([], { 'ui.selected': 'session:outside:s1' }))
       render(<App bridge={bridge} />)
@@ -324,6 +353,14 @@ describe('The pinned row in the app', () => {
     await shownView(bridge, 'session:outside:w2')
     await waitFor(() => expect(pinTab(/^Asks ?, Needs you$/)).toHaveAttribute('aria-selected', 'true'))
     expect(selectedIn(pinRow())).toHaveLength(1)
+  })
+
+  it('selects the direct pin when its child now appears as a standalone member of a group', async () => {
+    const bridge = createFixtureBridge(seed(['group:quiet', childPinKey('claude:q1')]))
+    render(<App bridge={bridge} />)
+    fireEvent.click(await findPinTab('Quiet one'))
+    await shownView(bridge, 'session:outside:q1')
+    expect(selectedIn(pinRow()).map(tooltipOf)).toEqual(['Quiet one'])
   })
 
   describe('a group tab with nobody waiting', () => {
@@ -778,6 +815,18 @@ describe('PinnedRow', () => {
       expect(p.onMove).toHaveBeenCalledWith('claude:pm', 'claude:a')
     })
 
+    it('moves a visible pin in one step when multiple child pins share a family tab list', () => {
+      const p = props()
+      const families = sessionFamilies([...outside, session('s2quiet', 'Release checklist', { parentId: 's2' })], NOW)
+      const layout = { ...xray, pinned: [childPinKey('claude:s2c'), 'claude:s1', childPinKey('claude:s2quiet'), 'claude:pm'] }
+      const family = families.find((f) => f.row.id === 's2')!
+      render(<PinnedRow {...p} pins={pinnedTabs(families, layout)} card={{ family, activeId: 's2c', onSelect: vi.fn() }} />)
+      expect(titlesIn(pinRow())).toEqual(['Vendor review', 'Pricing model'])
+      fireEvent.contextMenu(pinTab('Vendor review'))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Move right' }))
+      expect(p.onMove).toHaveBeenCalledWith('claude:s1', null)
+    })
+
     it('a card on screen that is not pinned shows its sessions after every pin', () => {
       const loose = sessionFamilies(
         [session('a', 'Alpha'), session('pm', 'Pricing model'), session('x1', 'Xray one'), session('x2', 'Xray two'), session('z', 'Zulu'), session('z1', 'Zulu side', { parentId: 'z' })],
@@ -836,6 +885,18 @@ describe('pinnedTabs', () => {
     expect(s2).toMatchObject({ card: { kind: 'session', column: 'needs_you' }, title: 'Release notes' })
     expect(s2!.opens).toEqual({ kind: 'session', ref: { type: 'outside', id: 's2c' } })
     expect(s2!.selects).toEqual(['session:outside:s2', 'session:outside:s2c'])
+  })
+
+  it('opens a pinned child itself after its parent disappears, even with a waiting descendant', () => {
+    const [child] = tabs([
+      session('child', 'Pinned child', { parentId: null }),
+      session('grandchild', 'Waiting grandchild', { parentId: 'child', needsYou: true }),
+    ], layout([childPinKey('claude:child')]))
+    expect(child).toMatchObject({
+      card: { column: 'recent' },
+      title: 'Pinned child',
+      opens: { kind: 'session', ref: { type: 'outside', id: 'child' } },
+    })
   })
 
   it('a session with no title shows its first message', () => {

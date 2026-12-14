@@ -485,8 +485,8 @@ export interface BoardLayout {
   /** A session card's key to its group's id; a card in no group is absent. */
   groupOf: Record<string, string>
   /**
-   * Keys of pinned cards in their tab order (pin order: a new pin goes last, until Chad reorders): a session's cardKey,
-   * or `group:<id>`. Each pinned card is also a tab, left of every other tab.
+   * Pins in tab order: a session's cardKey, `group:<id>`, or `child:<cardKey>` for a pin to a child thread.
+   * A new pin goes last until Chad reorders it.
    */
   pinned: string[]
 }
