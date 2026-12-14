@@ -19,11 +19,13 @@
   background: none;
   color: var(--fg-tertiary);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 /* Under a card it sits at the left; inside a row (a group member's "+N") the row centers it. */
 .side > .toggle {
   align-self: flex-start;
+  max-width: 100%;
 }
 
 .toggle:hover {
@@ -56,6 +58,7 @@
 
 .icons {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-xs);
 }
