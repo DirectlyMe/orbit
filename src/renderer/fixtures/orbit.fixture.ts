@@ -331,10 +331,11 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   let update: UpdateState = { ...NO_UPDATE, ready: seed.update ?? null }
   let newest = seed.newestRelease ?? null
   let notifications = clone(seed.notifications ?? [])
-  // Like main: a downloaded update is listed first while it waits, unread until marked read.
+  // A fixture download is the newest event.
+  let readyAt = new Date().toISOString()
   let updateRead: string | null = null
   const listed = (): OrbitNotification[] => [
-    ...(update.ready === null ? [] : [updateNotification(update.ready, updateRead === update.ready)]),
+    ...(update.ready === null ? [] : [updateNotification(update.ready, updateRead === update.ready, readyAt)]),
     ...notifications,
   ]
   let usage: UsageSnapshot = seed.usage ?? {}
@@ -453,6 +454,16 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     const r = runs.find((x) => x.id === id)
     if (!r) throw new Error(`Unknown run ${id}`)
     return r
+  }
+
+  const clearNotices = (ref: SessionRef) => {
+    const card = ref.type === 'run' ? run(ref.id) : parseCardKey(outside.find((o) => o.id === ref.id)?.cardKey ?? '')
+    if (!card || ('kind' in card && card.kind !== 'session') || !card.nativeRef) return
+    const link = sessionLink(card.provider, card.nativeRef)
+    const kept = notifications.filter((n) => n.kind !== 'session' || n.link !== link)
+    if (kept.length === notifications.length) return
+    notifications = kept
+    emit({ kind: 'notifications' })
   }
 
   const todo = (id: string) => {
@@ -1004,6 +1015,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       setDone: async (id, done) => {
         const o = outside.find((x) => x.id === id)
         if (!o) throw new Error(`Unknown outside session ${id}`)
+        if (done) clearNotices({ type: 'outside', id })
         o.markedDoneAt = done ? new Date().toISOString() : null
         emit({ kind: 'outside' })
       },
@@ -1011,6 +1023,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         const o = outside.find((x) => x.id === id)
         // The fixture opens nothing; it only refuses what main would.
         if (!o?.opensIn) throw new Error('This session has no app to open it in.')
+        clearNotices({ type: 'outside', id })
       },
       dismiss: async (id) => {
         const at = outside.findIndex((o) => o.id === id)
@@ -1684,6 +1697,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       list: async () => clone(seed.releaseNotes ?? { releases: null, error: null }),
     },
     setUpdate: (version) => {
+      if (version !== update.ready) readyAt = new Date().toISOString()
       update = { ...update, ready: version, downloading: update.downloading === version ? null : update.downloading }
       emit({ kind: 'update', ...update })
       emit({ kind: 'notifications' })
@@ -1874,6 +1888,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       },
     },
     sessions: {
+      clearNotices: async (ref) => clearNotices(ref),
       list: async () =>
         clone(runs.map(runRow)).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)),
       // Like main: the folder must be absolute (the fixture has no disk, so any absolute folder exists).
@@ -1986,8 +2001,10 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       },
       setDone: async (runId, done) => {
         run(runId)
-        if (done) runsDone.set(runId, new Date().toISOString())
-        else runsDone.delete(runId)
+        if (done) {
+          clearNotices({ type: 'run', id: runId })
+          runsDone.set(runId, new Date().toISOString())
+        } else runsDone.delete(runId)
         emit({ kind: 'sessions' })
       },
       folders: async () =>

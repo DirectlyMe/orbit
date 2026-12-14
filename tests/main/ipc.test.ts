@@ -650,6 +650,46 @@ describe('outside session channels', () => {
       vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([])
     }
   })
+  it('visiting or marking done clears only that session’s notices, including read ones, and never mutes later ones', async () => {
+    const { Notifications } = await import('../../src/main/notifications')
+    const { upsertExternalSession } = await import('../../src/main/store/external')
+    const { setNativeRef } = await import('../../src/main/store/runs')
+    const { boardRun } = await import('./outside/builders')
+    const store = new Notifications(db, '0.1.0', () => ({ releases: null, error: null }))
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS })
+    const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+    const run = boardRun(db)
+    setNativeRef(db, run.id, 'abc')
+    const outside = upsertExternalSession(db, { provider: 'codex', nativeRef: 'abc', folder: null, title: null, firstMessage: 'Test', lastActivityAt: 1 })
+    const message = { session: 'Same title', link: 'orbit://session/claude/abc', title: 'Report', body: '' }
+    const other = { ...message, link: 'orbit://session/codex/abc', title: 'Other' }
+    store.addSessionNotice(message)
+    store.addSessionNotice(other)
+    store.markAllRead()
+    store.addSessionNotice({ ...message, title: 'Needs you', needsYou: true })
+    const changed = vi.fn()
+    const off = onBroadcast((event) => { if (event.kind === 'notifications') changed() })
+    try {
+      await call('orbit:sessions:clearNotices', { type: 'run', id: run.id })
+      await call('orbit:sessions:clearNotices', { type: 'run', id: run.id })
+      expect(changed).toHaveBeenCalledTimes(1)
+      expect(store.list().map((n) => n.title)).toEqual(['Other'])
+      store.addSessionNotice(message)
+      await call('orbit:sessions:setDone', run.id, true)
+      await call('orbit:sessions:setDone', run.id, false)
+      expect(store.list().map((n) => n.title)).toEqual(['Other'])
+      await call('orbit:sessions:clearNotices', { type: 'outside', id: outside.id })
+      expect(store.list()).toEqual([])
+      store.addSessionNotice(other)
+      await call('orbit:outside:setDone', outside.id, true)
+      expect(store.list()).toEqual([])
+      expect(changed).toHaveBeenCalledTimes(4)
+    } finally {
+      off()
+    }
+  })
+
   it("marking a session done closes its own checks (why: session marked done), not its side session's or a yours task, and tells the windows; un-marking reopens them", async () => {
     const { BrowserWindow } = await import('electron')
     const { upsertExternalSession } = await import('../../src/main/store/external')

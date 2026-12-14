@@ -24,6 +24,19 @@ function setup() {
 }
 
 describe('useOrbit refresh', () => {
+  it('only a visit clears alerts, even if a held reply moves the thread to another ref', async () => {
+    const { bridge } = setup()
+    const clear = vi.spyOn(bridge.sessions, 'clearNotices').mockResolvedValue(undefined)
+    const { result } = renderHook(() => useOrbit(bridge))
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    await act(async () => result.current.viewSession({ type: 'outside', id: 'o1' }))
+    const ref = { type: 'run' as const, id: 'r1' }
+    await act(async () => result.current.select({ kind: 'session', ref }, null, 'continuation'))
+    expect(clear).toHaveBeenCalledExactlyOnceWith({ type: 'outside', id: 'o1' })
+    await act(async () => result.current.viewSession(ref))
+    expect(clear).toHaveBeenLastCalledWith(ref)
+  })
+
   it('an action error stays visible after the refresh that follows it', async () => {
     const { bridge, fire } = setup()
     bridge.board.pin = vi.fn().mockRejectedValue(new Error('Could not unpin the card'))

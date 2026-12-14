@@ -42,7 +42,8 @@ import { storageDir, storageLocations } from './storage'
 import { openLink, revealLink } from './fileLinks'
 import { openExternalUrl, openPrivacySettings } from './navigation'
 import type { Updater } from './updater'
-import type { Notifications } from './notifications'
+import { clearSessionNotices, type Notifications } from './notifications'
+import { runLink } from '../shared/orbitLinks'
 import type { ReleaseNotes } from '../shared/notifications'
 import { type BoardRowOptions, boardRows, dismissOutsideSession, type DotBoard, openWays, runOpenWays } from './outside/file'
 import { MAX_QUERY, searchSessions } from './outside/sessionSearch'
@@ -719,6 +720,14 @@ export function registerIpc(
     broadcast(board)
     broadcast({ kind: 'outside' })
   })
+  const clearNotices = (session: Parameters<typeof runLink>[0]) => {
+    const link = runLink(session)
+    if (link && clearSessionNotices(db, link)) broadcast({ kind: 'notifications' })
+  }
+  handle('orbit:sessions:clearNotices', (_e, ref: unknown) => {
+    const resolved = resolveSession(db, parseSessionRef(ref))
+    clearNotices('run' in resolved ? resolved.run : resolved.outside)
+  })
   // Opens a session in its own app: the link is built here by its source from stored ids (claude:// or codex://
   // only), never taken from the renderer. A session that only resumes in a terminal has no app to open. A run (a
   // run's card, or a filed session's thread view) opens the same way, by its provider and native ref.
@@ -736,12 +745,14 @@ export function registerIpc(
       if (refused) throw new Error(refused)
       await shell.openExternal(url)
       if (run.provider === 'claude') supervisor.releaseWhenIdle(run.id)
+      clearNotices(run)
       if (markOutputSeen(db, run.id)) broadcast({ kind: 'sessions' })
       return
     }
     const url = openWays(outside.sources, session).url
     if (!url) throw new Error('This session has no app to open it in.')
     await shell.openExternal(url)
+    clearNotices(session)
     markSeen(db, session.id)
     broadcast({ kind: 'outside' })
   })
@@ -749,7 +760,7 @@ export function registerIpc(
     // Its checks close with it (or reopen): Tasks and the cards then reload.
     if ((setSessionDone(db, { type: 'outside', id: id(sessionId, 'session') }, done === true) ?? 0) > 0) notifyTodos()
     broadcast({ kind: 'outside' })
-    if (done === true) closeIdleTerminals({ type: 'outside', id: sessionId as string })
+    if (done === true) onSessionDone({ type: 'outside', id: sessionId as string })
   })
   handle('orbit:outside:scan', async () => {
     await outside.scan()
@@ -860,11 +871,12 @@ export function registerIpc(
       broadcast(changed)
     }
   })
-  /** A session marked done closes its idle terminals; one running a job runs on until Chad closes it. Best effort. */
-  const closeIdleTerminals = (ref: SessionRef) => {
+  /** Marking done clears this session's notices and closes its idle terminals. Running jobs continue. */
+  const onSessionDone = (ref: SessionRef) => {
     try {
       const resolved = resolveSession(db, ref)
       void terminals?.closeIdle(terminalKey('run' in resolved ? resolved.run.id : null, ref))
+      clearNotices('run' in resolved ? resolved.run : resolved.outside)
     } catch {
       // A session gone meanwhile has no terminals of its own to close.
     }
@@ -1009,7 +1021,7 @@ export function registerIpc(
     if (checks === null) throw new Error('Unknown run')
     if (checks > 0) notifyTodos()
     broadcast({ kind: 'sessions' })
-    if (done) closeIdleTerminals({ type: 'run', id: runId as string })
+    if (done) onSessionDone({ type: 'run', id: runId as string })
   })
   handle('orbit:sessions:folders', () => recentFolders(db, 'background'))
   handle('orbit:sessions:checkFolder', (_e, folder: unknown, text: unknown) => {

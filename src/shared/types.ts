@@ -113,7 +113,7 @@ export type ChangeEvent =
   | { kind: 'openrouter' }
   /** A shift group, item or run changed (added, moved, started, an item's state, a stop); shifts.state() reads them. */
   | { kind: 'shifts' }
-  /** A notification was added, or they were marked read; notifications.list() reads them. */
+  /** Notifications were added, cleared or marked read; notifications.list() reads them. */
   | { kind: 'notifications' }
 
 /** Where the packaged app's update stands. */
@@ -753,6 +753,8 @@ export interface OrbitBridge {
      * that can show a macOS privacy prompt. The view restored at launch and every reload leave it out.
      */
     thread(ref: SessionRef, opts?: { opened?: boolean }): Promise<SessionThread>
+    /** An explicit visit clears this session's existing bell entries, including ones already marked read. */
+    clearNotices(ref: SessionRef): Promise<void>
     /** What a new session under this card's top session starts with (provider, model, folder, Fork); rejects when unknown. */
     childDefaults(ref: SessionRef): Promise<ChildDefaults>
     /**

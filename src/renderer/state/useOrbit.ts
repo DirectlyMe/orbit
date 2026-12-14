@@ -379,11 +379,15 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * board must not look dead meanwhile.
    */
   const select = useCallback(
-    async (next: View, withIntent: ViewIntent | null = null) => {
+    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'continuation' = 'visit') => {
       const key = viewKey(next)
       setSelectedSetting(key)
       setOpenedKey(key)
       setIntent(withIntent ? { key, intent: withIntent } : null)
+      // Every explicit visit, including a link to the already selected thread. Restores and refreshes leave alerts alone.
+      if (source === 'visit' && next.kind === 'session') {
+        void bridge.sessions.clearNotices(next.ref).catch((err) => console.warn('[orbit] could not clear session notifications', err))
+      }
       await bridge.settings.set(SELECTED_KEY, key)
     },
     [bridge],
