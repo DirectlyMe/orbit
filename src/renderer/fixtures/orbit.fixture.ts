@@ -1035,6 +1035,11 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         heldElsewhere: false,
       }),
     },
+    screenshots: {
+      hasClipboardImage: async () => false,
+      desktop: async (enabled = false) => ({ enabled, shot: null }),
+      read: async () => { throw new Error('No image available') },
+    },
     files: {
       // A small tree, so the composers' `@` menus show in the preview.
       list: async () => ({

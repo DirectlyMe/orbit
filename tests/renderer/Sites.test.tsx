@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mockClipboard } from './helpers'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed, sampleSites } from '../../src/renderer/fixtures/orbit.fixture'
 import { OpenExternal } from '../../src/renderer/openExternal'
@@ -138,8 +139,7 @@ describe('Sites', () => {
   })
 
   it('Copy link writes the site’s full address to the clipboard, and says when it could not', async () => {
-    const writeText = vi.fn(async (_: string) => {})
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { writeText } = mockClipboard()
     renderSites({ sites: TWO_SOURCES })
     fireEvent.click(screen.getByRole('button', { name: 'Copy link to Pricing tiers' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://pricing.team.chatgpt.site'))

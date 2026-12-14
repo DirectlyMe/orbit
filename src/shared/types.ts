@@ -73,6 +73,7 @@ export type RunStatus = 'starting' | 'running' | 'idle' | 'completed' | 'failed'
  */
 export type ChangeEvent =
   | { kind: 'settings'; key: string }
+  | { kind: 'screenshots' }
   | { kind: 'outside' }
   | { kind: 'todos' }
   | { kind: 'foryou' }
@@ -514,8 +515,21 @@ export interface SearchResults extends ListHits {
   error?: string
 }
 
+export interface DesktopShot {
+  name: string
+  modified: number
+}
+export const SCREENSHOT_LIFETIME = 10 * 60_000
+
 /** The typed surface preload exposes as window.orbit. */
 export interface OrbitBridge {
+  screenshots: {
+    hasClipboardImage(): Promise<boolean>
+    /** No argument checks the saved preference. Only an explicit true may first ask for Desktop access. */
+    desktop(enabled?: boolean): Promise<{ enabled: boolean; shot: DesktopShot | null }>
+    /** PNG bytes for the offered Desktop capture, or the current clipboard image when no name is given. */
+    read(name?: string): Promise<ArrayBuffer>
+  }
   commands: {
     list(target: CommandTarget, refreshPlugins?: boolean): Promise<CommandListing>
   }
