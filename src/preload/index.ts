@@ -95,6 +95,7 @@ const orbit: OrbitBridge = {
     scan: () => ipcRenderer.invoke('orbit:outside:scan'),
   },
   board: {
+    markDone: (refs) => ipcRenderer.invoke('orbit:board:markDone', refs),
     layout: () => ipcRenderer.invoke('orbit:board:layout'),
     group: (cardKeys, label) => ipcRenderer.invoke('orbit:board:group', cardKeys, label),
     join: (cardKey, groupId) => ipcRenderer.invoke('orbit:board:join', cardKey, groupId),

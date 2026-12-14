@@ -1856,6 +1856,39 @@ describe('board channels', () => {
     }
   }
 
+  it('marks a large mixed family and its checks atomically, refreshing each list and probing terminals once', async () => {
+    const { boardRun } = await import('./outside/builders')
+    const { upsertExternalSession } = await import('../../src/main/store/external')
+    const { createTodo } = await import('../../src/main/store/todos')
+    const parent = { type: 'run', id: boardRun(db).id }
+    const sides = Array.from({ length: 264 }, (_, i) => ({
+      type: 'outside',
+      id: upsertExternalSession(db, { provider: 'codex', nativeRef: `side-${i}`, folder: null, title: null, firstMessage: 'Side', lastActivityAt: 1 }).id,
+    }))
+    const refs = [parent, ...sides]
+    const check = createTodo(db, { text: 'Verify', by: 'for_you', origin: 'session', kind: 'check', source: { provider: 'codex', nativeRef: 'side-0' } })
+    const closeIdle = vi.fn(async () => {})
+    const counts = () => db.prepare(`
+      SELECT (SELECT count(*) FROM runs WHERE done_at IS NOT NULL) AS runs,
+             (SELECT count(*) FROM external_sessions WHERE marked_done_at IS NOT NULL) AS sides,
+             (SELECT state FROM todos WHERE id = ?) AS state`).get(check.id)
+    await withBoard(async (call, sent) => {
+      await expect(call('orbit:board:markDone', [parent, null])).rejects.toThrow('Invalid session')
+      await expect(call('orbit:board:markDone', [...refs, { type: 'outside', id: 'gone' }])).rejects.toThrow('no longer on the board')
+      expect(counts()).toEqual({ runs: 0, sides: 0, state: 'open' })
+      expect(sent).toEqual([])
+      expect(closeIdle).not.toHaveBeenCalled()
+
+      await call('orbit:board:markDone', refs)
+      expect(sent).toEqual([{ kind: 'todos' }, { kind: 'outside' }, { kind: 'sessions' }])
+      expect(closeIdle).toHaveBeenCalledTimes(1)
+      expect(closeIdle).toHaveBeenCalledWith(new Set(refs.map((ref) => `${ref.type}:${ref.id}`)))
+    }, { terminals: { closeIdle, closeInside: async () => 0 } })
+    db.close()
+    db = openDb(dbPath())
+    expect(counts()).toEqual({ runs: 1, sides: 264, state: 'done' })
+  })
+
   it('groups, joins, leaves, renames, ungroups and pins, telling the windows after each write', async () => {
     await withBoard(async (call, sent) => {
       const g = (await call('orbit:board:group', [A, B], '  Billing  ')) as { id: string; label: string }

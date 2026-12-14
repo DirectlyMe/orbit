@@ -705,6 +705,8 @@ export interface OrbitBridge {
     scan(): Promise<void>
   }
   board: {
+    /** Mark the chosen sessions done together, including their checks. */
+    markDone(refs: SessionRef[]): Promise<void>
     /** Chad's groups (not dissolved) and pinned cards. */
     layout(): Promise<BoardLayout>
     /** Makes a group of these session cards (at least two keys), moving any out of their old groups; resolves to it. */

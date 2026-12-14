@@ -311,14 +311,15 @@ export class TerminalManager {
   }
 
   /**
-   * Ends and forgets the session's idle terminals (it was marked done), and forgets those already ended with what they
+   * Ends and forgets the marked sessions' idle terminals in one probe, and forgets those already ended with what they
    * kept; a busy one runs on until Chad closes it, and none ends when what they run cannot be read now.
    */
-  async closeIdle(key: string): Promise<void> {
-    const ended = [...this.recs.values()].filter((r) => r.info.key === key && !r.info.running)
+  async closeIdle(keys: ReadonlySet<string>): Promise<void> {
+    const matching = [...this.recs.values()].filter((r) => keys.has(r.info.key))
+    const ended = matching.filter((r) => !r.info.running)
     for (const r of ended) this.recs.delete(r.info.id)
-    if (ended.length) this.changed(key)
-    if (await this.probe()) await this.closeAndForget((r) => r.info.key === key && !r.info.busy)
+    for (const key of new Set(ended.map((r) => r.info.key))) this.changed(key)
+    if (matching.length > ended.length && (await this.probe())) await this.closeAndForget((r) => keys.has(r.info.key) && !r.info.busy)
   }
 
   /**
