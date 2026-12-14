@@ -2,7 +2,7 @@
  * Fixture data for UI development and screenshots: an in-memory OrbitBridge. Loaded only when window.orbit is
  * absent and ORBIT_FIXTURES=1; the app labels it "Fixture data" whenever it is in use.
  */
-import { checkGroupLabel, fitGroupLabel, GROUP_KEYS_MAX, groupCardKey, isSessionCardKey, oneRowPerCard, parseCardKey, sessionCardKey, sessionRefKey } from '../../shared/board'
+import { checkGroupLabel, childPinKey, fitGroupLabel, GROUP_KEYS_MAX, groupCardKey, isPinnableKey, isSessionCardKey, oneRowPerCard, parseCardKey, sessionCardKey, sessionRefKey } from '../../shared/board'
 import { attachmentExtension, attachmentKind, attachmentsTitle, fileNames, isFile, withImages } from '../../shared/attachments'
 import type { Attachment, StoredAttachment } from '../../shared/attachments'
 import { choiceForModel, DEFAULT_MODEL, defaultEffort, DOT_MODEL, findModel, modelRoute, SPEED_WAITS } from '../../shared/models'
@@ -784,7 +784,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   /** Like main's dropCard: a card that left the board for good leaves its group and pins. */
   const dropCard = (cardKey: string) => {
     leaveGroup(cardKey)
-    pinned = pinned.filter((k) => k !== cardKey)
+    pinned = pinned.filter((k) => k !== cardKey && k !== childPinKey(cardKey))
   }
 
   /** A child's recorded parent while that row is still on the board (a run or an outside session); else none. */
@@ -1837,9 +1837,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       // A new pin goes last; pinning twice or unpinning what is not pinned changes nothing. Like main, a group's pin
       // needs the group live (a dissolved one is gone here).
       pin: async (cardKey, on) => {
+        if (!isPinnableKey(cardKey)) throw new Error(`Cannot pin ${cardKey}`)
         const card = parseCardKey(cardKey)
-        if (!card) throw new Error(`Cannot pin ${cardKey}`)
-        if (on && card.kind === 'group') boardGroup(card.groupId)
+        if (on && card?.kind === 'group') boardGroup(card.groupId)
         if (on && groupOf.has(cardKey)) throw new Error('A card in a group is pinned through its group')
         if (on && !pinned.includes(cardKey)) pinned.push(cardKey)
         if (!on) pinned = pinned.filter((k) => k !== cardKey)

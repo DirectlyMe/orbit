@@ -42,8 +42,17 @@ export const isSessionCardKey = (key: string): boolean => {
   return kind === 'session' || kind === 'run'
 }
 
-/** A key that can be pinned: a session card or `group:…`. */
-export const isPinnableKey = (key: string): boolean => parseCardKey(key) !== null
+/** A direct session pin shares the session's identity without taking on its board card or group. */
+export const childPinKey = (cardKey: string): string => `child:${cardKey}`
+
+export function childPinCardKey(key: string): string | null {
+  if (!key.startsWith('child:')) return null
+  const cardKey = key.slice('child:'.length)
+  return isSessionCardKey(cardKey) ? cardKey : null
+}
+
+/** A session card, a group card, or a direct child pin. */
+export const isPinnableKey = (key: string): boolean => parseCardKey(key) !== null || childPinCardKey(key) !== null
 
 /** The most session cards a group holds. */
 export const GROUP_KEYS_MAX = 100
@@ -91,7 +100,7 @@ export function boardCardKey(layout: BoardLayout, cardKey: string): string {
  */
 export function pinnedOnBoard(layout: BoardLayout): (row: OutsideRow) => boolean {
   const pinned = new Set(layout.pinned)
-  return (row) => pinned.has(row.cardKey) || pinned.has(boardCardKey(layout, row.cardKey))
+  return (row) => pinned.has(row.cardKey) || pinned.has(childPinKey(row.cardKey)) || pinned.has(boardCardKey(layout, row.cardKey))
 }
 
 /**
