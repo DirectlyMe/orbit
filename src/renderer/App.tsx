@@ -663,6 +663,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         onSetRowDone={orbit.setRowDone}
                         onRenameRow={orbit.renameRow}
                         onViewSession={viewRow}
+                        onApprove={(approval) => approval.source === 'outside'
+                          ? bridge.approvals.answer(approval.id, 'allow')
+                          : bridge.pending.answer(approval.id, { kind: 'approval', decision: 'accept' })}
                         onViewShift={viewShift}
                         fold={previousFold}
                         order={boardOrder}

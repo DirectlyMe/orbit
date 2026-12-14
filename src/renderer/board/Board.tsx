@@ -14,7 +14,7 @@ import styles from './Board.module.css'
 import { GroupCard } from './GroupCard'
 import { HostFilter, type HostFilterState, matchesHost, useHostFilter } from './HostFilter'
 import { SessionCard } from './SessionCard'
-import { ColumnHead, ColumnIcon, FoldButton, FoldedColumn } from './status'
+import { ColumnHead, ColumnIcon, FoldButton, FoldedColumn, type ApproveAction } from './status'
 import { useCardDrag } from './useCardDrag'
 
 export interface BoardProps {
@@ -31,6 +31,7 @@ export interface BoardProps {
   onRenameRow?(row: OutsideRow, title: string): Promise<unknown>
   /** Opens a session's thread inside Orbit (an outside session or a run Orbit drives). */
   onViewSession?(row: OutsideRow): void
+  onApprove?: ApproveAction
   /** Shows a card's shift run on the Shifts tab; without it a card shows no shift line. */
   onViewShift?(shiftRunId: string): void
   /** Previous work folded to a strip (usePreviousFold, kept by the shell so a return to the board neither re-reads
@@ -121,6 +122,7 @@ export function Board({
   onSetRowDone = ignore,
   onRenameRow,
   onViewSession = noop,
+  onApprove,
   onViewShift,
   fold,
   order,
@@ -231,6 +233,7 @@ export function Board({
                         onNamed={() => setNaming(null)}
                         board={board}
                         onView={onViewSession}
+                        onApprove={onApprove}
                         onOpen={onOpenOutside}
                         onSetDone={onSetRowDone}
                         dropProps={target.props}
@@ -260,6 +263,7 @@ export function Board({
                       jobs={c.jobs}
                       now={now}
                       onView={onViewSession}
+                      onApprove={onApprove}
                       onViewShift={onViewShift}
                       onOpen={onOpenOutside}
                       onSetDone={onSetRowDone}

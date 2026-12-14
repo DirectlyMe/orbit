@@ -4,7 +4,8 @@ import { NOTICE_EVENT_TYPES, withFiles, type ThreadItem } from '../../shared/thr
 import type { DatabaseSync } from 'node:sqlite'
 import { sessionCardKey } from '../../shared/board'
 import { folderListJson, readFolderList, RUN_FOLDERS_DAMAGED } from '../../shared/extraFolders'
-import { startedIn } from '../../shared/outside'
+import { isObserved, startedIn } from '../../shared/outside'
+import { describePending } from '../../shared/pendingPrompt'
 import { isFinalAnswer } from '../../shared/runs'
 import { ACTIVE_STATUSES, isTerminal, runWaitingReason, TERMINAL_STATUSES } from '../../shared/status'
 import { type NeedsYouReason, type PendingRequest, type RunOutside, type StartedIn, type PermissionProfile, type Provider, type RecoveryRecord, type Run, type RunStatus, type SessionStep } from '../../shared/types'
@@ -879,6 +880,8 @@ export interface BoardRun extends TurnStep {
   doneAt: string | null
   /** Why it needs Chad (runWaitingReason): an open approval or question, or a question written as text; absent when it does not. */
   waitingReason?: NeedsYouReason
+  /** The oldest open approval's id when it accepts a one-time approval in Orbit. */
+  approvalId?: string
   /** The session it was started under, as provider:native_ref; null when none. */
   parentRef: string | null
 }
@@ -972,23 +975,41 @@ export function listBoardRuns(db: DatabaseSync): BoardRun[] {
   const rows = stmt(
     db,
     `SELECT ${RUN_COLUMNS},
-       EXISTS (SELECT 1 FROM pending_requests p WHERE p.run_id = r.id AND p.state = 'open' AND p.kind = 'approval') AS open_approval,
+       approval.id AS approval_id,
+       CASE WHEN r.provider = 'dot' THEN approval.prompt END AS dot_approval_prompt,
        EXISTS (SELECT 1 FROM pending_requests p WHERE p.run_id = r.id AND p.state = 'open' AND p.kind = 'question') AS open_question,
        -- An observed run's step is its record's (Run.outside.step); one Orbit drives has its own events' while a turn runs.
        ${TURN_STEP_COLUMNS}
-     ${RUN_FROM} ORDER BY COALESCE(r.last_event_at, r.started_at) DESC, r.id`,
-  ).all() as unknown as (RunRow & TurnStepRow & { done_at: number | null; open_approval: number; open_question: number; parent_ref: string | null })[]
+     ${RUN_FROM}
+     LEFT JOIN pending_requests approval ON approval.id = (
+       SELECT p.id FROM pending_requests p WHERE p.run_id = r.id AND p.state = 'open' AND p.kind = 'approval'
+       ORDER BY p.created_at, p.rowid LIMIT 1
+     )
+     ORDER BY COALESCE(r.last_event_at, r.started_at) DESC, r.id`,
+  ).all() as unknown as (RunRow & TurnStepRow & {
+    done_at: number | null
+    approval_id: string | null
+    dot_approval_prompt: string | null
+    open_question: number
+    parent_ref: string | null
+  })[]
   return rows.map((r) => {
     const run = toRun(r)
     const open: PendingRequest['kind'][] = []
-    if (r.open_approval) open.push('approval')
+    const id = r.approval_id
+    if (id) open.push('approval')
     if (r.open_question) open.push('question')
     const waitingReason = runWaitingReason(run, open)
+    // CLI approvals accept once. The dot can also ask for an answer that only ChatGPT can collect.
+    const dotPrompt = parseJsonObject(r.dot_approval_prompt)
+    const dotApproval = dotPrompt ? describePending({ kind: 'approval', prompt: dotPrompt }) : null
+    const canApprove = !isObserved(run) && (run.provider !== 'dot' || (dotApproval?.kind === 'approval' && !dotApproval.acceptBlocked))
     return {
       run,
       instruction: r.instruction,
       doneAt: iso(r.done_at),
       ...(waitingReason ? { waitingReason } : {}),
+      ...(id && canApprove ? { approvalId: id } : {}),
       parentRef: r.parent_ref,
       ...toTurnStep(r),
     }

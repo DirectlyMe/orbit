@@ -16,7 +16,7 @@ import styles from './Board.module.css'
 import groupStyles from './groupCard.module.css'
 import sideStyles from './sideSessions.module.css'
 import { FoldedRows, FoldToggle, FRESH_MS, liveTurn, SessionRow, sideCount, SideRows, TurnTimer, WaitingLine } from './SessionCard'
-import { CardIcon, DoneCheck, PinButton, ReasonTag } from './status'
+import { CardIcon, DoneCheck, PinButton, ReasonTag, type ApproveAction } from './status'
 
 export interface GroupCardProps {
   /**
@@ -33,6 +33,7 @@ export interface GroupCardProps {
   board: Pick<BoardActions, 'rename' | 'ungroup' | 'pin' | 'leave'>
   /** Opens a member's thread inside Orbit. */
   onView(row: OutsideRow): void
+  onApprove?: ApproveAction
   /** Opens a member in the app it lives in. */
   onOpen(id: string): Promise<unknown>
   onSetDone(row: OutsideRow, done: boolean): Promise<unknown>
@@ -59,6 +60,7 @@ export function GroupCard({
   onNamed = () => {},
   board,
   onView,
+  onApprove,
   onOpen,
   onSetDone,
   dropProps,
@@ -95,7 +97,7 @@ export function GroupCard({
       {/* The session that needs Chad opens from here (sessionToOpen); the label above stays the rename control. */}
       {waitingOn && <WaitingLine row={waitingOn} onOpen={onView} />}
       <div className={styles.foot}>
-        <ReasonTag reason={card.reason} />
+        <ReasonTag reason={card.reason} row={waitingOn} onApprove={onApprove} />
         <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
           {[placementLook(card).note, when].filter(Boolean).join(' · ')}
           {live && <TurnTimer {...live} />}

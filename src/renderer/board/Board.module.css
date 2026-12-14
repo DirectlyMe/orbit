@@ -333,6 +333,16 @@
   flex-shrink: 0;
 }
 
+.approval {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap-xs);
+}
+
+.approveButton.approveButton:not(:disabled) {
+  color: var(--fg-system-warning);
+}
+
 /* A board drawn without the shell's host filter (used on its own): the filter at its top right. */
 .toolbar {
   display: flex;

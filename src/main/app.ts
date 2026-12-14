@@ -826,7 +826,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // The board's rows as the window's board reads them (the same arguments ipc.ts lists them with), for the dot's updates
   // and the menu bar.
   const readBoardRows = (): OutsideRow[] =>
-    boardRows(db, sources, { waiting: approvals ? (provider, ref) => approvals!.waiting(provider, ref) : undefined, dot: dotParts.board(), dotTaskIds: dotParts.taskIds() })
+    boardRows(db, sources, { approvalFor: (provider, ref) => approvals?.forSession(provider, ref)[0], dot: dotParts.board(), dotTaskIds: dotParts.taskIds() })
   // The dot's service: refreshed at the start (below), on its setting and on Check again; it broadcasts its status.
   // Its updates watch the board's rows (readBoardRows) and hear every broadcast change; its Agents entry is read again
   // when its run or its state changes.

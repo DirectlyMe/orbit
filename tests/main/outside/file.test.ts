@@ -4,14 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dismissOutsideSession, fileOutsideSession, runOpenWays, runRows, openWays, outsideRows, sessionRefKey } from '../../../src/main/outside/file'
+import { dismissOutsideSession, fileOutsideSession, runOpenWays, runRows, openWays, outsideRows, sessionRefKey, type BoardRowOptions } from '../../../src/main/outside/file'
 import { searchSessions } from '../../../src/main/outside/sessionSearch'
 import type { OutsideSession } from '../../../src/main/outside/sources/types'
 import { SessionWatcher } from '../../../src/main/outside/watcher'
 import { dbPath } from '../../../src/main/paths'
 import { FakeAdapter } from '../../../src/main/providers/fake'
 import type { ProviderHistoryTurn } from '../../../src/main/providers/types'
-import type { Provider } from '../../../src/shared/types'
 import { textLine } from '../../../src/shared/text'
 import { openDb } from '../../../src/main/store/db'
 import { getExternalSession, listExternalSessions, markSeen, setAppStates, setMarkedDone, setTrackedRecord, setWaitingJudgment, upsertExternalSession, markDriven, setOwnRecord } from '../../../src/main/store/external'
@@ -502,9 +501,10 @@ describe('waiting and seen on the board row', () => {
   })
 
   it('names why it waits: an approval open in Orbit, then a question card, then a question asked in text; Claude desktop alone names none', () => {
-    const waitingOn = (ref: string) => (_: Provider, r: string) => r === ref
-    const reason = (id: string, waiting?: (p: Provider, r: string) => boolean) =>
-      outsideRows(db, '/Users/placeholder', SOURCES, { waiting }).find((r) => r.id === id)!.waitingReason
+    const waitingOn = (ref: string): BoardRowOptions['approvalFor'] =>
+      (_, nativeRef) => nativeRef === ref ? { id: 'held', cut: null, expandable: false } : undefined
+    const reason = (id: string, approvalFor?: BoardRowOptions['approvalFor']) =>
+      outsideRows(db, '/Users/placeholder', SOURCES, { approvalFor }).find((r) => r.id === id)!.waitingReason
 
     const asked = session()
     const askedId = upsertExternalSession(db, asked).id
