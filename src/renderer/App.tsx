@@ -628,7 +628,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             wideDefault={orbit.threadWidth === 'wide'}
                             onBack={() => void orbit.select(backToShift ? shiftRunView(backToShift) : BOARD)}
                             {...(backToShift ? { backTo: 'Shift' } : {})}
-                            onShow={(ref) => void orbit.select(sessionView(ref))}
+                            onShow={(ref) => void orbit.select(sessionView(ref), null, 'continuation')}
                             // New Child Session starts under the card's top session, so it joins this card's tabs. A card
                             // whose top keeps one conversation of its own (the dot) takes none: no button, no `/clear`.
                             parent={family && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}

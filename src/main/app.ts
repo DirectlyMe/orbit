@@ -917,7 +917,6 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const releaseNotes = releaseNotesLoader(releaseNotesFile(__dirname))
   const notifications = new Notifications(db, app.getVersion(), releaseNotes, {
     onChange: () => broadcast({ kind: 'notifications' }),
-    ready: () => updater?.state().ready ?? null,
   })
   // macOS notifications: a session's click opens that session; an update's brings Orbit forward, where it waits.
   const desktop = (open: (link: string) => void) =>
@@ -1250,7 +1249,6 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     // Updates come only to the packaged app, from Orbit's GitHub releases; smoke never looks. electron-updater loads
     // only there (its requests may go through a proxy the environment names), and the launch does not wait on it.
     if (app.isPackaged && !SMOKE) {
-      let lastReady: string | null = null
       updaterLoad = import('electron-updater')
         .then(({ default: { autoUpdater } }) => {
           if (quitGuard.quitting) return undefined
@@ -1259,8 +1257,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
             // The bell lists a downloaded update (told as a notifications change when it changes), and the desktop tells it once.
             onChange: (state) => {
               broadcast({ kind: 'update', ...state })
-              if (state.ready !== lastReady) broadcast({ kind: 'notifications' })
-              lastReady = state.ready
+              notifications.setReady(state.ready)
               updateNotice(state)
             },
             // Restart to update quits as Cmd+Q does: through the quit guard, whose preparation lets Claude and Codex

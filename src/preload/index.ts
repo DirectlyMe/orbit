@@ -113,6 +113,7 @@ const orbit: OrbitBridge = {
   sessions: {
     list: () => ipcRenderer.invoke('orbit:sessions:list'),
     start: (input) => ipcRenderer.invoke('orbit:sessions:start', input),
+    clearNotices: (ref) => ipcRenderer.invoke('orbit:sessions:clearNotices', ref),
     thread: (ref, opts) => ipcRenderer.invoke('orbit:sessions:thread', ref, opts),
     childDefaults: (ref) => ipcRenderer.invoke('orbit:sessions:childDefaults', ref),
     setExtraFolders: (ref, folders) => ipcRenderer.invoke('orbit:sessions:setExtraFolders', ref, folders),
