@@ -18,7 +18,7 @@ import sideStyles from './sideSessions.module.css'
 import { HOST, HostBadge, WorktreeBadge } from './brands'
 import { folderSummary } from './folders'
 import { COLUMN_LOOK, placementLook } from './look'
-import { CardIcon, DoneCheck, PinButton, ReasonTag } from './status'
+import { CardIcon, DoneCheck, PinButton, ReasonTag, type ApproveAction } from './status'
 import { CardChecks } from './ChecksChip'
 import { GitChip } from './GitChip'
 import { TicketChip } from './TicketChip'
@@ -119,6 +119,7 @@ export interface SessionCardProps {
   now: number
   /** Opens its thread inside Orbit. */
   onView(row: OutsideRow): void
+  onApprove?: ApproveAction
   /** Shows its shift (row.shift) on the Shifts tab; without it the card shows no shift line. */
   onViewShift?(shiftRunId: string): void
   /** Opens it in the app it lives in (when it has one). */
@@ -168,6 +169,7 @@ export function SessionCard({
   cardDone = done,
   now,
   onView,
+  onApprove,
   onViewShift,
   onOpen,
   onSetDone,
@@ -273,7 +275,7 @@ export function SessionCard({
       {waitingOn && <WaitingLine row={waitingOn} onOpen={onView} />}
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>
-        <ReasonTag reason={reason} />
+        <ReasonTag reason={reason} row={opens} onApprove={onApprove} />
         {/* One run of text that wraps at spaces: the folder (its full path on hover), the git chip inline, the status. */}
         <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
           <VisuallyHidden>{PROVIDER_LABEL[row.provider]}</VisuallyHidden>

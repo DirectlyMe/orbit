@@ -430,10 +430,10 @@ export function registerIpc(
   }: IpcOptions,
 ): void {
   // A session with a tool approval open in Orbit shows Needs you on the board.
-  const waiting = approvals ? (provider: Provider, ref: string) => approvals.waiting(provider, ref) : undefined
+  const approvalFor = approvals ? (provider: Provider, ref: string) => approvals.forSession(provider, ref)[0] : undefined
   // Every board read: open approvals, the dot's tasks while it is connected, and every task id it named this launch, the
   // same set Orbit's updates to the dot read (so the board's rows and the updates' agree on the dot's own work).
-  const rowOptions = (): BoardRowOptions => ({ waiting, dot: dot?.board?.() ?? null, ...(dot?.taskIds ? { dotTaskIds: dot.taskIds() } : {}) })
+  const rowOptions = (): BoardRowOptions => ({ approvalFor, dot: dot?.board?.() ?? null, ...(dot?.taskIds ? { dotTaskIds: dot.taskIds() } : {}) })
   // Registered with no launch to wait for (a test that is not about one), nothing waits.
   const ready = launch ?? Promise.resolve()
   const handle = (channel: string, fn: (e: IpcMainInvokeEvent, ...args: never[]) => unknown) =>

@@ -5,6 +5,7 @@ import { DOT_PARENT_REF } from '../../shared/dot'
 import type { SessionCost } from '../../shared/cost'
 import { errorMessage } from '../../shared/errors'
 import { isObserved, LAST_TURN, outsideLine, UNKNOWN_MODEL } from '../../shared/outside'
+import { allowShown, type OutsideApproval } from '../../shared/outsideApproval'
 import { runDisplayTitle } from '../../shared/runs'
 import { isActive, needsYouReason } from '../../shared/status'
 import type { GitProgress } from '../../shared/git'
@@ -85,6 +86,8 @@ export interface DotBoard {
   taskIds: ReadonlySet<string>
 }
 
+type HeldApproval = Pick<OutsideApproval, 'id' | 'cut' | 'expandable'>
+
 /**
  * How board rows are built: the rows by provider session and the open checks by session (each built once per board
  * read), open approvals, and the dot's tasks while the dot is connected.
@@ -92,8 +95,8 @@ export interface DotBoard {
 export interface BoardRowOptions {
   rowByRef?: Map<string, string>
   checks?: Map<string, CheckRef[]>
-  /** Whether a tool approval of this session is open in Orbit (it needs Chad too); absent, none is. */
-  waiting?: (provider: Provider, nativeRef: string) => boolean
+  /** The oldest tool approval Orbit holds for this session, when there is one. */
+  approvalFor?: (provider: Provider, nativeRef: string) => HeldApproval | undefined
   dot?: DotBoard | null
   /**
    * Every task id the dot named this launch, whatever its connection: a row of one is the dot's own work (dotTask) even
@@ -155,9 +158,17 @@ const dotJobs = (dot: DotBoard | null | undefined, run: Pick<Run, 'provider' | '
  * when one is held or its record says so (`waits`, by default whenever the record names a reason), and a held approval
  * outranks the record's reason.
  */
-function waitingFields(approval: boolean, reason: NeedsYouReason | undefined, waits = reason !== undefined): Pick<OutsideRow, 'needsYou' | 'waitingReason'> {
-  const waitingReason = needsYouReason(approval && 'approval', reason)
-  return { needsYou: approval || waits, ...(waitingReason ? { waitingReason } : {}) }
+function waitingFields(
+  held: HeldApproval | undefined,
+  reason: NeedsYouReason | undefined,
+  waits = reason !== undefined,
+): Pick<OutsideRow, 'needsYou' | 'waitingReason' | 'approval'> {
+  const waitingReason = needsYouReason(held && 'approval', reason)
+  return {
+    needsYou: !!held || waits,
+    ...(waitingReason ? { waitingReason } : {}),
+    ...(held && allowShown(held, false) ? { approval: { source: 'outside', id: held.id } } : {}),
+  }
 }
 
 /**
@@ -171,7 +182,7 @@ export function outsideRows(
   db: DatabaseSync,
   home: string,
   sources: SessionLinks[],
-  { rowByRef = boardRowsByRef(db), checks = openChecks(db), waiting, dot, dotTaskIds }: BoardRowOptions = {},
+  { rowByRef = boardRowsByRef(db), checks = openChecks(db), approvalFor, dot, dotTaskIds }: BoardRowOptions = {},
 ): OutsideRow[] {
   const tickets = ticketsBySession(db)
   const costs = costsBySession(db)
@@ -197,7 +208,7 @@ export function outsideRows(
       processRunning: s.processRunning,
       opensIn: url ? s.provider : null,
       resumeCommand: resume,
-      ...waitingFields(waiting?.(s.provider, s.nativeRef) ?? false, outsideWaitingReason(s), outsideWaitsOnChad(s)),
+      ...waitingFields(approvalFor?.(s.provider, s.nativeRef), outsideWaitingReason(s), outsideWaitsOnChad(s)),
       ...(s.jobs.length ? { jobs: s.jobs } : {}),
       ...(s.step ? { step: s.step } : {}),
       seenAt: iso(s.seenAt),
@@ -227,7 +238,7 @@ export function runRows(
   db: DatabaseSync,
   home: string,
   sources: SessionLinks[],
-  { rowByRef = boardRowsByRef(db), checks = openChecks(db), waiting, dot, dotTaskIds }: BoardRowOptions = {},
+  { rowByRef = boardRowsByRef(db), checks = openChecks(db), approvalFor, dot, dotTaskIds }: BoardRowOptions = {},
 ): OutsideRow[] {
   const tickets = ticketsBySession(db)
   const costs = costsBySession(db)
@@ -235,7 +246,7 @@ export function runRows(
   const work = workFoldersByRef(db)
   const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
   const shifts = shiftLinks(db)
-  return listBoardRuns(db).map(({ run, instruction, doneAt, waitingReason, parentRef, ...turn }) => {
+  return listBoardRuns(db).map(({ run, instruction, doneAt, waitingReason, approvalId, parentRef, ...turn }) => {
     const at = workFolderIn(work, run.provider, run.nativeRef, run.folder)
     const parentId = parentRowId(dot, rowByRef, run.provider, run.nativeRef, parentRef)
     const step = runStep(run, turn)
@@ -266,7 +277,8 @@ export function runRows(
       processRunning: isObserved(run) ? run.outside.processRunning : isActive(run.status),
       opensIn: url ? run.provider : null,
       resumeCommand: resume,
-      ...waitingFields(run.nativeRef !== null && (waiting?.(run.provider, run.nativeRef) ?? false), waitingReason),
+      ...waitingFields(run.nativeRef ? approvalFor?.(run.provider, run.nativeRef) : undefined, waitingReason),
+      ...(approvalId ? { approval: { source: 'pending' as const, id: approvalId } } : {}),
       seenAt: !run.hasOutput || run.outputSeenAt ? lastActivityAt : null,
       markedDoneAt: doneAt,
       parentId,

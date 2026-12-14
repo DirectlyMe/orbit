@@ -82,6 +82,7 @@ describe('runRows', () => {
       resumeCommand: null,
       needsYou: true,
       waitingReason: 'approval',
+      approval: { source: 'pending', id: expect.any(String) },
       seenAt: expect.any(String),
       markedDoneAt: null,
       parentId: null,
@@ -100,13 +101,24 @@ describe('runRows', () => {
     expect(row(run.id)).toMatchObject({ needsYou: true, waitingReason: 'text' })
     openPending(db, run.id, { providerRequestId: 'q', kind: 'question', prompt: {} })
     expect(row(run.id)).toMatchObject({ needsYou: true, waitingReason: 'question' })
-    openPending(db, run.id, { providerRequestId: 'a', kind: 'approval', prompt: {} })
-    expect(row(run.id)).toMatchObject({ needsYou: true, waitingReason: 'approval' })
+    const first = openPending(db, run.id, { providerRequestId: 'a', kind: 'approval', prompt: {} })
+    const second = openPending(db, run.id, { providerRequestId: 'b', kind: 'approval', prompt: {} })
+    expect(row(run.id)).toMatchObject({ needsYou: true, waitingReason: 'approval', approval: { source: 'pending', id: first.id } })
     closePendingByProviderId(db, run.id, 'a')
+    expect(row(run.id).approval).toEqual({ source: 'pending', id: second.id })
+    closePendingByProviderId(db, run.id, 'b')
     closePendingByProviderId(db, run.id, 'q')
     setWaitsOnYou(db, run.id, false)
     expect(row(run.id)).toMatchObject({ needsYou: false })
     expect(row(run.id).waitingReason).toBeUndefined()
+    expect(row(run.id).approval).toBeUndefined()
+  })
+
+  it('keeps a confirmation requiring an answer in ChatGPT visible without offering quick approval', () => {
+    const run = newRun({ provider: 'dot' })
+    openPending(db, run.id, { providerRequestId: 'confirm', kind: 'approval', prompt: { dot: { title: 'Pick an option' } } })
+    expect(row(run.id).waitingReason).toBe('approval')
+    expect(row(run.id).approval).toBeUndefined()
   })
 
   it("an Orbit-started run's search text is its own instruction, not the title its tracked session row holds", () => {
@@ -217,28 +229,35 @@ describe('filing an outside session', () => {
 })
 
 describe('a tool approval open in Orbit', () => {
-  const waitingOn = (provider: Provider, ref: string) => (p: Provider, r: string) => p === provider && r === ref
+  const approvalFor = (provider: Provider, ref: string, cut: string | null = null) =>
+    (p: Provider, r: string) => p === provider && r === ref ? { id: 'held', cut, expandable: cut !== null } : undefined
 
   it('puts an outside session in Needs you while it waits, by provider and native ref', () => {
     upsertExternalSession(db, { provider: 'claude', nativeRef: 'sess-wait', folder: null, title: 'T', firstMessage: 'x', lastActivityAt: Date.now() })
     expect(outsideRows(db, HOME, SOURCES)[0]!.needsYou).toBe(false)
-    expect(outsideRows(db, HOME, SOURCES, { waiting: waitingOn('claude', 'sess-wait') })[0]!.needsYou).toBe(true)
-    expect(outsideRows(db, HOME, SOURCES, { waiting: waitingOn('codex', 'sess-wait') })[0]!.needsYou).toBe(false)
+    expect(outsideRows(db, HOME, SOURCES, { approvalFor: approvalFor('claude', 'sess-wait') })[0]).toMatchObject({
+      needsYou: true, approval: { source: 'outside', id: 'held' },
+    })
+    expect(outsideRows(db, HOME, SOURCES, { approvalFor: approvalFor('codex', 'sess-wait') })[0]!.needsYou).toBe(false)
+    const cut = outsideRows(db, HOME, SOURCES, { approvalFor: approvalFor('claude', 'sess-wait', 'Input truncated') })[0]!
+    expect(cut.waitingReason).toBe('approval')
+    expect(cut.approval).toBeUndefined()
   })
 
   it('puts a run (a filed outside session) in Needs you while it waits', () => {
     const run = newRun({ provider: 'codex' })
     setNativeRef(db, run.id, 'thread-wait')
-    expect(runRows(db, HOME, SOURCES, { waiting: waitingOn('codex', 'thread-wait') }).find((r) => r.id === run.id)).toMatchObject({
+    expect(runRows(db, HOME, SOURCES, { approvalFor: approvalFor('codex', 'thread-wait') }).find((r) => r.id === run.id)).toMatchObject({
       needsYou: true,
       waitingReason: 'approval',
+      approval: { source: 'outside', id: 'held' },
     })
     expect(row(run.id).needsYou).toBe(false)
     // Over a question it asked in text, the held approval is the reason.
     setRunStatus(db, run.id, 'idle')
     setWaitsOnYou(db, run.id, true)
     expect(row(run.id).waitingReason).toBe('text')
-    expect(runRows(db, HOME, SOURCES, { waiting: waitingOn('codex', 'thread-wait') }).find((r) => r.id === run.id)!.waitingReason).toBe('approval')
+    expect(runRows(db, HOME, SOURCES, { approvalFor: approvalFor('codex', 'thread-wait') }).find((r) => r.id === run.id)!.waitingReason).toBe('approval')
   })
 })
 

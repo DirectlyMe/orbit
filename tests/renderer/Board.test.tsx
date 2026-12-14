@@ -1610,18 +1610,31 @@ describe('Board names why a Needs you card waits', () => {
     expect(chips(within(screen.getByRole('region', { name: 'Working' })).getByRole('listitem', { name: 'Still working' }))).toEqual([])
   })
 
-  it("a group card shows its waiting member's reason, through a side session too", () => {
+  it("a group card approves the waiting side session's request without opening it", async () => {
     const layout: BoardLayout = { groups: [{ id: 'g', label: 'Ops' }], groupOf: { 'claude:a': 'g', 'claude:b': 'g' }, pinned: [] }
+    const approval = { source: 'pending', id: 'plan' } as const
+    const onApprove = vi.fn(async () => ({ ok: true as const }))
+    const onViewSession = vi.fn()
     render(
       <BoardOf
         now={NOW}
-        outside={[session('a', 'Alpha'), session('a1', 'Approve the plan', { parentId: 'a', needsYou: true, waitingReason: 'approval' }), session('b', 'Beta')]}
+        outside={[
+          session('a', 'Alpha'),
+          session('a1', 'Approve the plan', { parentId: 'a', needsYou: true, waitingReason: 'approval', approval }),
+          session('b', 'Beta'),
+        ]}
         layout={layout}
+        onApprove={onApprove}
+        onViewSession={onViewSession}
       />,
     )
     const group = needsYou().getByRole('listitem', { name: 'Ops' })
     expect(group).toHaveTextContent('Waiting on you in Approve the plan')
-    expect(chips(group)).toEqual(['Approval'])
+    const button = within(group).getByRole('button', { name: 'Approve? Approve the plan' })
+    await act(async () => fireEvent.click(button))
+    expect(onApprove).toHaveBeenCalledExactlyOnceWith(approval)
+    expect(onViewSession).not.toHaveBeenCalled()
+    expect(button).toBeDisabled()
   })
 
   it('the sample board shows a card for each reason in Needs you, and none elsewhere', async () => {
@@ -1630,7 +1643,7 @@ describe('Board names why a Needs you card waits', () => {
     const group = await within(column).findByRole('listitem', { name: 'Orbit UI' })
     expect(chips(group)).toEqual(['Asked in text'])
     expect(chips(within(column).getByRole('listitem', { name: 'Draft the pushback email on the renewal notice' }))).toEqual(['Question'])
-    expect(within(column).getAllByText('Approval', { exact: true }).length).toBeGreaterThan(0)
+    expect(within(column).getAllByRole('button', { name: /^Approve\?/ }).length).toBeGreaterThan(0)
     for (const name of ['Previous work', 'Recent · Idle', 'Working']) expect(chips(screen.getByRole('region', { name }))).toEqual([])
   })
 })

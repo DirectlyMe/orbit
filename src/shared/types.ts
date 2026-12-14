@@ -36,6 +36,12 @@ export type StatusKind = 'ready' | 'working' | 'needs_you' | 'ready_to_review' |
  */
 export type NeedsYouReason = 'approval' | 'question' | 'text'
 
+/** An open request the board can approve once, addressed to the same handler as its thread card. */
+export interface BoardApproval {
+  source: 'pending' | 'outside'
+  id: string
+}
+
 /**
  * Every provider Orbit drives: the three agent CLIs, and `dot`, a ChatGPT dot reached over ChatGPT's own messaging (not
  * a CLI). Housekeeping and Tasks choose among a narrower set (their own types).
@@ -426,6 +432,8 @@ export interface OutsideRow {
   needsYou: boolean
   /** Why it waits, while needsYou and the reason is known; absent otherwise (Claude desktop's own flag names none). */
   waitingReason?: NeedsYouReason
+  /** The approval this card can answer directly, when one is available. */
+  approval?: BoardApproval
   /** ISO time Chad last looked at it: focused in Claude desktop or opened from Orbit; null when never. */
   seenAt: string | null
   /** ISO time Chad marked it done (finished with it); null when he has not. */

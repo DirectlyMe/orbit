@@ -11,7 +11,7 @@ import { markCurrent } from '../../shared/modelFamilies'
 import { sessionContextOf } from '../../shared/orbitContext'
 import { linkKind } from '../../shared/urls'
 import { sessionLink } from '../../shared/orbitLinks'
-import { homeRelative as relativeTo, LAST_TURN, OUTSIDE_PLACE, rowTitle, SESSION_HITS_MAX, sessionHit } from '../../shared/outside'
+import { homeRelative as relativeTo, isObserved, LAST_TURN, OUTSIDE_PLACE, rowTitle, SESSION_HITS_MAX, sessionHit } from '../../shared/outside'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
 import { openDeliveryIndex, resumeCommand, runDisplayTitle, runHeader, WAITING_FOR_YOU, WORKING } from '../../shared/runs'
 import { addToolCall, checkSessionTitle, FORK_INTO_DOT, FORK_MID_TURN, FORK_UNREADABLE, holdReply, NOTICE_EVENT_TYPES, sessionKey, withFiles, withNotices } from '../../shared/thread'
@@ -20,6 +20,7 @@ import type { GitProgress } from '../../shared/git'
 import type { LinearTicket, TicketStateType } from '../../shared/tickets'
 import type { ChildDefaults, HeldReply, SessionRef, SessionThread, Thread, ThreadItem } from '../../shared/thread'
 import { isActive, openKinds, runWaitingReason } from '../../shared/status'
+import { describePending } from '../../shared/pendingPrompt'
 import { searchTerms } from '../../shared/text'
 import { addDays, todayLocal } from '../../shared/dates'
 import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, sessionNoticeNumber, updateNotification } from '../../shared/notifications'
@@ -60,7 +61,7 @@ import {
 import { APPEARANCE_KEY, SYSTEM_COLOR } from '../../shared/themes'
 import type { AgentActionResult, AgentAuth, UpdatableProvider } from '../../shared/agents'
 import { APPROVAL_HOOK_KEYS, approvalHookOn, type HookProvider } from '../../shared/approvalHook'
-import type { OutsideApproval } from '../../shared/outsideApproval'
+import { allowShown, type OutsideApproval } from '../../shared/outsideApproval'
 import { offUnlessOn } from '../../shared/onOff'
 import { REMOTE_CONTROL_KEYS, REMOTE_CONTROL_PROVIDERS } from '../../shared/remoteControl'
 import type { RemoteControlDevices, RemoteControlProvider, RemoteControlStatus } from '../../shared/remoteControl'
@@ -394,6 +395,16 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   let outsideApprovals = clone(seed.outsideApprovals ?? [])
   const worktreeCleanup = new Map(Object.entries(clone(seed.worktreeCleanup ?? {})))
   const approvalsOf = (provider: Provider, sessionId: string | null) => clone(outsideApprovals.filter((a) => a.provider === provider && a.sessionId === sessionId))
+  const withHeldApproval = (row: OutsideRow, sessionId: string | null): OutsideRow => {
+    const held = outsideApprovals.find((a) => a.provider === row.provider && a.sessionId === sessionId)
+    if (!held) return row
+    return {
+      ...row,
+      needsYou: true,
+      waitingReason: 'approval',
+      ...(!row.approval && allowShown(held, false) ? { approval: { source: 'outside', id: held.id } } : {}),
+    }
+  }
   /** A run that continues an outside session's history (a fork, or one Orbit took over): that history comes first. */
   const runHistory = new Map<string, ThreadItem[]>(Object.entries(clone(seed.runThreads ?? {})))
   /** The board row each run started from a thread view was started under (main keeps runs.parent_ref; the fixture's rows have no native refs). */
@@ -699,10 +710,13 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   const runRow = (r: Run): OutsideRow => {
     const first = events.find((e) => e.runId === r.id && e.event.type === 'message' && e.event.role === 'user')
     const at = r.lastEventAt ?? r.startedAt
-    const waitingReason = runWaitingReason(r, openPending(r.id).map((p) => p.kind))
+    const open = openPending(r.id)
+    const waitingReason = runWaitingReason(r, open.map((p) => p.kind))
+    const pendingApproval = isObserved(r) ? undefined : open.find((p) => p.kind === 'approval')
+    const view = pendingApproval && describePending(pendingApproval)
     const route = modelRoute(r.model, r.provider)
     const shift = shiftLinkOf(r)
-    return {
+    const row: OutsideRow = {
       id: r.id,
       kind: 'run',
       provider: r.provider,
@@ -720,6 +734,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       resumeCommand: r.nativeRef ? resumeCommand(r, r.nativeRef) : null,
       needsYou: waitingReason !== undefined,
       ...(waitingReason ? { waitingReason } : {}),
+      ...(pendingApproval && view?.kind === 'approval' && !view.acceptBlocked
+        ? { approval: { source: 'pending', id: pendingApproval.id } }
+        : {}),
       seenAt: r.outputSeenAt,
       markedDoneAt: runsDone.get(r.id) ?? null,
       parentId: boardParent(runParents.get(r.id)),
@@ -731,6 +748,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       // As main's shiftLinks: an item's own session, and the thread it was added from, carry its run's link.
       ...(shift ? { shift } : {}),
     }
+    return withHeldApproval(row, r.nativeRef)
   }
 
   const boardGroup = (id: string) => {
@@ -981,7 +999,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       },
     },
     outside: {
-      list: async () => clone(outside.map(withChecks)).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)),
+      list: async () => clone(outside.map((row) => withHeldApproval(withChecks(row), row.id))).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)),
       setDone: async (id, done) => {
         const o = outside.find((x) => x.id === id)
         if (!o) throw new Error(`Unknown outside session ${id}`)
@@ -1601,13 +1619,14 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     },
     // Like main: an answer takes the box away once, and a second answer finds it gone.
     approvals: {
-      answer: async (approvalId: string) => {
-        const before = outsideApprovals.length
+      answer: async (approvalId, answer, sawFull = false) => {
+        const held = outsideApprovals.find((a) => a.id === approvalId)
+        if (!held) return { ok: false, reason: 'gone' }
+        if (answer !== 'deny' && !allowShown(held, sawFull)) return { ok: false, reason: 'not_shown' }
         outsideApprovals = outsideApprovals.filter((a) => a.id !== approvalId)
-        if (outsideApprovals.length === before) return { ok: false as const, reason: 'gone' as const }
         emit({ kind: 'outside' })
         emit({ kind: 'sessions' })
-        return { ok: true as const }
+        return { ok: true }
       },
       full: async (approvalId: string) => seed.outsideApprovalInputs?.[approvalId] ?? null,
     },
