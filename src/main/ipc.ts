@@ -28,6 +28,7 @@ import { type ApprovalHookPaths, approvalHookInfo, setApprovalHook } from './hoo
 import { chromeInstalled } from './chrome'
 import type { ApprovalServer } from './approvals/server'
 import { isValidAnswer } from '../shared/answer'
+import { transaction } from './store/db'
 import { getRun, markOutputSeen } from './store/runs'
 import { boardLayout, joinGroup, leaveGroup, makeGroup, movePin, renameGroup, setPinned, ungroup } from './store/board'
 import { joinSiteGroup, leaveSiteGroup, makeSiteGroup, renameSiteGroup, siteLayout, ungroupSites } from './store/siteGroups'
@@ -695,9 +696,12 @@ export function registerIpc(
     broadcast(board)
     broadcast({ kind: 'outside' })
   })
-  const clearNotices = (session: Parameters<typeof runLink>[0]) => {
+  const removeNotices = (session: Parameters<typeof runLink>[0]) => {
     const link = runLink(session)
-    if (link && clearSessionNotices(db, link)) broadcast({ kind: 'notifications' })
+    return link && clearSessionNotices(db, link)
+  }
+  const clearNotices = (session: Parameters<typeof runLink>[0]) => {
+    if (removeNotices(session)) broadcast({ kind: 'notifications' })
   }
   handle('orbit:sessions:clearNotices', (_e, ref: unknown) => {
     const resolved = resolveSession(db, parseSessionRef(ref))
@@ -735,7 +739,7 @@ export function registerIpc(
     // Its checks close with it (or reopen): Tasks and the cards then reload.
     if ((setSessionDone(db, { type: 'outside', id: id(sessionId, 'session') }, done === true) ?? 0) > 0) notifyTodos()
     broadcast({ kind: 'outside' })
-    if (done === true) onSessionDone({ type: 'outside', id: sessionId as string })
+    if (done === true) onSessionsDone([{ type: 'outside', id: sessionId as string }])
   })
   handle('orbit:outside:scan', async () => {
     await outside.scan()
@@ -846,16 +850,40 @@ export function registerIpc(
       broadcast(changed)
     }
   })
-  /** Marking done clears this session's notices and closes its idle terminals. Running jobs continue. */
-  const onSessionDone = (ref: SessionRef) => {
-    try {
-      const resolved = resolveSession(db, ref)
-      void terminals?.closeIdle(terminalKey('run' in resolved ? resolved.run.id : null, ref))
-      clearNotices('run' in resolved ? resolved.run : resolved.outside)
-    } catch {
-      // A session gone meanwhile has no terminals of its own to close.
+  /** Clear notices and close idle terminals only after the marks commit. Running jobs continue. */
+  const onSessionsDone = (refs: SessionRef[]) => {
+    const keys = new Set<string>()
+    let changed = false
+    for (const ref of refs) {
+      try {
+        const resolved = resolveSession(db, ref)
+        keys.add(terminalKey('run' in resolved ? resolved.run.id : null, ref))
+        if (removeNotices('run' in resolved ? resolved.run : resolved.outside)) changed = true
+      } catch {
+        // A session gone meanwhile has no terminals of its own to close.
+      }
     }
+    if (keys.size) void terminals?.closeIdle(keys)
+    if (changed) broadcast({ kind: 'notifications' })
   }
+  // One transaction and one refresh per affected list, even for a card with hundreds of side sessions.
+  handle('orbit:board:markDone', (_e, input: unknown) => {
+    if (!Array.isArray(input) || !input.length) throw new Error('Invalid sessions')
+    const refs = input.map(parseSessionRef)
+    const checks = transaction(db, () => {
+      let count = 0
+      for (const ref of refs) {
+        const closed = setSessionDone(db, ref, true)
+        if (closed === null) throw new Error('A session is no longer on the board. Try again.')
+        count += closed
+      }
+      return count
+    })
+    if (checks) notifyTodos()
+    if (refs.some((r) => r.type === 'outside')) broadcast({ kind: 'outside' })
+    if (refs.some((r) => r.type === 'run')) broadcast({ kind: 'sessions' })
+    onSessionsDone(refs)
+  })
   // Board sessions: runs and the thread view. Starting and replying go through the supervisor, which
   // broadcasts the run's changes itself; a reply that files an outside session also tells the outside list.
   const sessions: SessionsDeps = {
@@ -996,7 +1024,7 @@ export function registerIpc(
     if (checks === null) throw new Error('Unknown run')
     if (checks > 0) notifyTodos()
     broadcast({ kind: 'sessions' })
-    if (done) onSessionDone({ type: 'run', id: runId as string })
+    if (done) onSessionsDone([{ type: 'run', id: runId as string }])
   })
   handle('orbit:sessions:folders', () => recentFolders(db, 'background'))
   handle('orbit:sessions:checkFolder', (_e, folder: unknown, text: unknown) => {

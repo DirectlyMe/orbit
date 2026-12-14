@@ -7,7 +7,7 @@ import type { Attachment } from '../../shared/attachments'
 import type { StandingList } from '../../shared/standing'
 import type { SiteList } from '../../shared/sites'
 import type { SiteLayout } from '../../shared/siteGroups'
-import { sessionPlacement } from '../../shared/outside'
+import { sessionPlacement, workedAt } from '../../shared/outside'
 import { errorMessage } from '../../shared/errors'
 import { opensStarted } from '../composer/send'
 import type { NewSession, SessionRef } from '../../shared/thread'
@@ -439,8 +439,45 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
 
   const consumeIntent = useCallback(() => setIntent(null), [])
 
-  /** Whether another card open on the board, as it stands now, works in `row`'s worktree. */
-  const shared = (row: OutsideRow) => worktreeShared(row, [...outside, ...sessionRows], boardLayout, doneAt.current, Date.now())
+  // A confirmation or an earlier cleanup can take time. Check against the board as it stands at cleanup.
+  const latest = useRef({ outside, sessionRows, boardLayout })
+  latest.current = { outside, sessionRows, boardLayout }
+  const stillDone = (row: OutsideRow) => {
+    const mark = doneAt.current.get(row.cardKey)
+    const current = latest.current.sessionRows.find((r) => r.cardKey === row.cardKey) ?? latest.current.outside.find((r) => r.cardKey === row.cardKey)
+    return mark && current && workedAt(current) <= Date.parse(mark)
+  }
+  const shared = (row: OutsideRow) => {
+    const board = latest.current
+    return worktreeShared(row, [...board.outside, ...board.sessionRows], board.boardLayout, doneAt.current, Date.now())
+  }
+
+  const cleanWorktree = async (row: OutsideRow, seen: Set<string>) => {
+    // A folder the lists could not read (worktreeUnchecked) is read now, with Chad's own access, before anything else;
+    // so is where a Claude session works now, from its transcript, whatever worktree the lists last knew for it.
+    let tree = row.worktree
+    if (row.provider === 'claude' || (!tree && row.worktreeUnchecked)) {
+      try {
+        tree = (await bridge.board.worktreeOf(rowRef(row))) ?? undefined
+      } catch (err) {
+        setActionError(errorMessage(err))
+        return
+      }
+    }
+    const path = tree?.path
+    if (!path || seen.has(path) || cleaning.current.has(path) || !stillDone(row) || shared({ ...row, worktree: tree })) return
+    seen.add(path)
+    cleaning.current.add(path)
+    try {
+      const cleanup = await bridge.board.cleanUpWorktree(rowRef(row), false)
+      // Reopened while the cleanup ran (possible once the thread view has left for the board): nothing to confirm.
+      if (cleanup.status === 'kept' && stillDone(row)) setKeptWorktrees((q) => [...q.filter((k) => k.row.id !== row.id), { row, cleanup }])
+    } catch (err) {
+      setActionError(errorMessage(err))
+    } finally {
+      cleaning.current.delete(path)
+    }
+  }
 
   return {
     // Ready once the stored layout, labels, rail width and thread width are applied too, so the shell never shows its
@@ -505,7 +542,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
       if (open) await select(sessionView({ type: 'run', id: run.id }), voice ? { voice } : null)
     },
     /**
-     * Marks a board session done, or not done; resolves or rejects to its card. Done also cleans up the worktree the
+     * Marks a session done, optionally with its open side sessions, or reopens it alone. Done also cleans up the worktree the
      * session ran in, once no other card still open on the board works in it (the last one marked done cleans up):
      * removed when nothing would be lost, else kept for the confirm. By the time cleanup settles the done card has
      * moved to Previous work (Recent while pinned) as a new card, so a cleanup failure shows as the app's error. `recorded` runs once the
@@ -513,39 +550,27 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
      * folder the lists could not read (worktreeUnchecked), or a Claude session (its transcript names where it works now,
      * which the lists may not know yet), has its worktree read by main first (board.worktreeOf).
      */
-    setRowDone: async (row: OutsideRow, done: boolean, recorded?: () => void) => {
-      await (row.kind === 'run' ? bridge.sessions.setDone(row.id, done) : bridge.outside.setDone(row.id, done))
+    setRowDone: async (target: { row: OutsideRow; done: boolean } | { rows: OutsideRow[] }, recorded?: () => void) => {
+      // A conservative lower bound on the saved mark. Work that resumes while IPC returns must hold its tree.
+      const at = new Date().toISOString()
+      if ('rows' in target) await bridge.board.markDone(target.rows.map(({ kind, id }) => ({ type: kind, id })))
+      else {
+        const { row, done } = target
+        await (row.kind === 'run' ? bridge.sessions.setDone(row.id, done) : bridge.outside.setDone(row.id, done))
+      }
       recorded?.()
-      if (!done) {
+      if ('row' in target && !target.done) {
+        const { row } = target
         // Reopened: it holds its worktree again, and a confirm still waiting on it no longer applies.
         doneAt.current.delete(row.cardKey)
         setKeptWorktrees((q) => q.filter((k) => k.row.id !== row.id))
         return
       }
-      doneAt.current.set(row.cardKey, new Date().toISOString())
-      // A folder the lists could not read (worktreeUnchecked) is read now, with Chad's own access, before anything else;
-      // so is where a Claude session works now, from its transcript, whatever worktree the lists last knew for it.
-      let tree = row.worktree
-      if (row.provider === 'claude' || (!tree && row.worktreeUnchecked)) {
-        try {
-          tree = (await bridge.board.worktreeOf(rowRef(row))) ?? undefined
-        } catch (err) {
-          setActionError(errorMessage(err))
-          return
-        }
-      }
-      const path = tree?.path
-      if (!path || cleaning.current.has(path) || shared({ ...row, worktree: tree })) return
-      cleaning.current.add(path)
-      try {
-        const cleanup = await bridge.board.cleanUpWorktree(rowRef(row), false)
-        // Reopened while the cleanup ran (possible once the thread view has left for the board): nothing to confirm.
-        if (cleanup.status === 'kept' && doneAt.current.has(row.cardKey)) setKeptWorktrees((q) => [...q.filter((k) => k.row.id !== row.id), { row, cleanup }])
-      } catch (err) {
-        setActionError(errorMessage(err))
-      } finally {
-        cleaning.current.delete(path)
-      }
+      // Every mark must be visible to the shared-worktree check before the first cleanup.
+      const rows = 'rows' in target ? target.rows : [target.row]
+      for (const member of rows) doneAt.current.set(member.cardKey, at)
+      const seen = new Set<string>()
+      for (const member of rows) await cleanWorktree(member, seen)
     },
     /** What the first kept worktree still holds, while the confirm asks about it; null when none waits. */
     keptWorktree: keptWorktrees[0]?.cleanup ?? null,
@@ -559,7 +584,10 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     removeWorktree: async () => {
       const head = keptWorktrees[0]
       if (!head) return
-      if (shared(head.row)) throw new Error('A card open on the board works in this worktree now, so it stays.')
+      const checkOpen = () => {
+        if (!stillDone(head.row) || shared(head.row)) throw new Error('A card open on the board works in this worktree now, so it stays.')
+      }
+      checkOpen()
       const now = await bridge.board.cleanUpWorktree(rowRef(head.row), false)
       if (now.status === 'kept') {
         // Another worktree than the one asked about (its session moved since) or one holding more than it showed.
@@ -567,6 +595,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
           setKeptWorktrees((q) => [{ row: head.row, cleanup: now }, ...q.slice(1)])
           throw new Error('The worktree changed since this asked. Check what it holds now before removing it.')
         }
+        checkOpen()
         await bridge.board.cleanUpWorktree(rowRef(head.row), true)
       }
       setKeptWorktrees((q) => q.slice(1))

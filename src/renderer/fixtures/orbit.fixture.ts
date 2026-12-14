@@ -1818,6 +1818,16 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       get: async () => clone(hours),
     },
     board: {
+      markDone: async (refs) => {
+        const at = new Date().toISOString()
+        for (const ref of refs) {
+          if (ref.type === 'run') runsDone.set(ref.id, at)
+          else outside.find((row) => row.id === ref.id)!.markedDoneAt = at
+          clearNotices(ref)
+        }
+        if (refs.some((r) => r.type === 'outside')) emit({ kind: 'outside' })
+        if (refs.some((r) => r.type === 'run')) emit({ kind: 'sessions' })
+      },
       layout: async () => clone({ groups: boardGroups, groupOf: Object.fromEntries(groupOf), pinned }),
       // Like main: at least two distinct session cards.
       group: async (cardKeys, label) => {

@@ -12,6 +12,7 @@ import { ScreenshotProvider } from './composer/Screenshots'
 import { GoneFolders } from './composer/FolderSet'
 import { CommandList, FileList } from './composer/useSlashMenu'
 import type { BoardFocus } from './board/Board'
+import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
@@ -233,6 +234,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     const at = Date.now()
     return { families: boardFamilies(boardRows, orbit.boardLayout, at), now: at }
   }, [boardRows, orbit.boardLayout, tick]) // eslint-disable-line react-hooks/exhaustive-deps
+  const familyDone = useFamilyDone(families, orbit.setRowDone)
   // Shifts, read on every view: the Shifts tab shows them, and Running now lists their items at work.
   const shifts = useShiftsState(bridge)
   // Running now on the Agents tab: every background job on the board's rows, as of the same minute tick the cards use,
@@ -464,12 +466,13 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     now={now}
                     onView={viewRow}
                     onOpen={(id) => void orbit.openOutside(id)}
-                    onSetDone={orbit.setRowDone}
+                    onSetDone={familyDone.setDone}
                   />
                 ) : undefined
               }
             />
           </div>
+          {familyDone.confirm}
           <WorktreeConfirm kept={orbit.keptWorktree} onKeep={orbit.keepWorktree} onRemove={orbit.removeWorktree} />
           <div className={styles.pane}>
             <div className={styles.strip} {...inertWhen(asking)}>
@@ -646,7 +649,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                                     // The dot is never done (sessionPlacement), so it shows no check.
                                     onSetDone:
                                       !PROVIDER_TRAITS[viewedMember.row.provider].oneConversation
-                                        ? (done) => orbit.setRowDone(viewedMember.row, done, done && viewedId === family.row.id ? () => void orbit.select(BOARD) : undefined)
+                                        ? (done) => familyDone.setDone(viewedMember.row, done, viewedId === family.row.id ? () => void orbit.select(BOARD) : undefined)
                                         : undefined,
                                     pinTitle: pinGroup?.label,
                                     // Pinned as the board keeps it: by its card's key, or by its own from before it was
@@ -671,7 +674,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         families={families}
                         now={now}
                         onOpenOutside={orbit.openOutside}
-                        onSetRowDone={orbit.setRowDone}
+                        onSetRowDone={familyDone.setDone}
                         onRenameRow={orbit.renameRow}
                         onViewSession={viewRow}
                         onApprove={(approval) => approval.source === 'outside'
