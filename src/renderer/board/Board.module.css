@@ -55,6 +55,20 @@
   margin-left: auto;
 }
 
+/* Every board head is as tall as a small button, so the one holding an action (Previous work's collapse, the host
+   filter) is no taller than the rest and every column's hairline is level; the action stays inside the board's scroll
+   box, which clips anything over its top. A narrow column shortens its name rather than widening past its track. */
+.board .columnHead {
+  min-height: var(--size-height-standard-sm);
+}
+
+.board .columnHead h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .column {
   display: flex;
   flex-direction: column;
@@ -342,13 +356,6 @@
 .approveButton.approveButton:not(:disabled) {
   --border-interactive-secondary-hover: var(--fg-system-warning);
   color: var(--fg-system-warning);
-}
-
-/* A board drawn without the shell's host filter (used on its own): the filter at its top right. */
-.toolbar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: calc(-1 * var(--padding-xl));
 }
 
 .hostFilter {

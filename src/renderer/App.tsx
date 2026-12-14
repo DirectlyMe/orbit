@@ -2,7 +2,7 @@ import { Button, Tag, Text } from '@orbit/design-system'
 import { Settings as SettingsIcon } from 'lucide-react'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
-import { HostFilter, useHostFilter } from './board/HostFilter'
+import { useHostFilter } from './board/HostFilter'
 import { OpenExternal, OpenLink } from './openExternal'
 import { SessionNames } from './sessionNames'
 import type { OrbitLink } from '../shared/orbitLinks'
@@ -190,11 +190,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   )
   // Each session's unsent reply, likewise, for a return from another session, card or page.
   const threadDrafts = useDrafts()
-  // The board's host filter, kept here so it sits beside search instead of in a row of its own above the columns.
+  // The host filter, kept here so the board, Sites and a search landing share it.
   const hostFilter = useHostFilter()
   const [host, setHost] = hostFilter
   const { layout, view } = orbit
-  // Command K focuses the search field at the end of the pinned row.
+  // Command K focuses the search field (in the top strip, or at the pinned row's end in the left layout).
   const searchRef = useRef<HTMLInputElement>(null)
   // The local day, turned at midnight even when no follow-up changes, so the count moves with the day.
   const today = useToday()
@@ -278,9 +278,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [])
   // A session opened from elsewhere (the bell) shows: Settings goes even when it was over that same session.
   const dismissSettings = useCallback(() => setSettingsSection(null), [])
-  // The board or Sites is on screen (ready, that view, Settings closed). The host filter shows left of search only then,
-  // filtering either, and holds its place otherwise.
-  const hostFilterShown = orbit.ready && (view.kind === 'board' || view.kind === 'sites') && !settingsOpen
   useEffect(() => setSettingsSection(null), [shownKey])
   // Settings or setup over the content area: the view under it stays laid out, only unseen.
   const covered = settingsOpen || asking
@@ -371,6 +368,21 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // In the top strip before the update arrow (top layout), or at the pinned row's end (left layout). A layout change
+  // mounts it afresh in its new place, an unsent query with it.
+  const searchBar = (
+    <SearchBar
+      ref={searchRef}
+      search={bridge.search}
+      today={today}
+      onOpenSession={(session) => {
+        setSettingsSection(null)
+        void orbit.viewSession({ type: session.kind, id: session.id })
+      }}
+      onLand={landOn}
+    />
+  )
+
   const controls = (
     <>
       {isFixture(bridge) && (
@@ -435,6 +447,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               }}
               controls={controls}
               notice={<UpdateBadge bridge={bridge} onInstall={orbit.installUpdate} />}
+              search={layout === 'top' && searchBar}
               // The open session's title; none while Settings covers it.
               title={settingsOpen ? undefined : sessionTitle}
               titleTickets={settingsOpen ? undefined : viewedRow?.tickets}
@@ -464,21 +477,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 onOpen={openPinned}
                 onMove={(key, beforeKey) => void orbit.movePin(key, beforeKey)}
                 onUnpin={(key) => void orbit.unpin(key)}
-                end={
-                  <>
-                    <HostFilter host={host} onChange={setHost} shown={hostFilterShown} />
-                    <SearchBar
-                      ref={searchRef}
-                      search={bridge.search}
-                      today={today}
-                      onOpenSession={(session) => {
-                        setSettingsSection(null)
-                        void orbit.viewSession({ type: session.kind, id: session.id })
-                      }}
-                      onLand={landOn}
-                    />
-                  </>
-                }
+                // The top strip holds search in the top layout; the rail has no room for it, so it stays here.
+                end={layout === 'left' && searchBar}
                 card={
                   view.kind === 'session' && tabbed && !settingsOpen
                     ? {
@@ -573,6 +573,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       sites={orbit.sites}
                       errors={orbit.sitesErrors}
                       host={host}
+                      onHost={setHost}
                       now={now}
                       fetching={orbit.sitesFetching}
                       onRefresh={orbit.refreshSites}

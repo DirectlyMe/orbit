@@ -6,8 +6,10 @@
   flex: none;
 }
 
+/* Narrower only where its place gives it less room (the top strip beside a thread's title). */
 .field {
   width: 220px;
+  max-width: 100%;
 }
 
 .menu {

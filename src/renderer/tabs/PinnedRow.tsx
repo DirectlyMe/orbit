@@ -29,7 +29,7 @@ export interface PinnedRowProps {
   onUnpin(key: string): void
   /** In a thread of a card with sessions to tab between: that card, whose sessions show where it (or its group) is pinned. */
   card?: FamilyTabsProps
-  /** At the row's far right, outside the tabs' scroller: what sits beside search, then search last. */
+  /** At the row's far right, outside the tabs' scroller: search, in the left layout (the top strip holds it otherwise). */
   end?: ReactNode
   /** The top tabs' labels: names, or only icons (each tab's name still its accessible name and tooltip). */
   labels?: NavLabels
@@ -40,10 +40,10 @@ const keyAt = (target: EventTarget): string | null =>
 
 /**
  * The second row of navigation, under the top strip in every view: Chad's pins as tabs, in the order he pinned
- * them, with (in a thread) the sessions of the card on screen set off by dividers, and `end` (search and what sits
- * beside it) at the far right. The session list replaces pins for that card and its children. It follows the group's
+ * them, with (in a thread) the sessions of the card on screen set off by dividers, and `end` (search, in the left
+ * layout) at the far right. The session list replaces pins for that card and its children. It follows the group's
  * pin if there is one, otherwise it takes the first replaced pin's place or follows all the pins.
- * The row is always drawn, for its end; the tabs scroll sideways in their own area when they do not fit. A tab opens
+ * The row is always drawn, even empty, so the view under it never moves as pins come and go; the tabs scroll sideways in their own area when they do not fit. A tab opens
  * its card or the pinned child's thread. Dragging a tab or its menu's Move left and Move right reorders the pins, and Unpin removes one.
  * The leading tab (the dot's, first in pinnedTabs) stays first: it does not move, and no other tab moves before it.
  * Arrow keys, Home and End move focus between the pinned tabs.

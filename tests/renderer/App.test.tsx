@@ -44,41 +44,54 @@ describe('App', () => {
     expect(await screen.findByRole('region', { name: 'Needs you' })).toBeInTheDocument()
   })
 
-  it('the board host filter sits just before search, not above the columns; off the board it hides but keeps its place', async () => {
+  it('search sits in the top strip before the bell; the host filter sits over the board columns, keeping its choice', async () => {
     // A default agent is stored, as after first-run setup, so the board shows.
     render(<App bridge={createFixtureBridge({ ...sampleSeed(), settings: { 'agent.preferred': 'claude' } })} />)
     await screen.findByRole('region', { name: 'Needs you' })
     const search = screen.getByRole('combobox', { name: 'Search' })
     const main = screen.getByRole('main')
-    // In the pinned row, just above main.
-    const filter = () => main.previousElementSibling!.querySelector<HTMLElement>('[aria-label="Filter by host"]')!
+    // Search is in the top strip, with the tabs, before the update arrow's place and the bell; the pinned row is left
+    // to pins.
+    const strip = screen.getByRole('tab', { name: 'Home' }).closest<HTMLElement>('[data-labels]')!
+    expect(strip).toContainElement(search)
+    expect(search.compareDocumentPosition(screen.getByRole('button', { name: /^Notifications/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(main.previousElementSibling).not.toContainElement(search)
+    // The host filter is on the board, at the right of the last column's head (Needs you), and nowhere in the strips.
+    const filter = () => within(main).getByRole('group', { name: 'Filter by host' })
     const openai = () => within(filter()).getByRole('button', { name: 'OpenAI only' })
     expect(filter()).toBeVisible()
-    // Just before search, which ends the row; no copy above the columns.
-    expect(filter().nextElementSibling).toContainElement(search)
-    expect(filter().nextElementSibling!.nextElementSibling).toBeNull()
-    expect(main.querySelector('[aria-label="Filter by host"]')).toBeNull()
+    expect(within(main).getByRole('heading', { name: 'Needs you' }).parentElement).toContainElement(filter())
+    expect(screen.getAllByRole('group', { name: 'Filter by host' })).toHaveLength(1)
     // It filters the board: an Anthropic card goes when OpenAI is picked.
     expect(within(main).getByRole('listitem', { name: /Rename the billing webhook handlers/ })).toBeInTheDocument()
     fireEvent.click(openai())
     expect(openai()).toHaveAttribute('aria-pressed', 'true')
     expect(within(main).queryByRole('listitem', { name: /Rename the billing webhook handlers/ })).toBeNull()
 
-    // Off the board (under Settings, or another view) it is out of sight and reach but keeps its place, so search does
-    // not move; back on the board its choice is kept.
+    // Under Settings the board, its filter included, is out of sight; Back shows it with its choice.
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(filter()).not.toBeVisible()
+    expect(main.querySelector('[aria-label="Filter by host"]')).not.toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(filter()).toBeVisible()
     expect(openai()).toHaveAttribute('aria-pressed', 'true')
 
+    // Another view has no host filter; back on the board its choice is kept.
     fireEvent.click(screen.getByRole('tab', { name: /Tasks/ }))
     await screen.findByRole('heading', { name: 'Tasks' })
-    expect(filter()).not.toBeVisible()
+    expect(screen.queryByRole('group', { name: 'Filter by host' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Home' }))
     await screen.findByRole('region', { name: 'Needs you' })
     expect(filter()).toBeVisible()
     expect(openai()).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it("in the left layout search stays at the pinned row's end: the rail has no room for it", async () => {
+    render(<App bridge={createFixtureBridge({ ...sampleSeed(), settings: { 'agent.preferred': 'claude', 'ui.layout': 'left' } })} />)
+    const rail = await screen.findByRole('navigation', { name: 'Main navigation' })
+    const search = screen.getByRole('combobox', { name: 'Search' })
+    expect(rail).not.toContainElement(search)
+    expect(screen.getByRole('main').previousElementSibling).toContainElement(search)
+    expect(screen.getAllByRole('combobox', { name: 'Search' })).toHaveLength(1)
   })
 
   it("Home's prompt box keeps unsent text while a card or another page is open", async () => {
