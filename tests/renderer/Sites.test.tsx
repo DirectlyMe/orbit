@@ -35,6 +35,7 @@ function renderSites(props: Partial<SitesProps> = {}, openExternal = vi.fn()) {
     sites: { sites: [], problems: [], collections: [], collectionProblems: [] },
     errors: [],
     host: null,
+    onHost: vi.fn(),
     now: NOW,
     fetching: false,
     onRefresh: vi.fn(async () => {}),
@@ -408,9 +409,8 @@ describe('the Sites tab in the app', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Pricing tier comparison' }))
     await waitFor(() => expect(open).toHaveBeenCalledWith('chatgpt-sites:pricing-tiers'))
 
-    // The host filter beside search shows on Sites too, and narrows it to one provider's sources.
-    const main = screen.getByRole('main')
-    const filter = main.previousElementSibling!.querySelector<HTMLElement>('[aria-label="Filter by host"]')!
+    // The host filter shows at the Sites head's right too, and narrows it to one provider's sources.
+    const filter = screen.getByRole('heading', { name: 'Sites' }).parentElement!.querySelector<HTMLElement>('[aria-label="Filter by host"]')!
     expect(filter).toBeVisible()
     fireEvent.click(within(filter).getByRole('button', { name: 'OpenAI only' }))
     expect(sectionNames()).toEqual(['ChatGPT Sites'])

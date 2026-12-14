@@ -172,23 +172,23 @@ describe('The pinned row in the app', () => {
     expectRowAboveMain(pinRow())
   })
 
-  it('with nothing pinned the row holds only search, plus a thread\'s card sessions', async () => {
+  it('with nothing pinned the row is drawn empty (search is in the top strip), plus a thread\'s card sessions', async () => {
     const bridge = createFixtureBridge(seed([]))
     render(<App bridge={bridge} />)
     await screen.findByRole('listitem', { name: 'Vendor review' })
-    const onlySearch = () => {
+    const emptyRow = () => {
       const row = screen.getByRole('main').previousElementSibling as HTMLElement
-      expect(row).toContainElement(screen.getByRole('combobox', { name: 'Search' }))
+      expect(row).not.toContainElement(screen.getByRole('combobox', { name: 'Search' }))
       expect(within(row).queryAllByRole('tab')).toHaveLength(0)
     }
     expect(queryPinRow()).not.toBeInTheDocument()
-    onlySearch()
-    // A thread of a card with no side sessions: still only search.
+    emptyRow()
+    // A thread of a card with no side sessions: still empty.
     fireEvent.click(screen.getByRole('button', { name: 'Open Vendor review' }))
     await shownView(bridge, 'session:outside:s1')
     expect(queryPinRow()).not.toBeInTheDocument()
     expect(queryFamilyRow()).not.toBeInTheDocument()
-    onlySearch()
+    emptyRow()
     // A thread of a card with side sessions: the row holds its sessions alone.
     fireEvent.click(navTab('Home'))
     // Its card opens the side session waiting on Chad.
@@ -399,7 +399,7 @@ describe('The pinned row in the app', () => {
       expect(scrolled).toContain(screen.getByRole('listitem', { name: 'Quiet work' }))
     })
 
-    it('a card the shell host filter hides: the filter beside search goes back to every host, then the card flashes', async () => {
+    it('a card the shell host filter hides: the filter over the columns goes back to every host, then the card flashes', async () => {
       localStorage.setItem('orbit.board.host', 'codex')
       render(<App bridge={createFixtureBridge(seed(['group:quiet']))} />)
       const pin = await findPinTab('Quiet work')
@@ -427,7 +427,7 @@ describe('The pinned row in the app', () => {
     })
   })
 
-  it("unpinning the only pinned tab from its menu removes the row's tabs, leaving search; the navigation never moved", async () => {
+  it("unpinning the only pinned tab from its menu removes the row's tabs, leaving the row; the navigation never moved", async () => {
     const bridge = createFixtureBridge(seed(['claude:pm']))
     const pin = vi.spyOn(bridge.board, 'pin')
     render(<App bridge={bridge} />)
@@ -440,7 +440,7 @@ describe('The pinned row in the app', () => {
     })
     expect(pin).toHaveBeenCalledWith('claude:pm', false)
     await waitFor(() => expect(queryPinRow()).not.toBeInTheDocument())
-    expect(screen.getByRole('main').previousElementSibling).toContainElement(screen.getByRole('combobox', { name: 'Search' }))
+    expect(within(screen.getByRole('main').previousElementSibling as HTMLElement).queryAllByRole('tab')).toHaveLength(0)
     await expectNavUntouched()
   })
 
@@ -730,7 +730,7 @@ describe('PinnedRow', () => {
     const tab = pinTab(/^SAMPLE-5009 ?Alpha$/)
     expect(within(tab).getByText('SAMPLE-5009')).toBeInTheDocument()
     expect(within(tab).queryByRole('button')).toBeNull()
-    expect(pinTab('Bravo')).not.toHaveTextContent('INT-')
+    expect(pinTab('Bravo')).not.toHaveTextContent('SAMPLE-')
   })
 
   it('with no pins and no card, the row still draws its end', () => {

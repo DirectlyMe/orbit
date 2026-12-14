@@ -26,8 +26,8 @@ describe('NavTabs', () => {
     render(<App bridge={bridge} />)
     const working = await screen.findByRole('region', { name: 'Working' })
     fireEvent.click(await within(working).findByRole('button', { name: '5 Linear tickets, 3 done' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /^SAMPLE-7548 · / }))
-    await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/linear\.app\/[^/]+\/issue\/SAMPLE-7548(\/|$)/)))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^DEMO-31 · / }))
+    await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/linear\.app\/[^/]+\/issue\/DEMO-31(\/|$)/)))
   })
 
   it("an open session's title sits in the top strip, follows its card's tabs, and leaves with the thread", async () => {
@@ -57,6 +57,12 @@ describe('NavTabs', () => {
     await waitFor(() => expect(stripTitle()).toHaveTextContent('Orbit: child sessions'))
     const link = await screen.findByRole('button', { name: '3 side sessions: show them' })
     expect(link.textContent).toBe('+3 side sessions')
+    // The link is laid out in the column right of the title, before search and the controls, so it takes room there
+    // rather than hanging over them; the title's own column holds the title alone.
+    const right = screen.getByRole('combobox', { name: 'Search' }).closest('[class*="stripRight"]')!
+    expect(right).toContainElement(link)
+    expect(link.compareDocumentPosition(screen.getByRole('combobox', { name: 'Search' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(stripTitle()!.parentElement).not.toContainElement(link)
     fireEvent.click(link)
     const list = screen.getByRole('list', { name: 'Sessions on this card' })
     fireEvent.click(within(list).getByRole('button', { name: 'Open Orbit: approval signal' }))

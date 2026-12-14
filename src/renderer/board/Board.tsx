@@ -53,8 +53,8 @@ export interface BoardProps {
   onFocused?(): void
   now?: number
   /**
-   * The host filter (useHostFilter, kept by the shell, which draws it beside search so the board spends no row on it).
-   * Without it the board keeps its own and draws it above the columns.
+   * The host filter (useHostFilter), kept by the shell so Sites and search share it; drawn at the columns' top right.
+   * Without it the board keeps its own.
    */
   hostFilter?: HostFilterState
 }
@@ -187,11 +187,6 @@ export function Board({
   useFocusFlash(pageRef, cardSelector, focusShown ? focus : null, onFocused)
   return (
     <div ref={pageRef} className={styles.page}>
-      {!hostFilter && (
-        <div className={styles.toolbar}>
-          <HostFilter host={host} onChange={setHost} />
-        </div>
-      )}
       {fold?.error && <SettingsError error={fold.error} />}
       {error && (
         <Text variant="body-sm" tone="system-destructive" role="alert">
@@ -199,26 +194,27 @@ export function Board({
         </Text>
       )}
       <div className={styles.board} style={{ gridTemplateColumns: BOARD_COLUMNS.map((c) => (c.column === 'previous' && previousFolded ? 'auto' : 'minmax(200px, 1fr)')).join(' ') }}>
-        {BOARD_COLUMNS.map((col) => {
+        {BOARD_COLUMNS.map((col, i) => {
           const inColumn = cards.filter((c) => c.column === col.column)
           if (col.column === 'previous' && previousFolded)
             return (
               <FoldedColumn key={col.column} column={col.column} label={col.label} count={inColumn.length} autoFocus={refocus} onExpand={() => setFolded(false)} />
             )
-          const collapse = `Collapse ${col.label}`
           const space = drag.target({ kind: 'column', column: col.column })
+          // The last head holds the host filter, at the columns' top right; Previous work's holds its collapse.
+          const action =
+            i === BOARD_COLUMNS.length - 1 ? (
+              <HostFilter host={host} onChange={setHost} />
+            ) : fold && col.column === 'previous' ? (
+              <FoldButton label={`Collapse ${col.label}`} autoFocus={refocus} onClick={() => setFolded(true)} />
+            ) : undefined
           return (
             <section key={col.column} aria-label={col.label} className={styles.column}>
               <ColumnHead
                 icon={<ColumnIcon column={col.column} spin={inColumn.some((c) => placementLook(c).spin)} />}
                 label={col.label}
                 count={inColumn.length}
-                action={
-                  fold &&
-                  col.column === 'previous' && (
-                    <FoldButton label={collapse} autoFocus={refocus} onClick={() => setFolded(true)} />
-                  )
-                }
+                action={action}
               />
               <ul {...space.props} className={[styles.cards, space.active ? styles.dropSpace : ''].filter(Boolean).join(' ')}>
                 {inColumn.map((c) => {
