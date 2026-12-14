@@ -801,3 +801,17 @@ CREATE TABLE IF NOT EXISTS shift_items (
 CREATE INDEX IF NOT EXISTS shift_items_group ON shift_items(group_id);
 CREATE INDEX IF NOT EXISTS shift_items_shift_run ON shift_items(shift_run_id);
 CREATE INDEX IF NOT EXISTS shift_items_run ON shift_items(run_id);
+
+-- The turn authorized to delegate, and each worker it started. Keep the limits across a relaunch.
+CREATE TABLE IF NOT EXISTS delegation_turns (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS delegation_workers (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  lead_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  corrected INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_delegation_lead ON delegation_workers(lead_id, seq);

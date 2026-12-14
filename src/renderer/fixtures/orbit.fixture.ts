@@ -2,6 +2,7 @@
  * Fixture data for UI development and screenshots: an in-memory OrbitBridge. Loaded only when window.orbit is
  * absent and ORBIT_FIXTURES=1; the app labels it "Fixture data" whenever it is in use.
  */
+import { delegationRunKey } from '../../shared/delegation'
 import { checkGroupLabel, childPinKey, fitGroupLabel, GROUP_KEYS_MAX, groupCardKey, isPinnableKey, isSessionCardKey, oneRowPerCard, parseCardKey, sessionCardKey, sessionRefKey } from '../../shared/board'
 import { attachmentExtension, attachmentKind, attachmentsTitle, fileNames, isFile, withImages } from '../../shared/attachments'
 import type { Attachment, StoredAttachment } from '../../shared/attachments'
@@ -1874,7 +1875,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       start: async (input) => {
         if (!input.text.trim() && !input.images?.length) throw new Error('Invalid message')
         if (!input.folder.startsWith('/')) throw new Error(`No folder at ${input.folder}`)
-        const { parent, images, ...rest } = input
+        const { parent, images, delegation, ...rest } = input
         if (parent?.fork) {
           const blocked = childDefaults(parent.ref).forkBlocked[input.provider]
           if (blocked) throw new Error(blocked)
@@ -1887,6 +1888,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         const context = view?.thread && !native ? sessionContextOf({ title: view.title, folder: view.folder, thread: view.thread }) : null
         const text = context ? `${input.text.trim()}\n\n${context}` : input.text.trim()
         const r = startBoardRun({ ...rest, text, images: saveAttachments(images) }, native ? items : [], 'orbit', parent?.ref.id)
+        if (delegation) settings.set(delegationRunKey(r.id), delegation)
         return clone(r)
       },
       thread: async (ref) => sessionThread(ref),

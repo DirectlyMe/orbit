@@ -1,3 +1,4 @@
+import { queueDelegatedReply, delegationMessage, workerStartGuard } from './sessionTools/delegation'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
@@ -19,7 +20,7 @@ import { usableExtraFolders, validateExtraFolders } from './extraFolders'
 import { FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { markRecorded } from './attachments'
 import { discardKeeper, listKeepers } from './keeper/client'
-import { assertNotStopped, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError } from './providers/types'
+import { assertNotStopped, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError, type DeliveryGuard } from './providers/types'
 import type { NormalizedEvent, ProviderAdapter, ProviderHistory, RequestAnswer, RunConfig, StopOutcome, TerminalLaunch } from './providers/types'
 import { applyRecord, UNKNOWN_HOLD, type OrbitHold } from './outside/observe'
 import { connectedWithin, readHistoryCapped, reconcileRun, type Reconciled } from './recovery'
@@ -91,6 +92,7 @@ export interface StartOptions {
    * and rejects the start. For rows that must exist exactly when the run does.
    */
   onCreated?: (run: Run) => void
+  workerSignal?: AbortSignal
 }
 
 /** Whether `path` is a folder that is there now. */
@@ -315,6 +317,7 @@ export interface SupervisorOptions {
   terminalPromptWaitMs?: number
   /** Whether runs get Orbit's session tools (RunConfig.sessionTools): only while their socket listens. Default yes. */
   sessionTools?: () => boolean
+  routerAvailable?: () => boolean
   /** A run's Chrome by its provider (RunConfig.chrome), read as each run starts or resumes. Absent: left to the provider. */
   chrome?: (provider: Provider) => boolean | undefined
 }
@@ -1207,7 +1210,7 @@ export class RunSupervisor {
     // The adapter emits run.started while start() is pending, so native_ref is stored before start resolves; the
     // explicit write in launch covers adapters that do not.
     const cfg = { ...this.configFor(run), ...(opts.forkFrom ? { forkFrom: opts.forkFrom.nativeRef } : {}) }
-    await this.launch(run, cfg, firstMessage, seq)
+    await this.launch(run, cfg, firstMessage, seq, workerStartGuard(this.db, run, this.opts, opts.workerSignal))
     return getRun(this.db, run.id)!
   }
 
@@ -1216,19 +1219,25 @@ export class RunSupervisor {
    * that calls a command is on its way like a direct one (sendEntry): what is sent while the run starts waits behind
    * it, and goes once the run is idle (a failed start, or one a Stop came to, drops it).
    */
-  private async launch(run: Run, cfg: RunConfig, message: UserMessage, seq: number): Promise<void> {
+  private async launch(run: Run, cfg: RunConfig, message: UserMessage, seq: number, beforeWrite?: () => void): Promise<void> {
     const entry = message.command ? this.outbox.push(run.id, message, { stored: false }) : undefined
     const handle = this.outbox.sendSignal(run.id, entry)
     let ended: TurnEnd | null = null
     try {
       this.enterFolder(run)
-      const { nativeRef } = await this.adapters[run.provider].start(cfg, message, handle.signal)
+      const outgoing = cfg.sessionTools ? delegationMessage(this.db, run, message, seq, this.opts) : message
+      const { nativeRef } = await this.adapters[run.provider].start(cfg, beforeWrite ? { ...outgoing, beforeWrite } : outgoing, handle.signal)
       await this.syncLaunch(run.id, cfg)
       if (setNativeRef(this.db, run.id, nativeRef)) this.notify('onCardMoved', run)
       const now = this.requireRun(run.id)
       if (now.status === 'starting') this.transition(now, 'running')
     } catch (err) {
       ended = this.startFailed(run.id, message.text, seq, err)
+      if (beforeWrite) {
+        this.broadcast()
+        this.announce(ended)
+        throw markRecorded(err)
+      }
     } finally {
       handle.done()
     }
@@ -1265,7 +1274,7 @@ export class RunSupervisor {
    * the session), and StoppedBeforeSendError for a Stop begun while the session was resumed (the log shows it, then an
    * uncertain delivery: it never reached the session).
    */
-  async continueRun(runId: string, message: UserMessage): Promise<void> {
+  async continueRun(runId: string, message: UserMessage, beforeDelivery?: DeliveryGuard): Promise<void> {
     this.assertOpen()
     // Nothing goes into a run while its Stop is under way: it would reach the child Stop is about to end, or wait behind
     // a command only to be dropped once the Stop resolves.
@@ -1295,6 +1304,10 @@ export class RunSupervisor {
       this.assertOpen()
       if (handle.signal.aborted) throw new StopUnderWayError()
       run = this.requireRun(runId)
+      if (beforeDelivery) {
+        if (command || isActive(run.status) || this.outbox.list(runId).length) throw new Error('A delegated correction cannot be queued. Wait for the worker to finish.')
+        beforeDelivery()
+      }
     } catch (err) {
       handle.done()
       throw err
@@ -1303,13 +1316,14 @@ export class RunSupervisor {
     // waited for it cannot go there now.
     if (isObserved(run)) {
       this.dropWaiting(runId)
-      return this.send(runId, message, true, handle)
+      return this.send(runId, message, true, handle, undefined, beforeDelivery)
     }
-    if (!command && this.outbox.list(runId).length === 0) return this.send(runId, message, true, handle)
+    const separate = command || (isActive(run.status) && queueDelegatedReply(this.db, run))
+    if (!separate && this.outbox.list(runId).length === 0) return this.send(runId, message, true, handle, undefined, beforeDelivery)
     handle.done()
     // A command never steers into a running turn: it waits for the turn to end. Once anything waits (or is on its way),
     // everything sent after it, text too, waits behind it in the order typed.
-    if (this.outbox.list(runId).length > 0 || (command && isActive(run.status))) {
+    if (this.outbox.list(runId).length > 0 || (separate && isActive(run.status))) {
       this.outbox.push(runId, message)
       this.notify('onThreadChanged', run)
       return
@@ -1418,16 +1432,16 @@ export class RunSupervisor {
    * that refuses it (StopUnderWayError), after it StoppedBeforeSendError. `entry`'s row goes as the run records it.
    * `checked`: continueRun checked the run's extra folders just now (a direct send), so deliver does not again.
    */
-  private async send(runId: string, message: UserMessage, checked: boolean, handle = this.outbox.sendSignal(runId), entry?: OutboxEntry): Promise<void> {
+  private async send(runId: string, message: UserMessage, checked: boolean, handle = this.outbox.sendSignal(runId), entry?: OutboxEntry, beforeDelivery?: DeliveryGuard): Promise<void> {
     // A Stop begun after this send began, even one already done, keeps it from the session.
     try {
-      await this.deliver(runId, message, handle.signal, checked, entry)
+      await this.deliver(runId, message, handle.signal, checked, entry, beforeDelivery)
     } finally {
       handle.done()
     }
   }
 
-  private async deliver(runId: string, message: UserMessage, signal: AbortSignal, checked: boolean, entry?: OutboxEntry): Promise<void> {
+  private async deliver(runId: string, message: UserMessage, signal: AbortSignal, checked: boolean, entry?: OutboxEntry, beforeDelivery?: DeliveryGuard): Promise<void> {
     // The TUI in Orbit's terminal is the session's one writer while it runs.
     if (this.terminalHeld.has(runId)) throw new Error(TERMINAL_HOLDS)
     // Model and effort picks made before this send reach the session first (settled either way: a refused pick fails
@@ -1470,9 +1484,11 @@ export class RunSupervisor {
       if (signal.aborted) throw new StopUnderWayError()
       // A command must lead its message, so it cannot carry the text that never arrived; that goes first, on its own.
       if (message.command && unsent.some((m) => !m.command)) throw new Error(NEVER_STARTED_COMMAND)
-      return this.startFresh(run, withUnsent(unsent, message), unsent[0]?.forkedFrom, entry)
+      beforeDelivery?.()
+      return this.startFresh(run, withUnsent(unsent, message), unsent[0]?.forkedFrom, entry, beforeDelivery && (() => beforeDelivery(true)))
     }
     const steer = isActive(run.status)
+    if (steer && beforeDelivery) throw new Error('The worker started another turn. Wait for it to finish.')
     // A provider that runs nowhere on this Mac (the dot) posts it with an id of its own, stored with the message: the one
     // it was first posted with when this is Send again, so a post that did land is never posted twice.
     const posted = withRequestId(run.provider, message)
@@ -1494,6 +1510,7 @@ export class RunSupervisor {
     })
     let remote: RemoteSend | null = null
     let touched = false
+    let dispatched = false
     try {
       // Begun inside the try, so a failure from here on (even reopening the run) settles it.
       remote = PROVIDER_TRAITS[run.provider].local ? null : this.remoteSendBegins(run, recordedSeq)
@@ -1514,10 +1531,29 @@ export class RunSupervisor {
       }
       // A Stop begun while the session was resumed (under way or done by now): the message must not reach the session.
       assertNotStopped(signal)
-      await adapter.send(runId, posted, signal)
+      beforeDelivery?.()
+      const prepare = run.provider !== 'dot' && (this.opts.sessionTools?.() ?? true)
+        ? () => delegationMessage(this.db, run, posted, recordedSeq, this.opts)
+        : undefined
+      if (steer && run.provider === 'codex' && prepare) await adapter.send(runId, posted, signal, prepare)
+      else {
+        const outgoing = !steer && prepare ? prepare() : posted
+        const beforeWrite = () => {
+          beforeDelivery?.(true)
+          dispatched = true
+        }
+        await adapter.send(runId, beforeDelivery ? { ...outgoing, beforeWrite } : outgoing, signal)
+      }
       if (run.nativeRef) this.appHeld.delete(run.nativeRef)
       remote?.settle()
     } catch (err) {
+      if (beforeDelivery && !dispatched && !signal.aborted && !(err instanceof WriterHeldError)) {
+        restoreRun(this.db, runId, run, { unmovedSince: recordedSeq })
+        this.recordUncertain(runId, message.text, { messageSeq: recordedSeq, resend: 'none' })
+        undoTakeover()
+        this.broadcast()
+        throw markRecorded(err)
+      }
       // Every refusal from here comes after the run recorded the message: the log says it was not sent, Send again can
       // send it, and its files stay with that record (isRecorded).
       try {
@@ -1534,6 +1570,7 @@ export class RunSupervisor {
       // after the failure is recorded so a stop's own events never replace the error. A Codex thread keeps its
       // mapping: a turn that started despite a timed-out turn/start still records its output into this run.
       if (touched && takenOver && run.provider === 'claude') await adapter.stop(runId).catch(() => {})
+      if (beforeDelivery) throw markRecorded(err)
     }
   }
 
@@ -1703,6 +1740,7 @@ export class RunSupervisor {
     message: UserMessage,
     forkedFrom: string | undefined,
     entry?: OutboxEntry,
+    beforeWrite?: () => void,
   ): Promise<void> {
     const posted = withRequestId(run.provider, message)
     // An outbox entry's row goes in the same commit as the message, as deliver records one.
@@ -1714,6 +1752,7 @@ export class RunSupervisor {
         final: true,
         ...withImages(message.images),
         ...(forkedFrom ? { forkedFrom } : {}),
+        ...(beforeWrite ? { automaticCorrection: true as const } : {}),
         ...withCommand(message),
         ...requestIdField(posted),
       })
@@ -1723,7 +1762,7 @@ export class RunSupervisor {
     this.transition(run, 'starting', { error: null, allowTerminal: true })
     this.broadcast()
     const { nativeRef: _old, ...base } = this.configFor(run)
-    await this.launch(run, forkedFrom ? { ...base, forkFrom: forkedFrom } : base, posted, seq)
+    await this.launch(run, forkedFrom ? { ...base, forkFrom: forkedFrom } : base, posted, seq, beforeWrite)
   }
 
   /** Refuses a send to `runId` while Orbit closes or the run's Stop is under way. */
@@ -1773,7 +1812,7 @@ export class RunSupervisor {
   private async neverStarted(run: Run): Promise<UserEvent[] | null> {
     const adapter = this.adapters[run.provider]
     if (!adapter.hasRecord || !run.nativeRef || run.status !== 'failed' || isObserved(run)) return null
-    const events = listEventsForRun(this.db, run.id)
+    const events = listEventsForRun(this.db, run.id).filter((e) => e.type !== 'message' || !e.automaticCorrection)
     if (events.some((e) => e.type === 'turn.completed')) return null
     try {
       if (await adapter.hasRecord(run.nativeRef)) return null

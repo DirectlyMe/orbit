@@ -88,8 +88,10 @@ const fakeCheck: typeof runCheck = async (input) => {
 }
 
 /** A runner on the shared supervisor and store, as a launch builds it. */
-const newRunner = () =>
-  new ShiftRunner({
+const runners: ShiftRunner[] = []
+const releases: (() => void)[] = []
+const newRunner = () => {
+  const created = new ShiftRunner({
     db,
     runs: {
       startRun: (p, m, o) => supervisor.startRun(p, m, o),
@@ -122,6 +124,9 @@ const newRunner = () =>
     now: () => clock ?? Date.now(),
     log: (m) => logs.push(m),
   })
+  runners.push(created)
+  return created
+}
 
 beforeEach(() => {
   prior = process.env['ORBIT_HOME']
@@ -160,10 +165,15 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
   // Here, not in the test: a test that times out has not reached its own cleanup when the next one sets up.
   setBackgroundAccess(() => true)
-  runner.close()
+  // close() stops new work. An item may still be reading its worktree before it records
+  // the outcome. Let each launch finish its queued writes while its own database is open.
+  for (const launch of runners) launch.close()
+  for (const release of releases.splice(0)) release()
+  const ids = db.prepare('SELECT id FROM shift_items').all()
+  await Promise.all(runners.splice(0).flatMap((launch) => ids.map(({ id }) => launch.drain(String(id)))))
   db.close()
   if (prior === undefined) delete process.env['ORBIT_HOME']
   else process.env['ORBIT_HOME'] = prior
@@ -201,6 +211,7 @@ const finish = (runId: string, text = 'Done.') => {
 const holdStarts = (then?: () => void) => {
   const held = { entered: false, release: () => {} }
   const gate = new Promise<void>((resolve) => (held.release = resolve))
+  releases.push(held.release)
   claude.checkModel = async () => {
     held.entered = true
     await gate
@@ -384,6 +395,7 @@ describe('ShiftRunner', () => {
     const runId = itemOf(a.id).runId!
     let release = () => {}
     checkGate = new Promise<void>((resolve) => (release = resolve))
+    releases.push(release)
     finish(runId, 'Fixed the rows. Should I archive old ones too?')
     await waitUntil(() => expect(checkCalls).toHaveLength(1))
     // The housekeeper's judgment lands while the check runs: no request is open, so the check goes on.

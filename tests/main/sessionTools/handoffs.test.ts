@@ -21,6 +21,9 @@ import { markContinuedElsewhere, setTrackedRecord, upsertExternalSession } from 
 import { appendEvent, deliverySince, finalAnswerSince, getRun, lastMessageSeq } from '../../../src/main/store/runs'
 import { RunSupervisor } from '../../../src/main/supervisor'
 import { WriterHeldError } from '../../../src/main/providers/types'
+import { delegationRunKey, DELEGATION_KEY, parseDelegation } from '../../../src/shared/delegation'
+import { withoutDelegation } from '../../../src/shared/orbitContext'
+import { setSetting } from '../../../src/main/store/settings'
 import { DEFAULT_MODEL } from '../../../src/shared/models'
 import { runTurnLive } from '../../../src/shared/runs'
 import { sessionLink } from '../../../src/shared/orbitLinks'
@@ -734,5 +737,207 @@ describe('transcriptPage', () => {
   it('says when there is nothing before the given message', () => {
     expect(transcriptPage([item(1, 1)], 1)).toBe('Its transcript has 1 message; there are none before message 1.')
     expect(transcriptPage([])).toBe('Its transcript is empty.')
+  })
+})
+
+describe('automatic model delegation', () => {
+  const sol = { model: 'gpt-6.2-sol', provider: 'codex', role: 'execute', prompt: 'Check this change' }
+  const configure = (over: object = {}) => setSetting(db, DELEGATION_KEY, JSON.stringify({ ...parseDelegation(null), strategy: 'balanced', ...over }))
+
+  it('gives the selected lead a plan only on the wire, starts standard-speed workers and limits a worker to one correction', async () => {
+    const lead = await session({ delegation: 'economy', fast: true })
+    const prompt = adapters.claude.callsOf('start')[0]!.firstMessage
+    expect(prompt).toContain('economy automatic delegation')
+    expect(prompt).toContain(sol.model)
+    expect(prompt).not.toContain('fable')
+    expect(withoutDelegation(prompt)).toBe('Placeholder parent ask')
+    expect(withoutDelegation(prompt.slice(prompt.indexOf('<orbit_context>')))).toBe('')
+    expect(lead.title).toBe('Placeholder parent ask')
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    expect(child).toMatchObject({ fast: false, effort: 'high', model: sol.model, permissionProfile: lead.permissionProfile })
+    expect(adapters.codex.callsOf('start')[0]!.firstMessage).toContain('Never delegate')
+    await expect(tools.start(child.id, sol)).rejects.toThrow('delegated worker')
+    finish(child, 'ready')
+    const repair = { session: linkOf(child), prompt: 'Fix the failing check.' }
+    await tools.send(lead.id, repair)
+    finish(child, 'corrected')
+    await expect(tools.send(lead.id, repair)).rejects.toThrow('one follow-up')
+    finish(lead, 'done')
+    await sup.continueRun(lead.id, { text: 'Next', images: [] })
+    await expect(tools.send(lead.id, repair)).rejects.toThrow('from this request')
+  })
+
+  it('checks eligibility again at start and follow-up, including route and role', async () => {
+    configure()
+    const lead = await session()
+    deps.providerShown = (provider) => provider !== 'codex'
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('not enabled')
+    delete deps.providerShown
+    await expect(tools.start(lead.id, { ...sol, role: 'review' })).rejects.toThrow('not enabled for review')
+    await expect(tools.start(lead.id, { ...sol, model: 'gpt-6.1-terra' })).rejects.toThrow('not enabled')
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    finish(child, 'ready')
+    configure({ crossProvider: false })
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('not enabled')
+    await expect(tools.send(lead.id, { session: linkOf(child), prompt: 'Again' })).rejects.toThrow('not enabled')
+    await tools.start(lead.id, { model: 'claude-opus-5-5', role: 'review', prompt: 'Review the result' })
+    expect(adapters.claude.callsOf('start').at(-1)!.firstMessage).toContain('independent reviewer')
+    const reviewer = newestRun()
+    finish(reviewer, 'done')
+    await sup.continueRun(reviewer.id, { text: '/compact', images: [], command: { name: 'compact', args: '' } })
+    expect(adapters.claude.callsOf('send').at(-1)!.text).toBe('/compact')
+    configure({ strategy: 'off' })
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('not enabled')
+  })
+
+  it('never lets simultaneous starts bypass the two live and four total limits, resetting on a new request', async () => {
+    const lead = await session({ delegation: 'balanced' })
+    const children = () => db.prepare('SELECT run_id FROM delegation_workers').all().map(row => getRun(db, String(row.run_id))!)
+    const results = await Promise.allSettled([1, 2, 3].map(() => tools.start(lead.id, sol)))
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(2)
+    expect(children()).toHaveLength(2)
+    for (const child of children()) finish(child, 'ready')
+    for (let i = 0; i < 2; i++) {
+      await tools.start(lead.id, sol)
+      finish(newestRun(), 'ready')
+    }
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('Four workers')
+    finish(lead, 'complete')
+    expect(db.prepare('SELECT seq FROM delegation_turns WHERE run_id = ?').get(lead.id)?.seq).toBe(-1)
+    await sup.continueRun(lead.id, { text: 'Next', images: [] })
+    await tools.start(lead.id, sol)
+    expect(children()).toHaveLength(5)
+  })
+
+  it('respects a session override, returning to the default and disabling it on a live session', async () => {
+    configure()
+    const lead = await session({ delegation: 'off' })
+    expect(adapters.claude.callsOf('start')[0]!.firstMessage).toBe('Placeholder parent ask')
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('off')
+    finish(lead, 'done')
+    setSetting(db, delegationRunKey(lead.id), '')
+    await sup.continueRun(lead.id, { text: 'Do more', images: [] })
+    expect(adapters.claude.callsOf('send').at(-1)!.text).toContain('balanced automatic delegation')
+    finish(lead, 'done')
+    setSetting(db, delegationRunKey(lead.id), 'off')
+    await sup.continueRun(lead.id, { text: 'Done', images: [] })
+    expect(adapters.claude.callsOf('send').at(-1)!.text).toContain('delegation is off')
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('off')
+  })
+
+  it('refuses a worker cancelled or stopped before its run is committed', async () => {
+    const lead = await session({ delegation: 'economy' })
+    const controller = new AbortController()
+    adapters.codex.checkModel = async () => controller.abort()
+    await expect(tools.start(lead.id, sol, controller.signal)).rejects.toThrow('no longer working')
+    adapters.codex.checkModel = async () => finish(lead, 'cancelled')
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('no longer working')
+    expect(newestRun().id).toBe(lead.id)
+    expect(adapters.codex.callsOf('start')).toHaveLength(0)
+  })
+
+  it('checks permission again when a failed Claude worker needs a fresh start', async () => {
+    configure()
+    const lead = await session()
+    await tools.start(lead.id, { model: 'claude-sonnet-5-5', role: 'execute', prompt: 'Investigate' })
+    const worker = newestRun()
+    adapters.claude.emit(worker.id, { type: 'run.failed', message: 'no transcript' })
+    adapters.claude.hasRecord = async () => {
+      configure({ strategy: 'off' })
+      return false
+    }
+    await expect(tools.send(lead.id, { session: linkOf(worker), prompt: 'Try again' })).rejects.toThrow('not enabled')
+    expect(adapters.claude.callsOf('start')).toHaveLength(2)
+  })
+
+  it('checks the current provider policy after resuming a worker for correction', async () => {
+    configure()
+    const lead = await session()
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    finish(child, 'done')
+    adapters.codex.beforeResume = () => configure({ crossProvider: false })
+    await expect(tools.send(lead.id, { session: linkOf(child), prompt: 'Private correction' })).rejects.toThrow('not enabled')
+    expect(adapters.codex.callsOf('send')).toHaveLength(0)
+    expect(getRun(db, child.id)?.status).toBe('idle')
+    expect(deliverySince(db, child.id, 0)).toBe('unsent')
+  })
+
+  it('preserves the correction when a fresh launch fails before writing', async () => {
+    const lead = await session({ delegation: 'balanced' })
+    await tools.start(lead.id, { model: 'claude-sonnet-5-5', role: 'execute', prompt: 'Inspect' })
+    const child = newestRun()
+    adapters.claude.emit(child.id, { type: 'run.failed', message: 'no transcript' })
+    adapters.claude.hasRecord = async () => false
+    adapters.claude.startError = new Error('spawn failed')
+    await expect(tools.send(lead.id, { session: linkOf(child), prompt: 'Again' })).rejects.toThrow('spawn failed')
+    adapters.claude.startError = undefined
+    await tools.send(lead.id, { session: linkOf(child), prompt: 'Retry' })
+    expect(withoutDelegation(adapters.claude.callsOf('start').at(-1)!.firstMessage)).toBe('Inspect\n\nRetry')
+    expect(db.prepare('SELECT corrected FROM delegation_workers WHERE run_id = ?').get(child.id)?.corrected).toBe(1)
+  })
+
+  it('checks again inside the provider just before writing a correction', async () => {
+    configure()
+    const lead = await session()
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    finish(child, 'done')
+    const send = adapters.codex.send.bind(adapters.codex)
+    adapters.codex.send = async (...args) => {
+      configure({ crossProvider: false })
+      await send(...args)
+    }
+    await expect(tools.send(lead.id, { session: linkOf(child), prompt: 'Again' })).rejects.toThrow('not enabled')
+    expect(adapters.codex.callsOf('send')).toHaveLength(0)
+    expect(getRun(db, child.id)?.status).toBe('idle')
+    expect(deliverySince(db, child.id, 0)).toBe('unsent')
+    expect(db.prepare('SELECT corrected FROM delegation_workers WHERE run_id = ?').get(child.id)?.corrected).toBe(0)
+  })
+
+  it('reserves a correction before writing, even when the response times out', async () => {
+    const lead = await session({ delegation: 'balanced' })
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    finish(child, 'done')
+    adapters.codex.sendError = new Error('timeout')
+    const args = { session: linkOf(child), prompt: 'Again' }
+    await expect(tools.send(lead.id, args)).rejects.toThrow('timeout')
+    await expect(tools.send(lead.id, args)).rejects.toThrow('one follow-up')
+  })
+
+  it('keeps separate Claude follow-ups in order with one budget per request', async () => {
+    const lead = await session({ delegation: 'balanced' })
+    const seq = () => Number(db.prepare('SELECT seq FROM delegation_turns WHERE run_id = ?').get(lead.id)?.seq)
+    let previous = seq()
+    for (const text of ['One', 'Two']) await sup.continueRun(lead.id, { text, images: [] })
+    expect(seq()).toBe(previous)
+    expect(adapters.claude.callsOf('send')).toHaveLength(0)
+    for (const text of ['One', 'Two']) {
+      finish(lead, 'done')
+      await vi.waitFor(() => expect(adapters.claude.callsOf('send').at(-1)?.text).toContain(text))
+      expect(seq()).toBeGreaterThan(previous)
+      previous = seq()
+    }
+  })
+
+  it('keeps Codex skill input eligible for delegation', async () => {
+    const lead = await session({ provider: 'codex', model: 'gpt-6.2-astra', delegation: 'balanced' })
+    finish(lead, 'ready')
+    await sup.continueRun(lead.id, { text: '/feature task', images: [], command: { name: 'feature', args: 'task' } })
+    expect(adapters.codex.callsOf('send').at(-1)?.text).toContain('balanced automatic delegation')
+  })
+
+  it('keeps delegation out of outside sessions and refuses a disconnected router', async () => {
+    configure({ roles: { 'claude-opus-5-5': ['lead'], 'openrouter/auto': ['execute'] } })
+    const lead = await session()
+    expect(adapters.claude.callsOf('start')[0]!.firstMessage).not.toContain('openrouter/auto')
+    await expect(tools.start(lead.id, { ...sol, model: 'openrouter/auto' })).rejects.toThrow('not enabled')
+    finish(lead, 'done')
+    db.prepare("UPDATE runs SET origin='external' WHERE id=?").run(lead.id)
+    await sup.continueRun(lead.id, { text: 'Continue', images: [] })
+    expect(adapters.claude.callsOf('send').at(-1)!.text).not.toContain('enabled balanced')
   })
 })

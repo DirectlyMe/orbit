@@ -347,6 +347,7 @@ export interface IpcOptions {
    * saved.
    */
   openrouter?: Pick<OpenRouterService, 'status' | 'refresh' | 'saveKey' | 'removeKey'>
+  routerAvailable?: () => boolean
   /**
    * Shifts (the Shifts page, Add to a shift, a thread's shift link): its runner starts and stops runs, and `changed`
    * tells the page and the board rows an edit landed. Without it groups and items can still be read and edited, but
@@ -423,6 +424,7 @@ export function registerIpc(
     remoteControl,
     dot,
     openrouter,
+    routerAvailable,
     shifts,
     openSession = () => {
       throw new Error('Orbit cannot open sessions from links here')
@@ -847,6 +849,7 @@ export function registerIpc(
     threadChanged: (key) => broadcast({ kind: 'thread', key }),
     ...(held ? { held } : {}),
     ...(providerShown ? { providerShown } : {}),
+    routerAvailable,
     ...(approvals ? { approvals } : {}),
     ...(shells ? { shells } : {}),
     waitingFor: (runId) => supervisor.heldFor(runId),

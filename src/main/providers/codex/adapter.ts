@@ -1,3 +1,5 @@
+import type { OutgoingMessage } from '../types'
+import { withoutDelegation } from '../../../shared/orbitContext'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { PassThrough, type Readable, type Writable } from 'node:stream'
@@ -1077,7 +1079,7 @@ export class CodexAdapter implements ProviderAdapter {
    * disk and never writes the original), then sends the first message as its first turn, or runs the Codex command it
    * calls.
    */
-  async start(cfg: RunConfig, firstMessage: UserMessage, signal?: AbortSignal): Promise<{ nativeRef: string }> {
+  async start(cfg: RunConfig, firstMessage: OutgoingMessage, signal?: AbortSignal): Promise<{ nativeRef: string }> {
     // A command is checked before the thread starts, so a /goal with no objective starts nothing.
     const command = firstMessage.command ? codexCommand(firstMessage.command) : null
     // A model on a route Orbit cannot take (OpenRouter with no key) is refused here, before any Codex call.
@@ -1219,11 +1221,11 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   /** Runs a Codex command (CODEX_COMMANDS) the message calls; any other message, a skill's included, goes as a turn. */
-  async send(runId: string, message: UserMessage, signal?: AbortSignal): Promise<void> {
+  async send(runId: string, message: OutgoingMessage, signal?: AbortSignal, onNewTurn?: () => UserMessage): Promise<void> {
     const session = this.sessions.get(runId)
     if (!session) throw new Error(`No live Codex session for run ${runId}`)
     const command = message.command ? codexCommand(message.command) : null
-    return command ? this.runCommand(session, command, signal) : this.deliver(session, message, signal)
+    return command ? this.runCommand(session, command, signal) : this.deliver(session, message, signal, onNewTurn)
   }
 
   /**
@@ -1232,18 +1234,21 @@ export class CodexAdapter implements ProviderAdapter {
    * one, the only one Codex loads), so the skill is the one its folder has now. A Stop since the send began (`signal`
    * aborted) keeps it from the thread (StoppedBeforeSendError).
    */
-  private async deliver(session: Session, message: UserMessage, signal?: AbortSignal): Promise<void> {
+  private async deliver(session: Session, message: OutgoingMessage, signal?: AbortSignal, onNewTurn?: () => UserMessage): Promise<void> {
     // A turn Codex is about to run for a command it just answered: the message steers into it once it starts.
     if (session.ownTurn && !session.activeTurnId) await waitAtMost(session.ownTurn.started, this.opts.ownTurnTimeoutMs ?? OWN_TURN_MS)
     return this.withRoots(skillsFolder(session), session.threadId, async (roots) => {
-      const input = [...(await this.skillInputs(session.folder, message)), ...userInput(message)]
+      const skills = await this.skillInputs(session.folder, message)
+      // Only a new turn gets a new delegation budget, including a steer that lost the race with completion.
+      const begin = () => this.startTurn(session, [...skills, ...userInput(onNewTurn?.() ?? message)], signal, message.beforeWrite)
       // A Stop while the skills were prepared or the lock waited, or the session let go (stop): the message never
       // reaches the thread.
       this.assertStillSending(session, signal)
       const turnId = session.activeTurnId
-      if (!turnId) return this.landing(session.threadId, roots, () => this.startTurn(session, input, signal))
+      if (!turnId) return this.landing(session.threadId, roots, begin)
+      if (message.beforeWrite) throw new Error('The worker already has an active turn. Wait for it to finish.')
       try {
-        await this.landing(session.threadId, roots, () => this.sendPrompt(session, 'turn/steer', { threadId: session.threadId, expectedTurnId: turnId, input }))
+        await this.landing(session.threadId, roots, () => this.sendPrompt(session, 'turn/steer', { threadId: session.threadId, expectedTurnId: turnId, input: [...skills, ...userInput(message)] }))
       } catch (err) {
         // Codex refused the steer because the turn finished between our check and the steer, so the message starts the
         // next turn. A steer that timed out may still land: it fails, rather than risk sending the message twice.
@@ -1251,7 +1256,7 @@ export class CodexAdapter implements ProviderAdapter {
         if (refused && session.activeTurnId !== turnId && this.sessions.get(session.runId) === session) {
           // A Stop that came while the steer was answered: the message starts no turn after it.
           this.assertStillSending(session, signal)
-          return this.landing(session.threadId, roots, () => this.startTurn(session, input, signal))
+          return this.landing(session.threadId, roots, begin)
         }
         throw err
       }
@@ -2284,7 +2289,7 @@ export class CodexAdapter implements ProviderAdapter {
     await this.call('thread/settings/update', { threadId, environments } satisfies ThreadSettingsUpdateParams)
   }
 
-  private async startTurn(session: Session, input: UserInput[], signal?: AbortSignal): Promise<void> {
+  private async startTurn(session: Session, input: UserInput[], signal?: AbortSignal, beforeWrite?: () => void): Promise<void> {
     // A change of the folders being given to the thread lands first, so this turn runs with them; one chained while
     // this waited (another foldersChanged) too, so the turn never names roots an apply is sending at the same time.
     while (session.applying) await session.applying
@@ -2303,6 +2308,7 @@ export class CodexAdapter implements ProviderAdapter {
       summary: 'auto',
       ...(newExtras ? { runtimeWorkspaceRoots: rootsFor(session.folder, newExtras) } : {}),
     }
+    beforeWrite?.()
     const send = newExtras ? ++session.rootsSends : 0
     // Asked from now: Codex may warn that it drops the tier before turn/start answers (the warning handler reads it).
     const before = session.tier
@@ -2707,7 +2713,7 @@ function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
 const userMessageText = (item: Extract<ThreadItem, { type: 'userMessage' }>): string => promptText(item.content)
 
 /** A prompt's text parts without the file lines Orbit sends ahead of the text: what Chad typed. */
-const promptText = (input: readonly UserInput[]): string => textWithoutFileLines(input.flatMap((c) => (c.type === 'text' ? [c.text] : []))).text
+const promptText = (input: readonly UserInput[]): string => withoutDelegation(textWithoutFileLines(input.flatMap((c) => (c.type === 'text' ? [c.text] : []))).text)
 
 const HISTORY_STATUS: Record<Turn['status'], ProviderHistoryTurn['status']> = {
   completed: 'completed',

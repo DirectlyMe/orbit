@@ -438,6 +438,7 @@ describe('Claude history', () => {
     ['files alone, cut', 'Attached file "q3.csv": /Users/c/Library/Application Support/Orbit/Da…', 'Attached file'],
     // Cut short inside the words: left as it was, for recovery's prefix match.
     ['cut in the words', 'Sum the tot…', 'Sum the tot…'],
+    ['cut in delegation', 'Sum the totals <orbit_context> Orbit delegation for this request The user enabled…', 'Sum the totals'],
   ])('claude history reads a last-prompt carrying file lines (%s) as what was typed', async (_, text, userText) => {
     const content =
       [prompt('Sum the totals', '2026-11-20T00:00:00.000Z'), ...filler(1.5), lastPrompt(text), orphanToolUse('2026-11-20T00:05:00.000Z')].join('\n') + '\n'

@@ -27,12 +27,14 @@ export function MenuList({
   onClose,
   className,
   disabledClassName,
+  footer,
 }: {
   label: string
   items: MenuItem[]
   onClose(): void
   className?: string
   disabledClassName?: string
+  footer?: ReactNode
 }) {
   const id = useId()
   const listRef = useRef<HTMLDivElement>(null)
@@ -98,6 +100,7 @@ export function MenuList({
           )
         })}
       </DropdownMenuList>
+      {footer}
     </DropdownMenu>
   )
 }

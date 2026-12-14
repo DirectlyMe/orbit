@@ -87,6 +87,8 @@ export type ComposerMode =
        * (RunSettings). Absent: the model's words alone.
        */
       agent?: RunAgent
+      /** An Orbit run at the top of a card, whose delegation strategy can change here. */
+      delegationRunId?: string
       /** The session's earlier prompts, oldest first, read when Up is pressed: what Up and Down step through. */
       prompts?(): readonly string[]
       /** What the session's work cost, its own and its side sessions', shown just before the week's ratio; none without it. */

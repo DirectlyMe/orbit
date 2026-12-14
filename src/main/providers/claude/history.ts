@@ -182,6 +182,11 @@ const FILE_BLOCK_START = /(?:^|\n)Attached (?:file|PDF) "/
  * before the block are what was typed.
  */
 function lastPromptText(text: string): string {
+  // Claude collapses whitespace in this preview and can cut the policy before its closing tag.
+  if (text.endsWith('…')) {
+    const policy = text.search(/<orbit_context>\s+Orbit delegation for this request\b/)
+    if (policy !== -1) return orFilePrompt(typedParts(text.slice(0, policy).trimEnd()))
+  }
   const parts = typedParts(text)
   if (parts.files.length > 0 || !text.endsWith('…')) return orFilePrompt(parts)
   const cut = text.search(FILE_BLOCK_START)

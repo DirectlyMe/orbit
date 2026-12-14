@@ -233,6 +233,21 @@ export function otherModelRoute(model: ModelInfo): ModelInfo | undefined {
   return other?.retired ? undefined : other
 }
 
+/**
+ * Picker defaults for Claude models offered through Antigravity. Explicit choices always win.
+ */
+export function effectiveModelVisibility(overrides: Record<string, boolean>, claudeUnavailable: boolean, geminiUnavailable: boolean, geminiDefault?: string) {
+  if (geminiUnavailable || (!claudeUnavailable && !geminiDefault)) return overrides
+  const savedGeminiModel = findModel(geminiDefault, 'gemini')
+  const defaults = providerCatalog('gemini').flatMap((model): [string, true][] => {
+    const key = modelKey(model.id, 'gemini')
+    if (key === model.id || model.retired || overrides[key] !== undefined || overrides[model.id] === false) return []
+    // An old saved Gemini default names its route via agent.preferred. With no usable Claude CLI, offer current cloud models.
+    return model === savedGeminiModel || (claudeUnavailable && model.current !== false) ? [[key, true]] : []
+  })
+  return defaults.length ? { ...overrides, ...Object.fromEntries(defaults) } : overrides
+}
+
 /** Whether the model shows in pickers. Claude Code is the default when both CLIs offer the same model. */
 export function modelShown(model: ModelInfo, shown: Record<string, boolean>): boolean {
   if (model.retired) return false

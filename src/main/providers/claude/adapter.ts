@@ -1,3 +1,4 @@
+import type { OutgoingMessage } from '../types'
 import { spawn as spawnChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
@@ -520,7 +521,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   /** Resolves once the run's keeper answered (untilAnswered); a Stop before that refuses it (StoppedBeforeSendError). */
-  async start(cfg: RunConfig, firstMessage: UserMessage, signal?: AbortSignal): Promise<{ nativeRef: string }> {
+  async start(cfg: RunConfig, firstMessage: OutgoingMessage, signal?: AbortSignal): Promise<{ nativeRef: string }> {
     const bin = await this.bin.get()
     const fastGap = await this.fastNeeds(cfg)
     // Read before anything spawns: an image that cannot be read refuses the start.
@@ -534,6 +535,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     const session = this.newSession({ ...this.fastSlowed(cfg, fastGap), nativeRef })
     this.spawnProc(session, false, bin, skills)
     this.sessions.set(cfg.runId, session)
+    try {
+      firstMessage.beforeWrite?.()
+    } catch (err) {
+      this.close(cfg.runId)
+      throw err
+    }
     this.emit(cfg.runId, { type: 'run.started', nativeRef })
     for (const p of byPath) session.sentFiles.add(p)
     this.write(session, line)
@@ -545,7 +552,7 @@ export class ClaudeAdapter implements ProviderAdapter {
    * Written immediately, even mid-turn: the CLI folds it into the running turn or queues it. Resolves once a keeper
    * still starting answers (untilAnswered).
    */
-  async send(runId: string, message: UserMessage, signal?: AbortSignal): Promise<void> {
+  async send(runId: string, message: OutgoingMessage, signal?: AbortSignal): Promise<void> {
     const session = this.sessions.get(runId)
     if (!session) throw new Error(`No live Claude session for run ${runId}`)
     // Read before writing: an image that cannot be read refuses the send.
@@ -564,6 +571,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     assertNotStopped(signal)
     // A child blind to the skills, kept for what holds it, takes the message without them: the run says why (M3, N4).
     const held = session.busy || session.dropping || proc.requests.size > 0 || proc.unstarted > 0
+    if (held && message.beforeWrite) throw new Error('The worker is still busy. Wait for it to finish.')
+    message.beforeWrite?.()
     const wait = !proc.blind ? null : held ? 'turn' : session.jobsPending ? 'jobs' : 'quiet'
     for (const p of byPath) session.sentFiles.add(p)
     this.write(session, line)
