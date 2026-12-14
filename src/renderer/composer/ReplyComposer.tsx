@@ -12,6 +12,7 @@ import { useModels } from '../state/useModels'
 import { CostChip } from '../usage/CostChip'
 import { ComposerShell, type ShellProps, type ShellShift } from './ComposerShell'
 import { NO_FOLDERS, useExtraFolders } from './FolderSet'
+import { DelegationPicker } from './DelegationPicker'
 import { RunSettings } from './RunSettings'
 import { PROVIDER_LABEL } from './send'
 import type { ComposerMode } from './SessionComposer'
@@ -103,6 +104,9 @@ function ReplyFacts({ mode }: { mode: ReplyComposerMode }) {
         <Text variant="body-sm" tone="tertiary" as="span" className={styles.fact}>
           {model}
         </Text>
+      )}
+      {mode.delegationRunId && mode.model && (
+        <DelegationPicker choice={{ model: mode.model, provider: mode.provider }} runId={mode.delegationRunId} />
       )}
       {mode.folder && (
         <Text variant="body-sm" tone="tertiary" as="span" className={styles.fact} title={mode.folder}>

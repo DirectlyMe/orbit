@@ -23,6 +23,7 @@ import type { VoiceStart } from '../views'
 import { useEndSessionVoice } from '../voice/VoiceProvider'
 import { ComposerShell, HELD, type ShellProps, type ShellShift } from './ComposerShell'
 import { updateDraft, useDraftHolder, useDraftValue } from './drafts'
+import { DelegationPicker } from './DelegationPicker'
 import { FolderPicker } from './FolderPicker'
 import { NO_FOLDERS, useExtraFolders, useRecentFolders } from './FolderSet'
 import { ModelPicker } from './ModelPicker'
@@ -82,6 +83,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
   // for a switch back, and sends none. Main refuses any it will not take, the main folder among them, at the start. A
   // list back to the box's own (none, or a child's top session's) is no pick, so the draft holds nothing to keep.
   const kept = useDraftHolder(draft)
+  const delegation = useDraftValue(kept, 'delegation')
   const own = child?.defaults.extraFolders ?? NO_FOLDERS
   const extras = useDraftValue(kept, 'extraFolders') ?? own
   const extraFolders = traits.local && extras.length > 0 ? { extraFolders: extras } : {}
@@ -95,6 +97,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
   const newSession = (text: string, images: Attachment[], command?: string): NewSession => ({
     ...picks.choice, folder: folder!, permissionProfile: picks.permission, text,
     ...extraFolders,
+    ...(delegation && traits.local && !child ? { delegation } : {}),
     ...withImages(images),
     ...(child ? { parent: { ref: child.defaults.parent, fork: forking } } : {}),
     ...(command === undefined ? {} : { command }),
@@ -104,7 +107,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
   // A session started takes the draft's folders with it, as the box's text goes.
   const start = async (input: NewSession, said?: VoiceStart): Promise<unknown> => {
     const started = await folderCheck.start(input, said)
-    if (started !== HELD) updateDraft(kept, { extraFolders: null })
+    if (started !== HELD) updateDraft(kept, { extraFolders: null, delegation: undefined })
     return started
   }
   // Add to a shift: the box's words to Night shift, in its folder (Scratch is none), on the model picked here (none
@@ -186,6 +189,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
           />
           {traits.local && (
             <>
+              {!child && <DelegationPicker choice={picks.choice} disabled={sending} strategy={delegation} onPick={(next) => updateDraft(kept, { delegation: next })} />}
               <FolderPicker
                 value={picks.folder}
                 recent={picks.recent}

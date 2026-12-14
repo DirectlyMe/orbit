@@ -27,6 +27,7 @@ import type { SiteSession } from '../shared/sites'
 import { SearchBar } from './search/Search'
 import type { SearchTarget } from './search/Search'
 import { NotificationBell } from './NotificationBell'
+import { DelegationControls, useDelegationControls } from './composer/DelegationPicker'
 import { SettingsPage, type SettingsSection } from './SettingsPage'
 import { UpdateBadge } from './UpdateBadge'
 import { SetupPage } from './setup/SetupPage'
@@ -273,6 +274,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // and a live voice conversation are all still there on Back. Any change of view (a search hit, a link) leaves Settings
   // for it, and so does picking a tab, a pin or a hit for the view already under it.
   const settingsOpen = settingsSection !== null
+  const delegation = useDelegationControls(bridge, setSettingsSection)
   const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [])
   // A session opened from elsewhere (the bell) shows: Settings goes even when it was over that same session.
   const dismissSettings = useCallback(() => setSettingsSection(null), [])
@@ -408,6 +410,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     // failure shows on the error line.
     <OpenExternal.Provider value={orbit.openExternal}>
     <OpenLink.Provider value={orbit.openLink}>
+    <DelegationControls.Provider value={delegation}>
     <SessionNames.Provider value={sessionName}>
       {/* While setup shows, dialogs (rendered under document.body, outside the inert parts) and Settings' Escape stand down. */}
       <SetupCovers.Provider value={asking}>
@@ -730,6 +733,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
         </ImageViewer>
       </SetupCovers.Provider>
     </SessionNames.Provider>
+    </DelegationControls.Provider>
     </OpenLink.Provider>
     </OpenExternal.Provider>
   )

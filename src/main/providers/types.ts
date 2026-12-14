@@ -6,6 +6,14 @@ import type { Skill } from '../skills/discover'
 
 export type { NormalizedEvent, Provider, RequestAnswer }
 
+// Recheck at preparation boundaries. Reserve the one allowed correction only on dispatch.
+export type DeliveryGuard = (dispatch?: boolean) => void
+
+// Only the provider receives this hook. Call after asynchronous preparation, immediately before dispatch.
+export interface OutgoingMessage extends UserMessage {
+  beforeWrite?: () => void
+}
+
 export interface RunConfig {
   runId: string
   folder: string
@@ -253,12 +261,12 @@ export interface ProviderAdapter {
    * send's (the supervisor aborts it when a Stop begins): aborted before the message reaches the session, the start
    * rejects with StoppedBeforeSendError and the message is never sent.
    */
-  start(cfg: RunConfig, firstMessage: UserMessage, signal?: AbortSignal): Promise<{ nativeRef: string }>
+  start(cfg: RunConfig, firstMessage: OutgoingMessage, signal?: AbortSignal): Promise<{ nativeRef: string }>
   /**
    * Sends a message (its images as saved under Orbit's attachments folder); steers or queues if mid-turn. Aborted
    * (`signal`, as for start) before the message reaches the session, it rejects with StoppedBeforeSendError.
    */
-  send(runId: string, message: UserMessage, signal?: AbortSignal): Promise<void>
+  send(runId: string, message: OutgoingMessage, signal?: AbortSignal, onNewTurn?: () => UserMessage): Promise<void>
   /**
    * Throws when the message calls a command this provider cannot run as given (a /goal with no objective, a Codex
    * command with attached files), so it is refused before anything is recorded. Absent: every message can be sent.

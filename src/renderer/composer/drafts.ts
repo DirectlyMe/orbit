@@ -1,5 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
+import type { DelegationStrategy } from '../../shared/delegation'
 import type { Attachment } from '../../shared/attachments'
 
 /**
@@ -18,6 +19,7 @@ interface DraftState {
   files: PendingAttachment[]
   /** A start box's extra folders; null until it picks any (a child's box then shows its top session's). */
   extraFolders: string[] | null
+  delegation: DelegationStrategy | undefined
   reading: { count: number; bytes: number }
   problem: string | null
   sending: boolean
@@ -36,6 +38,7 @@ export const newDraft = (): Draft => ({
   text: '',
   files: [],
   extraFolders: null,
+  delegation: undefined,
   reading: { count: 0, bytes: 0 },
   problem: null,
   sending: false,
@@ -90,7 +93,7 @@ export const useDrafts = (): Drafts => useState<Drafts>(() => new Map())[0]
  * session's), no note on a file left out, nothing being read or sent.
  */
 const empty = (d: Draft) =>
-  !d.text && d.files.length === 0 && d.extraFolders === null && !d.problem && d.reading.count === 0 && !d.sending
+  !d.text && d.files.length === 0 && d.extraFolders === null && !d.delegation && !d.problem && d.reading.count === 0 && !d.sending
 
 /** Nothing to keep: empty, and no box showing it. */
 const spent = (d: Draft) => empty(d) && d.listeners.size === 0

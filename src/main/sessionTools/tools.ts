@@ -35,6 +35,7 @@ import { parseSessionLink, readSessionText, THEIR_WORDS } from './read'
 import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
 import { oneDiscoveryPerAction } from '../skills/discover'
+import { authorizeWorker } from './delegation'
 import { waitBudgetMs } from './launch'
 import type { ShowNotice } from '../notices'
 import { trimmedText } from '../../shared/guards'
@@ -277,8 +278,11 @@ async function startSideSession(
   // Any provider (Chad, 2026-12-04: a Codex session may start a Claude one, without asking), on the parent's permission
   // profile and in a folder it reaches.
   const choice = childChoice(deps.db, parent, args)
+  const access = authorizeWorker(deps.db, parent, choice, raw.role, deps, signal)
+  if (access && !args.model) throw new Error('Automatic delegation requires an explicit eligible model.')
   const input = {
     ...choice,
+    ...(access ? { fast: false } : {}),
     folder: await childFolder(parent, choice.provider, args.folder, deps.home),
     permissionProfile: parent.permissionProfile,
     text: args.prompt,
@@ -293,8 +297,15 @@ async function startSideSession(
       top,
       () =>
         new Promise<void>((written) => {
-          assertRoomUnder(deps.db, top)
-          started = startSession(deps, input, undefined, () => written())
+          assertRoomUnder(deps.db, top, undefined, !!access)
+          started = startSession(deps, input, undefined, (run) => {
+            if (access) {
+              const current = authorizeWorker(deps.db, callingRun(deps.db, runId), choice, raw.role, deps, signal)
+              if (current?.seq !== access.seq) throw new Error('The request changed before the worker started.')
+              stmt(deps.db, 'INSERT INTO delegation_workers(run_id, lead_id, seq, role) VALUES (?, ?, ?, ?)').run(run.id, runId, access.seq, access.role)
+            }
+            written()
+          }, signal)
           started.then(() => written(), () => written())
         }),
     )
@@ -320,10 +331,12 @@ async function startSideSession(
  * running there. A send's `sendingTo` takes no new place when it holds one already, or when it is the card's top
  * session, which is never one of its side sessions.
  */
-function assertRoomUnder(db: DatabaseSync, top: string, sendingTo?: Pick<Run, 'id' | 'provider' | 'nativeRef'>): void {
+function assertRoomUnder(db: DatabaseSync, top: string, sendingTo?: Pick<Run, 'id' | 'provider' | 'nativeRef'>, automatic = false): void {
   if (sendingTo && sessionRefKey(sendingTo.provider, sendingTo.nativeRef ?? '') === top) return
   const live = liveUnder(db, top)
-  if (live.length < MAX_LIVE_SIDE_SESSIONS || live.some((r) => r.id === sendingTo?.id)) return
+  if (live.some((r) => r.id === sendingTo?.id)) return
+  if (automatic && live.length >= 2) throw new Error('Two workers are already running. Wait for a worker to finish first.')
+  if (live.length < MAX_LIVE_SIDE_SESSIONS) return
   // Every one under the card, at any depth (LIST_TOOL shows only the caller's own), each as Orbit shows it.
   const now = Date.now()
   const names = live.map((r) => {
@@ -432,18 +445,24 @@ async function sendToSession(
     oneAtATime(top, async () => {
       // Its turn running (not only work it left going between turns, which a reply may join, as the user's may), a
       // message still on its way to it, or one waiting on the user, takes no follow-up yet.
-      const current = getRun(deps.db, target.id) ?? target
+      const current = callingRun(deps.db, target.id)
       assertNotWaitedOnBy(waits, caller, current, name)
       const held = waits.held(current)
       if (held === 'working') throw new Error(`${name} is still working on its turn. Call ${WAIT_TOOL} with its link to wait for its reply, then send the follow-up.`)
       if (held) throw new Error(`${name} is ${WAITING[held].toLowerCase()}. Ask the user to answer it in Orbit, then send.`)
       // One that holds a place already (work going on between turns) takes no new one, nor does the card's top session.
-      assertRoomUnder(deps.db, top, current)
+      const check = (worker = callingRun(deps.db, current.id)) => authorizeWorker(deps.db, callingRun(deps.db, runId), worker, undefined, deps, signal, current.id)
+      const access = check(current)
+      assertRoomUnder(deps.db, top, current, !!access)
       afterSeq = lastEventSeq(deps.db, current.id)
       // Held under the card's lock until it is sent: the run reads running by then, so a start or send meanwhile counts it.
       // Only as a turn Orbit runs: the folder and permission checks above, and the wait below, hold for no other.
       try {
-        await sendInOrbit(deps, current, { text, images: [] })
+        await sendInOrbit(deps, current, { text, images: [] }, access ? (dispatch) => {
+          check()
+          // The provider may accept the request even if its response times out.
+          if (dispatch) stmt(deps.db, 'UPDATE delegation_workers SET corrected = 1 WHERE run_id = ?').run(current.id)
+        } : undefined)
       } catch (err) {
         if (err instanceof HeldElsewhereError) {
           throw new Error(`${name} cannot take a message from here. ${ELSEWHERE} A message sent from here would go there, and Orbit could not wait for its reply. ${starter ? STARTER_INSTEAD : 'Start a new side session instead.'}`)

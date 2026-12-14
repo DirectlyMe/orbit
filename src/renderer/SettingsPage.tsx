@@ -6,6 +6,7 @@ import { useSetupCovers } from './state/covered'
 import { ApprovalHookSettings } from './ApprovalHookSettings'
 import { AppearanceSettings } from './AppearanceSettings'
 import { DefaultModelPicker } from './DefaultModelPicker'
+import { DelegationPanel } from './DelegationSettings'
 import { ExperimentalSettings } from './ExperimentalSettings'
 import { ExportSettings } from './ExportSettings'
 import { ForYouSettings } from './ForYouSettings'
@@ -43,6 +44,7 @@ const THREAD_WIDTHS = [
 const SECTIONS = [
   { value: 'general', label: 'General' },
   { value: 'providers', label: 'Providers' },
+  { value: 'delegation', label: 'Delegation' },
   { value: 'schedule', label: 'Schedule' },
   { value: 'shifts', label: 'Shifts' },
   { value: 'approvals', label: 'Approvals' },
@@ -214,6 +216,8 @@ export function SettingsPage({
         )
       case 'providers':
         return <ProvidersSettings settings={settings} chrome={chrome} remoteControl={remoteControl} />
+      case 'delegation':
+        return <DelegationPanel settings={settings} />
       case 'schedule':
         return <ScheduleSettings settings={settings} />
       case 'shifts':
@@ -261,8 +265,7 @@ export function SettingsPage({
         </div>
         <div ref={mainRef} className={styles.main} data-fill={fills(SECTIONS.find((s) => s.value === section)!) || undefined}>
           {/* Every section stays mounted, the others hidden, so a pick still being applied (an approval hook's file
-              write) keeps its row, and its error, when Chad looks at another section. Release notes, the whole
-              history, mounts only while it shows. */}
+              write) keeps its row, and its error, when Chad looks at another section. Release history mounts only while it shows. */}
           {SECTIONS.map((s) => (
             <div
               key={s.value}

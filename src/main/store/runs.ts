@@ -7,7 +7,7 @@ import { folderListJson, readFolderList, RUN_FOLDERS_DAMAGED } from '../../share
 import { isObserved, startedIn } from '../../shared/outside'
 import { describePending } from '../../shared/pendingPrompt'
 import { isFinalAnswer } from '../../shared/runs'
-import { ACTIVE_STATUSES, isTerminal, runWaitingReason, TERMINAL_STATUSES } from '../../shared/status'
+import { ACTIVE_STATUSES, isActive, isTerminal, runWaitingReason, TERMINAL_STATUSES } from '../../shared/status'
 import { type NeedsYouReason, type PendingRequest, type RunOutside, type StartedIn, type PermissionProfile, type Provider, type RecoveryRecord, type Run, type RunStatus, type SessionStep } from '../../shared/types'
 import { parseJsonObject } from '../jsonl'
 import type { NormalizedEvent, StoredTurn } from '../providers/types'
@@ -629,6 +629,8 @@ export function setRunStatus(
         opts.allowTerminal ? 1 : 0,
       )
     const moved = Number(res.changes) === 1
+    // Retain a marker so the next ordinary message can revoke the prior prompt's instructions.
+    if (moved && !isActive(status)) stmt(db, 'UPDATE delegation_turns SET seq = -1 WHERE run_id = ?').run(runId)
     if (moved && isTerminal(status)) expirePending(db, runId)
     return moved
   })

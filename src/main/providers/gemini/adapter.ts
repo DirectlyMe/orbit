@@ -1,3 +1,4 @@
+import type { OutgoingMessage } from '../types'
 import { spawn as spawnChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { isFile, withFileLines, type UserMessage } from '../../../shared/attachments'
@@ -327,7 +328,7 @@ export class GeminiAdapter implements ProviderAdapter {
    * record holds only its own turns. A source live here whose stopped turn agy has not ended yet is waited on as a send
    * to it would be, so the fork never copies that turn's tail.
    */
-  async start(cfg: RunConfig, firstMessage: UserMessage, signal?: AbortSignal): Promise<{ nativeRef: string }> {
+  async start(cfg: RunConfig, firstMessage: OutgoingMessage, signal?: AbortSignal): Promise<{ nativeRef: string }> {
     const mark = this.dropsOf(cfg.runId)
     if (cfg.forkFrom && !(await this.drained(this.sessions.get(this.sessionToRun.get(cfg.forkFrom) ?? '')))) {
       throw new Error('agy has not ended the stopped turn of the session being forked yet; fork again in a moment')
@@ -351,7 +352,7 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   /** Sends a message: a new turn when the session is idle, steering when a turn runs (agy folds it into that turn). */
-  async send(runId: string, message: UserMessage, signal?: AbortSignal): Promise<void> {
+  async send(runId: string, message: OutgoingMessage, signal?: AbortSignal): Promise<void> {
     const session = this.sessions.get(runId)
     if (!session) throw new Error(`No live Gemini session for run ${runId}`)
     await this.prompt(session, message, this.dropsOf(runId), signal)
@@ -744,7 +745,7 @@ export class GeminiAdapter implements ProviderAdapter {
    * (onPromptError). `mark` is the run's drops when the message was sent: a drop since then drops it. A Stop since
    * the send began (`signal` aborted) refuses it (StoppedBeforeSendError), so the run records it as not sent.
    */
-  private async prompt(session: Session, message: UserMessage, mark: number, signal?: AbortSignal): Promise<void> {
+  private async prompt(session: Session, message: OutgoingMessage, mark: number, signal?: AbortSignal): Promise<void> {
     // Held from the send on, so its child cannot end under a message being prepared (endIfRetired).
     const conn = this.holdConn(session.conn)
     try {
@@ -754,7 +755,7 @@ export class GeminiAdapter implements ProviderAdapter {
     }
   }
 
-  private preparePrompt(session: Session, message: UserMessage, mark: number, signal?: AbortSignal): Promise<void> {
+  private preparePrompt(session: Session, message: OutgoingMessage, mark: number, signal?: AbortSignal): Promise<void> {
     return this.inOrder(session, async () => {
       const prompt = await promptBlocks(message)
       // The injection folder is brought up to date first, so skills added or changed since the session opened are there.
@@ -774,6 +775,8 @@ export class GeminiAdapter implements ProviderAdapter {
         if (!guard) throw new Error(TOOLLESS_MESSAGES.unguarded)
         guard.assert()
       }
+      if (session.turn && message.beforeWrite) throw new Error('The worker is still busy. Wait for it to finish.')
+      message.beforeWrite?.()
       let turn = session.turn
       if (!turn) {
         let settle!: () => void

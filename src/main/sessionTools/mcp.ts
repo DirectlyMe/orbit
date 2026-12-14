@@ -99,7 +99,7 @@ const TOOLS = [
       'Starts a new Orbit session (a side session, also called a child session) under this one. It runs on its own in ' +
       'parallel, shows on this session\'s card in Orbit, and knows nothing of this conversation: write the prompt as a ' +
       'complete, self-contained task (what to do, where, what done looks like). By default it runs on this session\'s ' +
-      'provider, model and folder; name another provider or model only when asked. It runs with this session\'s ' +
+      'provider, model and folder; choose another provider or model when asked or authorized by Orbit automatic delegation. It runs with this session\'s ' +
       'permissions. Unless this session runs with full permissions, a folder outside its own is only for a Claude ' +
       `side session started by a Claude session (never one on or from ${FENCED_PROVIDERS}), and never the home folder ` +
       'or above, or a protected location (git, agent settings, CI). When a refusal gives the user a next step (start it ' +
@@ -109,6 +109,7 @@ const TOOLS = [
       properties: {
         prompt: { type: 'string', description: 'The side session\'s first message: its whole task, self-contained.' },
         provider: { type: 'string', enum: [...CLI_PROVIDERS], description: 'The agent to run it on (gemini is Antigravity). Default: this session\'s.' },
+        role: { type: 'string', enum: ['execute', 'review'], description: 'When automatic delegation is on, always supply a role and eligible model. Use the composer for manual choices outside the policy. Otherwise omit role.' },
         model: { type: 'string', description: 'A model id of that provider. Default: this session\'s model, or the provider\'s default.' },
         folder: { type: 'string', description: 'The absolute folder it works in. Default: this session\'s folder.' },
         wait: { type: 'boolean', description: WAIT_DESCRIPTION },

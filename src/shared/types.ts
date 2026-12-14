@@ -1175,6 +1175,8 @@ export type NormalizedEvent = (
       historical?: true
       /** A user message Orbit sent while a turn ran: steered or queued into it, so it began no turn of its own. */
       steer?: true
+      /** A guarded worker correction must not be included in a later fresh start. */
+      automaticCorrection?: true
       /** The slash command a user message called, as Chad typed it (Send again sends it the same way). */
       command?: SlashCall
       /**

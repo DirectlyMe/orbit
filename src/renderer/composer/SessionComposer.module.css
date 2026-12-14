@@ -143,3 +143,8 @@
   --bg-interactive-primary-hover: color-mix(in srgb, var(--text-link) 80%, var(--fg-primary));
   --fg-inverse-primary: var(--bg-elevation-1);
 }
+
+.delegationMenu {
+  composes: menu;
+  width: 268px;
+}

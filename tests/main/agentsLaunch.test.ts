@@ -92,6 +92,8 @@ describe('createAgents', () => {
     expect(await agents.detect()).toEqual({ detected: only('gemini'), preferred: 'gemini', onboarded: false })
     expect(getSetting(db, AGENT_PREFERRED_KEY)).toBe('gemini')
     expect(agents.current()).toEqual(only('gemini'))
+    expect(agents.installed('codex')).toBe(false)
+    expect(agents.installed('gemini')).toBe(true)
     await agents.detect(true)
     expect(d.calls).toEqual([undefined, true])
   })

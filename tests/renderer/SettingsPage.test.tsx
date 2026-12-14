@@ -82,6 +82,7 @@ describe('Settings page', () => {
     const marks: Record<(typeof SECTIONS)[number], (panel: HTMLElement) => HTMLElement | null> = {
       General: (p) => within(p).queryByRole('button', { name: /^Housekeeping:/ }),
       Providers: (p) => within(p).queryByRole('group', { name: 'Providers' }),
+      Delegation: (p) => within(p).queryByRole('table', { name: 'Delegation roles' }),
       Schedule: (p) => within(p).queryByRole('group', { name: 'Schedule' }),
       Shifts: (p) => within(p).queryByRole('group', { name: 'Shifts' }),
       Approvals: (p) => within(p).queryByRole('button', { name: /^Claude approvals in Orbit:/ }),

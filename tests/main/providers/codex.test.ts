@@ -2385,7 +2385,10 @@ describe('CodexAdapter skills and commands', () => {
       server().emitLine({ method: 'turn/completed', params: { threadId: 'thr-1', turn: { id: 'turn-2', status: 'completed', items: [], error: null } } })
       return new Reject('no active turn to steer')
     })
-    await adapter.send('run-1', msg('again'))
+    const onNewTurn = vi.fn(() => msg('new request'))
+    await adapter.send('run-1', msg('again'), undefined, onNewTurn)
+    expect(onNewTurn).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(server().sent('turn/start').at(-1))).toContain('new request')
     expect(order().slice(-2)).toEqual(['turn/steer thr-1', 'turn/start thr-1'])
   })
 

@@ -1,3 +1,5 @@
+import { setSetting } from './store/settings'
+import { delegationRunKey, isDelegationStrategy } from '../shared/delegation'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
@@ -34,7 +36,7 @@ import { costField, fileOutsideSession, gitField, openWays, runOpenWays, runStep
 import { folderFields, workFolderField } from './outside/worktree'
 import type { SessionSource } from './outside/sources/types'
 import { readThreadRecord, type ThreadRecord } from './outside/thread/tail'
-import { WriterHeldError } from './providers/types'
+import { WriterHeldError, type DeliveryGuard } from './providers/types'
 import { DOT_NOT_CONNECTED } from './providers/dot/adapter'
 import { noteAttachmentRefs } from './store/attachmentRefs'
 import { iso } from './store/db'
@@ -90,6 +92,7 @@ export interface SessionsDeps {
   waitingFor?: (runId: string) => HeldReply[]
   /** Whether a provider can take a held reply now (not hidden, not missing); without it, every one can. */
   providerShown?: (provider: Provider) => boolean
+  routerAvailable?: () => boolean
   /** The ChatGPT dot while it is ready: its room and name. Without it, or null, a session with the dot is refused. */
   dot?: () => { roomId: string; name: string } | null
   /** The board's layout changed (the dot's new run pinned): the windows read it again. */
@@ -266,6 +269,10 @@ export function parseNewSession(v: unknown): Omit<NewSession, 'text' | 'images'>
   const permissionProfile = s['permissionProfile']
   if (!isPermissionProfile(permissionProfile)) throw new Error('Invalid permission profile')
   const out: ReturnType<typeof parseNewSession> = { provider, model: model.id, effort, fast, folder, permissionProfile, text: s['text'], images: s['images'] }
+  if (s.delegation !== undefined) {
+    if (!isDelegationStrategy(s.delegation)) throw new Error('Invalid delegation strategy')
+    out.delegation = s.delegation
+  }
   const command = pickedCommand(s['command'])
   if (command) out.command = command
   if (s['extraFolders'] !== undefined) out.extraFolders = folderList(s['extraFolders'])
@@ -292,6 +299,7 @@ export async function startSession(
   typed: TypedMessage = async (_target, message) => message,
   /** Told the run's row exists (written, its CLI not yet started); nothing is when the start refuses before that. */
   onCreated?: (run: Run) => void,
+  workerSignal?: AbortSignal,
 ): Promise<Run> {
   const s = parseNewSession(input)
   if (PROVIDER_TRAITS[s.provider].oneConversation) return startDotSession(deps, s)
@@ -317,7 +325,9 @@ export async function startSession(
         ...(parent?.nativeRef ? { parentRef: sessionRefKey(parent.provider, parent.nativeRef) } : {}),
         ...(fork?.kind === 'native' ? { forkFrom: fork.from } : {}),
         ...(fork?.kind === 'context' ? { firstMessage: joinParagraphs(message.text, fork.context) } : {}),
+        workerSignal,
         onCreated: (run) => {
+          if (s.delegation && !parent) setSetting(deps.db, delegationRunKey(run.id), s.delegation)
           created = true
           onCreated?.(run)
         },
@@ -792,7 +802,7 @@ const goesElsewhere = (route: ReplyRoute): boolean => route.to === 'live' || rou
  * (not queued in the app, and marked not sent). Orbit's own process takes a session Orbit started whose liveness is
  * unknown, as replyToSession's would.
  */
-export async function sendInOrbit(deps: SessionsDeps, run: Run, message: UserMessage): Promise<void> {
+export async function sendInOrbit(deps: SessionsDeps, run: Run, message: UserMessage, beforeDelivery?: DeliveryGuard): Promise<void> {
   const filed = filedLive(deps.db, run)
   if (heldElsewhere(deps, run, filed)) throw new HeldElsewhereError()
   const route = runRoute(run, Date.now(), filed)
@@ -803,7 +813,7 @@ export async function sendInOrbit(deps: SessionsDeps, run: Run, message: UserMes
     if (holder === null && !(run.origin === 'orbit' && !isObserved(run))) throw new Error(LIVENESS_UNKNOWN)
   }
   try {
-    await deps.supervisor.continueRun(run.id, message)
+    await deps.supervisor.continueRun(run.id, message, beforeDelivery)
   } catch (err) {
     if (!(err instanceof WriterHeldError)) throw err
     // Recorded before the hold refused it, it goes no further (replyToSession would queue it in the app): the log says

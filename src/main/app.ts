@@ -536,6 +536,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // IPC call waits for that environment). Every detection stores the one installed agent as preferred when there is
   // nothing to choose; until the first finishes, defaults read as before (Claude unless one is stored).
   const agents = createAgents(db)
+  const routerAvailable = () => agents.installed('codex') && openRouter.hasKey()
   // Settles once the start's detection finished: until then a provider not hidden reads as there (providerShown), so
   // nothing the last Orbit held for a run or an outside session goes, or is recorded not sent, before it.
   let providersDetected!: () => void
@@ -751,6 +752,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       providerShown: providerShown(db, agents),
       providersKnown,
       sessionTools: () => tools.listening,
+      routerAvailable,
       chrome: (provider) => (isChromeProvider(provider) ? chromeFor(getSetting(db, CHROME_KEYS[provider]), chromeInstalled()) : undefined),
     },
   )
@@ -1009,6 +1011,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     onClaudeVersion: (version) => void modelService.claudeVersionSeen(version),
     dot: { status: () => dotParts.service.status(), refresh: () => dotParts.service.refresh(), board: dotParts.board, taskIds: dotParts.taskIds },
     openrouter: openRouter,
+    routerAvailable,
     shifts: { runner: shifts, changed: shiftsChanged },
   })
   registerUsageIpc(usageService, hours, ready)

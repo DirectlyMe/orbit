@@ -387,3 +387,23 @@
   flex-direction: column;
   gap: var(--padding-sm);
 }
+
+.roles tbody tr {
+  border-top: var(--border-width-thin) solid var(--border-primary);
+}
+
+.roles :is(th, td):not(:first-child) {
+  width: 16%;
+  min-width: 72px;
+  text-align: center;
+}
+
+.roles .role[data-state] {
+  --item-fill: transparent;
+  height: var(--size-height-standard-xs);
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  width: var(--size-height-standard-md);
+  vertical-align: middle;
+}

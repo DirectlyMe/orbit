@@ -39,7 +39,7 @@ describe('the orbit MCP server', () => {
     expect(unknown.result['protocolVersion']).toBe('2025-06-18')
   })
 
-  it('lists its tools, start taking a required prompt and an optional provider, model, folder and wait', async () => {
+  it('lists its tools, start taking a required prompt and an optional provider, role, model, folder and wait', async () => {
     const res = (await ask({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as {
       result: { tools: { name: string; description: string; inputSchema: Record<string, unknown>; annotations: Record<string, unknown> }[] }
     }
@@ -69,7 +69,7 @@ describe('the orbit MCP server', () => {
       'What this session cost so far at API list prices, the side sessions it started included, read up to now (this turn too), as text to paste.',
     )
     expect(start!.inputSchema['required']).toEqual(['prompt'])
-    expect(Object.keys(start!.inputSchema['properties'] as object)).toEqual(['prompt', 'provider', 'model', 'folder', 'wait'])
+    expect(Object.keys(start!.inputSchema['properties'] as object)).toEqual(['prompt', 'provider', 'role', 'model', 'folder', 'wait'])
     expect((start!.inputSchema['properties'] as Record<string, { enum?: string[] }>)['provider']!.enum).toEqual(['claude', 'codex', 'gemini'])
     expect(list!.annotations['readOnlyHint']).toBe(true)
     expect(start!.annotations['readOnlyHint']).toBe(false)
