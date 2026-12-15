@@ -284,6 +284,8 @@ export interface ProviderAdapter {
    * refused before the run is written. Absent: every model of the provider can start.
    */
   checkModel?(model: string): Promise<void>
+  /** Checks the CLI and explicitly required PATH executables without starting a side session. */
+  checkLaunch?(requiredCommands: readonly string[]): Promise<void>
   /**
    * Idempotent: an adapter MUST no-op when it already holds a live session for cfg.runId
    * (for example after interrupt(), when the CLI process is still alive). `signal` is the send's it resumes for (as

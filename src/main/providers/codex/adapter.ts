@@ -6,7 +6,7 @@ import { PassThrough, type Readable, type Writable } from 'node:stream'
 import type { PermissionProfile } from '../../../shared/types'
 import { isFile, textWithoutFileLines, withFileLines, type UserMessage } from '../../../shared/attachments'
 import { CODEX_COMMANDS, type ReportedCommand, type SlashCall } from '../../../shared/commands'
-import { collectStderr, EventHub, STDERR_TAIL, withStderr } from '../common'
+import { assertCommandsOnPath, collectStderr, EventHub, STDERR_TAIL, withStderr } from '../common'
 import type { ChildLike } from '../common'
 import { assertNotStopped, CODEX_DISPOSE_MARGIN_MS, CODEX_DISPOSE_MS, HISTORY_READ_TIMEOUT_MS, QUIT_MS, RequestGoneError, skillsFolder, StoppedBeforeSendError, WRITER_HELD_RE, WriterHeldError } from '../types'
 import type { InjectSkills, NormalizedEvent, ProviderAdapter, ProviderHistory, ProviderHistoryTurn, ReattachResult, RequestAnswer, RunConfig, StopOutcome, StoredTurn, TerminalLaunch } from '../types'
@@ -703,6 +703,11 @@ export class CodexAdapter implements ProviderAdapter {
    */
   async checkModel(model: string): Promise<void> {
     await this.modelRoute(model)
+  }
+
+  async checkLaunch(requiredCommands: readonly string[]): Promise<void> {
+    if (!this.conn || this.conn.gone) assertCodexBin(this.opts.binPath ?? codexBinPath(this.env))
+    assertCommandsOnPath(requiredCommands, this.env)
   }
 
   onEvent(cb: (runId: string, e: NormalizedEvent) => void): () => void {

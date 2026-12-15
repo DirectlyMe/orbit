@@ -11,7 +11,7 @@ import { APPROVAL_DECISIONS, type BackgroundJob } from '../../../shared/types'
 import { TERMINAL_CHILD_STUCK, TERMINAL_JOBS } from '../../../shared/terminal'
 import type { ReportedCommand } from '../../../shared/commands'
 import type { RemoteControlStatus } from '../../../shared/remoteControl'
-import { collectStderr, EventHub, reportedCommands, retryingLookup, STDERR_TAIL, withStderr } from '../common'
+import { assertCommandsOnPath, collectStderr, EventHub, reportedCommands, retryingLookup, STDERR_TAIL, withStderr } from '../common'
 import type { ChildLike } from '../common'
 import { base64Bytes, checkMessageFiles, fileLines, type StoredAttachment, type UserMessage } from '../../../shared/attachments'
 import { joinParagraphs, latestHeadline } from '../../../shared/text'
@@ -43,7 +43,7 @@ import type { AdapterHold, InjectSkills, NormalizedEvent, ProviderAdapter, Provi
 import { buildClaudeArgs, buildStopLoopArgs, keptChildOf, type ClaudeLaunch } from './args'
 import { claudeProjectsDir, findTranscript, pendingClaudeJobs, readClaudeHistory } from './history'
 import { cronIds, stopLoopAllows, stopLoopText } from './stopLoop'
-import { claudeChildEnv, claudeSessionEnv, resolveClaudeBin } from './binary'
+import { assertClaudeBin, claudeChildEnv, claudeSessionEnv, resolveClaudeBin } from './binary'
 import { claudeVersionReader, runClaudeVersion } from './version'
 import { fastUnavailable, findModel, SPEED_WAITS } from '../../../shared/models'
 import {
@@ -518,6 +518,16 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   onEvent(cb: (runId: string, e: NormalizedEvent) => void): () => void {
     return this.hub.onEvent(cb)
+  }
+
+  async checkLaunch(requiredCommands: readonly string[]): Promise<void> {
+    try {
+      assertClaudeBin(await this.bin.get())
+    } catch (err) {
+      this.bin.reset()
+      throw err
+    }
+    assertCommandsOnPath(requiredCommands, this.env)
   }
 
   /** Resolves once the run's keeper answered (untilAnswered); a Stop before that refuses it (StoppedBeforeSendError). */

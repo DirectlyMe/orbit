@@ -2146,6 +2146,14 @@ export class RunSupervisor {
     return this.adapters[provider].cliVersion?.() ?? Promise.resolve(null)
   }
 
+  /** Preflight for a side session's selected provider. Chrome's setting can establish a denial, not access. */
+  async checkSideLaunch(provider: Provider, commands: readonly string[], capabilities: readonly string[]): Promise<void> {
+    if (capabilities.includes('chrome') && this.opts.chrome?.(provider) === false) {
+      throw new Error(`This task requires Chrome, which is turned off for ${provider} in Orbit. Check the provider's Chrome setting before starting the task.`)
+    }
+    await this.adapters[provider].checkLaunch?.(commands)
+  }
+
   /**
    * Refuses a run whose saved extra folders no longer all hold (the spec: gone, or no longer passing the checks), or do
    * not read (Run.extraFoldersError). A gone one is refused with its own copy, any other failure with the validator's

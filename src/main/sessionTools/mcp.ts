@@ -112,6 +112,11 @@ const TOOLS = [
         role: { type: 'string', enum: ['execute', 'review'], description: 'When automatic delegation is on, always supply a role and eligible model. Use the composer for manual choices outside the policy. Otherwise omit role.' },
         model: { type: 'string', description: 'A model id of that provider. Default: this session\'s model, or the provider\'s default.' },
         folder: { type: 'string', description: 'The absolute folder it works in. Default: this session\'s folder.' },
+        requiredCommands: { type: 'array', maxItems: 16, items: { type: 'string' }, description: 'Executable names that must already be on the selected provider\'s PATH. Include only hard requirements, without paths or arguments.' },
+        requiredCapabilities: {
+          type: 'array', maxItems: 16, items: { type: 'string' },
+          description: 'Capabilities the task explicitly requires. Use chrome only for Orbit-managed Chrome, whose setting Orbit can check. Use browser for general browser access. Orbit cannot verify general access or sign-in, so direct the side session to verify them before use.',
+        },
         wait: { type: 'boolean', description: WAIT_DESCRIPTION },
       },
       required: ['prompt'],
