@@ -138,10 +138,8 @@ describe('Supported features', () => {
     expect(NOT_SUPPORTED.join('\n')).not.toMatch(/slash/i)
   })
 
-  // The keeper posts a notification when a turn needs approval while Orbit is closed (src/main/keeper/notify.ts).
-  it('does not claim Orbit posts no notifications at all', () => {
-    expect(NOT_SUPPORTED).not.toContain('Notifications')
-    expect(NOT_SUPPORTED.find((item) => item.startsWith('Notifications'))).toMatch(/while Orbit is open.*Orbit closed, a Claude or Codex turn Orbit started/)
+  it('does not list session notifications as unsupported', () => {
+    expect(NOT_SUPPORTED.join('\n')).not.toMatch(/^Notifications\b/im)
   })
 
   it("effort lists each provider's range, lowest to highest", () => {
@@ -161,7 +159,7 @@ describe('Supported features', () => {
     expect(supportedFeatures().map((f) => f.name).join('\n')).not.toMatch(/dot/i)
   })
 
-  // Pinned: Cowork is not supported (2026-12-09, reversing DEMO-354), and each agent installs from Orbit.
+  // Pinned: Cowork is not supported (2026-12-09), and each agent installs from Orbit.
   it('lists installing the agents as supported, and Cowork only as not supported', () => {
     const shown = rows()
     expect(shown).toContainEqual(['Install the agent from Orbit', 'Yes', 'Yes; installs the ChatGPT app', 'Yes'])

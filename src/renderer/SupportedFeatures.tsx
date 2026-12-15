@@ -75,6 +75,7 @@ export const supportedFeatures = (claudeVersion: string | null = null): Feature[
   { name: 'Slash commands and skills from every provider', support: all },
   { name: 'Skills anywhere in a message, not just first', support: { ...both, gemini: 'Not yet tried' } },
   { name: '@ file mentions in the composer', support: all },
+  { name: 'Multiple folders in a session', support: all },
   { name: 'Rename synced with the provider', support: { claude: 'Claude desktop, while running', codex: 'Yes', gemini: 'Orbit only' } },
   { name: 'Housekeeping (titles, waiting checks)', support: { claude: 'Yes', codex: 'Yes; Linear ticket checks run on Claude', gemini: 'Yes; Linear ticket checks run on Claude' } },
   { name: 'Tasks', support: all },
@@ -99,7 +100,6 @@ export const NOT_SUPPORTED: string[] = [
   'Subagent threads as their own cards',
   'Answering questions or plans from Claude sessions started outside Orbit (answer them in that app)',
   'Search inside transcripts: search covers session titles, first messages and folders',
-  'Notifications while Orbit is open (with Orbit closed, a Claude or Codex turn Orbit started posts one when it needs your approval)',
   'Gemini sessions started outside Orbit',
 ]
 
