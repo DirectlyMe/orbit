@@ -78,6 +78,14 @@
   padding: var(--padding-sm) 0;
 }
 
+/* The first-run review puts several Settings sections on one page. */
+.compactRows .row {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  min-height: var(--size-height-standard-md);
+  padding-block: var(--padding-xs);
+}
+
 .row ~ .row {
   border-top: var(--border-width-thin) solid var(--border-primary);
 }

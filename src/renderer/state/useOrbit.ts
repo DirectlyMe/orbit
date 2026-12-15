@@ -513,6 +513,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** How wide a session's thread opens, until its own toggle says otherwise; a failed save puts the stored one back. */
     threadWidth: threadWidth.value,
     threadWidthError: threadWidth.error,
+    savingNavigation: layout.saving || topLabels.saving || railLabels.saving || threadWidth.saving,
     /** What the content area shows. */
     view,
     /** The one-shot intent of the last navigation, while its view shows and until consumeIntent clears it. */
