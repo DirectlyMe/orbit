@@ -230,10 +230,12 @@ CREATE TABLE IF NOT EXISTS weekly_hours (
 -- updatedAt as a result gave it (ISO text); status and status_type by state_at, the time that state held (a result's
 -- updatedAt, else its result line's time; for the refresh lookup, when the lookup started; null when unknown, and a
 -- state of unknown time only fills a ticket with none). url is null until a result names it (get_issue and list_issues
--- results carry none). refreshed_at is when the refresh lookup last asked about it, found or not. Times other than
+-- results carry none). key_at is when the current key was observed. refreshed_at is when the refresh lookup last
+-- asked about it, found or not. Times other than
 -- updated_at are epoch ms.
 CREATE TABLE IF NOT EXISTS linear_tickets (
   id TEXT PRIMARY KEY,
+  uuid TEXT,
   title TEXT NOT NULL,
   description TEXT,
   url TEXT,
@@ -241,7 +243,14 @@ CREATE TABLE IF NOT EXISTS linear_tickets (
   status_type TEXT,
   updated_at TEXT,
   state_at INTEGER,
+  key_at INTEGER,
   refreshed_at INTEGER
+);
+
+-- Verified former keys point to the current record so a transcript replay cannot recreate a moved ticket.
+CREATE TABLE IF NOT EXISTS linear_ticket_aliases (
+  prior_id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES linear_tickets(id)
 );
 
 -- The session that created each ticket, keyed by the ticket alone: the first session recorded as creating it keeps it

@@ -8,7 +8,7 @@ import { GEMINI_PERMISSION_METHOD } from '../../../shared/pendingPrompt'
 import { acpEditPath } from '../../../shared/toolTarget'
 import { loadAttachments } from '../../attachments'
 import { unlessAborted, withDeadline } from '../../timeout'
-import { collectStderr, EventHub, reportedCommands, retryingLookup, STDERR_TAIL, withStderr } from '../common'
+import { assertCommandsOnPath, collectStderr, EventHub, reportedCommands, retryingLookup, STDERR_TAIL, withStderr } from '../common'
 import type { ChildLike } from '../common'
 import { JsonRpcClient, JsonRpcError } from '../jsonrpc'
 import type { RequestId } from '../jsonrpc'
@@ -318,6 +318,18 @@ export class GeminiAdapter implements ProviderAdapter {
 
   readHistory(nativeRef: string): Promise<ProviderHistory | null> {
     return (this.opts.readHistory ?? readGeminiHistory)(nativeRef)
+  }
+
+  async checkLaunch(requiredCommands: readonly string[]): Promise<void> {
+    if (!this.conns.tools || this.conns.tools.gone) {
+      try {
+        assertGeminiBin(await this.bin.get())
+      } catch (err) {
+        this.bin.reset()
+        throw err
+      }
+    }
+    assertCommandsOnPath(requiredCommands, this.env)
   }
 
   /**

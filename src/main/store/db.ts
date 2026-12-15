@@ -274,6 +274,8 @@ export function migrate(db: DatabaseSync): void {
     db.exec('DROP TABLE agent_background; DELETE FROM agent_turn_reads')
   }
   db.exec(schema)
+  addMissingColumns(db, 'linear_tickets', [{ column: 'uuid', decl: 'TEXT' }, { column: 'key_at', decl: 'INTEGER' }])
+  db.exec('CREATE INDEX IF NOT EXISTS idx_linear_tickets_uuid ON linear_tickets(uuid) WHERE uuid IS NOT NULL')
   addMissingColumns(db, 'agent_turn_reads', [{ column: 'partial', decl: 'INTEGER NOT NULL DEFAULT 0' }])
   addMissingColumns(db, 'agent_turns', [{ column: 'timing', decl: 'TEXT' }])
   addMissingColumns(db, 'weekly_hours', [{ column: 'version', decl: 'INTEGER' }, { column: 'capacity_ms', decl: 'INTEGER' }])

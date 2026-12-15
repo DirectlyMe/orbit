@@ -69,7 +69,9 @@ describe('the orbit MCP server', () => {
       'What this session cost so far at API list prices, the side sessions it started included, read up to now (this turn too), as text to paste.',
     )
     expect(start!.inputSchema['required']).toEqual(['prompt'])
-    expect(Object.keys(start!.inputSchema['properties'] as object)).toEqual(['prompt', 'provider', 'role', 'model', 'folder', 'wait'])
+    expect(Object.keys(start!.inputSchema['properties'] as object)).toEqual([
+      'prompt', 'provider', 'role', 'model', 'folder', 'requiredCommands', 'requiredCapabilities', 'wait',
+    ])
     expect((start!.inputSchema['properties'] as Record<string, { enum?: string[] }>)['provider']!.enum).toEqual(['claude', 'codex', 'gemini'])
     expect(list!.annotations['readOnlyHint']).toBe(true)
     expect(start!.annotations['readOnlyHint']).toBe(false)

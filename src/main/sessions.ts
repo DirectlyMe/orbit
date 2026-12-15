@@ -58,7 +58,8 @@ import { cannotGo, Outbox, shownReply, type OutboxEntry } from './outbox'
 /** What the board's sessions need from the rest of main; tests pass fakes. */
 export interface SessionsDeps {
   db: DatabaseSync
-  supervisor: Pick<RunSupervisor, 'startRun' | 'continueRun' | 'readHistory'> & Partial<Pick<RunSupervisor, 'checkMessage' | 'terminalHolds' | 'appHolds' | 'extraFoldersChanged' | 'folderChangeBusy'>>
+  supervisor: Pick<RunSupervisor, 'startRun' | 'continueRun' | 'readHistory'> &
+    Partial<Pick<RunSupervisor, 'checkMessage' | 'checkSideLaunch' | 'terminalHolds' | 'appHolds' | 'extraFoldersChanged' | 'folderChangeBusy'>>
   sources: SessionSource[]
   /** The home folder, for folders shown from ~. */
   home: string

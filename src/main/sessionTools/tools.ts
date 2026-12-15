@@ -6,7 +6,7 @@
  * folders it reaches.
  */
 import { realpath } from 'node:fs/promises'
-import { relative, sep } from 'node:path'
+import { relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { parseCardKey, sessionRefKey } from '../../shared/board'
 import { choiceForModel, findModel, startingChoice } from '../../shared/models'
@@ -18,6 +18,7 @@ import { PARENT_NOT_STARTED } from '../../shared/thread'
 import { type CliProvider, isCliProvider, type Provider, type Run } from '../../shared/types'
 import { runLink, sessionLink } from '../../shared/orbitLinks'
 import { plural } from '../../shared/text'
+import { errorMessage } from '../../shared/errors'
 import { isInside } from '../paths'
 import { tooBroad } from '../approvals/protocol'
 import { belowWorktree, isProtectedFolder } from '../protectedPaths'
@@ -39,6 +40,9 @@ import { authorizeWorker } from './delegation'
 import { waitBudgetMs } from './launch'
 import type { ShowNotice } from '../notices'
 import { trimmedText } from '../../shared/guards'
+import { assertNotStopped } from '../providers/types'
+import { assertFolder } from '../supervisor'
+import { checkWorktree } from './worktree'
 
 /** The most side sessions one card may have running at once, at any depth: a session that starts more is refused. */
 export const MAX_LIVE_SIDE_SESSIONS = 8
@@ -52,6 +56,8 @@ interface StartArgs {
   provider?: CliProvider
   model?: string
   folder?: string
+  requiredCommands: string[]
+  requiredCapabilities: string[]
   wait: boolean
 }
 
@@ -61,7 +67,20 @@ function parseStartArgs(args: Record<string, unknown>): StartArgs {
   if (provider !== undefined && !isCliProvider(provider)) throw new Error(`provider must be one of claude, codex or gemini, not ${JSON.stringify(provider)}`)
   if (model !== undefined && (typeof model !== 'string' || !model)) throw new Error('model must be a model id')
   if (folder !== undefined && (typeof folder !== 'string' || !folder.startsWith('/'))) throw new Error('folder must be an absolute path')
-  return { prompt, ...(provider ? { provider } : {}), ...(model ? { model } : {}), ...(folder ? { folder } : {}), wait: parseWait(args) }
+  return {
+    prompt, provider, model, folder, wait: parseWait(args),
+    requiredCommands: requirementNames(args.requiredCommands, 'requiredCommands'),
+    requiredCapabilities: requirementNames(args.requiredCapabilities, 'requiredCapabilities'),
+  }
+}
+
+/** Explicit declarations only: prose can mention a command or capability without requiring it. */
+function requirementNames(value: unknown, field: string): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 16 || value.some((name) => typeof name !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$/.test(name))) {
+    throw new Error(`${field} must be a list of up to 16 names without paths or arguments`)
+  }
+  return [...new Set<string>(value)]
 }
 
 /** The `wait` flag start and send take: false when absent. */
@@ -268,6 +287,7 @@ async function startSideSession(
   deps: SessionsDeps,
   waits: TurnWaits,
   oneAtATime: ReturnType<typeof serialByKey<string>>,
+  launchFailures: Map<string, string>,
   runId: string,
   raw: Record<string, unknown>,
   signal: AbortSignal | undefined,
@@ -280,50 +300,75 @@ async function startSideSession(
   const choice = childChoice(deps.db, parent, args)
   const access = authorizeWorker(deps.db, parent, choice, raw.role, deps, signal)
   if (access && !args.model) throw new Error('Automatic delegation requires an explicit eligible model.')
-  const input = {
-    ...choice,
-    ...(access ? { fast: false } : {}),
-    folder: await childFolder(parent, choice.provider, args.folder, deps.home),
-    permissionProfile: parent.permissionProfile,
-    text: args.prompt,
-    images: [],
-    parent: { ref: { type: 'run', id: runId }, fork: false },
-  }
-  let started: Promise<Run> | null = null
-  const top = topOf(deps.db, parent)
-  // The start is one action for skill discovery, as Chad's is; a wait after it is not (its reads would all be the start's).
-  const child = await oneDiscoveryPerAction(async () => {
-    await oneAtATime(
-      top,
-      () =>
-        new Promise<void>((written) => {
-          assertRoomUnder(deps.db, top, undefined, !!access)
-          started = startSession(deps, input, undefined, (run) => {
-            if (access) {
-              const current = authorizeWorker(deps.db, callingRun(deps.db, runId), choice, raw.role, deps, signal)
-              if (current?.seq !== access.seq) throw new Error('The request changed before the worker started.')
-              stmt(deps.db, 'INSERT INTO delegation_workers(run_id, lead_id, seq, role) VALUES (?, ?, ?, ?)').run(run.id, runId, access.seq, access.role)
-            }
-            written()
-          }, signal)
-          started.then(() => written(), () => written())
-        }),
-    )
-    return started!
+  const folder = resolve(args.folder ?? parent.folder)
+  const key = JSON.stringify([parent.provider, parent.nativeRef, choice.provider, choice.model, folder])
+  const child = await withLaunchRecovery(launchFailures, key, signal, async () => {
+    const input = {
+      ...choice,
+      ...(access ? { fast: false } : {}),
+      folder: await childFolder(parent, choice.provider, args.folder, deps.home),
+      permissionProfile: parent.permissionProfile,
+      text: args.prompt,
+      images: [],
+      parent: { ref: { type: 'run', id: runId }, fork: false },
+    }
+    assertNotStopped(signal)
+    assertFolder(input.folder)
+    await checkWorktree(input.folder)
+    await deps.supervisor.checkSideLaunch?.(choice.provider, args.requiredCommands, args.requiredCapabilities)
+    assertNotStopped(signal)
+    const top = topOf(deps.db, parent)
+    let started: Promise<Run> | null = null
+    // Only the launch shares one skill discovery pass. A wait after it does not.
+    const launched = await oneDiscoveryPerAction(async () => {
+      await oneAtATime(top, () => new Promise<void>((written) => {
+        assertRoomUnder(deps.db, top, undefined, !!access)
+        assertNotStopped(signal)
+        started = startSession(deps, input, undefined, (run) => {
+          if (access) {
+            const current = authorizeWorker(deps.db, callingRun(deps.db, runId), choice, raw.role, deps, signal)
+            if (current?.seq !== access.seq) throw new Error('The request changed before the worker started.')
+            stmt(deps.db, 'INSERT INTO delegation_workers(run_id, lead_id, seq, role) VALUES (?, ?, ?, ?)').run(run.id, runId, access.seq, access.role)
+          }
+          written()
+        }, signal)
+        started.then(() => written(), () => written())
+      }))
+      return started!
+    })
+    if (launched.status === 'failed') throw new Error(`The side session did not start: ${launched.error ?? 'its CLI failed to start'}`)
+    const undelivered = openDelivery(deps.db, launched.id)
+    if (undelivered?.event.resend === 'fresh') throw new Error('The side session was stopped before its task was sent, so nothing reached it')
+    if (undelivered) throw new Error(`The side session may not have received its task; check ${LIST_TOOL} before starting it again`)
+    return launched
   })
-  if (child.status === 'failed') throw new Error(`The side session did not start: ${child.error ?? 'its CLI failed to start'}`)
-  // What the start recorded about its first message: a Stop that kept it from being sent records it to send fresh
-  // (supervisor startFailed); any other uncertain delivery may or may not have reached the child.
-  const undelivered = openDelivery(deps.db, child.id)
-  if (undelivered?.event.resend === 'fresh') throw new Error('The side session was stopped before its task was sent, so nothing reached it')
-  if (undelivered) throw new Error(`The side session may not have received its task; check ${LIST_TOOL} before starting it again`)
   const link = runLink(child)
   const where = link ? ` Link: ${link}` : ''
   // Delivered, then stopped (or being stopped) at once: it got its task, but may not be working on it.
   const stopped = child.status === 'interrupted' || child.status === 'starting' || child.stopping ? ` A Stop was made on it as it started; check ${LIST_TOOL} for where it stands.` : ''
-  const said = `Started side session "${runDisplayTitle(child)}" on ${child.provider} (${child.model}) in ${child.folder}. It runs on its own and shows under this session in Orbit.${where}${stopped}`
+  const capabilities = args.requiredCapabilities.length
+    ? ` Orbit could not verify access to the requested capabilities (${args.requiredCapabilities.join(', ')}).`
+    : ''
+  const said = `Started side session "${runDisplayTitle(child)}" on ${child.provider} (${child.model}) in ${child.folder}. It runs on its own and shows under this session in Orbit.${where}${stopped}${capabilities}`
   if (!args.wait) return said
   return `${said}\n\n${await waitedText(waits, parent, child, 0, arrived, signal)}`
+}
+
+async function withLaunchRecovery(failures: Map<string, string>, key: string, signal: AbortSignal | undefined, launch: () => Promise<Run>): Promise<Run> {
+  try {
+    const child = await launch()
+    failures.delete(key)
+    return child
+  } catch (err) {
+    if (signal?.aborted) throw err
+    const reason = errorMessage(err)
+    const repeated = failures.get(key) === reason
+    failures.delete(key)
+    failures.set(key, reason)
+    if (failures.size > 128) failures.delete(failures.keys().next().value!)
+    if (!repeated) throw err
+    throw new Error(`${reason}\n\nThe same launch failed again. Resolve the reported blocker before trying again. If a previous attempt may have reached a side session, check ${LIST_TOOL} for it first.`)
+  }
 }
 
 /**
@@ -667,8 +712,10 @@ const NO_NOTICES: ShowNotice = () => Promise.reject(new Error('Orbit cannot show
  */
 export function sessionToolHandlers(deps: SessionsDeps, readUsage: ReadUsage, waits: TurnWaits, show: ShowNotice = NO_NOTICES): SessionToolHandlers {
   const oneAtATime = serialByKey<string>()
+  // Remember the latest failure for a caller and launch target. A later successful start clears it.
+  const launchFailures = new Map<string, string>()
   return {
-    start: (runId, args, signal) => startSideSession(deps, waits, oneAtATime, runId, args, signal),
+    start: (runId, args, signal) => startSideSession(deps, waits, oneAtATime, launchFailures, runId, args, signal),
     send: (runId, args, signal) => sendToSession(deps, waits, oneAtATime, runId, args, signal),
     wait: (runId, args, signal) => waitForSession(deps, waits, runId, args, signal),
     // Only a session Orbit runs reads others: a call from a run Orbit has no record of is refused, as every tool's is.

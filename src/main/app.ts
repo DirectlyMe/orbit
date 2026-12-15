@@ -41,7 +41,7 @@ import { approvalEvents, shownInThread } from './approvals/wiring'
 import { RenamePush } from './rename/push'
 import { applyApprovalHook, approvalHookPaths, managesUserHooks, type ApprovalHookPaths } from './hooks/approvalHook'
 import { claudeSettingsPath } from './hooks/claudeSettings'
-import { applyTicketStates, openTicketIds } from './store/tickets'
+import { applyTicketStates, openTickets } from './store/tickets'
 import { TicketRefresher } from './tickets/refresh'
 import { GitProgressPoller } from './git/progress'
 import { checkGuardedRoot, FolderGrants, macOSBlocks } from './folderGrant'
@@ -1202,7 +1202,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       // Open Linear tickets' states, re-read every ten minutes through the housekeeping lookup (read only, Claude's own
       // Linear connector); nothing runs while housekeeping is off.
       ticketRefresher = new TicketRefresher(housekeeper, broadcastRowData, {
-        openIds: (limit) => openTicketIds(db, limit),
+        openTickets: (limit) => openTickets(db, limit),
         apply: (asked, states, at) => applyTicketStates(db, asked, states, at),
         limit: (fn) => housekeeperJobs.limited(fn),
       })

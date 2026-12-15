@@ -41,10 +41,11 @@ export const TASKS: Record<HousekeepingTask, TaskSpec> = {
   },
   tickets: {
     prompt: (input) =>
-      'Look up the current workflow state of each Linear issue listed below (one identifier per line) with the ' +
-      'Linear get_issue or list_issues tools. Never create, update or delete anything. For each issue found, give ' +
-      'its identifier exactly as listed in id, its state name (like "In Progress") in status and its state type in ' +
-      'statusType. Leave out any issue you cannot find.\n\nIssues:\n' +
+      'Read the current workflow state of each Linear issue below (one key and optional issue UUID per line) with ' +
+      'Linear get_issue or list_issues. Never create, update or delete anything. Prefer get_issue by UUID when ' +
+      'one is supplied, otherwise by the listed key. An issue may have moved teams. For each verified issue, ' +
+      'give the current identifier returned by Linear in id, the workflow state name in status, and the state ' +
+      'type in statusType. Leave out missing, denied, or ambiguous issues. Never match by title or mentions.\n\nIssues:\n' +
       input,
     schema: strict({
       tickets: {
