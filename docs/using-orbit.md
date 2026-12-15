@@ -42,8 +42,10 @@ Each shift task runs in a separate git worktree on its own local branch. Add an 
 
 ## Read the weekly usage ratio
 
-The ratio next to provider usage divides active agent hours by the week's eligible hours after planned leave. The default is a full 40-hour week starting Monday at midnight Eastern. Set **Eligible hours** and **Planned leave (hours)** for the current week in **Settings › Schedule**.
+The ratio next to provider usage divides this week’s active agent hours by your capacity through today. By default, capacity starts at 8 hours on Monday, reaches 16 on Tuesday and grows to 40 by Friday. It stays at 40 through Sunday. Each day counts in full from midnight Eastern.
 
-Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours. The ratio compares agent activity with scheduled capacity.
+In **Settings › Schedule**, you can adjust **Eligible hours** and **Planned leave (hours)** for the current week. Orbit subtracts leave and spreads the remaining hours evenly across the five weekdays. Last week’s ratio uses that week’s full adjusted capacity.
+
+Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours.
 
 Session costs at API prices are estimates. To run Codex on OpenRouter's Auto or Auto Code, add a key in **Settings › Providers** and choose the model in the prompt box. Codex still needs your ChatGPT sign-in. The OpenRouter section shows actual spend for that key.

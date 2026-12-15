@@ -45,11 +45,12 @@ describe('ScheduleSettings', () => {
   })
 
   it('adjusts only this week and flags leave above capacity', async () => {
-    setup({}, { ...HOURS, agentMs: 12 * HOUR, humanMs: 40 * HOUR, ratio: 0.3 })
-    await group().findByText('Agents 12h · Capacity 40h · 0.30×')
+    using clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T17:00:00Z'))
+    setup({}, { ...HOURS, agentMs: 12 * HOUR, humanMs: 16 * HOUR, ratio: 0.75 })
+    await group().findByText('Agents 12h · Capacity 16h · 0.75×')
     fireEvent.change(group().getByLabelText('Eligible hours'), { target: { value: '32' } })
     fireEvent.change(group().getByLabelText('Planned leave (hours)'), { target: { value: '8' } })
-    expect(await group().findByText('Agents 12h · Capacity 24h · 0.50×')).toBeInTheDocument()
+    expect(await group().findByText('Agents 12h · Capacity 9h 36m · 1.25×')).toBeInTheDocument()
     fireEvent.change(group().getByLabelText('Planned leave (hours)'), { target: { value: '33' } })
     expect(await group().findByRole('alert')).toBeInTheDocument()
   })

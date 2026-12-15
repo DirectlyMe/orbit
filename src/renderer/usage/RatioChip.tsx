@@ -5,19 +5,19 @@ import type { WeekHours } from '../../shared/schedule'
 import { coverage, formatRatio, hoursSummary } from './format'
 import styles from './UsageCorner.module.css'
 
-/** Active agent time as a share of the full week's capacity. */
+/** Active agent time as a share of week-to-date capacity. */
 export const RatioChip = memo(function RatioChip({ hours }: { hours: WeekHours }) {
   const ratio = formatRatio(hours.ratio)
   return (
     <HoverTooltip
       inline
       className={styles.item}
-      aria-label={hours.ratio === null ? `No weekly capacity. ${hoursSummary(hours)}` : `Agents worked ${ratio} of weekly capacity. ${hoursSummary(hours)}`}
+      aria-label={hours.ratio === null ? `No weekly capacity. ${hoursSummary(hours)}` : `Agents worked ${ratio} of weekly capacity so far. ${hoursSummary(hours)}`}
       content={
         <>
           <div>{`This week ${ratio} · Last week ${formatRatio(hours.previousRatio)}`}</div>
           <div>{hoursSummary(hours)}</div>
-          <div>Week starts Monday at midnight Eastern.</div>
+          <div>Each weekday counts from midnight Eastern.</div>
           {hours.ratio === null && <div>No eligible hours after planned leave.</div>}
           {hours.partial && <div>Some execution records are incomplete.</div>}
           <div>{coverage}</div>

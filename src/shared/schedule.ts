@@ -161,11 +161,12 @@ export function previousWorkdayStart(schedule: WorkSchedule, at: number): number
 
 const EASTERN = 'America/New_York'
 
+const daysSinceMonday = (day: number) => (new Date(day * DAY_MS).getUTCDay() + 6) % 7
+
 /** Monday midnight Eastern, including weeks that contain 167 or 169 hours. */
 export function weekStart(now: number): number {
   const today = localDay(now, EASTERN)
-  const sinceMonday = (new Date(today * DAY_MS).getUTCDay() + 6) % 7
-  return zonedInstant(today - sinceMonday, 0, EASTERN)
+  return zonedInstant(today - daysSinceMonday(today), 0, EASTERN)
 }
 
 export const CAPACITY_PREFIX = 'hours.capacity.'
@@ -190,10 +191,16 @@ export function parseCapacity(raw: string | null): Capacity {
 
 export const capacityMs = ({ eligible, leave }: Capacity) => Math.round((eligible - leave) * HOUR_MS)
 
+/** Weekly adjustments have no dates, so each weekday counts one fifth from midnight Eastern. */
+export function capacityToDateMs(weeklyMs: number, now: number): number {
+  const weekdays = Math.min(5, daysSinceMonday(localDay(now, EASTERN)) + 1)
+  return Math.round(weeklyMs * weekdays / 5)
+}
+
 export interface WeekHours {
   weekStart: number
   agentMs: number
-  /** Full eligible capacity after planned leave. */
+  /** Capacity through today after planned leave. */
   humanMs: number
   ratio: number | null
   previousRatio: number | null

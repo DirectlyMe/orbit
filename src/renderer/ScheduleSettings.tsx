@@ -72,7 +72,7 @@ function CapacitySettings({ settings, week }: { settings: Settings; week: WeekHo
         <Text variant="body-sm" tone="primary" role="status">{hoursLine(week)}</Text>
       </div>
       <Text variant="body-sm" tone="secondary">
-        The ratio divides active agent time by this week’s capacity. It starts at 40 hours each Monday at midnight Eastern. Adjust this week below. The schedule above applies to shifts.
+        The ratio uses capacity through today. Orbit spreads this week’s eligible hours minus leave evenly across five weekdays. Each counts from midnight Eastern. The schedule above applies to shifts.
       </Text>
       {(['eligible', 'leave'] as const).map((field) => {
         const label = field === 'eligible' ? 'Eligible hours' : 'Planned leave (hours)'

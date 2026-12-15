@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { msFromIso } from '../shared/dates'
-import { capacityKey, capacityMs, parseCapacity, weekHours, weekStart, type WeekHours } from '../shared/schedule'
+import { capacityKey, capacityMs, capacityToDateMs, parseCapacity, weekHours, weekStart, type WeekHours } from '../shared/schedule'
 import { OUTSIDE_STALE_AFTER_MS } from '../shared/status'
 import type { Provider } from '../shared/types'
 import { inBatches, watchedLastTurn } from './outside/observe'
@@ -137,6 +137,7 @@ const VERSION = 2
 
 interface SavedWeek {
   start: number
+  /** Full week, even if Orbit last ran early in the week. */
   capacity: number
   previousRatio: number | null
 }
@@ -154,9 +155,9 @@ export function createHours(deps: {
   let saved = db.prepare(`SELECT week_start AS start, capacity_ms AS capacity, previous_ratio AS previousRatio
     FROM weekly_hours WHERE version=?`).get(VERSION) as SavedWeek | undefined
   let pending: Promise<WeekHours> | null = null
-  let last: { at: number; hours: WeekHours } | null = null
+  let last: { at: number; capacity: number; hours: WeekHours } | null = null
 
-  async function read(now: number, start: number, capacity: number): Promise<WeekHours> {
+  async function read(now: number, start: number, capacity: number, throughToday: number): Promise<WeekHours> {
     const closing = saved?.start === weekStart(start - 1) ? saved : null
     const horizon = now - HOURS_HORIZON_MS
     let previousRatio = saved?.start === start ? saved.previousRatio : null
@@ -186,12 +187,12 @@ export function createHours(deps: {
       log('[orbit] agent hours: incomplete weekly refresh')
     }
     const current = execution(db, start, now, now)
-    const hours = weekHours(current.agentMs, capacity, start, previousRatio)
+    const hours = weekHours(current.agentMs, throughToday, start, previousRatio)
     if (partial || current.partial) {
       hours.partial = true
       hours.previousRatio = null
     }
-    last = { at: now, hours }
+    last = { at: now, capacity, hours }
     return hours
   }
 
@@ -200,10 +201,11 @@ export function createHours(deps: {
       const now = clock()
       const start = weekStart(now)
       const capacity = capacityMs(parseCapacity(getSetting(db, capacityKey(start))))
+      const throughToday = capacityToDateMs(capacity, now)
       while (pending) await pending
       if (last && now >= last.at && now - last.at < HOURS_REUSE_MS &&
-          start === last.hours.weekStart && capacity === last.hours.humanMs) return last.hours
-      pending = read(now, start, capacity).finally(() => (pending = null))
+          start === last.hours.weekStart && capacity === last.capacity && throughToday === last.hours.humanMs) return last.hours
+      pending = read(now, start, capacity, throughToday).finally(() => (pending = null))
       return pending
     },
   }
