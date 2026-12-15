@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { childPinKey } from '../../src/shared/board'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import type { OutsideRow, WorktreeCleanup } from '../../src/shared/types'
@@ -125,13 +126,17 @@ describe('Marking a parent and its side sessions done', () => {
   const side = outsideRow({ id: 'c', firstMessage: 'Side ask', parentId: top.id })
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
-  it('from a folded card marks all 264 open descendants in one action, leaving finished sessions and other cards alone', async () => {
+  it('moves a folded card to Previous work after marking all 264 open descendants done, including a pinned child', async () => {
     const tree = { name: 'billing', path: '~/work/.claude/worktrees/billing' }
     const rows = Array.from({ length: 264 }, (_, i) => outsideRow({
       id: String(i), provider: 'codex', parentId: i ? '0' : top.id, worktree: tree, lastTurn: i === 1 ? 'in_progress' : 'completed',
     }))
     const finished = { ...side, markedDoneAt: new Date().toISOString() }
-    const bridge = createFixtureBridge({ outside: [top, ...rows, finished, outsideRow({ id: 'other' })] })
+    const pin = childPinKey(rows[0]!.cardKey)
+    const bridge = createFixtureBridge({
+      outside: [top, ...rows, finished, outsideRow({ id: 'other' })],
+      board: { groups: [], groupOf: {}, pinned: [pin] },
+    })
     const batch = vi.spyOn(bridge.board, 'markDone')
     const clean = vi.spyOn(bridge.board, 'cleanUpWorktree')
     render(<App bridge={bridge} />)
@@ -140,7 +145,9 @@ describe('Marking a parent and its side sessions done', () => {
     expect(batch).not.toHaveBeenCalled()
     click('Mark all done')
     const previous = await screen.findByRole('region', { name: 'Previous work' })
-    await within(previous).findByRole('listitem', { name: 'Tree ask' })
+    const card = await within(previous).findByRole('listitem', { name: 'Tree ask' })
+    expect(within(card).getByRole('button', { name: 'Mark Tree ask done' })).toHaveAttribute('aria-pressed', 'true')
+    expect((await bridge.board.layout()).pinned).toEqual([pin])
     expect(batch).toHaveBeenCalledTimes(1)
     expect(batch.mock.calls[0]![0].map((r) => r.id).sort()).toEqual([top, ...rows].map((r) => r.id).sort())
     expect(clean).toHaveBeenCalledTimes(1)
