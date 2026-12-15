@@ -541,7 +541,7 @@ describe('codexSubagentSpans', () => {
         },
       }
       const read = () => codexSubagentSpans(codex as never, 'session', since, { CODEX_HOME: home })
-      const subA = { id: 'rollout-2026-12-01T09-00-00-sub-a.jsonl@2026-12-01T09:05:00.000Z', startedAt: '2026-12-01T09:05:00.000Z', endedAt: '2026-12-01T09:40:00.000Z', ownRecord: true }
+      const subA = { worker: 'codex:sub-0', id: 'rollout-2026-12-01T09-00-00-sub-a.jsonl@2026-12-01T09:05:00.000Z', startedAt: '2026-12-01T09:05:00.000Z', endedAt: '2026-12-01T09:40:00.000Z', ownRecord: true }
 
       expect(await read()).toEqual([subA])
       // Once Codex compressed a rollout read before, its turns as read then still count, never streamed again.

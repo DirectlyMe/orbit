@@ -2738,7 +2738,13 @@ function historyTurn(turn: Turn): ProviderHistoryTurn {
   let userText: string | null = null
   let answer: string | null = null
   let lastMs: number | null = null
+  const pauses: NonNullable<ProviderHistoryTurn['pauses']> = []
   for (const item of turn.items) {
+    if (item.startedAtMs != null && (item.type === 'sleep' ||
+        (item.type === 'collabAgentToolCall' && item.tool === 'wait') ||
+        (item.type === 'dynamicToolCall' && item.tool === 'request_user_input'))) {
+      pauses.push({ start: item.startedAtMs, end: item.completedAtMs ?? null })
+    }
     const at = item.completedAtMs ?? item.startedAtMs ?? null
     if (at !== null && (lastMs === null || at > lastMs)) lastMs = at
     if (item.type === 'userMessage') {
@@ -2755,6 +2761,7 @@ function historyTurn(turn: Turn): ProviderHistoryTurn {
     assistantFinal: status === 'completed' ? answer : null,
     startedAt: isoFromSeconds(turn.startedAt),
     endedAt: isoFromSeconds(turn.completedAt),
+    ...(pauses.length ? { pauses } : {}),
     lastAt: lastMs === null ? null : new Date(lastMs).toISOString(),
   }
 }

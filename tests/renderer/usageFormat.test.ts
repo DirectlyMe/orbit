@@ -31,9 +31,9 @@ describe('usage format', () => {
 
   it('formatRatio and hoursSummary say the week as the chip and Settings show it', () => {
     const week: WeekHours = { weekStart: NOW, agentMs: 61 * HOUR, humanMs: 24 * HOUR, ratio: 61 / 24, previousRatio: null }
-    expect(formatRatio(week.ratio)).toBe('2.5x')
+    expect(formatRatio(week.ratio)).toBe('2.54×')
     expect(formatRatio(null)).toBe('n/a')
-    expect(hoursSummary(week)).toBe('Agents 61h · You 24h')
-    expect(hoursSummary({ ...week, agentMs: 0, humanMs: 30 * 60_000 })).toBe('Agents 0m · You 30m')
+    expect(hoursSummary(week)).toBe('Agents 61h · Capacity 24h')
+    expect(hoursSummary({ ...week, agentMs: 0, humanMs: 30 * 60_000 })).toBe('Agents 0m · Capacity 30m')
   })
 })

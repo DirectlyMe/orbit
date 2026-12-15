@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useBridgeRead } from '../../src/renderer/state/useBridgeRead'
 import { WeekHoursProvider, useWeekHours } from '../../src/renderer/usage/useWeekHours'
-import { SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
+import { capacityKey, SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
 import { AGENT_PREFERRED_KEY, HIDDEN_KEY } from '../../src/shared/agents'
 import type { ChangeEvent, OrbitBridge } from '../../src/shared/types'
 
@@ -98,7 +98,7 @@ describe('useBridgeRead', () => {
 describe('WeekHoursProvider', () => {
   const HOURS: WeekHours = { weekStart: 0, agentMs: 1, humanMs: 1, ratio: 1, previousRatio: null }
 
-  it('reads the hours again on a usage or schedule change, not on a session change or another setting', async () => {
+  it('refreshes hours on capacity changes independently of usage and daily shifts', async () => {
     const { onChange, emit } = channel()
     const get = vi.fn(async () => HOURS)
     render(
@@ -114,10 +114,12 @@ describe('WeekHoursProvider', () => {
     expect(get).toHaveBeenCalledTimes(1)
     emit({ kind: 'usage' })
     emit({ kind: 'settings', key: SCHEDULE_KEY })
-    expect(get).toHaveBeenCalledTimes(3)
+    expect(get).toHaveBeenCalledTimes(1)
+    emit({ kind: 'settings', key: capacityKey(HOURS.weekStart) })
+    expect(get).toHaveBeenCalledTimes(2)
   })
 
-  it('reads the hours again when the default agent or the hidden providers change, since the week follows the default agent', async () => {
+  it('keeps the reporting week independent of provider preferences', async () => {
     const { onChange, emit } = channel()
     const get = vi.fn(async () => HOURS)
     render(
@@ -128,6 +130,6 @@ describe('WeekHoursProvider', () => {
     await flush()
     emit({ kind: 'settings', key: AGENT_PREFERRED_KEY })
     emit({ kind: 'settings', key: HIDDEN_KEY })
-    expect(get).toHaveBeenCalledTimes(3)
+    expect(get).toHaveBeenCalledTimes(1)
   })
 })

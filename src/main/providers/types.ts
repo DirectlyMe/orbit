@@ -76,8 +76,12 @@ export const skillsFolder = (cfg: { folder: string; tools?: 'none' | undefined }
  */
 export type ReattachResult = 'attached' | 'replayed' | 'none'
 
+export type WorkPause = { start: number; end: number | null }
+
 /** One user turn as the provider recorded it. */
 export interface ProviderHistoryTurn {
+  /** Last observed work before a delayed interruption marker. */
+  abandonedAt?: string
   /**
    * The provider's identity for the turn, which a fork's copy of it keeps: a Codex turn's id, or the uuid of the Claude
    * transcript line that began it. Null when the record does not show it (the line that began it lies before the read
@@ -102,6 +106,7 @@ export interface ProviderHistoryTurn {
    * mid-turn). Absent for providers that do not read it.
    */
   lastAt?: string | null
+  pauses?: WorkPause[]
 }
 
 /**
@@ -109,6 +114,7 @@ export interface ProviderHistoryTurn {
  * record shows (a running agent's latest step, a sub-agent rollout's last write); lastAt absent or null when none.
  */
 export interface BackgroundSpan {
+  worker?: string
   /**
    * Its identity, which a fork's copy of it shares and no other run has: a Claude job's id and start (a resumed agent
    * keeps its id), a Codex sub-agent rollout's name and turn start.
@@ -117,6 +123,7 @@ export interface BackgroundSpan {
   startedAt: string
   endedAt: string | null
   lastAt?: string | null
+  pauses?: WorkPause[]
   /**
    * Its own record times it (a Codex sub-agent's turn, from the rollout it writes): it counts from start to end as is, and
    * while it runs to its own last write, never kept alive by its session's signs.

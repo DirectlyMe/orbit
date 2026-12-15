@@ -1,4 +1,5 @@
 import { delimiter, join } from 'node:path'
+import { sessionRefKey } from '../../../shared/board'
 import { parseFileLines } from '../../../shared/attachments'
 import { startedIn } from '../../../shared/outside'
 import { isPlainRef, resumeCommand } from '../../../shared/runs'
@@ -201,7 +202,7 @@ export const SUBAGENT_CODEX_SOURCES: ThreadSourceKind[] = ['subAgent', 'subAgent
  * the session, so both are listed (two listings, the same filters) and taken together, each thread once: an archived
  * session's cost keeps its sub-agents', and a rescan never forgets usage it had counted.
  */
-export async function listCodexSubRecords(codex: CodexCaller, recordPath: string, nativeRef: string): Promise<string[]> {
+export async function listCodexSubRecords(codex: CodexCaller, recordPath: string, nativeRef: string, workers?: Map<string, string>): Promise<string[]> {
   const listing = async (archived: boolean): Promise<Thread[]> => {
     const threads: Thread[] = []
     const params: Omit<ThreadListParams, 'cursor'> = {
@@ -228,7 +229,10 @@ export async function listCodexSubRecords(codex: CodexCaller, recordPath: string
     if (!joined.length) break
     for (const t of joined) {
       lineage.add(t.id)
-      if (t.path && t.path !== recordPath) paths.push(t.path)
+      if (t.path && t.path !== recordPath) {
+        paths.push(t.path)
+        workers?.set(t.path, sessionRefKey('codex', t.id))
+      }
     }
     left = left.filter((t) => !lineage.has(t.id))
   }
@@ -258,24 +262,35 @@ export async function codexSubagentSpans(
   nativeRef: string,
   since: number,
   env: NodeJS.ProcessEnv = process.env,
+  gap?: () => void,
 ): Promise<BackgroundSpan[]> {
   const own = await findRollout(nativeRef, env)
-  if (!own) return []
-  const listed = await listCodexSubRecords(codex, own, nativeRef)
+  if (!own) {
+    gap?.()
+    return []
+  }
+  const workers = new Map<string, string>()
+  const listed = await listCodexSubRecords(codex, own, nativeRef, workers)
   const read = await mapLimited(listed, 4, async (path) => {
     const cached = spanCache.get(path)
     const found = await recordOnDisk(path)
-    if (isCompressedRecord(found.path) || found.mtimeMs === null || found.size === null) return cached?.spans ?? []
-    if (found.mtimeMs < since) return []
+    if (found.mtimeMs !== null && found.mtimeMs < since) return []
+    if (isCompressedRecord(found.path) || found.mtimeMs === null || found.size === null) {
+      if (!cached) gap?.()
+      return cached?.spans ?? []
+    }
     if (cached?.mtimeMs === found.mtimeMs && cached.size === found.size) return cached.spans
     const result = await rolloutTurnSpans(found.path, found.mtimeMs, cached && found.size >= cached.size ? cached.read : undefined)
     spanCache.delete(path)
-    if (!result) return []
+    if (!result) {
+      gap?.()
+      return []
+    }
     spanCache.set(path, { mtimeMs: found.mtimeMs, size: found.size, ...result })
     if (spanCache.size > SPAN_CACHE_MAX) spanCache.delete(spanCache.keys().next().value!)
     return result.spans
   })
-  return read.flat()
+  return read.flatMap((spans, i) => spans.map((s) => ({ ...s, worker: workers.get(listed[i]!) })))
 }
 
 /** At most this many thread ids per archived check (thread/list's includedThreadIds limit). */

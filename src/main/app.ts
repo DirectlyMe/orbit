@@ -19,7 +19,7 @@ import { ForYouRunner } from './foryou/runner'
 import { serveAttachment } from './attachments'
 import { LOCAL_IMAGE_SCHEME, localImageUrl } from '../shared/localImages'
 import { readImageFile, serveLocalImage, thumbnailMayTouch } from './localImages'
-import { createAgents, defaultAgentChoice, providerShown, readPreferredAgent } from './agents'
+import { createAgents, defaultAgentChoice, providerShown } from './agents'
 import { parseShiftSettings, SHIFT_SETTINGS_KEY, shiftStartingChoice } from '../shared/shifts'
 import { createUsageService, readsUsage, type UsageService } from './usage/service'
 import { fetchAgyUsage, fetchClaudeUsage, fetchCodexUsage } from './usage/fetch'
@@ -29,7 +29,8 @@ import { fetchAgyModels, fetchClaudeModels, fetchCodexModels } from './models/fe
 import { createHours } from './hours'
 import { installedAgents } from '../shared/agents'
 import { parseSchedule, SCHEDULE_KEY } from '../shared/schedule'
-import { weeklyResetsAt } from '../shared/usage'
+import { sessionRefKey } from '../shared/board'
+import { recordWait } from './store/agentTurns'
 import { claudeMovedOn } from './approvals/claudeMovedOn'
 import { ApprovalServer } from './approvals/server'
 import { SessionToolsServer } from './sessionTools/server'
@@ -249,9 +250,11 @@ let stopCheckSweep: (() => void) | undefined
  * not listed yet is scanned for at once, so the request never waits unseen.
  */
 function approvalsChanged(provider: Provider, sessionId: string): void {
+  const waiting = approvals?.waiting(provider, sessionId) ?? false
+  recordWait(db, sessionRefKey(provider, sessionId), 'approval', waiting)
   const { events, unlisted } = approvalEvents(db, provider, sessionId)
   for (const e of events) broadcast(e)
-  if (unlisted && approvals?.waiting(provider, sessionId)) void watcher?.scan()
+  if (unlisted && waiting) void watcher?.scan()
 }
 /** The quit's last stage: cleanup gets up to 3 s (see ./quitTeardown). */
 const teardown = new QuitTeardown({
@@ -438,6 +441,8 @@ function createWindow(): void {
 function openOrbit(ready: Promise<void>): () => Promise<void> {
   protocol.handle(ATTACHMENT_SCHEME, serveAttachment)
   db = openDb(dbPath())
+  // No hook or relay survives its owner. An orphaned wait can still bound its original turn.
+  db.exec("UPDATE agent_waits SET source='ended:' || source WHERE ended_at IS NULL AND source IN ('approval','side')")
   // A first run starts on the Mac's light or dark; native scrollbars, menus and controls follow the color theme's.
   startThemes(db)
   // Theme files added, edited or removed show up live.
@@ -577,18 +582,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     active: inView,
   })
   models = modelService
-  // This week's agent hours against Chad's scheduled hours; the week follows the default agent's weekly reset.
   const hours = createHours({
     db,
-    schedule: () => parseSchedule(getSetting(db, SCHEDULE_KEY)),
-    calendar: () => {
-      const detected = agents.current()
-      const provider = readPreferredAgent(db, detected)
-      const reading = usageService.snapshot()[provider]
-      const awaitingUsage = !reading || reading.state === 'error'
-      const pending = awaitingUsage && readsUsage(process.env, SMOKE) && (!detected || detected[provider] !== 'missing')
-      return { provider, resetsAt: pending ? undefined : weeklyResetsAt(reading) }
-    },
     discoverOutsideSessions: async () => {
       const detected = agents.current()
       const providers = (['claude', 'codex'] as const).filter((p) => detected?.[p] !== 'missing')
@@ -602,10 +597,11 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       const history = await supervisor.readHistory(provider, nativeRef)
       if (!history || provider !== 'codex' || agents.current()?.codex === 'missing') return history
       try {
-        const background = await codexSubagentSpans(codexAdapter, nativeRef, since)
-        return background.length ? { ...history, background } : history
-      } catch (err) {
-        console.warn(`[orbit] agent hours: could not list the sub-agents of the codex session ${nativeRef}: ${errorMessage(err)}`)
+        let incomplete = false
+        const background = await codexSubagentSpans(codexAdapter, nativeRef, since, process.env, () => { incomplete = true })
+        return { ...history, background, partial: incomplete }
+      } catch {
+        console.warn('[orbit] agent hours: incomplete sub-agent listing')
         return { ...history, readAgain: true }
       }
     },
@@ -1356,6 +1352,7 @@ app.on('before-quit', (event) => {
   // A shell command still running from a thread view ends with Orbit.
   shellRuns?.dispose()
   // Open approvals go back to their apps' own prompts.
+  for (const { provider, sessionId } of approvals?.list() ?? []) recordWait(db, sessionRefKey(provider, sessionId), 'approval', false)
   void approvals?.close()
   // A session blocked waiting on a side session hears Orbit is quitting, before the socket its answer goes out on closes.
   sideSessionWaits?.close()
