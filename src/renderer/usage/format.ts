@@ -53,8 +53,9 @@ export function checkedLine(checkedAt: string, now: number): string {
   return `Checked ${ago === 'Just now' || ago === 'Yesterday' ? ago.toLowerCase() : ago}`
 }
 
-/** The week's agents-to-you ratio to one decimal ("2.5x"), or "n/a" before any scheduled time has passed. */
-export const formatRatio = (ratio: number | null): string => (ratio === null ? 'n/a' : `${ratio.toFixed(1)}x`)
+export const formatRatio = (ratio: number | null): string => (ratio === null ? 'n/a' : `${ratio.toFixed(2)}×`)
 
-/** The week's agent and human hours: "Agents 61h · You 24h". */
-export const hoursSummary = (h: WeekHours): string => `Agents ${formatHours(h.agentMs)} · You ${formatHours(h.humanMs)}`
+export const hoursSummary = (h: WeekHours): string =>
+  `Agents ${formatHours(h.agentMs)} · Capacity ${formatHours(h.humanMs)}${h.partial ? ' · Partial' : ''}`
+
+export const coverage = 'Outside Orbit, only recorded Claude and Codex work is included. Some waits may be missing.'

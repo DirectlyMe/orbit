@@ -269,7 +269,14 @@ function dropShiftsV1(db: DatabaseSync): void {
 export function migrate(db: DatabaseSync): void {
   dropGoalEra(db)
   dropShiftsV1(db)
+  // Old merged background blocks included unobserved time. Rebuild that cache from records.
+  if (hasTable(db, 'agent_background') && !columnNames(db, 'agent_background').has('timing')) {
+    db.exec('DROP TABLE agent_background; DELETE FROM agent_turn_reads')
+  }
   db.exec(schema)
+  addMissingColumns(db, 'agent_turn_reads', [{ column: 'partial', decl: 'INTEGER NOT NULL DEFAULT 0' }])
+  addMissingColumns(db, 'agent_turns', [{ column: 'timing', decl: 'TEXT' }])
+  addMissingColumns(db, 'weekly_hours', [{ column: 'version', decl: 'INTEGER' }, { column: 'capacity_ms', decl: 'INTEGER' }])
   // The built-in Night shift group, always there (it is never removed or renamed).
   db.prepare("INSERT OR IGNORE INTO shift_groups (id, name, kind, created_at) VALUES (?, 'Night shift', 'night', 0)").run(NIGHT_GROUP_ID)
   addMissingColumns(db, 'runs', ADDED_RUN_COLUMNS)

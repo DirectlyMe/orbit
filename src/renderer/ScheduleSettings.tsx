@@ -1,12 +1,12 @@
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
-import { useState } from 'react'
-import { DAY_SHORT, defaultSchedule, isTime, minutesOf, parseSchedule, SCHEDULE_KEY } from '../shared/schedule'
+import { useCallback, useState } from 'react'
+import { capacityKey, DEFAULT_CAPACITY, parseCapacity, validCapacity, DAY_SHORT, defaultSchedule, isTime, minutesOf, parseSchedule, SCHEDULE_KEY } from '../shared/schedule'
 import type { WeekHours, WorkSchedule } from '../shared/schedule'
 import type { OrbitBridge } from '../shared/types'
 import { SettingsError } from './HousekeepingPicker'
 import styles from './Settings.module.css'
 import { useSettingsChoice } from './state/useSettingsChoice'
-import { formatRatio, hoursSummary } from './usage/format'
+import { coverage, formatRatio, hoursSummary } from './usage/format'
 import { useWeekHours } from './usage/useWeekHours'
 
 type Settings = OrbitBridge['settings']
@@ -29,7 +29,6 @@ const timesProblem = (start: string, end: string) => {
   return minutesOf(end) > minutesOf(start) ? null : 'End must be after start'
 }
 
-/** This week's hours as one line: "Agents 61h · You 24h · 2.5x", the ratio "n/a" before any scheduled time passed. */
 const hoursLine = (h: WeekHours) => `${hoursSummary(h)} · ${formatRatio(h.ratio)}`
 
 /** A row of day buttons, Sun to Sat, each pressed while its day is on; a press turns it on or off (the days kept in order). */
@@ -49,13 +48,49 @@ export function DayToggles({ label, days, onChange }: { label: string; days: rea
   )
 }
 
-/**
- * The Schedule section of Settings: the days and hours Chad works, in a timezone (the system's unless he picks one),
- * stored as JSON under `schedule`. It is the human side of the agents-to-you hours ratio, shown under it for this week.
- * Each change is saved at once, except a start and end that do not make a day (the end not after the start), which
- * stay on screen with why until fixed. The hours come from the WeekHoursProvider, which reads them again whenever the
- * schedule is saved.
- */
+function CapacitySettings({ settings, week }: { settings: Settings; week: WeekHours }) {
+  const key = capacityKey(week.weekStart)
+  const read = useCallback(async (s: Settings) => parseCapacity(await s.get(key)), [key])
+  const { value, write, error, loaded } = useSettingsChoice(settings, DEFAULT_CAPACITY, read)
+  const [draft, setDraft] = useState<{ eligible: string; leave: string } | null>(null)
+  const fields = draft ?? { eligible: String(value.eligible), leave: String(value.leave) }
+  const change = (field: keyof typeof fields, text: string) => {
+    const next = { ...fields, [field]: text }
+    const eligible = Number(next.eligible)
+    const leave = Number(next.leave)
+    if (!next.eligible || !next.leave || !validCapacity({ eligible, leave })) {
+      setDraft(next)
+      return
+    }
+    setDraft(null)
+    write({ eligible, leave }, [[key, JSON.stringify({ eligible, leave })]])
+  }
+  return (
+    <>
+      <div className={styles.row}>
+        <Text variant="body-sm" tone="secondary">This week</Text>
+        <Text variant="body-sm" tone="primary" role="status">{hoursLine(week)}</Text>
+      </div>
+      <Text variant="body-sm" tone="secondary">
+        The ratio divides active agent time by this week’s capacity. It starts at 40 hours each Monday at midnight Eastern. Adjust this week below. The schedule above applies to shifts.
+      </Text>
+      {(['eligible', 'leave'] as const).map((field) => {
+        const label = field === 'eligible' ? 'Eligible hours' : 'Planned leave (hours)'
+        return (
+          <div key={field} className={styles.row}>
+            <Text variant="body-sm" tone="secondary">{label}</Text>
+            <Input type="number" min={0} max={40} step="any" aria-label={label} className={styles.time}
+              disabled={!loaded} value={fields[field]} onChange={(e) => change(field, e.target.value)} />
+          </div>
+        )
+      })}
+      {draft && <SettingsError error="Enter 0 to 40 eligible hours and leave within those hours." />}
+      {error && <SettingsError error={error} />}
+      <Text variant="body-sm" tone="secondary">{week.partial && 'Some execution records are incomplete. '}{coverage}</Text>
+    </>
+  )
+}
+
 export function ScheduleSettings({ settings }: { settings: Settings }) {
   const { value: saved, write, error } = useSettingsChoice(settings, defaultSchedule(SYSTEM_TZ), readSchedule)
   // Times being edited that cannot be saved yet; null when what shows is what is saved.
@@ -111,14 +146,7 @@ export function ScheduleSettings({ settings }: { settings: Settings }) {
           hierarchy="secondary"
         />
       </div>
-      <div className={styles.row}>
-        <Text variant="body-sm" tone="secondary">
-          This week
-        </Text>
-        <Text variant="body-sm" tone="primary" role="status">
-          {week ? hoursLine(week) : ''}
-        </Text>
-      </div>
+      {week && <CapacitySettings key={week.weekStart} settings={settings} week={week} />}
       {error && <SettingsError error={error} />}
     </div>
   )

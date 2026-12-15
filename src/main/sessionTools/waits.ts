@@ -1,5 +1,5 @@
 /**
- * How a session waits on a side session's turn (DEMO-376: start_side_session and send_to_session with `wait`, and
+ * How a session waits on a side session's turn (start_side_session and send_to_session with `wait`, and
  * wait_for_session): on the run, never on a clock of Orbit's. A wait ends when the side session's turn ends (it
  * finished, failed or was stopped), when it needs the user (an approval or a question card: blocking the caller then
  * would hold a Working card on work no agent can move), or when the caller's own turn ends (Stop, a failure), whose
@@ -9,6 +9,8 @@
  * working, rather than be cut off with nothing.
  */
 import type { DatabaseSync } from 'node:sqlite'
+import { recordWait } from '../store/agentTurns'
+import { sessionCardKey } from '../../shared/board'
 import { runTurnLive } from '../../shared/runs'
 import { isActive, runWaitingReason } from '../../shared/status'
 import type { NeedsYouReason, Run } from '../../shared/types'
@@ -117,7 +119,10 @@ export class TurnWaits {
     if (now) return Promise.resolve(now)
     // A caller that is not in a turn ended it before the wait began (a Stop while the side session started), and
     // turnEnded will not come for it again.
-    if (signal?.aborted || !this.callerInTurn(caller)) return Promise.resolve({ kind: 'caller-ended' })
+    const run = this.callerInTurn(caller)
+    if (signal?.aborted || !run) return Promise.resolve({ kind: 'caller-ended' })
+    const worker = sessionCardKey(run.provider, run.nativeRef, caller)
+    recordWait(this.db, worker, 'side', true)
     return new Promise((resolve) => {
       const wait: Wait = {
         caller,
@@ -125,6 +130,7 @@ export class TurnWaits {
         afterSeq,
         done: (end) => {
           if (!this.waits.delete(wait)) return
+          if (![...this.waits].some((other) => other.caller === caller)) recordWait(this.db, worker, 'side', false)
           clearTimeout(budget)
           signal?.removeEventListener('abort', aborted)
           resolve(end)
@@ -141,9 +147,9 @@ export class TurnWaits {
    * Whether run `caller` is in a turn, as a caller blocked in a call is: its status running, however quiet, or a prompt
    * its TUI took that its record does not show yet (turnPending).
    */
-  private callerInTurn(caller: string): boolean {
+  private callerInTurn(caller: string): Run | null {
     const run = getRun(this.db, caller)
-    return run !== null && (isActive(run.status) || this.turnPending(caller))
+    return run && (isActive(run.status) || this.turnPending(caller)) ? run : null
   }
 
   /** Whether run `caller` is blocked in a wait on run `child`'s turn now. */

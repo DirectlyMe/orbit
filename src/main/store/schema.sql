@@ -166,7 +166,7 @@ CREATE INDEX IF NOT EXISTS idx_external_sessions_run ON external_sessions(run_id
 
 -- Turns of outside sessions (Claude and Codex) as their own records show them, for the week's agent hours: one row per
 -- turn, keyed by its start (epoch ms) and its provider identity. ended_at is null while the turn runs; a later read of
--- the record moves it. Orbit's own turns are not here: they are counted from the events table.
+-- the record moves it. Orbit's events can describe the same turn, with more precise wait times.
 CREATE TABLE IF NOT EXISTS agent_turns (
   provider TEXT NOT NULL,
   native_ref TEXT NOT NULL,
@@ -176,24 +176,32 @@ CREATE TABLE IF NOT EXISTS agent_turns (
   -- copy of the turn shares; '' when the record gives none. Copies are counted once by it. It is part of the key
   -- because Codex records starts in whole seconds, so two turns of one thread can share a start.
   turn_key TEXT NOT NULL DEFAULT '',
+  -- Only timestamps, including waits recovered from provider histories.
+  timing TEXT,
   PRIMARY KEY (provider, native_ref, started_at, turn_key)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_turns_started ON agent_turns(started_at);
 
--- Each outside session's background work beside its turns (Claude's background agents, shells and workflows, Codex's
--- sub-agent threads' turns), its spans merged into blocks (epoch ms): the agent hours count a block where it falls
--- outside its session's turns. A block read again merges into the rows it overlaps, so one row stands for it.
+-- Preserve individual worker identities until waits and fork copies have been removed.
 CREATE TABLE IF NOT EXISTS agent_background (
   provider TEXT NOT NULL,
   native_ref TEXT NOT NULL,
   started_at INTEGER NOT NULL,
   ended_at INTEGER NOT NULL,
-  -- The identity of the block's earliest span (a Claude job id, a Codex sub-agent rollout's name and turn start), which a
-  -- fork's copy of the block shares: copies are counted once by it.
   block_key TEXT NOT NULL,
-  PRIMARY KEY (provider, native_ref, started_at)
+  timing TEXT,
+  PRIMARY KEY (provider, native_ref, block_key)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_background_ended ON agent_background(ended_at);
+
+-- Only timing and worker identity, never request content.
+CREATE TABLE IF NOT EXISTS agent_waits (
+  worker TEXT NOT NULL,
+  source TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  PRIMARY KEY (worker, source, started_at)
+);
 
 -- The activity (epoch ms) each outside session's turns were last read into agent_turns at: the hours scan reads a
 -- session again only once its activity moves past it. It is also the last known activity that ends a turn left open once
@@ -202,6 +210,7 @@ CREATE TABLE IF NOT EXISTS agent_turn_reads (
   provider TEXT NOT NULL,
   native_ref TEXT NOT NULL,
   activity INTEGER NOT NULL,
+  partial INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (provider, native_ref)
 );
 
@@ -211,6 +220,8 @@ CREATE TABLE IF NOT EXISTS weekly_hours (
   week_start INTEGER NOT NULL,
   schedule TEXT NOT NULL,
   reset_provider TEXT,
+  version INTEGER,
+  capacity_ms INTEGER,
   previous_ratio REAL
 );
 
