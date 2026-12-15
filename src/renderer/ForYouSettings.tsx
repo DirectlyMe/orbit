@@ -13,7 +13,7 @@ import {
   isForYouProvider,
 } from '../shared/foryou'
 import { listedModels, modelKey } from '../shared/models'
-import type { OrbitBridge } from '../shared/types'
+import type { CliProvider, OrbitBridge } from '../shared/types'
 import styles from './Settings.module.css'
 import { SettingsError, StaleNote } from './HousekeepingPicker'
 import { PROVIDER_NAME } from '../shared/providerNames'
@@ -52,10 +52,15 @@ const readStored = async (settings: OrbitBridge['settings']): Promise<Stored> =>
  * shows for that provider, and the stored one whether shown or not. It offers the providers that can run (any not found
  * missing); a stored one whose agent is missing stays shown and says what runs instead.
  */
-export function ForYouSettings({ settings }: { settings: OrbitBridge['settings'] }) {
-  const { detected, preferred } = useAgents()
+export function ForYouSettings({ settings, preferred: setupPreferred, onSaving }: {
+  settings: OrbitBridge['settings']
+  preferred?: CliProvider
+  onSaving?(saving: boolean): void
+}) {
+  const { detected, preferred: currentPreferred } = useAgents()
+  const preferred = setupPreferred ?? currentPreferred
   const { shown: modelsShown } = useModels()
-  const { value: stored, write, error } = useSettingsChoice(settings, UNSET, readStored)
+  const { value: stored, write, error } = useSettingsChoice(settings, UNSET, readStored, onSaving)
   const mode = forYouMode(stored.mode)
   const { shown, stale } = forYouChoice(stored, preferred, detected)
   const providers = runnable(FOR_YOU_PROVIDERS, shown.provider, detected).map((value) => ({ value, label: PROVIDER_NAME[value] }))

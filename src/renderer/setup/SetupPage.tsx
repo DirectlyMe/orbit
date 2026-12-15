@@ -1,7 +1,7 @@
 import { Button, InputControlItem, RadioGroup, Text } from '@orbit/design-system'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { installedAgents } from '../../shared/agents'
+import { installedAgents, ONBOARDING_PENDING_KEY } from '../../shared/agents'
 import type { AgentPresence, SetupAsking } from '../../shared/agents'
 import { errorMessage } from '../../shared/errors'
 import { CLI_PROVIDERS } from '../../shared/types'
@@ -9,6 +9,9 @@ import type { CliProvider, OrbitBridge } from '../../shared/types'
 import { AgentStatus } from '../AgentActions'
 import { AppearanceSettings } from '../AppearanceSettings'
 import { SettingsError } from '../HousekeepingPicker'
+import type { NavigationPreferences } from '../NavigationSettings'
+import { DefaultsStep } from './DefaultsStep'
+import { SetupActions } from './SetupActions'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import { useAgents } from '../state/useAgents'
 import { useDot } from '../state/useDot'
@@ -22,34 +25,58 @@ const AGENT_WHAT: Record<CliProvider, string> = {
   gemini: 'Antigravity',
 }
 
-/**
- * The setup page, over the content area before the board: on every first run until its Continue (setupPage), and
- * whenever setup must ask. Choose: the installed agents as radios (the first one picked to begin), each marked Found
- * (Claude with Sign in while signed out), the others dimmed with Install, which installs them from Orbit; with ChatGPT
- * picked, whether Chad already has a ChatGPT dot (Yes or No, answered before Continue). On a first run, Continue moves
- * on to the color theme (ThemeStep); its Continue, or Continue here when setup asks again later, stores the dot's
- * answer, then the pick as the preferred agent and setup as finished, and the board opens. None: every agent with
- * Install. Both offer Check again, which runs detection again.
- */
-export function SetupPage({ state, settings }: { state: SetupAsking; settings: OrbitBridge['settings'] }) {
+const STEP_TITLE = {
+  agent: 'Welcome to Orbit',
+  defaults: 'Review your defaults',
+  theme: 'Choose a color theme',
+}
+function StepTitle({ step }: { step: keyof typeof STEP_TITLE }) {
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => title.current?.focus(), [step])
+  return (
+    <Text ref={title} variant="heading-h3" as="h1" tabIndex={-1}>
+      {STEP_TITLE[step]}
+    </Text>
+  )
+}
+
+/** First run chooses an installed agent, reviews defaults, then picks a color theme. Recovery only asks for an agent. */
+export function SetupPage({ state, settings, navigation }: {
+  state: SetupAsking
+  settings: OrbitBridge['settings']
+  navigation: NavigationPreferences
+}) {
   return (
     <div className={styles.page}>
       <div className={styles.panel}>
-        <Text variant="heading-h3" as="h1">
-          Welcome to Orbit
-        </Text>
-        {state.kind === 'choose' ? <Choose installed={state.installed} stale={state.stale} settings={settings} /> : <NoneFound />}
+        {state.kind === 'choose' ? (
+          <Choose installed={state.installed} stale={state.stale} settings={settings} navigation={navigation} />
+        ) : (
+          <>
+            <StepTitle step="agent" />
+            <NoneFound />
+          </>
+        )}
       </div>
     </div>
   )
 }
 
-function Choose({ installed, stale, settings }: { installed: CliProvider[]; stale: CliProvider | null; settings: OrbitBridge['settings'] }) {
-  const { detected, finishSetup, onboarded } = useAgents()
-  const [theming, setTheming] = useState(false)
-  const [picked, setPicked] = useState<CliProvider>(installed[0]!)
+function Choose({ installed, stale, settings, navigation }: {
+  installed: CliProvider[]
+  stale: CliProvider | null
+  settings: OrbitBridge['settings']
+  navigation: NavigationPreferences
+}) {
+  const { detected, finishSetup, onboarded, preferred } = useAgents()
+  const [picked, setPicked] = useState<CliProvider>(installed.includes(preferred) ? preferred : installed[0]!)
   // A Check again can change the list under the pick: one no longer installed falls back to the first.
   const choice = installed.includes(picked) ? picked : installed[0]!
+  const [progress, setProgress] = useState<{ agent: CliProvider; step: 'defaults' | 'theme' } | null>(null)
+  const step = progress?.agent === choice ? progress.step : 'agent'
+  useEffect(() => {
+    if (progress && progress.agent !== choice) setProgress(null)
+  }, [progress, choice])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const others = CLI_PROVIDERS.filter((p) => !installed.includes(p))
@@ -71,13 +98,55 @@ function Choose({ installed, stale, settings }: { installed: CliProvider[]; stal
     }
   }
 
-  if (theming) return <ThemeStep settings={settings} saving={saving} error={error} onContinue={() => void save()} onBack={() => setTheming(false)} />
+  const continueFromAgent = async () => {
+    if (onboarded) return save()
+    setSaving(true)
+    setError(null)
+    try {
+      // Tasks waits for the selected provider and mode to be confirmed before processing queued turns.
+      await settings.set(ONBOARDING_PENDING_KEY, '1')
+      setProgress({ agent: choice, step: 'defaults' })
+    } catch (err) {
+      setError(saveFailed(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (step === 'defaults') {
+    return (
+      <>
+        <StepTitle step={step} />
+        <DefaultsStep
+          settings={settings}
+          navigation={navigation}
+          preferred={choice}
+          onContinue={() => setProgress({ agent: choice, step: 'theme' })}
+          onBack={() => setProgress(null)}
+        />
+      </>
+    )
+  }
+  if (step === 'theme') {
+    return (
+      <>
+        <StepTitle step={step} />
+        <ThemeStep
+          settings={settings}
+          saving={saving}
+          error={error}
+          onContinue={() => void save()}
+          onBack={() => setProgress({ agent: choice, step: 'defaults' })}
+        />
+      </>
+    )
+  }
 
   return (
     <>
+      <StepTitle step="agent" />
       <Text variant="body-sm" tone="secondary" className={styles.lede}>
-        Which agent should Orbit use by default? New sessions, housekeeping and Tasks start on it. You can change each
-        of them later in Settings.
+        Which agent should Orbit use by default? New sessions start on this agent unless you choose another.
       </Text>
       {stale && (
         <Text variant="body-sm" tone="secondary">
@@ -100,8 +169,7 @@ function Choose({ installed, stale, settings }: { installed: CliProvider[]; stal
           hierarchy="primary"
           size="sm"
           disabled={saving || (asksDot && hasDot === null)}
-          // A first run picks a color theme next; setup asking again later finishes here.
-          onClick={() => (onboarded ? void save() : setTheming(true))}
+          onClick={() => void continueFromAgent()}
         >
           Continue
         </Button>
@@ -114,7 +182,7 @@ function Choose({ installed, stale, settings }: { installed: CliProvider[]; stal
 /**
  * A first run's color theme: Settings > Appearance's color list and preview, starting on the theme main started a first
  * run on (Orbit's own of the Mac's light or dark). A pick is saved and drawn at once, as in Settings; Continue finishes
- * setup, Back returns to the agents with their picks kept. Both wait while a pick is still being written, and the list
+ * setup, Back returns to defaults with picks kept. Both wait while a pick is still being written, and the list
  * is locked while Continue finishes setup: leaving would unmount the list before a failed write could say it was not
  * saved.
  */
@@ -142,14 +210,7 @@ function ThemeStep({
       <div className={styles.themes}>
         <AppearanceSettings settings={settings} only="color" onSaving={setThemeSaving} disabled={saving} />
       </div>
-      <div className={styles.actions}>
-        <Button hierarchy="primary" size="sm" disabled={busy} onClick={onContinue}>
-          Continue
-        </Button>
-        <Button hierarchy="secondary" size="sm" disabled={busy} onClick={onBack}>
-          Back
-        </Button>
-      </div>
+      <SetupActions busy={busy} onContinue={onContinue} onBack={onBack} />
       {error && <SettingsError error={error} />}
     </>
   )

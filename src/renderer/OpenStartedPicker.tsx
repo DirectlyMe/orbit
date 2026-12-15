@@ -16,8 +16,11 @@ const readChoice = async (settings: OrbitBridge['settings']): Promise<string> =>
  * The New sessions row: whether sending from a composer opens the new session's thread, or starts it and leaves
  * the view where it is (the board, or the thread it was started from) to check back on later.
  */
-export function OpenStartedPicker({ settings }: { settings: OrbitBridge['settings'] }) {
-  const { value, write, error } = useSettingsChoice(settings, OPEN, readChoice)
+export function OpenStartedPicker({ settings, onSaving }: {
+  settings: OrbitBridge['settings']
+  onSaving?(saving: boolean): void
+}) {
+  const { value, write, error } = useSettingsChoice(settings, OPEN, readChoice, onSaving)
   return (
     <>
       <div className={styles.row}>

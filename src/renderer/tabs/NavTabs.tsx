@@ -95,12 +95,10 @@ export function NavTabs({
   return layout === 'top' ? (
     <div className={styles.strip} data-titled={title ? '' : undefined} data-labels={labels}>
       <TopTabs tabs={FIXED} current={current} counts={counts} iconOnly={iconOnly} onSelect={(key) => onSelect(viewFromKey(key))} />
-      {title ? (
+      {title && (
         <div className={styles.stripCenter}>
           <StripTitle title={title} tickets={titleTickets} />
         </div>
-      ) : (
-        <div className={styles.spacer} />
       )}
       {/* The same element with or without a title, so search keeps its query and focus as a thread opens or closes. */}
       <div className={styles.stripRight}>
@@ -171,7 +169,7 @@ function TopTabs({
   useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>(`[data-value="${CSS.escape(current)}"]`)
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions)
   }, [current])
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

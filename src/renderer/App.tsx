@@ -696,22 +696,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               {/* Usage in the view's empty bottom-right corner, over it and not scrolled with it; on a page with no composer, a
                   row under it. Hidden, not unmounted, under Settings or setup, so it is there at once on Back. */}
               {viewReady && <UsageCorner hidden={covered} footer={!hasComposer(view)} />}
-              {settingsSection !== null && (
-                // Under setup too, Settings stays mounted but unseen and out of reach, like the view under it.
+              {settingsSection !== null && (!asking || agents.onboarded) && (
+                // Recovery keeps Settings mounted. First-run Settings waits for setup to finish writing its defaults.
                 <div className={styles.settingsLayer} {...coverProps(asking)}>
                   {errorLine}
                   <SettingsPage
-                    layout={layout}
-                    layoutError={orbit.layoutError}
-                    onLayout={orbit.setLayout}
-                    topLabels={orbit.topLabels}
-                    topLabelsError={orbit.topLabelsError}
-                    onTopLabels={orbit.setTopLabels}
-                    railLabels={orbit.railLabels}
-                    onRailLabels={orbit.setRailLabels}
-                    threadWidth={orbit.threadWidth}
-                    threadWidthError={orbit.threadWidthError}
-                    onThreadWidth={orbit.setThreadWidth}
+                    navigation={orbit}
                     settings={bridge.settings}
                     approvalHook={bridge.approvalHook}
                     chrome={bridge.chrome}
@@ -731,7 +721,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               {setupShown && (
                 <div className={styles.settingsLayer}>
                   {errorLine}
-                  <SetupPage state={setupShown} settings={bridge.settings} />
+                  <SetupPage state={setupShown} settings={bridge.settings} navigation={orbit} />
                 </div>
               )}
             </main>

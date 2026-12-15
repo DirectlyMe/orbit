@@ -2,7 +2,8 @@
    (--strip-start). The strip drags the window. */
 .strip {
   --strip-start: calc(var(--padding-6xl) + var(--padding-2xl));
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
   gap: var(--padding-lg);
   min-height: var(--size-height-standard-md);
@@ -74,16 +75,24 @@
   text-overflow: ellipsis;
 }
 
-.spacer {
-  flex: 1;
-}
-
 /* The notice (the update badge), then the controls. */
 .end {
   -webkit-app-region: no-drag;
   display: flex;
   align-items: center;
   gap: var(--padding-lg);
+}
+
+/* Untitled windows give the tabs and controls separate rows when they cannot share one. */
+@media (max-width: 680px) {
+  .strip:not([data-titled]) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .strip:not([data-titled]) .stripRight {
+    margin: 0 0 var(--padding-sm) calc(var(--padding-2xl) - var(--strip-start));
+  }
 }
 
 /* While a session's thread shows, its title sits in the window's center: equal columns either side keep it centered

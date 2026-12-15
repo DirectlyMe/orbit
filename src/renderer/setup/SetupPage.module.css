@@ -41,6 +41,28 @@
   margin: 0;
 }
 
+.panel h1:focus {
+  outline: none;
+}
+
+.panel:has(.defaults) {
+  padding-top: var(--padding-lg);
+}
+
+.sectionTitle {
+  margin: var(--padding-lg) 0 0;
+}
+
+@media (max-width: 680px), (max-height: 700px) {
+  .page {
+    padding-inline: var(--padding-lg);
+  }
+
+  .panel {
+    padding-top: 0;
+  }
+}
+
 .lede {
   max-width: 52ch;
 }

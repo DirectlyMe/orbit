@@ -1,5 +1,5 @@
-import { Button, Text, ToggleGroup, VerticalTabs } from '@orbit/design-system'
-import { ArrowLeft, FoldHorizontal, MoveHorizontal, PanelLeft, PanelTop, Shapes, Type } from 'lucide-react'
+import { Button, Text, VerticalTabs } from '@orbit/design-system'
+import { ArrowLeft } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import type { OrbitBridge } from '../shared/types'
 import { useSetupCovers } from './state/covered'
@@ -10,7 +10,7 @@ import { DelegationPanel } from './DelegationSettings'
 import { ExperimentalSettings } from './ExperimentalSettings'
 import { ExportSettings } from './ExportSettings'
 import { ForYouSettings } from './ForYouSettings'
-import { HousekeepingPicker, SettingsError } from './HousekeepingPicker'
+import { HousekeepingPicker } from './HousekeepingPicker'
 import { OpenStartedPicker } from './OpenStartedPicker'
 import { ProvidersSettings } from './ProvidersSettings'
 import { ReleaseNotesSettings } from './ReleaseNotesSettings'
@@ -19,23 +19,8 @@ import { ShiftSettings } from './ShiftSettings'
 import { SupportedFeatures } from './SupportedFeatures'
 import { UpdateSettings } from './UpdateSettings'
 import { VoiceSettings } from './VoiceSettings'
-import type { Layout, NavLabels, ThreadWidth } from './views'
+import { NavigationSettings, type NavigationPreferences } from './NavigationSettings'
 import styles from './Settings.module.css'
-
-const LAYOUTS = [
-  { value: 'top', label: 'Top', icon: <PanelTop /> },
-  { value: 'left', label: 'Left', icon: <PanelLeft /> },
-] as const
-
-const NAV_LABELS = [
-  { value: 'text', label: 'Text', icon: <Type /> },
-  { value: 'icons', label: 'Icons', icon: <Shapes /> },
-] as const
-
-const THREAD_WIDTHS = [
-  { value: 'standard', label: 'Standard', icon: <FoldHorizontal /> },
-  { value: 'wide', label: 'Wide', icon: <MoveHorizontal /> },
-] as const
 
 /**
  * `fill`: the section takes the content area's full height and a wider measure, laying out its own scrolling panes.
@@ -76,17 +61,7 @@ const onlyShown = (s: (typeof SECTIONS)[number]): boolean => 'onlyShown' in s &&
  * takes, returns to where Settings was opened from.
  */
 export function SettingsPage({
-  layout,
-  layoutError,
-  onLayout,
-  topLabels,
-  topLabelsError,
-  onTopLabels,
-  railLabels,
-  onRailLabels,
-  threadWidth,
-  threadWidthError,
-  onThreadWidth,
+  navigation,
   settings,
   approvalHook,
   chrome,
@@ -100,24 +75,7 @@ export function SettingsPage({
   onSection,
   onBack,
 }: {
-  layout: Layout
-  /** Why the last Layout pick was not saved, until the next pick. */
-  layoutError?: string | null
-  onLayout(layout: Layout): void
-  /** The top strip's and the pinned row's labels. */
-  topLabels: NavLabels
-  /** Why the last Top nav pick was not saved, until the next pick. */
-  topLabelsError?: string | null
-  onTopLabels(labels: NavLabels): void
-  /** The left rail's labels: icons only is the rail folded. A failed save shows on the shell's error line, as a fold from
-   * the rail's own button does. */
-  railLabels: NavLabels
-  onRailLabels(labels: NavLabels): void
-  /** How wide a session's thread opens; its own toggle widens or narrows one session from there. */
-  threadWidth: ThreadWidth
-  /** Why the last Session width pick was not saved, until the next pick. */
-  threadWidthError?: string | null
-  onThreadWidth(width: ThreadWidth): void
+  navigation: NavigationPreferences
   settings: OrbitBridge['settings']
   approvalHook: OrbitBridge['approvalHook']
   chrome: OrbitBridge['chrome']
@@ -162,53 +120,7 @@ export function SettingsPage({
         return (
           <div className={styles.group}>
             <DefaultModelPicker />
-            <div className={styles.row}>
-              <Text variant="body-sm" tone="secondary">
-                Layout
-              </Text>
-              <ToggleGroup
-                aria-label="Tab layout"
-                items={LAYOUTS}
-                value={layout}
-                onValueChange={(v) => onLayout(v as Layout)}
-              />
-            </div>
-            {layoutError && <SettingsError error={layoutError} />}
-            <div className={styles.row}>
-              <Text variant="body-sm" tone="secondary">
-                Top nav
-              </Text>
-              <ToggleGroup
-                aria-label="Top nav labels"
-                items={NAV_LABELS}
-                value={topLabels}
-                onValueChange={(v) => onTopLabels(v as NavLabels)}
-              />
-            </div>
-            {topLabelsError && <SettingsError error={topLabelsError} />}
-            <div className={styles.row}>
-              <Text variant="body-sm" tone="secondary">
-                Left nav
-              </Text>
-              <ToggleGroup
-                aria-label="Left nav labels"
-                items={NAV_LABELS}
-                value={railLabels}
-                onValueChange={(v) => onRailLabels(v as NavLabels)}
-              />
-            </div>
-            <div className={styles.row}>
-              <Text variant="body-sm" tone="secondary">
-                Session width
-              </Text>
-              <ToggleGroup
-                aria-label="Session width"
-                items={THREAD_WIDTHS}
-                value={threadWidth}
-                onValueChange={(v) => onThreadWidth(v as ThreadWidth)}
-              />
-            </div>
-            {threadWidthError && <SettingsError error={threadWidthError} />}
+            <NavigationSettings preferences={navigation} />
             <OpenStartedPicker settings={settings} />
             <HousekeepingPicker settings={settings} />
             <UpdateSettings bridge={updates} onInstall={onInstallUpdate} />
