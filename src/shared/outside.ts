@@ -289,10 +289,10 @@ export function sessionFamilies(rows: OutsideRow[], now: number, pinned?: (row: 
     // Among equally explicit reasons the session itself comes first, then its side sessions newest first.
     const waiting = waitingMember([{ row, placement }, ...children])
     const working = [placement, ...children.map((c) => c.placement)].filter((p) => p.column === 'working')
-    // Each session's done is its own (Chad, 2026-12-08): while any side session is still in Recent (not marked done, not
-    // aged out), the card stays in Recent and not done, however its top session sits (marked done, pinned or not, or quiet
-    // longer).
-    const recent = placement.column === 'previous' || placement.done ? children.filter((c) => c.placement.column === 'recent') : []
+    // An open side session in Recent holds the family there. A pinned child can sit in Recent with its done mark held.
+    const recent = placement.column === 'previous' || placement.done
+      ? children.filter((c) => c.placement.column === 'recent' && !c.placement.done)
+      : []
     const family: Placement = waiting
       ? needsYouPlacement(waiting.placement.reason, lifted('needs_you'))
       : working.length
