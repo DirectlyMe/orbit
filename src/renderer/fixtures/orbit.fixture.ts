@@ -67,7 +67,7 @@ import { offUnlessOn } from '../../shared/onOff'
 import { REMOTE_CONTROL_KEYS, REMOTE_CONTROL_PROVIDERS } from '../../shared/remoteControl'
 import type { RemoteControlDevices, RemoteControlProvider, RemoteControlStatus } from '../../shared/remoteControl'
 import type { UsageSnapshot } from '../../shared/usage'
-import { capacityKey, capacityMs, parseCapacity, weekStart, weekHours, type WeekHours } from '../../shared/schedule'
+import { capacityKey, capacityMs, capacityToDateMs, DEFAULT_CAPACITY, parseCapacity, weekStart, weekHours, type WeekHours } from '../../shared/schedule'
 import type { StorageKind } from '../../shared/storage'
 import { CLOSED_LIST_MS, checkDate, checkKind, checkText, foldText, GROUP_NEEDS_HOUSEKEEPING, isUnsent, NOT_SCREENED_OFF, stateForClose, undoKind, unsentInGroup } from '../../shared/todos'
 import { trimmedText } from '../../shared/guards'
@@ -389,7 +389,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     const visible = installedAgents(withHidden(agents, parseHidden(settings.get(HIDDEN_KEY) ?? null)))
     return clone(Object.fromEntries(visible.flatMap((p) => (byProvider[p] ? [[p, byProvider[p]]] : []))))
   }
-  const hours: WeekHours = seed.hours ?? weekHours(0, 40 * 3_600_000, weekStart(Date.now()))
+  const fixedHours = opts.simulate ? undefined : seed.hours
   const blockedFolders = new Map(Object.entries(clone(seed.blockedFolders ?? {})))
   const threads = new Map(Object.entries(clone(seed.threads ?? {})))
   const taskLists = new Map(Object.entries(clone(seed.taskLists ?? {})))
@@ -1816,8 +1816,12 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     },
     hours: {
       get: async () => {
-        const adjustment = settings.get(capacityKey(hours.weekStart))
-        return adjustment ? weekHours(hours.agentMs, capacityMs(parseCapacity(adjustment)), hours.weekStart, hours.previousRatio) : clone(hours)
+        const now = Date.now()
+        const start = fixedHours?.weekStart ?? weekStart(now)
+        const adjustment = settings.get(capacityKey(start))
+        if (fixedHours && !adjustment) return clone(fixedHours)
+        const weekly = capacityMs(parseCapacity(adjustment ?? null))
+        return weekHours(seed.hours?.agentMs ?? 0, capacityToDateMs(weekly, now), start, seed.hours?.previousRatio)
       },
     },
     board: {
@@ -3087,7 +3091,7 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
         checkedAt: ago(3),
       },
     },
-    hours: weekHours(12 * 3_600_000, 40 * 3_600_000, weekStart(now), 1.8),
+    hours: weekHours(12 * 3_600_000, capacityToDateMs(capacityMs(DEFAULT_CAPACITY), now), weekStart(now), 1.8),
     standing: sampleStanding(now),
     sites: sampleSites(now),
     // The docs-site run's tools were kept from ~/Documents, so its thread shows the folder notice.

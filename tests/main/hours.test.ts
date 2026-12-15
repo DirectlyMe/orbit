@@ -620,16 +620,39 @@ describe('createHours', () => {
       log: () => {},
     })
 
-  it('uses full capacity on Monday, ignores shift settings and counts independent sessions overnight', async () => {
+  it('counts one day of capacity on Monday, ignores shift settings and counts independent sessions overnight', async () => {
     setSetting(db, 'schedule', JSON.stringify({ days: [], timeZone: 'Asia/Tokyo' }))
     events(newRun(), ['turn.started', at(-1, 23)], ['turn.completed', at(0, 8)])
     events(newRun(), ['turn.started', at(0, 2)], ['turn.completed', at(0, 6)])
     const h = hours({ now: () => at(0, 12) })
-    expect(await h.get()).toEqual({ weekStart: MONDAY, agentMs: 12 * HOUR, humanMs: 40 * HOUR, ratio: 0.30, previousRatio: null })
+    expect(await h.get()).toEqual({ weekStart: MONDAY, agentMs: 12 * HOUR, humanMs: 8 * HOUR, ratio: 1.5, previousRatio: null })
     adjust(MONDAY, 32, 8)
-    expect((await h.get()).ratio).toBe(0.5)
+    expect((await h.get()).ratio).toBe(2.5)
     adjust(MONDAY, 32, 32)
     expect((await h.get()).ratio).toBeNull()
+  })
+
+  it('counts Tuesday in full at Eastern midnight even within the cache window', async () => {
+    let now = at(1, 0) - 1
+    events(newRun(), ['turn.started', MONDAY], ['turn.completed', at(0, 19, 52)])
+    const h = hours({ now: () => now })
+    expect((await h.get()).humanMs).toBe(8 * HOUR)
+    now++
+    const tuesday = await h.get()
+    expect(tuesday.humanMs).toBe(16 * HOUR)
+    expect(tuesday.ratio).toBe((19 * HOUR + 52 * MIN) / (16 * HOUR))
+  })
+
+  it('saves a new weekly total even when the capacity through today stays the same', async () => {
+    let now = at(1, 0) - 1
+    events(newRun(), ['turn.started', MONDAY], ['turn.completed', at(0, 4)])
+    const h = hours({ now: () => now })
+    expect((await h.get()).humanMs).toBe(8 * HOUR)
+    now++
+    adjust(MONDAY, 20, 0)
+    expect((await h.get()).humanMs).toBe(8 * HOUR)
+    now = at(7, 0)
+    expect((await h.get()).previousRatio).toBe(4 / 20)
   })
 
   it('subtracts an outside question and a child wait independently before union', async () => {
@@ -673,7 +696,7 @@ describe('createHours', () => {
     })
     const service = () => hours({ now: () => now, readHistory })
     outside('claude', 'early', at(0, 11))
-    expect(await service().get()).toMatchObject({ ratio: 2 / 24, previousRatio: null })
+    expect(await service().get()).toMatchObject({ ratio: 2 / 4.8, previousRatio: null })
 
     // Both an unread outside session and an Orbit turn that crosses the boundary arrived after the last read.
     outside('codex', 'late', at(2, 11))
@@ -781,7 +804,7 @@ describe('createHours', () => {
     expect(await h.get()).toBe(first)
     adjust(MONDAY, 30, 0)
     const changed = await h.get()
-    expect(changed.humanMs).toBe(30 * HOUR)
+    expect(changed.humanMs).toBe(18 * HOUR)
     now += HOURS_REUSE_MS
     expect(await h.get()).not.toBe(changed)
   })
@@ -841,8 +864,8 @@ describe('createHours', () => {
     const second = h.get()
     release()
 
-    expect((await first).humanMs).toBe(24 * HOUR)
-    expect((await second).humanMs).toBe(20 * HOUR)
+    expect((await first).humanMs).toBe(14.4 * HOUR)
+    expect((await second).humanMs).toBe(12 * HOUR)
     expect((await second).agentMs).toBe(HOUR)
     // The second waited for the first: never two scans at once.
     expect(most).toBe(1)

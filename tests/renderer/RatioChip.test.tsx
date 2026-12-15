@@ -34,11 +34,11 @@ describe('RatioChip', () => {
   it('shows the ratio to two decimals, and agents and your hours since the week began on hover', async () => {
     renderChip(HOURS)
     await pollUntil(() => expect(chip()).toHaveTextContent('2.54×'))
-    expect(chip()).toHaveAccessibleName('Agents worked 2.54× of weekly capacity. Agents 61h · Capacity 24h')
+    expect(chip()).toHaveAccessibleName('Agents worked 2.54× of weekly capacity so far. Agents 61h · Capacity 24h')
     const tip = tooltipOf(chip())!
     expect(tip).toContain('This week 2.54× · Last week 1.80×')
     expect(tip).toContain(`Agents 61h · Capacity 24h`)
-    expect(tip).toContain('Monday at midnight Eastern')
+    expect(tip).toContain('Each weekday counts from midnight Eastern.')
   })
 
   it('marks partial coverage on the bar and explains it on hover', async () => {
@@ -60,6 +60,15 @@ describe('RatioChip', () => {
   it('keeps a zero last-week ratio visible when this week has no capacity', async () => {
     renderChip({ ...HOURS, humanMs: 0, ratio: null, previousRatio: 0 })
     await pollUntil(() => expect(tooltipOf(chip())).toContain('This week n/a · Last week 0.00×'))
+  })
+
+  it('updates the preview on the first refresh after midnight Eastern', async () => {
+    const tuesday = Date.parse('2026-12-01T05:00:00Z')
+    using clock = vi.spyOn(Date, 'now').mockReturnValue(tuesday - 1)
+    const bridge = createFixtureBridge({ hours: HOURS }, { simulate: true })
+    expect((await bridge.hours.get()).humanMs).toBe(8 * HOUR)
+    clock.mockReturnValue(tuesday)
+    expect((await bridge.hours.get()).humanMs).toBe(16 * HOUR)
   })
 
   it('reads the hours again on capacity changes only, and every minute', async () => {

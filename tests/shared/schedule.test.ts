@@ -7,6 +7,7 @@ import {
   parseSchedule,
   previousWorkdayStart,
   capacityMs,
+  capacityToDateMs,
   parseCapacity,
   weekHours,
   weekStart,
@@ -165,7 +166,17 @@ describe('weekStart', () => {
     process.env.TZ = 'Asia/Tokyo'
     expect(weekStart(at(end) - 1)).toBe(at(start))
     expect(weekStart(at(end))).toBe(at(end))
+    expect(capacityToDateMs(40 * HOUR, at(end) - 1)).toBe(40 * HOUR)
+    expect(capacityToDateMs(40 * HOUR, at(end))).toBe(8 * HOUR)
     expect(at(end) - at(start)).toBe(hours * HOUR)
+  })
+
+  it('counts each weekday through today and holds the full capacity over the weekend', () => {
+    const monday = at('2026-07-06T04:00:00Z')
+    const week = [8, 16, 24, 32, 40, 40, 40]
+    for (const [day, hours] of week.entries()) {
+      expect(capacityToDateMs(40 * HOUR, monday + day * 24 * HOUR)).toBe(hours * HOUR)
+    }
   })
 
   it('uses the whole week less planned leave and rejects invalid adjustments', () => {
