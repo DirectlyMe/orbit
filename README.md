@@ -13,6 +13,7 @@
   <a href="https://jinkxed.github.io/orbit/"><strong>Website</strong></a> ·
   <a href="https://github.com/Jinkxed/orbit/releases/latest"><strong>Download for Mac</strong></a> ·
   <a href="https://jinkxed.github.io/orbit/features.html">Features</a> ·
+  <a href="docs/using-orbit.md">User guide</a> ·
   <a href="https://jinkxed.github.io/orbit/themes.html">Themes</a> ·
   <a href="https://jinkxed.github.io/orbit/#privacy">Privacy and security</a>
 </p>
@@ -45,9 +46,10 @@ first, and that branch stays until its work is merged.
 As an experiment, your ChatGPT dot can join the board as one ongoing session. It works through ChatGPT's unpublished
 interface on your Codex sign-in, so it may stop working.
 
-The [website](https://jinkxed.github.io/orbit/) shows it in action: [every feature](https://jinkxed.github.io/orbit/features.html),
-including what it supports per agent and where your data lives, and the [themes](https://jinkxed.github.io/orbit/themes.html),
-including how to add your own.
+The [website](https://jinkxed.github.io/orbit/) shows Orbit in action and lists [what each agent supports](https://jinkxed.github.io/orbit/features.html#supported).
+The [user guide](docs/using-orbit.md) walks through board approvals, side sessions, delegation, Shifts and usage.
+Browse [themes](https://jinkxed.github.io/orbit/themes.html) to customize the app, or see the
+[release notes](https://github.com/Jinkxed/orbit/releases) for individual changes.
 
 ## Requirements
 
@@ -61,7 +63,8 @@ including how to add your own.
   | Gemini | Google's Antigravity CLI, `agy` | the first `agy` on your shell's `PATH` or in `~/.local/bin` (where Orbit's Install puts it), or `ORBIT_GEMINI_BIN` |
 
   On first launch Orbit shows which ones it found and can install any that are missing: Claude Code and `agy` from
-  their own installers, the ChatGPT app from OpenAI.
+  their own installers, the ChatGPT app from OpenAI. Setup also lets you review defaults for navigation, sessions,
+  housekeeping and Tasks.
 
   Optionally, an OpenRouter key runs Codex sessions on OpenRouter's Auto and Auto Code models: paste it in
   Settings › Providers (Orbit keeps it in the macOS Keychain) or set `OPENROUTER_API_KEY` in your shell. Codex still
