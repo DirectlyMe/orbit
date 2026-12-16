@@ -139,3 +139,9 @@ export function realHome(): Promise<string> {
   if (realHomeOf?.home !== home) realHomeOf = { home, real: realOrResolved(home) }
   return realHomeOf.real
 }
+
+/**
+ * Whether this launch may reach an outside service for an experimental feature: one on the real data root (no
+ * ORBIT_HOME), or one that asks with `flag`=1. Tests, smoke and checks run on a data root of their own and never do.
+ */
+export const reachesOutside = (env: NodeJS.ProcessEnv, flag: string): boolean => !env['ORBIT_HOME'] || env[flag] === '1'

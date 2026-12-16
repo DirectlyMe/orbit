@@ -3,16 +3,15 @@
  * sign-in (auth.ts). The API is unpublished and may change, so every answer is untrusted (parse.ts reads it) and every
  * failure is a ClaudeAiError with one sentence a person can read, never a token.
  */
-import { ClaudeAiSignInError, type ClaudeAiTokens } from './auth'
+import { type ClaudeAiCredentials, ClaudeAiSignInError, type ClaudeAiToken, type ClaudeAiTokens } from './auth'
 
-export const CLAUDE_AI_API = 'https://api.anthropic.com'
+const CLAUDE_AI_API = 'https://api.anthropic.com'
 
-/** A request that failed: `transient` when trying again later may work (a network failure, a 5xx, a 429). */
+/** A request that failed, with the HTTP status when there was one. */
 export class ClaudeAiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
-    readonly transient = false,
   ) {
     super(message)
     this.name = 'ClaudeAiError'
@@ -48,7 +47,7 @@ export class ClaudeAiClient {
     }
   }
 
-  private async credentials(force: boolean, stale?: Parameters<ClaudeAiTokens['get']>[1]) {
+  private async credentials(force: boolean, stale?: ClaudeAiToken): Promise<ClaudeAiCredentials> {
     try {
       return await this.tokens.get(force, stale)
     } catch (err) {
@@ -57,7 +56,7 @@ export class ClaudeAiClient {
     }
   }
 
-  private async send(path: string, creds: Awaited<ReturnType<ClaudeAiTokens['get']>>) {
+  private async send(path: string, creds: ClaudeAiCredentials) {
     try {
       return await this.fetcher(`${CLAUDE_AI_API}${path}`, {
         method: 'GET',
@@ -69,7 +68,7 @@ export class ClaudeAiClient {
         },
       })
     } catch {
-      throw new ClaudeAiError('Orbit could not reach claude.ai. It will try again.', undefined, true)
+      throw new ClaudeAiError('Orbit could not reach claude.ai. It will try again.')
     }
   }
 }
@@ -78,7 +77,7 @@ export class ClaudeAiClient {
 function failure(status: number): ClaudeAiError {
   if (status === 403) return new ClaudeAiError('claude.ai did not allow Orbit to read your Claude Projects.', status)
   if (status === 404) return new ClaudeAiError('claude.ai no longer has what Orbit asked for; its interface may have changed.', status)
-  if (status === 429) return new ClaudeAiError('claude.ai asked Orbit to slow down. It will try again.', status, true)
-  if (status >= 500) return new ClaudeAiError(`claude.ai had a problem (${status}). It will try again.`, status, true)
+  if (status === 429) return new ClaudeAiError('claude.ai asked Orbit to slow down. It will try again.', status)
+  if (status >= 500) return new ClaudeAiError(`claude.ai had a problem (${status}). It will try again.`, status)
   return new ClaudeAiError(`claude.ai turned down Orbit's request (${status}); its interface may have changed.`, status)
 }

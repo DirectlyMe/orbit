@@ -13,6 +13,7 @@ import { dotStanding } from '../standing/dot'
 import type { StandingReader } from '../standing/types'
 import { getSetting } from '../store/settings'
 import { agentWork } from '../store/todos'
+import { reachesOutside } from '../paths'
 import { dotRunOf, listOpenPendingForRun } from '../store/runs'
 import { observeAppTitle } from '../store/sessionTitles'
 import { coalesced } from '../serial'
@@ -30,7 +31,7 @@ export const DOT_UPDATES_CHECK_MS = 3_000
  * Whether this launch looks for the ChatGPT dot: one on the real data root (no ORBIT_HOME), or one that asks
  * (ORBIT_DOT=1). Tests, smoke and checks run on a data root of their own, and never reach chatgpt.com.
  */
-export const looksForDot = (env: NodeJS.ProcessEnv): boolean => !env['ORBIT_HOME'] || env['ORBIT_DOT'] === '1'
+export const looksForDot = (env: NodeJS.ProcessEnv): boolean => reachesOutside(env, 'ORBIT_DOT')
 
 export interface DotWiringDeps {
   db: DatabaseSync

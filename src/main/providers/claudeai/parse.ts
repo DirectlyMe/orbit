@@ -3,7 +3,8 @@
  * the wrong type reads as absent, and an answer whose outline is wrong throws a sentence (ClaudeAiError). Shapes checked
  * 2026-12-16 on Claude Code 2.1.345 (docs/feasibility.md).
  */
-import { isRecord } from '../../../shared/guards'
+import { isRecord, trimmedText } from '../../../shared/guards'
+import { firstLine, oneLine } from '../../../shared/text'
 import {
   CLAUDE_PROJECT_THREAD_STATUSES,
   type ClaudeProject,
@@ -12,12 +13,9 @@ import {
 } from '../../../shared/claudeProjects'
 import { ClaudeAiError } from './client'
 
-/** The longest title kept; a title is one line. */
-const TITLE_MAX = 200
-
 const UNEXPECTED = (what: string) => new ClaudeAiError(`claude.ai sent ${what} in a form Orbit does not know; its interface may have changed.`)
 
-const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+const str = trimmedText
 const bool = (v: unknown): boolean => v === true
 /** claude.ai sends counts as strings (64-bit ints) or numbers. */
 const count = (v: unknown): number => {
@@ -49,15 +47,14 @@ export function parseProjects(body: unknown): ClaudeProject[] {
 }
 
 /** A thread status as claude.ai names it, or 'unknown'. */
-export function threadStatus(v: unknown): ClaudeProjectThreadStatus {
+function threadStatus(v: unknown): ClaudeProjectThreadStatus {
   return (CLAUDE_PROJECT_THREAD_STATUSES as readonly unknown[]).includes(v) ? (v as ClaudeProjectThreadStatus) : 'unknown'
 }
 
-/** The first non-empty line of `text`, cut to TITLE_MAX. */
-export function firstLine(text: string | null): string | null {
-  const line = text?.split('\n').find((l) => l.trim() !== '')?.trim()
-  if (!line) return null
-  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line
+/** The first line of `text` with anything on it, as one line of at most 200 characters; null when none has. */
+const titleLine = (text: string | null): string | null => {
+  const line = text === null ? null : firstLine(text)
+  return line === null ? null : oneLine(line)
 }
 
 /**
@@ -75,7 +72,7 @@ export function parseThreads(projectId: string, body: unknown): { threads: Claud
       const id = str(raw['id'])
       if (!id) return []
       const session = Array.isArray(raw['bound_sessions']) ? raw['bound_sessions'].find(isRecord) : undefined
-      const title = firstLine(str(session?.['title'])) ?? firstLine(str(raw['thread_preview'])) ?? firstLine(str(raw['body'])) ?? 'Untitled thread'
+      const title = titleLine(str(session?.['title'])) ?? titleLine(str(raw['thread_preview'])) ?? titleLine(str(raw['body'])) ?? 'Untitled thread'
       return [
         {
           id,

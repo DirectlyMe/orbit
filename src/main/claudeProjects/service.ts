@@ -4,7 +4,7 @@
  * exist only while it is on. It reads once when turned on, then every POLL_MS while something in Orbit watches it
  * (watch()). A failure keeps what was last read, says why in one sentence, and the next read recovers on its own.
  */
-import type { ClaudeProject, ClaudeProjectThread, ClaudeProjectsStatus } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectsOn, type ClaudeProject, type ClaudeProjectThread, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient } from '../providers/claudeai/client'
@@ -14,11 +14,15 @@ import { parseProjects, parseThreads } from '../providers/claudeai/parse'
 export const POLL_MS = 60_000
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
-export interface ClaudeProjectsReader {
+interface ClaudeProjectsReader {
   get(path: string): Promise<unknown>
 }
 
-export interface ClaudeProjectsServiceDeps {
+interface ClaudeProjectsServiceDeps {
+  /** Whether this launch may reach claude.ai at all (reachesOutside); when not, the setting reads as off. Default: yes. */
+  allowed?: boolean
+  /** The stored value of a setting; follow() reads CLAUDE_PROJECTS_ENABLED_KEY with it. */
+  getSetting?: (key: string) => string | null
   /** A reader with its own sign-in, made each time the setting turns on. Default: claude.ai on Claude Code's sign-in. */
   makeReader?: () => ClaudeProjectsReader
   /** Hears every change of status(). */
@@ -44,6 +48,16 @@ export class ClaudeProjectsService {
 
   status(): ClaudeProjectsStatus {
     return this.current
+  }
+
+  /** Turns on or off as the stored setting (and whether this launch may reach claude.ai) says. */
+  follow(): void {
+    this.setEnabled(this.deps.allowed !== false && claudeProjectsOn(this.deps.getSetting?.(CLAUDE_PROJECTS_ENABLED_KEY) ?? null))
+  }
+
+  /** A setting was written: the Claude Projects one is followed. */
+  onSettingChanged(key: string): void {
+    if (key === CLAUDE_PROJECTS_ENABLED_KEY) this.follow()
   }
 
   /** Follows the setting: on reads at once (and polls while watched); off stops, forgets the sign-in and what was read. */
@@ -129,8 +143,3 @@ export class ClaudeProjectsService {
 
 const names = (projects: ClaudeProject[]): string => projects.map((p) => p.name).join(', ')
 
-/**
- * Whether this launch may read Claude Projects: one on the real data root (no ORBIT_HOME), or one that asks
- * (ORBIT_CLAUDE_PROJECTS=1). Tests, smoke and checks run on a data root of their own and never reach claude.ai.
- */
-export const looksForClaudeProjects = (env: NodeJS.ProcessEnv): boolean => !env['ORBIT_HOME'] || env['ORBIT_CLAUDE_PROJECTS'] === '1'

@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { POLL_MS, ClaudeProjectsService, looksForClaudeProjects } from '../../../../src/main/claudeProjects/service'
+import { POLL_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
+import { reachesOutside } from '../../../../src/main/paths'
+import { CLAUDE_PROJECTS_ENABLED_KEY } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, type Fetch } from '../../../../src/main/providers/claudeai/client'
-import { firstLine, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
+import { parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
 import { PROJECTS, THREADS } from './fixtures'
 
 const creds = (value: string): ClaudeAiCredentials => ({ token: new ClaudeAiToken(value), organizationUuid: 'org-1', expiresAt: Number.MAX_SAFE_INTEGER })
@@ -74,8 +76,9 @@ describe('parseThreads', () => {
     expect(() => parseThreads('chan_live1', { data: [] })).toThrow(/form Orbit does not know/)
   })
 
-  it('keeps a title to one line', () => {
-    expect(firstLine('x'.repeat(500))).toHaveLength(200)
+  it('keeps a title to one line of at most 200 characters', () => {
+    const { threads } = parseThreads('chan_live1', { sections: [{ status: 'idle', data: [{ id: 'cmsg_long', body: 'x'.repeat(500) }] }] })
+    expect(Array.from(threads[0]?.title ?? '')).toHaveLength(200)
   })
 })
 
@@ -219,9 +222,26 @@ describe('ClaudeProjectsService', () => {
     expect(s.status()).toEqual({ state: 'off' })
   })
 
+  it('follows its setting, off unless turned on, and stays off where it may not reach claude.ai', () => {
+    const stored = new Map<string, string>()
+    let made = 0
+    const s = new ClaudeProjectsService({ makeReader: () => (made++, reader()), getSetting: (k) => stored.get(k) ?? null })
+    s.follow()
+    expect(s.status().state).toBe('off')
+    stored.set(CLAUDE_PROJECTS_ENABLED_KEY, 'on')
+    s.onSettingChanged('something.else')
+    expect(made).toBe(0)
+    s.onSettingChanged(CLAUDE_PROJECTS_ENABLED_KEY)
+    expect(made).toBe(1)
+    const barred = new ClaudeProjectsService({ allowed: false, makeReader: () => (made++, reader()), getSetting: () => 'on' })
+    barred.follow()
+    expect(barred.status().state).toBe('off')
+    expect(made).toBe(1)
+  })
+
   it('reaches claude.ai only on the real data root, or when asked', () => {
-    expect(looksForClaudeProjects({})).toBe(true)
-    expect(looksForClaudeProjects({ ORBIT_HOME: '/tmp/x' })).toBe(false)
-    expect(looksForClaudeProjects({ ORBIT_HOME: '/tmp/x', ORBIT_CLAUDE_PROJECTS: '1' })).toBe(true)
+    expect(reachesOutside({}, 'ORBIT_CLAUDE_PROJECTS')).toBe(true)
+    expect(reachesOutside({ ORBIT_HOME: '/tmp/x' }, 'ORBIT_CLAUDE_PROJECTS')).toBe(false)
+    expect(reachesOutside({ ORBIT_HOME: '/tmp/x', ORBIT_CLAUDE_PROJECTS: '1' }, 'ORBIT_CLAUDE_PROJECTS')).toBe(true)
   })
 })
