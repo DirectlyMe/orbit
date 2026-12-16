@@ -10,18 +10,18 @@
  */
 import { execFile } from 'node:child_process'
 import { userInfo } from 'node:os'
-import { inspect } from 'node:util'
 import { isRecord } from '../../../shared/guards'
+import { SECURITY_BIN, SECURITY_NOT_FOUND } from '../../openrouter/keychain'
 import { claudeChildEnv, resolveClaudeBin } from '../claude/binary'
+import { BearerToken, REFRESH_MARGIN_MS } from '../tokens'
 
 /** The Keychain generic password Claude Code keeps its sign-ins in (service; the account is the Mac user name). */
-export const KEYCHAIN_SERVICE = 'Claude Code-credentials'
+const KEYCHAIN_SERVICE = 'Claude Code-credentials'
 
-/** A token is renewed this long before it expires. */
-export const REFRESH_MARGIN_MS = 5 * 60_000
+export { REFRESH_MARGIN_MS }
 
 /** Why no usable claude.ai token could be had, each a sentence a person can act on. */
-export type SignInProblem = 'no-item' | 'denied' | 'not-claude-ai' | 'expired' | 'unreadable'
+type SignInProblem = 'no-item' | 'denied' | 'not-claude-ai' | 'expired' | 'unreadable'
 
 /** No usable claude.ai sign-in: `problem` says which way, the message says it in words. No token is ever attached. */
 export class ClaudeAiSignInError extends Error {
@@ -40,29 +40,10 @@ const NOT_CLAUDE_AI = 'Claude Code is signed in with an API key, not a claude.ai
 const EXPIRED = 'Your claude.ai sign-in in Claude Code has expired and Claude Code could not renew it. Run `claude` to sign in again.'
 const UNREADABLE = "Claude Code's sign-in in the Keychain is not in a form Orbit can read."
 
-/** A bearer token that never prints: JSON, String() and console all show it redacted. */
-export class ClaudeAiToken {
-  readonly #value: string
-
+/** Claude Code's claude.ai bearer token, which never prints. */
+export class ClaudeAiToken extends BearerToken {
   constructor(value: string) {
-    this.#value = value
-  }
-
-  /** The Authorization header's value. */
-  authorization(): string {
-    return `Bearer ${this.#value}`
-  }
-
-  toString(): string {
-    return 'ClaudeAiToken(<redacted>)'
-  }
-
-  toJSON(): string {
-    return this.toString()
-  }
-
-  [inspect.custom](): string {
-    return this.toString()
+    super(value, 'ClaudeAiToken')
   }
 }
 
@@ -99,17 +80,14 @@ export function credentialsFromItem(text: string): ClaudeAiCredentials {
 /** How a read of the Keychain item ended: its text, or why there is none. */
 export type KeychainRead = { ok: true; text: string } | { ok: false; problem: 'no-item' | 'denied' }
 
-/** `security`'s exit status when no item matches (errSecItemNotFound). */
-const SECURITY_NOT_FOUND = 44
-
 /**
  * Reads the item with macOS's `security` tool. Claude Code writes the item with the same tool, so it is already on the
  * item's access list and macOS does not ask; a person who removed it from the list is asked, and Deny reads as
  * 'denied'. The text goes straight to credentialsFromItem and is never kept.
  */
-export function readKeychainItem(account: string = userInfo().username): Promise<KeychainRead> {
+function readKeychainItem(account: string = userInfo().username): Promise<KeychainRead> {
   return new Promise((resolve) => {
-    execFile('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
+    execFile(SECURITY_BIN, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
       if (!err) return resolve({ ok: true, text: out })
       resolve({ ok: false, problem: (err as { code?: unknown }).code === SECURITY_NOT_FOUND ? 'no-item' : 'denied' })
     })
@@ -121,7 +99,7 @@ export function readKeychainItem(account: string = userInfo().username): Promise
  * access token under the CLI's own lock, and starts no model turn. Resolves however it ends: the read after it says
  * whether a fresh token came of it. Waits on the process, not a clock (AGENTS.md).
  */
-export async function renewWithCli(): Promise<void> {
+async function renewWithCli(): Promise<void> {
   const bin = await resolveClaudeBin().catch(() => null)
   if (!bin) return
   await new Promise<void>((resolve) => {
@@ -139,7 +117,7 @@ export interface ClaudeAiTokens {
 }
 
 /** What the token source reads with: the Keychain and the CLI by default, stand-ins in tests. */
-export interface ClaudeAiTokenDeps {
+interface ClaudeAiTokenDeps {
   read?: () => Promise<KeychainRead>
   renew?: () => Promise<void>
   now?: () => number
