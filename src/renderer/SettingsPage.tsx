@@ -70,6 +70,7 @@ export function SettingsPage({
   storage,
   updates,
   releaseNotes,
+  claudeProjects,
   onInstallUpdate,
   section,
   onSection,
@@ -86,6 +87,8 @@ export function SettingsPage({
   /** The update's state and its changes, for the Updates row. */
   updates: Pick<OrbitBridge, 'updates' | 'onChange'>
   releaseNotes: OrbitBridge['releaseNotes']
+  /** Claude Projects' status and change events, for Settings > Experimental. */
+  claudeProjects?: Pick<OrbitBridge, 'claudeProjects' | 'onChange'>
   /** Restarts into the downloaded update; a failure shows on the shell's error line. */
   onInstallUpdate(): Promise<void>
   /** The section showing. */
@@ -150,7 +153,7 @@ export function SettingsPage({
       case 'export':
         return <ExportSettings storage={storage} />
       case 'experimental':
-        return <ExperimentalSettings settings={settings} />
+        return <ExperimentalSettings settings={settings} {...(claudeProjects ? { claudeProjects } : {})} />
       case 'supported':
         return <SupportedFeatures />
       case 'releases':

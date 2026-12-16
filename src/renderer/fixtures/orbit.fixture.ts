@@ -28,6 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
+import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -215,6 +216,8 @@ export interface FixtureSeed {
   remoteControlDevices?: RemoteControlDevices | null
   /** Where the ChatGPT dot stands while its setting is not off. Absent: off (no dot). */
   dot?: DotStatus
+  /** Where Claude Projects stand once turned on. */
+  claudeProjects?: ClaudeProjectsStatus
   /** OpenRouter's key and spend; none seeded: no key. */
   openrouter?: OpenRouterStatus
   /** Shifts as main keeps them; none seeded: an empty Night shift and nothing else. */
@@ -1447,6 +1450,12 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         return { code: 'K7QM-4XPD', expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() }
       },
     },
+    // Like main: off unless turned on, else the seed's state (none seeded: no projects).
+    claudeProjects: (() => {
+      const status = async (): Promise<ClaudeProjectsStatus> =>
+        settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [], readAt: Date.now() })
+      return { status, refresh: status }
+    })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
       const status = async (): Promise<DotStatus> => (settings.get(DOT_ENABLED_KEY) === 'off' ? { state: 'off' } : clone(seed.dot ?? { state: 'off' }))

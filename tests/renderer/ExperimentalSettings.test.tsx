@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { DOT_DISCLOSURE, DOT_UPDATES_NOTE, dotStatusLine, ExperimentalSettings } from '../../src/renderer/ExperimentalSettings'
+import { CLAUDE_PROJECTS_DISCLOSURE, claudeProjectsStatusLine, DOT_DISCLOSURE, DOT_UPDATES_NOTE, dotStatusLine, ExperimentalSettings } from '../../src/renderer/ExperimentalSettings'
+import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProjectsStatus } from '../../src/shared/claudeProjects'
 import { createFixtureBridge, DOT_PREVIEWS } from '../../src/renderer/fixtures/orbit.fixture'
 import { DotProvider } from '../../src/renderer/state/useDot'
 import { DOT_ENABLED_KEY, DOT_UPDATES_KEY, type DotStatus } from '../../src/shared/dot'
@@ -140,5 +141,47 @@ describe('Settings > Experimental', () => {
     await pickIn(/^ChatGPT dot:/, 'Off')
     expect(await within(group).findByRole('alert')).toHaveTextContent('Not saved: disk full')
     expect(await dotSwitch()).toHaveAccessibleName('ChatGPT dot: On')
+  })
+})
+
+describe('Claude Projects in Experimental', () => {
+  function showProjects(settings: Record<string, string>, claudeProjects?: ClaudeProjectsStatus) {
+    const { bridge, emit } = bridgeWith({ state: 'off' }, settings)
+    if (claudeProjects) bridge.claudeProjects = { status: async () => claudeProjects, refresh: async () => claudeProjects }
+    render(
+      <DotProvider bridge={bridge}>
+        <ExperimentalSettings settings={bridge.settings} claudeProjects={bridge} />
+      </DotProvider>,
+    )
+    return { bridge, emit }
+  }
+
+  it('is off unless turned on, with its disclosure, and says nothing more while off', async () => {
+    showProjects({})
+    expect(await screen.findByRole('button', { name: /^Claude Projects:/ })).toHaveTextContent('Off')
+    expect(screen.getByText(CLAUDE_PROJECTS_DISCLOSURE)).toBeInTheDocument()
+    expect(screen.queryByText(/^Found /)).toBeNull()
+  })
+
+  it('turns on from its row and then says what it found', async () => {
+    const { bridge } = showProjects({})
+    await pickIn(/^Claude Projects:/, 'On')
+    await waitFor(async () => expect(await bridge.settings.get(CLAUDE_PROJECTS_ENABLED_KEY)).toBe('on'))
+    expect(await screen.findByText('Found 0 projects and 0 threads')).toBeInTheDocument()
+  })
+
+  it('shows a failure with Try again', async () => {
+    const failed: ClaudeProjectsStatus = { state: 'error', error: 'Orbit could not reach claude.ai. It will try again.', projects: [], threads: [] }
+    const { bridge } = showProjects({ [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' }, failed)
+    const refresh = vi.spyOn(bridge.claudeProjects, 'refresh')
+    expect(await screen.findByText('Orbit could not reach claude.ai. It will try again.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+
+  it('words each state', () => {
+    expect(claudeProjectsStatusLine({ state: 'off' })).toBeNull()
+    expect(claudeProjectsStatusLine({ state: 'loading' })).toBe('Reading your Claude Projects')
+    expect(claudeProjectsStatusLine({ state: 'ready', projects: [], threads: [], readAt: 0 })).toBe('Found 0 projects and 0 threads')
   })
 })
