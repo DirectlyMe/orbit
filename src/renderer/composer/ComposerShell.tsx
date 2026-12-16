@@ -304,13 +304,13 @@ export function ComposerShell({
           onKeyDown={onKeyDown}
         />
         <div className={styles.row}>
-          <HStack gap="gap-xs" align="center" className={styles.pickers}>
+          <HStack gap="gap-sm" align="center" className={styles.pickers}>
             {attach && <PlusMenu focusBox={() => slash.boxProps.ref.current?.focus()} attachments={attachments} folders={folders} disabled={sending} label={label} />}
             {pickers}
           </HStack>
           {/* The row's right end: the session's cost, then voice and Send. It never wraps, and stays
               on the row's first line however the controls before it wrap (extra-folder chips), so it never moves. */}
-          <HStack gap="gap-xs" align="center" className={styles.actions}>
+          <HStack gap="gap-sm" align="center" className={styles.actions}>
             {cost}
             {shift && (
               <HoverTooltip inline focusable={false} content="Add to a shift">
@@ -447,7 +447,7 @@ function VoiceControls({ voice, label }: { voice: Pick<ComposerVoice, 'on' | 'mu
         iconOnly
         startIcon={<PhoneOff color="var(--fg-system-destructive)" />}
         aria-label={labelled('End voice', label)}
-        className={styles.round}
+        className={styles.endVoice}
         onClick={voice.end}
       />
       {endTip.tooltip}

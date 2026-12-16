@@ -64,6 +64,15 @@
   flex-wrap: wrap;
 }
 
+/* Keep the whole square for an icon. Labelled pickers get the same inset on both sides. */
+.row button[data-icon-only][data-size='sm'] {
+  padding: 0;
+}
+
+.pickers button[aria-haspopup][data-hierarchy='ghost']:not([data-icon-only]) {
+  padding-inline: var(--padding-sm);
+}
+
 /* Reserve just enough for a folder before wrapping the row, then let its name use all the spare room.
    The full path stays on the trigger. Only its label shrinks, never the icon or menu. */
 .pickers > .folder {
@@ -96,12 +105,6 @@
   display: contents;
 }
 
-/* A chip right after the `+` (Tasks' box, which has no pickers between) sits as far from it as a picker's words do
-   (a ghost button's own padding), so the `+`'s focus ring never overlaps its border. */
-.pickers > :first-child + .chips > :first-child {
-  margin-left: var(--padding-lg);
-}
-
 /* A chip's name: long ones end in an ellipsis (its title has the whole path). */
 .chipName {
   max-width: 160px;
@@ -110,6 +113,10 @@
 .round.round {
   flex: none;
   border-radius: var(--border-radius-rounded);
+}
+
+.endVoice {
+  --bg-interactive-ghost-hover: transparent;
 }
 
 .line {
