@@ -14,6 +14,7 @@ import { useAction } from '../state/useAction'
 import { useInlineEdit } from '../state/useInlineEdit'
 import styles from './Board.module.css'
 import groupStyles from './groupCard.module.css'
+import { CardSignals } from '../state/signals'
 import sideStyles from './sideSessions.module.css'
 import { HOST, HostBadge, WorktreeBadge } from './brands'
 import { folderSummary } from './folders'
@@ -272,6 +273,7 @@ export function SessionCard({
           </HoverTooltip>
         )}
       </div>
+      <CardSignals rows={[row, ...sideSessions.map((c) => c.row)]} onView={onView} />
       {waitingOn && <WaitingLine row={waitingOn} onOpen={onView} />}
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>

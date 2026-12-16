@@ -88,7 +88,7 @@ export interface SessionsDeps {
   /** Records a guarded folder root a thread Chad opened got into (FolderGrants.grant); without it, none is. */
   grantFolder?: (root: string) => void
   /** The thread view showing session `key` should read it again (a folder check answered after the load did). */
-  threadChanged?: (key: string) => void
+  threadChanged?: (key: string, filed?: { movedTo: SessionRef; replyError: string }) => void
   /** What waits for a run Orbit drives behind a slash command (RunSupervisor.heldFor); without it, none shows. */
   waitingFor?: (runId: string) => HeldReply[]
   /** Whether a provider can take a held reply now (not hidden, not missing); without it, every one can. */
@@ -1346,13 +1346,17 @@ export async function replyToSession(deps: SessionsDeps, ref: SessionRef, reply:
     return ref
   }
   clearHeld(s.id)
+  let filed: SessionRef | undefined
   try {
     const run = await fileOutsideSession(deps.db, s.id, {
       readHistory: (provider, nativeRef) => deps.supervisor.readHistory(provider, nativeRef),
       ...(deps.log ? { log: deps.log } : {}),
     })
+    filed = { type: 'run', id: run.id }
     return await continueAndMap(deps, run.id, message)
   } catch (err) {
+    // Filing committed even if delivery failed. The success path already follows the returned run.
+    if (filed) deps.threadChanged?.(sessionKey(ref), { movedTo: filed, replyError: errorMessage(err) })
     // Refused before the session recorded it: the held reply's commands wait for the next message instead.
     if (!(err instanceof RecordedReplyError)) deps.shells?.restore(sessionKey({ type: 'outside', id: s.id }), heldShells)
     throw err

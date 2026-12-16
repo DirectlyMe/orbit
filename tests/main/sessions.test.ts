@@ -1915,11 +1915,13 @@ describe('replyToSession', () => {
 
   it('a held reply that fails to send keeps its text and says why', async () => {
     const id = outsideSession('claude', '00000000-0000-4000-8000-0000000000ba', { lastTurn: 'in_progress', quietMs: 60_000 })
-    const h = holding({ ...deps, supervisor: { ...sup, continueRun: vi.fn(async () => { throw new Error('Spawn failed') }), startRun: sup.startRun.bind(sup), readHistory: sup.readHistory.bind(sup) } })
+    const threadChanged = vi.fn()
+    const h = holding({ ...deps, threadChanged, supervisor: { ...sup, continueRun: vi.fn(async () => { throw new Error('Spawn failed') }), startRun: sup.startRun.bind(sup), readHistory: sup.readHistory.bind(sup) } })
     await replyToSession(h.deps, { type: 'outside', id }, msg('Hello'))
     setTrackedRecord(db, id, { lastTurn: 'completed', recordActivityAt: NOW - 600_000, awaitingUser: false, jobsText: null, sig: 's3' })
     await h.held.sendDue()
     // Filed before the continue failed, the session shows as its run; the held reply keeps its text and why.
+    expect(threadChanged).toHaveBeenCalledWith('outside:' + id, { movedTo: { type: 'run', id: expect.any(String) }, replyError: 'Spawn failed' })
     expect(h.held.get(id)).toEqual({ text: 'Hello', images: [], shells: [], error: 'Spawn failed' })
     h.held.dispose()
   })

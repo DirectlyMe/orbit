@@ -401,3 +401,17 @@ describe('cleanUpWithTerminals', () => {
     expect(cleanUp).toHaveBeenCalledTimes(1)
   })
 })
+
+it('tracks a reported subtask in its terminal until exit, without consuming the terminal data', () => {
+  const { host, manager, data } = setUp()
+  const { id } = manager.open('run:r1', 'shell', spec(), SIZE)
+  const report = '\x1b]7501;state=working:id=test:progress=20\x07'
+  host.say({ type: 'data', id, data: report })
+  expect(data).toEqual([[id, report]])
+  expect(manager.activity()).toEqual([['run:r1', [{ state: 'working', text: 'test · 20%' }]]])
+  host.say({ type: 'activity', id, foreground: '/bin/zsh', children: false })
+  expect(manager.activity()).toEqual([])
+  host.say({ type: 'data', id, data: report })
+  host.say({ type: 'exit', id, exitCode: 0, signal: 0 })
+  expect(manager.activity()).toEqual([])
+})

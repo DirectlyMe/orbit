@@ -23,7 +23,7 @@ export interface MarkdownProps {
   /** The folder a relative file link (`src/a.ts`) is in; without one such a link shows as text. */
   folder?: string | null
   /** Runs a shell code block's command in the session's folder (Orbit's `!` shell); without it, blocks only copy. */
-  onRunCommand?: ((command: string) => void) | undefined
+  onRunCommand?: ((command: string, watched?: boolean) => void) | undefined
   /** A step's interim note: smaller and quieter than an answer. */
   compact?: boolean
 }
@@ -47,7 +47,7 @@ interface Links {
 
 interface Ctx {
   links: Links
-  run: ((command: string) => void) | undefined
+  run: ((command: string, watched?: boolean) => void) | undefined
 }
 
 /** Fenced languages whose block is a command to run; `console` holds prompts and output, so it only copies. */
@@ -94,7 +94,7 @@ function renderBlock(b: Block, key: number, ctx: Ctx): ReactNode {
     }
     case 'code': {
       const command = run && runnable(b.lang, b.v)
-      return <CodeBlock key={key} code={b.v} lang={b.lang} onRun={command ? () => run(command) : undefined} />
+      return <CodeBlock key={key} code={b.v} lang={b.lang} onRun={command ? (watch) => run(command, watch) : undefined} />
     }
     case 'list': {
       const items = b.items.map((item, k) => <li key={k}>{renderBlocks(item, ctx)}</li>)
@@ -157,10 +157,10 @@ function renderBlock(b: Block, key: number, ctx: Ctx): ReactNode {
  * A fenced block as Claude shows one: the code in a rounded frame, with Copy and, for a shell command the session can
  * run, Run (Orbit's `!` shell, its output following in the thread) at its top right.
  */
-function CodeBlock({ code, lang, onRun }: { code: string; lang: string; onRun: (() => void) | undefined }) {
+function CodeBlock({ code, lang, onRun }: { code: string; lang: string; onRun: ((watch?: boolean) => void) | undefined }) {
   const { copied, copy } = useCopy(code)
   return (
-    <div className={styles.codeBlock}>
+    <div className={styles.codeBlock} data-runnable={onRun ? true : undefined}>
       <pre className={styles.pre} tabIndex={0} aria-label={lang ? `${lang} code` : 'Code'}>
         <code>
           <Highlighted code={code} lang={lang} />
@@ -168,7 +168,10 @@ function CodeBlock({ code, lang, onRun }: { code: string; lang: string; onRun: (
       </pre>
       <div className={styles.codeActions}>
         {onRun && (
-          <Button hierarchy="ghost" size="xs" iconOnly startIcon={<Play />} aria-label="Run command" title="Run in the session's folder" onClick={onRun} />
+          <>
+            <Button hierarchy="ghost" size="xs" title="Run as a watched check" onClick={() => onRun(true)}>Watch</Button>
+            <Button hierarchy="ghost" size="xs" iconOnly startIcon={<Play />} aria-label="Run command" title="Run in the session's folder" onClick={() => onRun()} />
+          </>
         )}
         <Button
           hierarchy="ghost"

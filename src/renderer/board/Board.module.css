@@ -258,6 +258,20 @@
 }
 
 /* "Waiting on you in X": X is a link to the session the card waits on. */
+.signal {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--text-link);
+}
+
+.open:hover .signal {
+  text-decoration: underline;
+}
+
 .waitingLink {
   color: var(--text-link);
 }

@@ -74,7 +74,7 @@ export type ComposerMode =
        * Runs a `!` message's command in the session's folder, starting no turn; the next reply carries it and its
        * output. Without it, a `!` message is sent as typed.
        */
-      onShell?(command: string): Promise<unknown>
+      onShell?(command: string, watched?: boolean): Promise<unknown>
       /** A `!` was typed: gets the shell ready, so the command does not wait when sent. */
       warmShell?(): void
       /** The session the mic talks to; without it the mic dictates into the box. */
