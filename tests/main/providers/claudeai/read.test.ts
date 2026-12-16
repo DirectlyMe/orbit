@@ -1,0 +1,227 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { POLL_MS, ClaudeProjectsService, looksForClaudeProjects } from '../../../../src/main/claudeProjects/service'
+import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
+import { ClaudeAiClient, type Fetch } from '../../../../src/main/providers/claudeai/client'
+import { firstLine, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
+import { PROJECTS, THREADS } from './fixtures'
+
+const creds = (value: string): ClaudeAiCredentials => ({ token: new ClaudeAiToken(value), organizationUuid: 'org-1', expiresAt: Number.MAX_SAFE_INTEGER })
+
+/** Tokens that hand out `first`, then `renewed` once asked to renew. */
+function tokens(first = 'tok-1', renewed = 'tok-2'): ClaudeAiTokens & { renewals: number } {
+  let current = creds(first)
+  const t = {
+    renewals: 0,
+    async get(force = false) {
+      if (force) {
+        t.renewals++
+        current = creds(renewed)
+      }
+      return current
+    },
+  }
+  return t
+}
+
+type Call = { url: string; method: string; headers: Record<string, string> }
+function fetcher(answer: (call: Call) => { status: number; body?: unknown } | Error): Fetch & { calls: Call[] } {
+  const calls: Call[] = []
+  const f = async (url: string, init: { method: 'GET'; headers: Record<string, string> }) => {
+    const call = { url, method: init.method, headers: init.headers }
+    calls.push(call)
+    const a = answer(call)
+    if (a instanceof Error) throw a
+    return { status: a.status, json: async () => (a.body === undefined ? JSON.parse('not json') : a.body) }
+  }
+  return Object.assign(f, { calls })
+}
+
+describe('parseProjects', () => {
+  it('keeps only what a row shows, and tells archived projects apart', () => {
+    const projects = parseProjects(PROJECTS)
+    expect(projects).toEqual([
+      { id: 'chan_live1', name: 'Launch site', topic: 'Ship the new site', archivedAt: null, lastActivityAt: '2026-12-16T20:25:04.188191Z', hasUnread: true, coordinatorSessionId: 'cse_coord1' },
+      { id: 'chan_old', name: 'Old idea', topic: null, archivedAt: '2026-11-02T10:00:00Z', lastActivityAt: '2026-11-01T10:00:00Z', hasUnread: false, coordinatorSessionId: 'cse_coord2' },
+    ])
+  })
+
+  it('skips entries it cannot use and rejects an answer of another outline', () => {
+    expect(parseProjects({ data: [null, { id: 'chan_x' }, { name: 'no id' }] })).toEqual([])
+    expect(() => parseProjects({ channels: [] })).toThrow(/form Orbit does not know/)
+  })
+})
+
+describe('parseThreads', () => {
+  it("reads each thread's title, status, activity and unread state, keeping no message body", () => {
+    const { threads, truncated } = parseThreads('chan_live1', THREADS)
+    expect(truncated).toBe(false)
+    expect(threads.map((t) => [t.id, t.status, t.title, t.sessionId])).toEqual([
+      ['cmsg_a', 'needs_input', 'Session title of cmsg_a', 'cse_cmsg_a'],
+      ['cmsg_b', 'working', 'Preview of cmsg_b', null],
+      ['cmsg_c', 'idle', 'Session title of cmsg_c', 'cse_cmsg_c'],
+      ['cmsg_d', 'archived', 'Session title of cmsg_d', 'cse_cmsg_d'],
+    ])
+    expect(threads[0]).toMatchObject({ projectId: 'chan_live1', replyCount: 4, hasUnread: true, working: false, lastActivityAt: '2026-12-16T19:00:00Z' })
+    expect(threads[1]?.working).toBe(true)
+    expect(JSON.stringify(threads)).not.toContain('second line')
+  })
+
+  it('keeps a status it does not know as unknown, and says when the answer was cut short', () => {
+    const { threads, truncated } = parseThreads('chan_live1', { sections: [{ status: 'snoozed', data: [{ id: 'cmsg_z', body: '\n\n  Only line  ' }] }], truncated: true })
+    expect(threads[0]).toMatchObject({ status: 'unknown', title: 'Only line', replyCount: 0 })
+    expect(truncated).toBe(true)
+    expect(() => parseThreads('chan_live1', { data: [] })).toThrow(/form Orbit does not know/)
+  })
+
+  it('keeps a title to one line', () => {
+    expect(firstLine('x'.repeat(500))).toHaveLength(200)
+  })
+})
+
+describe('ClaudeAiClient', () => {
+  it('sends only GETs, with the sign-in and organization', async () => {
+    const f = fetcher(() => ({ status: 200, body: PROJECTS }))
+    await new ClaudeAiClient(tokens(), f).get('/v1/code/channels?scope=all')
+    expect(f.calls).toEqual([
+      {
+        url: 'https://api.anthropic.com/v1/code/channels?scope=all',
+        method: 'GET',
+        headers: { authorization: 'Bearer tok-1', 'anthropic-version': '2023-06-01', 'anthropic-beta': 'ccr-byoc-2025-07-29', 'x-organization-uuid': 'org-1' },
+      },
+    ])
+  })
+
+  it('has a refused token renewed once and sends the request again', async () => {
+    const t = tokens()
+    const f = fetcher((c) => (c.headers['authorization'] === 'Bearer tok-1' ? { status: 401, body: {} } : { status: 200, body: PROJECTS }))
+    expect(await new ClaudeAiClient(t, f).get('/p')).toEqual(PROJECTS)
+    expect(t.renewals).toBe(1)
+    const refused = fetcher(() => ({ status: 401, body: {} }))
+    await expect(new ClaudeAiClient(tokens(), refused).get('/p')).rejects.toThrow('claude.ai refused your sign-in')
+    expect(refused.calls).toHaveLength(2)
+  })
+
+  it('turns each failure into one sentence with no token in it', async () => {
+    const failures: Array<[ReturnType<typeof fetcher>, RegExp]> = [
+      [fetcher(() => ({ status: 400, body: {} })), /turned down Orbit's request \(400\)/],
+      [fetcher(() => new TypeError('fetch failed')), /could not reach claude\.ai/],
+      [fetcher(() => ({ status: 503, body: {} })), /had a problem \(503\)/],
+      [fetcher(() => ({ status: 200 })), /could not read/],
+    ]
+    for (const [f, message] of failures) {
+      const err = (await new ClaudeAiClient(tokens(), f).get('/p').catch((e: unknown) => e)) as Error
+      expect(err.message).toMatch(message)
+      expect(err.message).not.toContain('tok-1')
+    }
+  })
+
+  it("passes a missing sign-in's reason on", async () => {
+    const none: ClaudeAiTokens = { get: async () => Promise.reject(new ClaudeAiSignInError('no-item', 'Claude Code is not signed in on this Mac.')) }
+    await expect(new ClaudeAiClient(none, fetcher(() => ({ status: 200, body: {} }))).get('/p')).rejects.toThrow('Claude Code is not signed in on this Mac.')
+  })
+})
+
+/** A reader answering from the fixtures, failing while `fail` says so. */
+function reader() {
+  const r = {
+    fail: null as Error | null,
+    paths: [] as string[],
+    async get(path: string) {
+      r.paths.push(path)
+      if (r.fail) throw r.fail
+      return path.includes('/threads') ? THREADS : PROJECTS
+    },
+  }
+  return r
+}
+
+function timers() {
+  const t = { fns: [] as Array<() => void>, cleared: 0, ms: [] as number[] }
+  return Object.assign(t, {
+    setInterval: (fn: () => void, ms: number) => {
+      t.fns.push(fn)
+      t.ms.push(ms)
+      return t.fns.length
+    },
+    clearInterval: () => void t.cleared++,
+  })
+}
+
+describe('ClaudeProjectsService', () => {
+  it('makes no reader, so reads no credential and sends nothing, while off', async () => {
+    let made = 0
+    const s = new ClaudeProjectsService({ makeReader: () => (made++, reader()) })
+    s.setEnabled(false)
+    await s.refresh()
+    s.watch()
+    expect(made).toBe(0)
+    expect(s.status()).toEqual({ state: 'off' })
+  })
+
+  it('reads projects, and the threads of live ones, as soon as it is turned on', async () => {
+    const r = reader()
+    const s = new ClaudeProjectsService({ makeReader: () => r, now: () => 42 })
+    s.setEnabled(true)
+    await s.refresh()
+    expect(r.paths).toEqual(['/v1/code/channels?scope=all', '/v1/code/channels/chan_live1/threads'])
+    const status = s.status()
+    expect(status).toMatchObject({ state: 'ready', readAt: 42 })
+    if (status.state !== 'ready') throw new Error('not ready')
+    expect(status.projects.map((p) => [p.id, p.archivedAt !== null])).toEqual([
+      ['chan_live1', false],
+      ['chan_old', true],
+    ])
+    expect(status.threads).toHaveLength(4)
+  })
+
+  it('keeps what it last read on a failure, says why, and recovers on the next read', async () => {
+    const r = reader()
+    const s = new ClaudeProjectsService({ makeReader: () => r })
+    s.setEnabled(true)
+    await s.refresh()
+    r.fail = new Error('Orbit could not reach claude.ai. It will try again.')
+    await s.refresh()
+    expect(s.status()).toMatchObject({ state: 'error', error: 'Orbit could not reach claude.ai. It will try again.', projects: [{ id: 'chan_live1' }, { id: 'chan_old' }] })
+    r.fail = null
+    await s.refresh()
+    expect(s.status().state).toBe('ready')
+  })
+
+  it('polls only while turned on and watched, and forgets everything when turned off', async () => {
+    const t = timers()
+    const changes: string[] = []
+    const s = new ClaudeProjectsService({ makeReader: reader, setInterval: t.setInterval, clearInterval: t.clearInterval, onChange: (x) => changes.push(x.state) })
+    const unwatch = s.watch()
+    expect(t.fns).toHaveLength(0)
+    s.setEnabled(true)
+    expect(t.ms).toEqual([POLL_MS])
+    await s.refresh()
+    unwatch()
+    expect(t.cleared).toBe(1)
+    s.watch()
+    s.setEnabled(false)
+    expect(t.cleared).toBe(2)
+    expect(s.status()).toEqual({ state: 'off' })
+    expect(changes).toEqual(['loading', 'ready', 'off'])
+  })
+
+  it('drops a read that finishes after it was turned off', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const slow = { get: async (path: string) => (await gate, path.includes('/threads') ? THREADS : PROJECTS) }
+    const s = new ClaudeProjectsService({ makeReader: () => slow })
+    s.setEnabled(true)
+    const reading = s.refresh()
+    s.setEnabled(false)
+    release()
+    await reading
+    expect(s.status()).toEqual({ state: 'off' })
+  })
+
+  it('reaches claude.ai only on the real data root, or when asked', () => {
+    expect(looksForClaudeProjects({})).toBe(true)
+    expect(looksForClaudeProjects({ ORBIT_HOME: '/tmp/x' })).toBe(false)
+    expect(looksForClaudeProjects({ ORBIT_HOME: '/tmp/x', ORBIT_CLAUDE_PROJECTS: '1' })).toBe(true)
+  })
+})

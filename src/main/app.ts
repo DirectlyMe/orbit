@@ -115,6 +115,8 @@ import { QUIT_LET_GO_MS, QUIT_MS, type ProviderAdapter } from './providers/types
 import { DotAdapter } from './providers/dot/adapter'
 import { dotSource } from './providers/dot/source'
 import { looksForDot, wireDot } from './dot/wiring'
+import { ClaudeProjectsService, looksForClaudeProjects } from './claudeProjects/service'
+import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectsOn } from '../shared/claudeProjects'
 import { GeminiAdapter } from './providers/gemini/adapter'
 import { resolveGeminiBin } from './providers/gemini/binary'
 import { openDb } from './store/db'
@@ -241,6 +243,8 @@ let stopCodexLimits: (() => void) | undefined
 let dotWiring: ReturnType<typeof wireDot> | undefined
 /** Stops the dot hearing Orbit's broadcasts (its updates, its Agents entry), when Orbit quits. */
 let stopDotListening: (() => void) | undefined
+/** Claude Projects (experimental): read from claude.ai only while their setting is on. */
+let claudeProjects: ClaudeProjectsService | undefined
 /** Reloads the board's rows on a todos change, and the six-hourly sweep of stale checks: both end with Orbit. */
 let stopTodoRows: (() => void) | undefined
 let stopCheckSweep: (() => void) | undefined
@@ -828,6 +832,12 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // The dot's service: refreshed at the start (below), on its setting and on Check again; it broadcasts its status.
   // Its updates watch the board's rows (readBoardRows) and hear every broadcast change; its Agents entry is read again
   // when its run or its state changes.
+  // Claude Projects (experimental, off unless turned on): only a launch on the real data root, or one that asks
+  // (ORBIT_CLAUDE_PROJECTS=1), reaches claude.ai; tests, smoke and checks read them as off.
+  const claudeProjectsService = new ClaudeProjectsService()
+  claudeProjects = claudeProjectsService
+  const followClaudeProjectsSetting = (): void =>
+    claudeProjectsService.setEnabled(looksForClaudeProjects(process.env) && claudeProjectsOn(getSetting(db, CLAUDE_PROJECTS_ENABLED_KEY)))
   const dotParts = wireDot({
     db,
     adapter: dot,
@@ -975,6 +985,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     onSetting: (key) => {
       visibilitySetting(key)
       dotParts.onSettingChanged(key)
+      if (key === CLAUDE_PROJECTS_ENABLED_KEY) followClaudeProjectsSetting()
       // Settings > Shifts (Night shift's time and days, keeping the Mac awake) or the schedule whose timezone places Night
       // shift and whose workday start is its cutoff: the next start is armed again (from now, when Night shift moved),
       // and the wake held or let go.
@@ -1078,6 +1089,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     // The ChatGPT dot is looked for now, with the terminal's PATH in (it reads the sign-in through Codex). Only a launch
     // on the real data root, or one that asks (ORBIT_DOT=1), reaches chatgpt.com: in tests, smoke and checks it reads off.
     void dotWiring?.service.refresh()
+    followClaudeProjectsSetting()
     // Orbit's approval hooks (Chad's call: on by default, each off in Settings): the scripts are written under
     // ORBIT_HOME/hooks, then each provider's entries are installed in or removed from its user settings (Claude's
     // settings.json, Codex's hooks.json, which Chad trusts once in Codex), where the environment puts them.
@@ -1318,6 +1330,7 @@ app.on('before-quit', (event) => {
   menuBar?.dispose()
   // The dot's sync, its socket and any sign-in read under way stop.
   stopDotListening?.()
+  claudeProjects?.setEnabled(false)
   stopTodoRows?.()
   stopCheckSweep?.()
   dotWiring?.dispose()

@@ -538,3 +538,33 @@ Security, Files and Folders for an "Orbit Keeper" entry.
 ## Shifts: the contained Codex route (probed 2026-12-10)
 
 Removed on 2026-12-10 (TOOL-448): shifts now run as ordinary Orbit sessions on any provider, each in its own git worktree, with Orbit running the item's check afterward. The probes of the fenced Codex route, and its live test, are in git history.
+
+## Claude Projects: claude.ai's read API (probed 2026-12-16)
+
+Checked on Claude Code 2.1.345 with a claude.ai sign-in, read-only. The API is unpublished; Orbit reads it only while
+Settings turns Claude Projects on (off by default).
+
+- **Sign-in.** The macOS Keychain generic password `Claude Code-credentials` (account: the Mac user name) holds JSON
+  with `claudeAiOauth` (`accessToken`, `refreshToken`, `expiresAt` in ms, `refreshTokenExpiresAt`, `scopes`,
+  `subscriptionType`, `rateLimitTier`, `accountUuid`, `organizationUuid`) and `mcpOAuth` (every connector's sign-in).
+  Orbit keeps only `accessToken`, `expiresAt` and `organizationUuid`. Read with `/usr/bin/security
+  find-generic-password -w`, macOS asked nothing: Claude Code writes the item with the same tool, so it is already on
+  the item's access list. `claude auth status --json` reports `authMethod` (`claude.ai` for this sign-in) and starts no
+  model turn; Orbit runs it to have the CLI renew an expired token (renewal of an actually expired token: not yet seen).
+- **Requests.** `GET https://api.anthropic.com/...` with `Authorization: Bearer <accessToken>`, `anthropic-version:
+  2023-06-01`, `x-organization-uuid: <organizationUuid>`. `anthropic-beta: ccr-byoc-2025-07-29` is sent as the web app
+  does; the projects list answered 200 without it too.
+- **`/v1/code/channels?scope=all`** → `{data: [...], offered_runtimes}`, no paging field. A project: `id` (`chan_…`),
+  `name`, `topic`, `visibility`, `archived_at`, `last_activity_at`, `has_unread`, `overview_session_id` (the coordinator,
+  `cse_…`, equal to `channel_session_id`), and many more. `thread_count` is `"0"` here whatever the project holds.
+  Counts and sequence numbers come as strings.
+- **`/v1/code/channels/{id}`** → `{channel: {...}}`: the same fields plus `read_state` and `unread_count`.
+- **`/v1/code/channels/{id}/threads`** → `{sections: [{status, count, data}], truncated}`, one section per status:
+  `needs_input`, `failed`, `working`, `idle`, `resolved`, `archived`. A thread: `id` (`cmsg_…`), `body`,
+  `thread_preview`, `thread_status`, `reply_count`, `last_reply_at`, `has_unread`, `thread_any_session_working`,
+  `bound_sessions: [{id, title, status, status_bucket, steps_completed, steps_total, ...}]`. A bound session's `title`
+  is the thread's title, so no session read is needed for a list. `?limit=1` changed nothing on a project with one
+  thread per section, so whether `truncated: true` pages is still open (Orbit says so as a warning).
+- **`/v1/code/sessions/{id}`** → `{response_shape: {...}}`: `title`, `status`, `status_bucket`, `worker_status`, and
+  for a thread's session `hearth_binding {channel_id, thread_id}` and the checklist in `external_metadata.status
+  {text, completed, total}`.
