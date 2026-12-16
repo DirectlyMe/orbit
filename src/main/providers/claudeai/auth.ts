@@ -21,7 +21,7 @@ const KEYCHAIN_SERVICE = 'Claude Code-credentials'
 export { REFRESH_MARGIN_MS }
 
 /** Why no usable claude.ai token could be had, each a sentence a person can act on. */
-type SignInProblem = 'no-item' | 'denied' | 'not-claude-ai' | 'expired' | 'unreadable'
+type SignInProblem = 'no-item' | 'denied' | 'locked' | 'not-claude-ai' | 'expired' | 'refused' | 'unreadable'
 
 /** No usable claude.ai sign-in: `problem` says which way, the message says it in words. No token is ever attached. */
 export class ClaudeAiSignInError extends Error {
@@ -36,6 +36,8 @@ export class ClaudeAiSignInError extends Error {
 
 const NO_ITEM = 'Claude Code is not signed in on this Mac. Run `claude` and sign in to claude.ai.'
 const DENIED = "Orbit was not allowed to read Claude Code's sign-in from the Keychain."
+const LOCKED = "Orbit could not read Claude Code's sign-in because the Keychain is locked."
+const REFUSED = 'claude.ai refused the sign-in Claude Code holds. Run `claude` to sign in again.'
 const NOT_CLAUDE_AI = 'Claude Code is signed in with an API key, not a claude.ai account, so Claude Projects cannot be read.'
 const EXPIRED = 'Your claude.ai sign-in in Claude Code has expired and Claude Code could not renew it. Run `claude` to sign in again.'
 const UNREADABLE = "Claude Code's sign-in in the Keychain is not in a form Orbit can read."
@@ -78,7 +80,18 @@ export function credentialsFromItem(text: string): ClaudeAiCredentials {
 }
 
 /** How a read of the Keychain item ended: its text, or why there is none. */
-export type KeychainRead = { ok: true; text: string } | { ok: false; problem: 'no-item' | 'denied' }
+export type KeychainRead = { ok: true; text: string } | { ok: false; problem: 'no-item' | 'denied' | 'locked' | 'unreadable'; code?: number }
+
+/**
+ * What `security`'s exit status (the low byte of the OSStatus) says went wrong: errSecItemNotFound (44), the person
+ * denying access (errSecAuthFailed 51, errSecUserCanceled 128), a locked Keychain (errSecInteractionNotAllowed 36).
+ */
+export function keychainProblem(code: unknown): { problem: 'no-item' | 'denied' | 'locked' | 'unreadable'; code?: number } {
+  if (code === SECURITY_NOT_FOUND) return { problem: 'no-item' }
+  if (code === 51 || code === 128) return { problem: 'denied' }
+  if (code === 36) return { problem: 'locked' }
+  return typeof code === 'number' ? { problem: 'unreadable', code } : { problem: 'unreadable' }
+}
 
 /**
  * Reads the item with macOS's `security` tool. Claude Code writes the item with the same tool, so it is already on the
@@ -89,7 +102,7 @@ function readKeychainItem(account: string = userInfo().username): Promise<Keycha
   return new Promise((resolve) => {
     execFile(SECURITY_BIN, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
       if (!err) return resolve({ ok: true, text: out })
-      resolve({ ok: false, problem: (err as { code?: unknown }).code === SECURITY_NOT_FOUND ? 'no-item' : 'denied' })
+      resolve({ ok: false, ...keychainProblem((err as { code?: unknown }).code) })
     })
   })
 }
@@ -131,6 +144,8 @@ interface ClaudeAiTokenDeps {
 export class ClaudeAiTokenSource implements ClaudeAiTokens {
   private cached: ClaudeAiCredentials | null = null
   private fetching: Promise<ClaudeAiCredentials> | null = null
+  /** The token renewal was last tried for and that came back unchanged short of expiring. */
+  private renewedFor: ClaudeAiToken | null = null
   private readonly read: () => Promise<KeychainRead>
   private readonly renew: () => Promise<void>
   private readonly now: () => number
@@ -143,7 +158,7 @@ export class ClaudeAiTokenSource implements ClaudeAiTokens {
 
   get(force = false, stale?: ClaudeAiToken): Promise<ClaudeAiCredentials> {
     const kept = this.cached && this.fresh(this.cached) ? this.cached : null
-    if (kept && (!force || (stale !== undefined && kept.token !== stale))) return Promise.resolve(kept)
+    if (kept && (!force || (stale !== undefined && !sameToken(kept.token, stale)))) return Promise.resolve(kept)
     if (this.fetching) return this.fetching
     const refused = force ? (stale ?? this.cached?.token ?? null) : null
     const fetching = this.fetch(refused).finally(() => {
@@ -153,8 +168,10 @@ export class ClaudeAiTokenSource implements ClaudeAiTokens {
     return fetching
   }
 
+  /** Usable without renewing: outside REFRESH_MARGIN_MS of expiring, or not yet expired once renewal was tried for it. */
   private fresh(c: ClaudeAiCredentials): boolean {
-    return c.expiresAt - this.now() > REFRESH_MARGIN_MS
+    const left = c.expiresAt - this.now()
+    return left > REFRESH_MARGIN_MS || (left > 0 && this.renewedFor !== null && sameToken(this.renewedFor, c.token))
   }
 
   /** One read; then, when it is about to expire or is the token the API refused, one renewal by the CLI and one more read. */
@@ -164,7 +181,10 @@ export class ClaudeAiTokenSource implements ClaudeAiTokens {
     if (!next || !this.fresh(next)) {
       await this.renew()
       next = await this.readOnce()
-      if (!this.fresh(next) || (refused && sameToken(next.token, refused))) throw new ClaudeAiSignInError('expired', EXPIRED)
+      if (refused && sameToken(next.token, refused)) throw new ClaudeAiSignInError('refused', REFUSED)
+      if (next.expiresAt <= this.now()) throw new ClaudeAiSignInError('expired', EXPIRED)
+      // The CLI may leave a token that has not expired yet as it is: it is used until it expires, renewal not tried again.
+      if (!this.fresh(next)) this.renewedFor = next.token
     }
     this.cached = next
     return next
@@ -172,10 +192,18 @@ export class ClaudeAiTokenSource implements ClaudeAiTokens {
 
   private async readOnce(): Promise<ClaudeAiCredentials> {
     const read = await this.read()
-    if (!read.ok) throw new ClaudeAiSignInError(read.problem, read.problem === 'no-item' ? NO_ITEM : DENIED)
+    if (!read.ok) throw new ClaudeAiSignInError(read.problem, keychainMessage(read))
     return credentialsFromItem(read.text)
   }
 }
 
 /** Whether two tokens carry the same value (compared through their headers, so neither value leaves its token). */
 const sameToken = (a: ClaudeAiToken, b: ClaudeAiToken): boolean => a.authorization() === b.authorization()
+
+/** A failed Keychain read in one sentence. */
+function keychainMessage(read: Extract<KeychainRead, { ok: false }>): string {
+  if (read.problem === 'no-item') return NO_ITEM
+  if (read.problem === 'denied') return DENIED
+  if (read.problem === 'locked') return LOCKED
+  return read.code === undefined ? "Orbit could not read Claude Code's sign-in from the Keychain." : `Orbit could not read Claude Code's sign-in from the Keychain (security exited ${read.code}).`
+}
