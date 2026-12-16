@@ -28,7 +28,7 @@ export const keychainService = (root: string, defaultRoot: string = defaultOrbit
 /** `security`'s arguments that print the key saved under `service` (exit 44 when there is none). */
 export const keychainReadArgs = (service: string): readonly string[] => ['find-generic-password', '-s', service, '-a', KEYCHAIN_ACCOUNT, '-w']
 /** `security`'s exit when the item is not there (errSecItemNotFound). */
-const NOT_FOUND = 44
+export const SECURITY_NOT_FOUND = 44
 
 
 /** The saved key: read (null when none), saved over any before it, and removed (already gone is fine). */
@@ -74,7 +74,7 @@ export function createKeychain(service: string, bin = SECURITY_BIN): Keychain {
     readArgs,
     async read() {
       const ran = await run(bin, readArgs)
-      if (ran.code === NOT_FOUND) return null
+      if (ran.code === SECURITY_NOT_FOUND) return null
       if (ran.code !== 0) throw new Error(`Could not read the OpenRouter key from the Keychain: ${said(ran)}`)
       return ran.stdout.trim() || null
     },
@@ -86,7 +86,7 @@ export function createKeychain(service: string, bin = SECURITY_BIN): Keychain {
     },
     async remove() {
       const ran = await run(bin, ['delete-generic-password', '-s', service, '-a', KEYCHAIN_ACCOUNT])
-      if (ran.code !== 0 && ran.code !== NOT_FOUND) throw new Error(`Could not remove the OpenRouter key from the Keychain: ${said(ran)}`)
+      if (ran.code !== 0 && ran.code !== SECURITY_NOT_FOUND) throw new Error(`Could not remove the OpenRouter key from the Keychain: ${said(ran)}`)
     },
   }
 }

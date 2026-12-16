@@ -3,17 +3,16 @@
  * with `includeToken`). Orbit never reads Codex's auth file, never stores the token and never logs it: it lives in memory
  * until five minutes before it expires, and a call ChatGPT refuses (401) asks Codex for a fresh one, once.
  */
-import { inspect } from 'node:util'
 import { isRecord } from '../../../shared/guards'
 import type { CodexCaller } from '../codex/pages'
 import type { GetAuthStatusParams } from '../codex/protocol/GetAuthStatusParams'
+import { BearerToken, REFRESH_MARGIN_MS } from '../tokens'
 import { DotError } from './types'
 
 /** What a sign-in failure names as its endpoint. */
 const SIGN_IN = 'Codex sign-in'
 
-/** A token is fetched again this long before it expires. */
-export const REFRESH_MARGIN_MS = 5 * 60_000
+export { REFRESH_MARGIN_MS }
 
 /** The claim ChatGPT puts its routing ids under, in the token's JWT payload. */
 const AUTH_CLAIM = 'https://api.openai.com/auth'
@@ -48,29 +47,10 @@ export class DotAccountChangedError extends DotError {
   }
 }
 
-/** A bearer token that never prints: JSON, String() and console all show it redacted. */
-export class DotToken {
-  readonly #value: string
-
+/** The dot's bearer token, which never prints. */
+export class DotToken extends BearerToken {
   constructor(value: string) {
-    this.#value = value
-  }
-
-  /** The Authorization header's value. */
-  authorization(): string {
-    return `Bearer ${this.#value}`
-  }
-
-  toString(): string {
-    return 'DotToken(<redacted>)'
-  }
-
-  toJSON(): string {
-    return this.toString()
-  }
-
-  [inspect.custom](): string {
-    return this.toString()
+    super(value, 'DotToken')
   }
 }
 
