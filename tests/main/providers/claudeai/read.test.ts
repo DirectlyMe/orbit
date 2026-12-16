@@ -221,6 +221,28 @@ describe('ClaudeProjectsService', () => {
     expect(status.threads).toHaveLength(4)
   })
 
+  it('names the local session that runs a thread or a coordinator, and says so when that changes once something is read', async () => {
+    const r = reader()
+    const changes: string[] = []
+    const s = new ClaudeProjectsService({ makeReader: () => r, onChange: (x) => changes.push(x.state) })
+    s.setLocalSessions(new Map([['cse_cmsg_a', 'ref-a']]))
+    expect(changes).toEqual([])
+    s.setEnabled(true)
+    await s.refresh()
+    const local = () => {
+      const status = s.status()
+      if (status.state !== 'ready') throw new Error('not ready')
+      return [...status.projects, ...status.threads].flatMap((x) => (x.localRef ? [[x.id, x.localRef]] : []))
+    }
+    expect(local()).toEqual([['cmsg_a', 'ref-a']])
+    changes.length = 0
+    s.setLocalSessions(new Map([['cse_cmsg_a', 'ref-a']]))
+    expect(changes).toEqual([])
+    s.setLocalSessions(new Map([['cse_coord1', 'ref-c']]))
+    expect(changes).toEqual(['ready'])
+    expect(local()).toEqual([['chan_live1', 'ref-c']])
+  })
+
   it('keeps what it last read on a failure, says why, and recovers on the next read', async () => {
     const r = reader()
     const s = new ClaudeProjectsService({ makeReader: () => r })

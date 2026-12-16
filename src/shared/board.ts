@@ -142,20 +142,24 @@ function groupPlacement(members: SessionFamily[], waiting: SessionFamily | undef
 }
 
 /**
- * The board's rows with one row per card key, for sessionFamilies. An outside session and the run it became
- * share a key until the next reload: the run's row stays, and a side session whose parent was the outside row names
- * the run's row instead, so it stays on that card.
+ * The board's rows with one row per card, for sessionFamilies. Rows share a card when they have one card key, or when
+ * one is a Claude Project's row that a session here runs (`remote.local`, that session's key). An outside session and
+ * the run it became share a key until the next reload: the run's row stays. A Claude Project's row stays over the outside
+ * session that runs it, so its thread shows once; a run Orbit drives of it stays over both, keeping its controls. A side session whose parent was a dropped row names the kept row
+ * instead, so it stays on that card.
  */
-export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKey' | 'parentId'>>(rows: T[]): T[] {
+export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKey' | 'parentId' | 'remote'>>(rows: T[]): T[] {
+  const rank = (row: T): number => (row.kind === 'run' ? 2 : row.remote ? 1 : 0)
+  const card = (row: T): string => row.remote?.local ?? row.cardKey
   const kept = new Map<string, T>()
   for (const row of rows) {
-    const seen = kept.get(row.cardKey)
-    if (!seen || (seen.kind !== 'run' && row.kind === 'run')) kept.set(row.cardKey, row)
+    const seen = kept.get(card(row))
+    if (!seen || rank(row) > rank(seen)) kept.set(card(row), row)
   }
   if (kept.size === rows.length) return rows
   const keptRows = new Set(kept.values())
-  // A dropped row's id, to the id of the row kept under its key.
-  const movedTo = new Map(rows.filter((r) => !keptRows.has(r)).map((r) => [r.id, kept.get(r.cardKey)!.id]))
+  // A dropped row's id, to the id of the row kept in its place.
+  const movedTo = new Map(rows.filter((r) => !keptRows.has(r)).map((r) => [r.id, kept.get(card(r))!.id]))
   return rows.filter((r) => keptRows.has(r)).map((r) => (r.parentId && movedTo.has(r.parentId) ? { ...r, parentId: movedTo.get(r.parentId)! } : r))
 }
 

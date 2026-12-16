@@ -248,7 +248,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   )
   // A session's orbit:// link in a message shows the board's name for it, found by its card key (`provider:nativeRef`).
   const sessionName = useMemo(() => {
-    const names = new Map(boardRows.map((r) => [r.cardKey, rowTitle(r).trim() || null]))
+    // A local session shown as its Claude Project's row (remote.local) is named by that row.
+    const names = new Map(boardRows.flatMap((r) => [r.cardKey, ...(r.remote?.local ? [r.remote.local] : [])].map((key) => [key, rowTitle(r).trim() || null] as const)))
     return (link: OrbitLink) => names.get(sessionCardKey(link.provider, link.ref)) ?? null
   }, [boardRows])
   // A minute tick, so cards (and their pinned tabs) age into their next column with nothing else changing.

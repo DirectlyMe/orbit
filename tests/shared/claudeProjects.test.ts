@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { boardFamilies } from '../../src/shared/board'
+import { boardFamilies, oneRowPerCard } from '../../src/shared/board'
+import type { OutsideRow } from '../../src/shared/types'
 import { claudeProjectRows, claudeProjectUrl, conversationItems, mergeMessages, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
@@ -147,5 +148,22 @@ describe('a Claude Project conversation', () => {
       { projectId: 'chan_a', threadId: null },
       { projectId: 'chan_a', threadId: 'cmsg_1' },
     ])
+  })
+
+  it('folds the local session that runs a thread into that thread: one row, its side sessions moved to the thread', () => {
+    const rows = claudeProjectRows(ready([project()], [thread('cmsg_1', 'idle', { localRef: 'ref-1' }), thread('cmsg_2', 'idle')]))
+    expect(rows.map((r) => r.remote?.local)).toEqual([undefined, 'claude:ref-1', undefined])
+    const local = (id: string, cardKey: string, parentId: string | null, kind: OutsideRow['kind'] = 'outside') => ({ ...rows[0]!, remote: undefined, id, cardKey, parentId, kind })
+    const all = [local('o1', 'claude:ref-1', null), local('o2', 'claude:side', 'o1'), local('o3', 'claude:other', null), ...rows]
+    expect(oneRowPerCard(all).map((r) => [r.id, r.parentId])).toEqual([
+      ['o2', 'claudeai:cmsg_1'],
+      ['o3', null],
+      ['claudeai:chan_a', null],
+      ['claudeai:cmsg_1', 'claudeai:chan_a'],
+      ['claudeai:cmsg_2', 'claudeai:chan_a'],
+    ])
+    // A run Orbit drives of it keeps its own row, with its controls, in the thread's place.
+    const driven = oneRowPerCard([local('r1', 'claude:ref-1', null, 'run'), ...rows]).map((r) => r.id)
+    expect(driven).toEqual(['r1', 'claudeai:chan_a', 'claudeai:cmsg_2'])
   })
 })

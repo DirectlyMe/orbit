@@ -3,6 +3,7 @@
  * claude.ai's unpublished API on Claude Code's sign-in. Always "Claude Project" in names: `claudeProjectsDir` and its
  * friends mean `~/.claude/projects`, which is something else.
  */
+import { sessionCardKey } from './board'
 import { msFromIso } from './dates'
 import { offUnlessOn } from './onOff'
 import { joinParagraphs } from './text'
@@ -36,6 +37,8 @@ export interface ClaudeProject {
   hasUnread: boolean
   /** The project's coordinator session (`cse_…`), or null when claude.ai names none. */
   coordinatorSessionId: string | null
+  /** The native ref of the Claude Code session on this Mac that runs its coordinator; absent when none does. */
+  localRef?: string
 }
 
 /** A thread of a Claude Project as a list row shows it. */
@@ -53,6 +56,11 @@ export interface ClaudeProjectThread {
   working: boolean
   /** The thread's session (`cse_…`), or null when none is bound. */
   sessionId: string | null
+  /**
+   * The native ref of the Claude Code session on this Mac that runs it (one the Claude app started for the thread);
+   * absent when none does.
+   */
+  localRef?: string
 }
 
 /** Where Claude Projects stand: off, being read for the first time, read, or failed (with a sentence why). */
@@ -133,6 +141,7 @@ const rowKey = (id: string): string => `claudeai:${id}`
 export const claudeProjectRowId = ({ projectId, threadId }: ClaudeProjectConversationRef): string => rowKey(threadId ?? projectId)
 
 const EPOCH = new Date(0).toISOString()
+const localKey = (localRef: string | undefined): { local?: string } => (localRef ? { local: sessionCardKey('claude', localRef) } : {})
 const newest = (...times: (string | null)[]): string =>
   times.reduce<string>((a, t) => (t !== null && Date.parse(t) > Date.parse(a) ? t : a), EPOCH)
 
@@ -191,7 +200,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
         seenAt: project.hasUnread ? null : coordinatorAt,
         markedDoneAt: null,
         parentId: null,
-        remote: { conversation: { projectId: project.id, threadId: null } },
+        remote: { conversation: { projectId: project.id, threadId: null }, projectName: project.name, ...localKey(project.localRef) },
       }
       return [
         coordinator,
@@ -208,7 +217,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
             lastActivityAt: at,
             seenAt: t.hasUnread ? null : at,
             parentId: coordinator.id,
-            remote: { conversation: { projectId: project.id, threadId: t.id } },
+            remote: { conversation: { projectId: project.id, threadId: t.id }, projectName: project.name, ...localKey(t.localRef) },
           }
         }),
       ]

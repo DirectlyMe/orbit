@@ -477,9 +477,11 @@ export interface OutsideRow {
   /**
    * A session Orbit only shows, read from claude.ai (a Claude Project's coordinator or thread): nothing on its card acts
    * on it. It opens in Orbit's read-only view of its `conversation`, and its out-arrow at that conversation's page on
-   * claude.ai (claudeProjectUrl). Absent on every session Orbit tracks itself.
+   * claude.ai (claudeProjectUrl). `projectName` is its Claude Project's name; `local` is the card key of the Claude Code
+   * session on this Mac that runs it, when one does, which the board shows as this row (oneRowPerCard). Absent on
+   * every session Orbit tracks itself.
    */
-  remote?: { conversation: ClaudeProjectConversationRef }
+  remote?: { conversation: ClaudeProjectConversationRef; projectName: string; local?: string }
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */

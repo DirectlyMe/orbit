@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readClaudeHistory } from '../../../../src/main/providers/claude/history'
-import { claudeSource } from '../../../../src/main/outside/sources/claude'
+import { claudeSource, projectSessions } from '../../../../src/main/outside/sources/claude'
 import { LiveSnapshot } from '../../../../src/main/outside/liveness'
 import { readThread } from '../../../../src/main/outside/thread/tail'
+import type { AppState } from '../../../../src/main/outside/sources/types'
 import { runSourceContract } from './contract'
 
 const FOLDER = '/Users/placeholder/fixture/project'
@@ -121,6 +122,27 @@ describe('claudeSource', () => {
     const listed = await source.list(0, { appState: state })
     expect(listed.find((s) => s.nativeRef === child)?.parentRef).toBe(parent)
     expect(listed.find((s) => s.nativeRef === parent)?.parentRef).toBeNull()
+  })
+
+  it("names the claude.ai session a Claude Project's thread runs here as, and only for one the app started for a thread", async () => {
+    const thread = '1b000000-0000-4000-8000-000000000001'
+    const rc = '1b000000-0000-4000-8000-000000000002'
+    desktopFile('local_thread', {
+      sessionId: 'local_thread',
+      cliSessionId: thread,
+      bridgeSessionIds: ['cse_t'],
+      remoteControlSpawn: { ccrSessionId: 'cse_t', projectThreadChild: true, rcChild: true },
+    })
+    desktopFile('local_rc', { sessionId: 'local_rc', cliSessionId: rc, bridgeSessionIds: ['session_r'] })
+    const state = await make().appState!()
+    expect(state.get(thread)?.projectSessionId).toBe('cse_t')
+    expect(state.get(rc)?.projectSessionId).toBeNull()
+    expect(projectSessions(state)).toEqual(new Map([['cse_t', thread]]))
+  })
+
+  it('names the newest started session when the app started more than one for a thread', () => {
+    const app = (startedAt: number | null) => ({ projectSessionId: 'cse_t', startedAt }) as AppState
+    expect(projectSessions(new Map([['old', app(1)], ['new', app(5)], ['unknown', app(null)]]))).toEqual(new Map([['cse_t', 'new']]))
   })
 
   it('a desktop session opens by url, a terminal session by resume command', () => {

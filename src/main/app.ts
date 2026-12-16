@@ -88,7 +88,7 @@ import { wireContextMenu } from './contextMenu'
 import { guardNavigation, onAppReload } from './navigation'
 import type { ClaudeLiveness } from './outside/liveness'
 import { liveReplies } from './outside/liveReplies'
-import { claudeSource } from './outside/sources/claude'
+import { claudeSource, projectSessions } from './outside/sources/claude'
 import { codexSource, codexSubagentSpans } from './outside/sources/codex'
 import { geminiSource } from './outside/sources/gemini'
 import type { AppState } from './outside/sources/types'
@@ -1188,7 +1188,11 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
         onScanned: (appStates, readAll) => {
           if (readAll) outsideScanned()
           const claude = appStates.get('claude')
-          if (claude) claudeAppState = claude
+          if (claude) {
+            claudeAppState = claude
+            // A Claude Project's thread that runs here folds its local session into its card.
+            claudeProjects?.setLocalSessions(projectSessions(claude))
+          }
           invalidateAfterScan(hub, claude !== undefined)
           // Git progress shows only in a window on screen: with just the menu bar, or Orbit hidden, none is read (a window's
           // focus scan catches up).
