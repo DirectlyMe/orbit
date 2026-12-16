@@ -12,6 +12,8 @@ import { parseProjects, parseThreads } from '../providers/claudeai/parse'
 
 /** How often a watched list is read again: a minute, well under what claude.ai's own web app asks. */
 export const POLL_MS = 60_000
+/** How soon a watch reads again after a failed read. */
+export const RETRY_MS = 10_000
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
 interface ClaudeProjectsReader {
@@ -37,8 +39,11 @@ export class ClaudeProjectsService {
   private reader: ClaudeProjectsReader | null = null
   /** The read under way and the reader it uses: shared only while that reader is still the current one. */
   private reading: { reader: ClaudeProjectsReader; promise: Promise<void> } | null = null
-  private watchers = 0
+  /** The windows that show Claude Projects (by their contents' id). */
+  private readonly watchers = new Set<number>()
   private timer: unknown = null
+  /** When the last read started, or ended if it failed: what a watch measures POLL_MS (or RETRY_MS) from. */
+  private triedAt = -Infinity
   private readonly makeReader: () => ClaudeProjectsReader
   private readonly now: () => number
 
@@ -76,17 +81,27 @@ export class ClaudeProjectsService {
     void this.refresh()
   }
 
-  /** Something shows Claude Projects: they are read every POLL_MS until the returned call says it no longer does. */
-  watch(): () => void {
-    this.watchers++
+  /**
+   * A window shows Claude Projects: they are read every POLL_MS until it unwatches (or closeAll), and at once when the
+   * last read failed over RETRY_MS ago or is older than POLL_MS (a board shown again after a while). Watching again from one window is one watch.
+   */
+  watch(owner: number): void {
+    this.watchers.add(owner)
     this.syncTimer()
-    let watching = true
-    return () => {
-      if (!watching) return
-      watching = false
-      this.watchers--
-      this.syncTimer()
-    }
+    // Shown again after a failed read, the board reads sooner than POLL_MS, but not on every show (Try again asks at once);
+    // while it stays in view, a failed read is tried again with the poll.
+    const due = this.current.state === 'error' ? RETRY_MS : POLL_MS
+    if (this.now() - this.triedAt >= due) void this.refresh()
+  }
+
+  unwatch(owner: number): void {
+    if (this.watchers.delete(owner)) this.syncTimer()
+  }
+
+  /** The page went (reloaded, crashed or closed) without unwatching: its watches end, as the thread views' do. */
+  closeAll(): void {
+    this.watchers.clear()
+    this.syncTimer()
   }
 
   /** Reads the projects and their threads once (a read under way is shared). Does nothing while off. */
@@ -94,6 +109,7 @@ export class ClaudeProjectsService {
     const reader = this.reader
     if (!reader) return Promise.resolve()
     if (this.reading?.reader === reader) return this.reading.promise
+    this.triedAt = this.now()
     const promise = this.read(reader).finally(() => {
       if (this.reading?.promise === promise) this.reading = null
     })
@@ -115,16 +131,17 @@ export class ClaudeProjectsService {
         ...(failed.length > 0 ? [`The threads of ${names(failed)} could not be read: ${errorMessage((reads.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)}`] : []),
         ...(cut.length > 0 ? [`Some threads of ${names(cut)} were left out: claude.ai sent only the most recent.`] : []),
       ]
-      this.set({ state: 'ready', projects, threads, readAt: this.now(), ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) })
+      this.set({ state: 'ready', projects, threads, ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) })
     } catch (err) {
       if (reader !== this.reader) return
+      this.triedAt = this.now()
       const last = this.current.state === 'ready' || this.current.state === 'error' ? this.current : { projects: [], threads: [] }
       this.set({ state: 'error', error: errorMessage(err), projects: last.projects, threads: last.threads })
     }
   }
 
   private syncTimer(): void {
-    const want = this.reader !== null && this.watchers > 0
+    const want = this.reader !== null && this.watchers.size > 0
     if (want && this.timer === null) {
       this.timer = (this.deps.setInterval ?? setInterval)(() => void this.refresh(), POLL_MS)
     } else if (!want) this.stopTimer()

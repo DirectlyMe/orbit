@@ -147,7 +147,7 @@ describe('Settings > Experimental', () => {
 describe('Claude Projects in Experimental', () => {
   function showProjects(settings: Record<string, string>, claudeProjects?: ClaudeProjectsStatus) {
     const { bridge, emit } = bridgeWith({ state: 'off' }, settings)
-    if (claudeProjects) bridge.claudeProjects = { status: async () => claudeProjects, refresh: async () => claudeProjects }
+    if (claudeProjects) bridge.claudeProjects = { ...bridge.claudeProjects, status: async () => claudeProjects, refresh: async () => claudeProjects }
     render(
       <DotProvider bridge={bridge}>
         <ExperimentalSettings settings={bridge.settings} claudeProjects={bridge} />
@@ -182,6 +182,6 @@ describe('Claude Projects in Experimental', () => {
   it('words each state', () => {
     expect(claudeProjectsStatusLine({ state: 'off' })).toBeNull()
     expect(claudeProjectsStatusLine({ state: 'loading' })).toBe('Reading your Claude Projects')
-    expect(claudeProjectsStatusLine({ state: 'ready', projects: [], threads: [], readAt: 0 })).toBe('Found 0 projects and 0 threads')
+    expect(claudeProjectsStatusLine({ state: 'ready', projects: [], threads: [] })).toBe('Found 0 projects and 0 threads')
   })
 })

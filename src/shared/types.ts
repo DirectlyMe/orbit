@@ -439,7 +439,10 @@ export interface OutsideRow {
   approval?: BoardApproval
   /** ISO time Chad last looked at it: focused in Claude desktop or opened from Orbit; null when never. */
   seenAt: string | null
-  /** ISO time Chad marked it done (finished with it); null when he has not. */
+  /**
+   * ISO time Chad marked it done (finished with it); null when he has not. On a session Orbit only shows (`remote`),
+   * when its service says it is finished (a resolved thread).
+   */
   markedDoneAt: string | null
   /** The row id of the tracked session that started this one as a side session; null when none is tracked. */
   parentId: string | null
@@ -471,6 +474,11 @@ export interface OutsideRow {
   cost?: SessionCost
   /** Its shift: on an item's own session, that item; on the thread an item was added from, that item; absent when none. */
   shift?: ShiftLink
+  /**
+   * A session Orbit only shows, read from claude.ai (a Claude Project's coordinator or thread): nothing on its card acts
+   * on it, and it opens at its page there (`url`). Absent on every session Orbit tracks itself.
+   */
+  remote?: { url: string }
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */
@@ -637,6 +645,10 @@ export interface OrbitBridge {
     status(): Promise<ClaudeProjectsStatus>
     /** Reads them again now and answers where they stand then. */
     refresh(): Promise<ClaudeProjectsStatus>
+    /** This window shows them (its board): they are read again every minute until it unwatches or closes. */
+    watch(): Promise<void>
+    /** This window no longer shows them. */
+    unwatch(): Promise<void>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

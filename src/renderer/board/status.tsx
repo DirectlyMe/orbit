@@ -65,16 +65,27 @@ export function CardIcon(placement: Pick<Placement, 'column' | 'unseen' | 'backg
 
 export type ApproveAction = (approval: BoardApproval) => Promise<AnswerResult | OutsideApprovalResult>
 
-/** Why the card is in Needs you, with a one-time Approve button when its request can be answered from here. */
+/**
+ * Why the card is in Needs you, with a one-time Approve button when its request can be answered from here. A Claude
+ * Project's thread that waits because its run failed says Failed, in red.
+ */
 export function ReasonTag({
   reason,
   row,
+  column,
   onApprove,
-}: Pick<Placement, 'reason'> & { row?: OutsideRow | null; onApprove?: ApproveAction }) {
-  if (!reason) return null
+}: Pick<Placement, 'reason' | 'column'> & { row?: OutsideRow | null; onApprove?: ApproveAction }) {
   if (reason === 'approval' && row?.approval && onApprove) {
     return <ApproveButton key={row.approval.id} approval={row.approval} title={rowTitle(row)} onApprove={onApprove} />
   }
+  if (column === 'needs_you' && row?.remote && row.lastTurn === 'failed') {
+    return (
+      <Tag color="destructive" className={styles.reason}>
+        Failed
+      </Tag>
+    )
+  }
+  if (!reason) return null
   return (
     <Tag color="warning" className={styles.reason}>
       {NEEDS_YOU_LABEL[reason]}

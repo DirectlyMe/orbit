@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProject, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -1453,8 +1453,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     // Like main: off unless turned on, else the seed's state (none seeded: no projects).
     claudeProjects: (() => {
       const status = async (): Promise<ClaudeProjectsStatus> =>
-        settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [], readAt: Date.now() })
-      return { status, refresh: status }
+        settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [] })
+      // Watching changes nothing here: nothing is read again on a timer.
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {} }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
@@ -2287,6 +2288,35 @@ export function withDotPreview(seed: FixtureSeed, name: string | null, now = Dat
   const dot = name ? (DOT_PREVIEWS[name] ?? (name in DOT_RUN_PREVIEWS ? DOT_PREVIEWS['ready'] : undefined)) : undefined
   if (!dot || !name) return seed
   return dot.state === 'ready' ? dotRun({ ...seed, dot }, dot, now, DOT_RUN_PREVIEWS[name] ?? 'confirm') : { ...seed, dot }
+}
+
+/**
+ * Claude Projects' previews over the sample (`?claudeProjects=` in the fixture preview), each turning them on.
+ * `ready`: a project whose coordinator has threads in five states (needs input, failed, working, idle, resolved) and a
+ * quiet second project. `error`: the same, last read before a read that failed. Unchanged for any other name.
+ */
+export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null, now = Date.now()): FixtureSeed {
+  if (name !== 'ready' && name !== 'error') return seed
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString()
+  const project = (id: string, name: string, min: number, hasUnread: boolean): ClaudeProject => ({
+    id, name, topic: null, archivedAt: null, lastActivityAt: ago(min), hasUnread, coordinatorSessionId: `cse_${id}`,
+  })
+  const thread = (id: string, title: string, status: ClaudeProjectThread['status'], min: number, hasUnread = false): ClaudeProjectThread => ({
+    id, projectId: 'chan_fixture_app', title, status, replyCount: 4, lastActivityAt: ago(min), hasUnread, working: status === 'working', sessionId: `cse_${id}`,
+  })
+  const projects = [project('chan_fixture_app', 'Ship the billing page', 3, true), project('chan_fixture_docs', 'Refresh the help center', 60 * 30, false)]
+  const threads = [
+    thread('cmsg_fixture_1', 'Pick the invoice PDF layout', 'needs_input', 6, true),
+    thread('cmsg_fixture_2', 'Migrate the tax table', 'failed', 20, true),
+    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2),
+    thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90),
+    thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5),
+  ]
+  const claudeProjects: ClaudeProjectsStatus =
+    name === 'ready'
+      ? { state: 'ready', projects, threads }
+      : { state: 'error', error: 'claude.ai refused your sign-in. Sign in again with Claude Code, then try again.', projects, threads }
+  return { ...seed, claudeProjects, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
 }
 
 /** The OpenRouter run `?openrouter=key` adds: a Codex session on Auto Code, billed by OpenRouter. */

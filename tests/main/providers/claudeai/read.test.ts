@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { POLL_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
+import { POLL_MS, RETRY_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
 import { reachesOutside } from '../../../../src/main/paths'
 import { CLAUDE_PROJECTS_ENABLED_KEY } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
@@ -47,6 +47,11 @@ describe('parseProjects', () => {
       { id: 'chan_live1', name: 'Launch site', topic: 'Ship the new site', archivedAt: null, lastActivityAt: '2026-12-16T20:25:04.188191Z', hasUnread: true, coordinatorSessionId: 'cse_coord1' },
       { id: 'chan_old', name: 'Old idea', topic: null, archivedAt: '2026-11-02T10:00:00Z', lastActivityAt: '2026-11-01T10:00:00Z', hasUnread: false, coordinatorSessionId: 'cse_coord2' },
     ])
+  })
+
+  it('dates a project with no activity yet by when it was made', () => {
+    const [p] = parseProjects({ data: [{ id: 'chan_new', name: 'New', last_activity_at: null, created_at: '2026-12-16T09:00:00Z' }] })
+    expect(p?.lastActivityAt).toBe('2026-12-16T09:00:00Z')
   })
 
   it('skips entries it cannot use and rejects an answer of another outline', () => {
@@ -158,7 +163,7 @@ describe('ClaudeProjectsService', () => {
     const s = new ClaudeProjectsService({ makeReader: () => (made++, reader()) })
     s.setEnabled(false)
     await s.refresh()
-    s.watch()
+    s.watch(1)
     expect(made).toBe(0)
     expect(s.status()).toEqual({ state: 'off' })
   })
@@ -170,7 +175,7 @@ describe('ClaudeProjectsService', () => {
     await s.refresh()
     expect(r.paths).toEqual(['/v1/code/channels?scope=all', '/v1/code/channels/chan_live1/threads'])
     const status = s.status()
-    expect(status).toMatchObject({ state: 'ready', readAt: 42 })
+    expect(status).toMatchObject({ state: 'ready' })
     if (status.state !== 'ready') throw new Error('not ready')
     expect(status.projects.map((p) => [p.id, p.archivedAt !== null])).toEqual([
       ['chan_live1', false],
@@ -196,18 +201,59 @@ describe('ClaudeProjectsService', () => {
     const t = timers()
     const changes: string[] = []
     const s = new ClaudeProjectsService({ makeReader: reader, setInterval: t.setInterval, clearInterval: t.clearInterval, onChange: (x) => changes.push(x.state) })
-    const unwatch = s.watch()
+    s.watch(1)
     expect(t.fns).toHaveLength(0)
     s.setEnabled(true)
     expect(t.ms).toEqual([POLL_MS])
     await s.refresh()
-    unwatch()
+    // One window watching twice is one watch: its one unwatch stops the polling.
+    s.watch(1)
+    s.unwatch(1)
     expect(t.cleared).toBe(1)
-    s.watch()
-    s.setEnabled(false)
+    s.watch(1)
+    s.watch(2)
+    s.unwatch(2)
+    expect(t.cleared).toBe(1)
+    // The page went without unwatching: every watch ends.
+    s.closeAll()
     expect(t.cleared).toBe(2)
+    s.watch(1)
+    s.setEnabled(false)
+    expect(t.cleared).toBe(3)
     expect(s.status()).toEqual({ state: 'off' })
     expect(changes).toEqual(['loading', 'ready', 'off'])
+  })
+
+  it('reads at once when watched again after its last read went stale or failed, not when it is fresh', async () => {
+    const r = reader()
+    let now = 1_000
+    const t = timers()
+    const s = new ClaudeProjectsService({ makeReader: () => r, now: () => now, setInterval: t.setInterval, clearInterval: t.clearInterval })
+    s.setEnabled(true)
+    await s.refresh()
+    let reads = r.paths.length
+    s.watch(1)
+    s.unwatch(1)
+    expect(r.paths).toHaveLength(reads)
+    // The read starts as the watch does (its first request is sent at once), with no refresh asked for.
+    now += POLL_MS
+    s.watch(1)
+    expect(r.paths.length).toBeGreaterThan(reads)
+    await s.refresh()
+    s.unwatch(1)
+    r.fail = new Error('Orbit could not reach claude.ai. It will try again.')
+    await s.refresh()
+    expect(s.status().state).toBe('error')
+    r.fail = null
+    reads = r.paths.length
+    s.watch(1)
+    s.unwatch(1)
+    expect(r.paths).toHaveLength(reads)
+    now += RETRY_MS
+    s.watch(1)
+    expect(r.paths.length).toBeGreaterThan(reads)
+    await s.refresh()
+    expect(s.status().state).toBe('ready')
   })
 
   it('reads again when turned back on while a read of before is still under way', async () => {

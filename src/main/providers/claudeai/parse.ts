@@ -38,7 +38,7 @@ export function parseProjects(body: unknown): ClaudeProject[] {
         name,
         topic: str(raw['topic']),
         archivedAt: str(raw['archived_at']),
-        lastActivityAt: str(raw['last_activity_at']),
+        lastActivityAt: str(raw['last_activity_at']) ?? str(raw['created_at']),
         hasUnread: bool(raw['has_unread']),
         coordinatorSessionId: str(raw['overview_session_id']),
       },

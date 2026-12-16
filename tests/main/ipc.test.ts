@@ -3092,3 +3092,16 @@ describe('onBroadcast', () => {
     errors.mockRestore()
   })
 })
+
+describe('Claude Projects channels', () => {
+  it('watches and unwatches for the window that asks', async () => {
+    const watch = vi.fn()
+    const unwatch = vi.fn()
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch } })
+    await handlers.get('orbit:claudeProjects:watch')!({ sender: { id: 7 } })
+    await handlers.get('orbit:claudeProjects:unwatch')!({ sender: { id: 7 } })
+    expect(watch).toHaveBeenCalledWith(7)
+    expect(unwatch).toHaveBeenCalledWith(7)
+  })
+})

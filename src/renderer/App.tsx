@@ -5,6 +5,8 @@ import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
 import { useHostFilter } from './board/HostFilter'
 import { OpenExternal, OpenLink } from './openExternal'
+import { ClaudeProjectsNotice } from './board/ClaudeProjectsNotice'
+import { useClaudeProjects } from './state/useClaudeProjects'
 import { SessionNames } from './sessionNames'
 import type { OrbitLink } from '../shared/orbitLinks'
 import { ImageViewer } from './thread/LocalImages'
@@ -225,8 +227,17 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     shift: shiftTarget,
   }
   const forYouCount = useMemo(() => sectionTodos(orbit.todos, today).due.length, [orbit.todos, today])
-  // The board tracks outside sessions and the runs Orbit drives side by side, one row per card.
-  const boardRows = useMemo(() => oneRowPerCard([...orbit.outside, ...orbit.sessionRows]), [orbit.outside, orbit.sessionRows])
+  const settingsOpen = settingsSection !== null
+  // Settings or setup over the content area: the view under it stays laid out, only unseen.
+  const covered = settingsOpen || asking
+  // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
+  // every minute while the board shows, uncovered by Settings or setup.
+  const claudeProjects = useClaudeProjects(bridge, view.kind === 'board' && !covered)
+  // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
+  const boardRows = useMemo(
+    () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),
+    [orbit.outside, orbit.sessionRows, claudeProjects.rows],
+  )
   // A session's orbit:// link in a message shows the board's name for it, found by its card key (`provider:nativeRef`).
   const sessionName = useMemo(() => {
     const names = new Map(boardRows.map((r) => [r.cardKey, rowTitle(r).trim() || null]))
@@ -254,7 +265,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // The card a viewed session sits on, for its tabs: refreshed as the board's rows change.
   const viewedId = view.kind === 'session' ? view.ref.id : null
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
-  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id'>) => void orbit.viewSession({ type: row.kind, id: row.id })
+  // A Claude Project's coordinator or thread (remote) opens on claude.ai: Orbit has no thread view of its own for it.
+  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
+    row.remote ? orbit.openExternal(row.remote.url) : void orbit.viewSession({ type: row.kind, id: row.id })
   // A session just started from a card's thread view, until the board lists it: the card's tabs show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const { family, pending } = useMemo(() => {
@@ -288,14 +301,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Settings covers the content area while the view under it stays mounted, hidden: an unsent draft, its attachments
   // and a live voice conversation are all still there on Back. Any change of view (a search hit, a link) leaves Settings
   // for it, and so does picking a tab, a pin or a hit for the view already under it.
-  const settingsOpen = settingsSection !== null
   const delegation = useDelegationControls(bridge, setSettingsSection)
   const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [])
   // A session opened from elsewhere (the bell) shows: Settings goes even when it was over that same session.
   const dismissSettings = useCallback(() => setSettingsSection(null), [])
   useEffect(() => setSettingsSection(null), [shownKey])
-  // Settings or setup over the content area: the view under it stays laid out, only unseen.
-  const covered = settingsOpen || asking
   const signals = useSignals(bridge, viewedRow, orbit.currentVisit)
   // Back and Escape hand focus back to the gear, which the page's controls held.
   const gearRef = useRef<HTMLButtonElement>(null)
@@ -713,6 +723,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         focus={boardFocus}
                         onFocused={() => setBoardFocus(null)}
                         hostFilter={hostFilter}
+                        notice={<ClaudeProjectsNotice status={claudeProjects.status} onRetry={bridge.claudeProjects.refresh} />}
                       />
                     </StartDock>
                   )}

@@ -331,6 +331,7 @@ function createWindow(): void {
     void liveVoice?.stopAll()
     speech?.cancelAll()
     watches?.closeAll()
+    claudeProjects?.closeAll()
     approvals?.recheckHolds()
   }
   win.webContents.on('render-process-gone', pageGone)
