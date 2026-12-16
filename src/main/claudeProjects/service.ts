@@ -13,7 +13,7 @@ import { parseProjects, parseThreads } from '../providers/claudeai/parse'
 /** How often a watched list is read again: a minute, well under what claude.ai's own web app asks. */
 export const POLL_MS = 60_000
 /** How soon a watch reads again after a failed read. */
-const RETRY_MS = 10_000
+export const RETRY_MS = 10_000
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
 interface ClaudeProjectsReader {
@@ -42,8 +42,8 @@ export class ClaudeProjectsService {
   /** The windows that show Claude Projects (by their contents' id). */
   private readonly watchers = new Set<number>()
   private timer: unknown = null
-  /** When the last read started, failed or not: a watch after POLL_MS without one reads at once. */
-  private readStartedAt = -Infinity
+  /** When the last read started, or ended if it failed: what a watch measures POLL_MS (or RETRY_MS) from. */
+  private triedAt = -Infinity
   private readonly makeReader: () => ClaudeProjectsReader
   private readonly now: () => number
 
@@ -88,9 +88,10 @@ export class ClaudeProjectsService {
   watch(owner: number): void {
     this.watchers.add(owner)
     this.syncTimer()
-    // A failed read is tried again sooner, but not on every show of the board: Try again is the way to ask at once.
+    // Shown again after a failed read, the board reads sooner than POLL_MS, but not on every show (Try again asks at once);
+    // while it stays in view, a failed read is tried again with the poll.
     const due = this.current.state === 'error' ? RETRY_MS : POLL_MS
-    if (this.now() - this.readStartedAt >= due) void this.refresh()
+    if (this.now() - this.triedAt >= due) void this.refresh()
   }
 
   unwatch(owner: number): void {
@@ -108,7 +109,7 @@ export class ClaudeProjectsService {
     const reader = this.reader
     if (!reader) return Promise.resolve()
     if (this.reading?.reader === reader) return this.reading.promise
-    this.readStartedAt = this.now()
+    this.triedAt = this.now()
     const promise = this.read(reader).finally(() => {
       if (this.reading?.promise === promise) this.reading = null
     })
@@ -133,6 +134,7 @@ export class ClaudeProjectsService {
       this.set({ state: 'ready', projects, threads, ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) })
     } catch (err) {
       if (reader !== this.reader) return
+      this.triedAt = this.now()
       const last = this.current.state === 'ready' || this.current.state === 'error' ? this.current : { projects: [], threads: [] }
       this.set({ state: 'error', error: errorMessage(err), projects: last.projects, threads: last.threads })
     }

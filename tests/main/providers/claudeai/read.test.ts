@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { POLL_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
+import { POLL_MS, RETRY_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
 import { reachesOutside } from '../../../../src/main/paths'
 import { CLAUDE_PROJECTS_ENABLED_KEY } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
@@ -249,7 +249,7 @@ describe('ClaudeProjectsService', () => {
     s.watch(1)
     s.unwatch(1)
     expect(r.paths).toHaveLength(reads)
-    now += 10_000
+    now += RETRY_MS
     s.watch(1)
     expect(r.paths.length).toBeGreaterThan(reads)
     await s.refresh()
