@@ -116,6 +116,21 @@
   padding: 0 var(--padding-md);
 }
 
+.voice {
+  margin: 0 var(--padding-md) var(--padding-xs);
+  padding-left: var(--padding-md);
+  border-left: 2px solid var(--text-link);
+  overflow-wrap: anywhere;
+}
+
+.caption {
+  position: relative;
+  margin-top: var(--padding-xs);
+  max-height: min(5lh, 20vh);
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
 /* What a child session starts under, and Cancel, above the box; lined up with the lines under it. */
 .lead {
   padding: 0 var(--padding-xs) 0 var(--padding-md);

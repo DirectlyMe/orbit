@@ -1,6 +1,6 @@
-import { Button, HStack, HoverTooltip, Text } from '@orbit/design-system'
+import { Button, HStack, HoverTooltip, Text, useHoverTooltip } from '@orbit/design-system'
 import { ArrowUp, Mic, MicOff, MoonStar, PhoneOff, Square, VolumeX } from 'lucide-react'
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { STOPPING } from '../../shared/runs'
 import type { CommandTarget } from '../../shared/commands'
@@ -280,6 +280,17 @@ export function ComposerShell({
   return (
     <div className={styles.wrap}>
       {lead}
+      {voiceStarting && (
+        <Text variant="body-sm" tone="secondary" role="status" className={styles.line}>
+          Starting the session with what you said. Voice picks up there.
+        </Text>
+      )}
+      {voice.line && <VoiceStatus line={voice.line} />}
+      {voice.problem && (
+        <Text variant="body-sm" tone="system-destructive" role="alert" className={styles.line}>
+          {voice.problem}
+        </Text>
+      )}
       {/* A box that takes words only takes no pasted or dropped files either. */}
       <div {...(attach ? attachments.surfaceProps(styles.surface) : { className: styles.surface })}>
         <AttachmentStrip attachments={attachments} disabled={sending} />
@@ -343,21 +354,6 @@ export function ComposerShell({
           </HStack>
         </div>
       </div>
-      {voiceStarting && (
-        <Text variant="body-xs" tone="tertiary" role="status" className={styles.line}>
-          Starting the session with what you said. Voice picks up there.
-        </Text>
-      )}
-      {voice.line && (
-        <Text variant="body-xs" tone={voice.line.tone} role="status" className={styles.line}>
-          {voice.line.text}
-        </Text>
-      )}
-      {voice.problem && (
-        <Text variant="body-sm" tone="system-destructive" role="alert" className={styles.line}>
-          {voice.problem}
-        </Text>
-      )}
       {error && (
         <Text variant="body-sm" tone="system-destructive" role="alert" className={styles.line}>
           {error}
@@ -381,12 +377,43 @@ export function ComposerShell({
   )
 }
 
-/**
- * The mic beside Send. Off: one mic button that starts voice. On: Mute (the mic stops listening, voice stays on) and a
- * labeled End voice, so neither reads as Stop, which ends the session's turn; while a reply is spoken, Stop speaking
- * comes first. Muting or ending voice never stops the session.
- */
+function VoiceStatus({ line }: { line: NonNullable<ComposerVoice['line']> }) {
+  return (
+    <div role="status" className={styles.voice}>
+      <Text variant="body-emphasis-sm" tone={line.tone}>
+        {line.text}
+      </Text>
+      {line.caption && <VoiceCaption key={line.text} text={line.caption} />}
+    </div>
+  )
+}
+
+/** Follow the current speaker unless the reader scrolled back. A speaker change starts fresh. */
+function VoiceCaption({ text }: { text: string }) {
+  const words = useRef<HTMLParagraphElement>(null)
+  const following = useRef(true)
+  useLayoutEffect(() => {
+    if (following.current && words.current) words.current.scrollTop = words.current.scrollHeight
+  }, [text])
+
+  return (
+    <Text
+      ref={words}
+      variant="body-md"
+      tone="primary"
+      className={styles.caption}
+      onScroll={({ currentTarget: el }) => {
+        following.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 1
+      }}
+    >
+      {text}
+    </Text>
+  )
+}
+
+/** Muting, silencing a spoken reply and ending voice are separate from stopping the session's turn. */
 function VoiceControls({ voice, label }: { voice: Pick<ComposerVoice, 'on' | 'muted' | 'speaking' | 'start' | 'end' | 'silence' | 'toggleMute'>; label?: string | undefined }) {
+  const endTip = useHoverTooltip<HTMLButtonElement>(voice.on ? 'End voice. The session keeps working' : null)
   if (!voice.on) {
     return (
       <HoverTooltip inline focusable={false} content="Talk instead of typing">
@@ -413,11 +440,17 @@ function VoiceControls({ voice, label }: { voice: Pick<ComposerVoice, 'on' | 'mu
           onClick={voice.toggleMute}
         />
       </HoverTooltip>
-      <HoverTooltip inline focusable={false} content="End voice. The session keeps working">
-        <Button hierarchy="secondary" size="sm" startIcon={<PhoneOff />} aria-label={label ? labelled('End voice', label) : undefined} className={styles.round} onClick={voice.end}>
-          End voice
-        </Button>
-      </HoverTooltip>
+      <Button
+        {...endTip.trigger}
+        hierarchy="ghost"
+        size="sm"
+        iconOnly
+        startIcon={<PhoneOff color="var(--fg-system-destructive)" />}
+        aria-label={labelled('End voice', label)}
+        className={styles.round}
+        onClick={voice.end}
+      />
+      {endTip.tooltip}
     </>
   )
 }
