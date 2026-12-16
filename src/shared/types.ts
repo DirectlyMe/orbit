@@ -476,10 +476,10 @@ export interface OutsideRow {
   shift?: ShiftLink
   /**
    * A session Orbit only shows, read from claude.ai (a Claude Project's coordinator or thread): nothing on its card acts
-   * on it. It opens in Orbit's read-only view of its `conversation`, and its out-arrow at its page there (`url`). Absent
-   * on every session Orbit tracks itself.
+   * on it. It opens in Orbit's read-only view of its `conversation`, and its out-arrow at that conversation's page on
+   * claude.ai (claudeProjectUrl). Absent on every session Orbit tracks itself.
    */
-  remote?: { url: string; conversation: ClaudeProjectConversationRef }
+  remote?: { conversation: ClaudeProjectConversationRef }
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */

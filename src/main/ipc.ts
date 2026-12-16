@@ -11,6 +11,7 @@ import type { ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudePro
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
+import type { ClaudeProjectsService } from './claudeProjects/service'
 import { errorMessage } from '../shared/errors'
 import { folderList, folderListJson } from '../shared/extraFolders'
 import { isRecord, isStrings } from '../shared/guards'
@@ -165,7 +166,6 @@ function id(v: unknown, what: string, max = Infinity): string {
 /** id(), or null for null. */
 const optionalText = (v: unknown, what: string, max: number): string | null => (v === null ? null : id(v, what, max))
 
-/** A folder from the renderer: an absolute path, or null for none. */
 /** A Claude Project's conversation as the renderer names it: claude.ai's `chan_…` id, and a thread's `cmsg_…` or null. */
 function conversationRef(v: unknown): ClaudeProjectConversationRef {
   const r = v as { projectId?: unknown; threadId?: unknown } | null
@@ -176,6 +176,7 @@ function conversationRef(v: unknown): ClaudeProjectConversationRef {
   return { projectId, threadId }
 }
 
+/** A folder from the renderer: an absolute path, or null for none. */
 function parseFolder(v: unknown): string | null {
   if (v === null) return null
   if (typeof v !== 'string' || !isAbsolute(v)) throw new Error('Invalid folder')
@@ -353,7 +354,7 @@ export interface IpcOptions {
    */
   remoteControl?: RemoteControlService
   /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
-  claudeProjects?: { status(): ClaudeProjectsStatus; refresh(): Promise<void>; watch(owner: number): void; unwatch(owner: number): void; conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation> }
+  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation'>
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).

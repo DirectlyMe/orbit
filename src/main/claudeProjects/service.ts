@@ -1,7 +1,7 @@
 /**
  * Claude Projects (experimental): the user's claude.ai Projects, their coordinators and their threads, read by polling
  * while the setting is on. With it off nothing is sent and no credential is read: the client, and the sign-in it holds,
- * exist only while it is on. It reads once when turned on, then every POLL_MS while something in Orbit watches it
+ * exist only while it is on. It reads once when turned on, then every CLAUDE_PROJECTS_POLL_MS while something in Orbit watches it
  * (watch()). A failure keeps what was last read, says why in one sentence, and the next read recovers on its own.
  */
 import {
@@ -19,12 +19,10 @@ import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient } from '../providers/claudeai/client'
 import { parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
 
-/** How often a watched list is read again. */
-export const POLL_MS = CLAUDE_PROJECTS_POLL_MS
 /** How soon a watch reads again after a failed read. */
 export const RETRY_MS = 10_000
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
-export const CONVERSATION_PAGE = 50
+const CONVERSATION_PAGE = 50
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
 interface ClaudeProjectsReader {
@@ -53,7 +51,7 @@ export class ClaudeProjectsService {
   /** The windows that show Claude Projects (by their contents' id). */
   private readonly watchers = new Set<number>()
   private timer: unknown = null
-  /** When the last read started, or ended if it failed: what a watch measures POLL_MS (or RETRY_MS) from. */
+  /** When the last read started, or ended if it failed: what a watch measures CLAUDE_PROJECTS_POLL_MS (or RETRY_MS) from. */
   private triedAt = -Infinity
   private readonly makeReader: () => ClaudeProjectsReader
   private readonly now: () => number
@@ -93,15 +91,15 @@ export class ClaudeProjectsService {
   }
 
   /**
-   * A window shows Claude Projects: they are read every POLL_MS until it unwatches (or closeAll), and at once when the
-   * last read failed over RETRY_MS ago or is older than POLL_MS (a board shown again after a while). Watching again from one window is one watch.
+   * A window shows Claude Projects: they are read every CLAUDE_PROJECTS_POLL_MS until it unwatches (or closeAll), and at once when the
+   * last read failed over RETRY_MS ago or is older than CLAUDE_PROJECTS_POLL_MS (a board shown again after a while). Watching again from one window is one watch.
    */
   watch(owner: number): void {
     this.watchers.add(owner)
     this.syncTimer()
-    // Shown again after a failed read, the board reads sooner than POLL_MS, but not on every show (Try again asks at once);
+    // Shown again after a failed read, the board reads sooner than the poll, but not on every show (Try again asks at once);
     // while it stays in view, a failed read is tried again with the poll.
-    const due = this.current.state === 'error' ? RETRY_MS : POLL_MS
+    const due = this.current.state === 'error' ? RETRY_MS : CLAUDE_PROJECTS_POLL_MS
     if (this.now() - this.triedAt >= due) void this.refresh()
   }
 
@@ -169,7 +167,7 @@ export class ClaudeProjectsService {
   private syncTimer(): void {
     const want = this.reader !== null && this.watchers.size > 0
     if (want && this.timer === null) {
-      this.timer = (this.deps.setInterval ?? setInterval)(() => void this.refresh(), POLL_MS)
+      this.timer = (this.deps.setInterval ?? setInterval)(() => void this.refresh(), CLAUDE_PROJECTS_POLL_MS)
     } else if (!want) this.stopTimer()
   }
 

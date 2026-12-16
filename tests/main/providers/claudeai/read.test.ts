@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { POLL_MS, RETRY_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
+import { RETRY_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
 import { reachesOutside } from '../../../../src/main/paths'
-import { CLAUDE_PROJECTS_ENABLED_KEY } from '../../../../src/shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_POLL_MS } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, type Fetch } from '../../../../src/main/providers/claudeai/client'
 import { parseConversation, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
@@ -237,7 +237,7 @@ describe('ClaudeProjectsService', () => {
     s.watch(1)
     expect(t.fns).toHaveLength(0)
     s.setEnabled(true)
-    expect(t.ms).toEqual([POLL_MS])
+    expect(t.ms).toEqual([CLAUDE_PROJECTS_POLL_MS])
     await s.refresh()
     // One window watching twice is one watch: its one unwatch stops the polling.
     s.watch(1)
@@ -269,7 +269,7 @@ describe('ClaudeProjectsService', () => {
     s.unwatch(1)
     expect(r.paths).toHaveLength(reads)
     // The read starts as the watch does (its first request is sent at once), with no refresh asked for.
-    now += POLL_MS
+    now += CLAUDE_PROJECTS_POLL_MS
     s.watch(1)
     expect(r.paths.length).toBeGreaterThan(reads)
     await s.refresh()

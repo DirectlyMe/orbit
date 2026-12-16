@@ -2,6 +2,7 @@ import { Button, HoverTooltip, Input, Tag, Text, VisuallyHidden } from '@orbit/d
 import { ArrowUpRight, ChevronRight, Pencil } from 'lucide-react'
 import { Fragment, useContext, useState } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import { claudeProjectUrl } from '../../shared/claudeProjects'
 import { costLines } from '../../shared/cost'
 import { activityAt, familyOpens, isLive, rowTitle } from '../../shared/outside'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
@@ -51,7 +52,7 @@ function dotted(parts: ReactNode[]): ReactNode {
 function useOutside(row: OutsideRow, onOpen: (id: string) => void): { place: string; open(): void } | null {
   const openExternal = useContext(OpenExternal)
   if (row.remote) {
-    const { url } = row.remote
+    const url = claudeProjectUrl(row.remote.conversation)
     return { place: 'on claude.ai', open: () => openExternal(url) }
   }
   return row.opensIn ? { place: `in ${PROVIDER_LABEL[row.opensIn]}`, open: () => onOpen(row.id) } : null

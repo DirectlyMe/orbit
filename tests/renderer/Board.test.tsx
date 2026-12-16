@@ -335,8 +335,8 @@ describe('Board tracks outside sessions', () => {
   it("a Claude Project's card is read-only: no Pin, Rename, Done or drag, a failed thread in red, and its out-arrows open claude.ai", async () => {
     const openExternal = vi.fn()
     const onViewSession = vi.fn()
-    const remote = (path: string) => ({ url: `https://claude.ai/code/project/${path}`, conversation: { projectId: 'chan', threadId: null } })
-    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote: remote('chan') })
+    const remote = (threadId: string | null) => ({ conversation: { projectId: 'chan', threadId } })
+    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote: remote(null) })
     const failed = session({
       id: 'claudeai:t1',
       title: 'Migrate the tax table',
@@ -346,7 +346,7 @@ describe('Board tracks outside sessions', () => {
       parentId: 'claudeai:chan',
       needsYou: true,
       lastTurn: 'failed',
-      remote: remote('chan?thread=t1'),
+      remote: remote('t1'),
     })
     render(
       <OpenExternal.Provider value={openExternal}>

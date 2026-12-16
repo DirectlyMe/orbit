@@ -96,8 +96,13 @@ export function parseThreads(projectId: string, body: unknown): { threads: Claud
 }
 
 /** The name of each file entry (`{filename}` or `{path}`) in a list, skipping the rest. */
-const fileNames = (list: unknown): string[] =>
-  Array.isArray(list) ? list.flatMap((f) => (isRecord(f) ? [str(f['filename']) ?? str(f['path'])].filter((n): n is string => n !== null) : [])) : []
+function fileNames(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  return list.flatMap((f) => {
+    const name = isRecord(f) ? (str(f['filename']) ?? str(f['path'])) : null
+    return name ? [name] : []
+  })
+}
 
 /**
  * A page of a conversation: a `GET /v1/code/channels/{id}/timeline` answer (the project chat, newest first) or a

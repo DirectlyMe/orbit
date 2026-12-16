@@ -5,8 +5,8 @@ import {
   CLAUDE_PROJECTS_POLL_MS,
   conversationItems,
   mergeMessages,
+  type ClaudeProjectConversation,
   type ClaudeProjectConversationRef,
-  type ClaudeProjectMessage,
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
@@ -27,77 +27,110 @@ export interface RemoteThreadViewProps {
   needsYou: boolean
   onBack(): void
   onOpenExternal(url: string): void
-  /** Shows another conversation of the project: from a thread, its project chat. */
-  onShow(conversation: ClaudeProjectConversationRef): void
 }
 
 /**
  * A Claude Project's conversation, read only: its project chat (the coordinator's) or a thread's, as claude.ai shows it,
  * in the thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS
- * while it is in view; Show earlier reads back a page at a time. What it reads lives only in this view: nothing is kept
+ * while it is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page at a time. What it reads lives only in this view: nothing is kept
  * when it closes. Nothing here acts on the conversation: answering, and everything else, happens on claude.ai.
  */
-export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal, onShow }: RemoteThreadViewProps) {
-  const [messages, setMessages] = useState<ClaudeProjectMessage[] | null>(null)
-  /** The cursor for the page before the earliest shown; null at the start, undefined until the first read. */
-  const [earlier, setEarlier] = useState<string | null | undefined>(undefined)
+export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal }: RemoteThreadViewProps) {
+  /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
+  const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const older = useAction()
   const links = useAction()
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
   /** Set while a page of earlier messages lands: how far the reader was from the end, kept as they are added above. */
   const fromEnd = useRef<number | null>(null)
+  /** The newest read started last: an older one that lands after it is dropped. */
+  const seq = useRef(0)
+  /** When the last newest read started. */
+  const readAt = useRef(-Infinity)
   const { projectId, threadId } = conversation
+  const messages = read?.messages ?? null
 
   const readNewest = useCallback(async () => {
+    const mine = ++seq.current
+    readAt.current = Date.now()
     try {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
-      setMessages((prev) => mergeMessages(prev ?? [], page.messages))
-      setEarlier((prev) => (prev === undefined ? page.earlier : prev))
+      if (mine !== seq.current) return
+      // A later read keeps the cursor the first one gave: the pages before it are read back from there.
+      setRead((prev) => (prev ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
     } catch (err) {
-      setLoadError(errorMessage(err))
+      if (mine === seq.current) setLoadError(errorMessage(err))
     }
   }, [bridge, projectId, threadId])
 
-  // Read at once, then every poll while the view can be seen (not covered by Settings, the window not hidden).
+  // Read at once, then every poll while the view can be seen (not covered by Settings, the window not hidden); seen
+  // again, it reads at once only when a poll is due.
   const visible = useDocumentVisible()
   const covered = useCovered()
   const shown = visible && !covered
   useEffect(() => {
     if (!shown) return
-    void readNewest()
-    const timer = setInterval(() => void readNewest(), CLAUDE_PROJECTS_POLL_MS)
-    return () => clearInterval(timer)
+    const poll = () => void readNewest()
+    let timer: ReturnType<typeof setInterval> | undefined
+    const start = () => {
+      poll()
+      timer = setInterval(poll, CLAUDE_PROJECTS_POLL_MS)
+    }
+    const due = readAt.current + CLAUDE_PROJECTS_POLL_MS - Date.now()
+    let wait: ReturnType<typeof setTimeout> | undefined
+    if (due > 0) wait = setTimeout(start, due)
+    else start()
+    return () => {
+      clearTimeout(wait)
+      clearInterval(timer)
+    }
   }, [readNewest, shown])
 
+  const earlier = read?.earlier ?? null
   const showEarlier = () => {
     if (!earlier) return
     void older.run(async () => {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, earlier)
       const el = scrollRef.current
       fromEnd.current = el ? el.scrollHeight - el.scrollTop : null
-      setMessages((prev) => mergeMessages(page.messages, prev ?? []))
-      setEarlier(page.earlier)
+      setRead((prev) => ({ messages: mergeMessages(page.messages, prev?.messages ?? []), earlier: page.earlier }))
     })
   }
 
-  // The reader keeps their place: at the end, new messages keep them there; reading back, a page added above does not
-  // move what they read.
+  // The reader keeps their place: at the end, new messages (and a size change: a long message laid out, the window
+  // resized) keep them there; reading back, a page added above does not move what they read.
+  const place = useCallback(() => {
+    const el = scrollRef.current
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight
+  }, [])
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el || !messages) return
     if (fromEnd.current !== null) {
       el.scrollTop = el.scrollHeight - fromEnd.current
       fromEnd.current = null
-    } else if (atBottom.current) el.scrollTop = el.scrollHeight
-  }, [messages])
+    } else place()
+  }, [messages, place])
+  useEffect(() => {
+    const observer = new ResizeObserver(place)
+    for (const el of [scrollRef.current, contentRef.current]) if (el) observer.observe(el)
+    return () => observer.disconnect()
+  }, [place])
 
   const items = useMemo(() => (messages ? conversationItems(messages) : []), [messages])
   const { run: runLink } = links
   const openLink = useCallback((href: string) => void runLink(() => bridge.openLink(href, null)), [bridge, runLink])
   const name = title ?? (threadId ? 'Thread' : 'Project chat')
+  // The design system capitalizes button labels, which would read "Claude.Ai": the label stays short, the name says where.
+  const openOnClaude = (
+    <Button hierarchy="link" size="xs" aria-label="Open it on claude.ai" onClick={() => onOpenExternal(url)}>
+      Open
+    </Button>
+  )
 
   return (
     <div className={styles.view}>
@@ -107,16 +140,11 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
             <Button hierarchy="ghost" size="xs" startIcon={<ArrowLeft />} onClick={onBack}>
               Home
             </Button>
-            {threadId && (
-              <Button hierarchy="ghost" size="xs" onClick={() => onShow({ projectId, threadId: null })}>
-                Project chat
-              </Button>
-            )}
           </div>
         </div>
       </div>
       <div ref={scrollRef} className={styles.scroll} onScroll={(e) => (atBottom.current = nearEnd(e.currentTarget))}>
-        <div className={styles.measure}>
+        <div ref={contentRef} className={styles.measure}>
           <header className={styles.header}>
             <div className={styles.titleRow}>
               <Text variant="heading-h3" as="h1" className={styles.title}>
@@ -133,9 +161,7 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
               {`${loadError} You can still open it on claude.ai. `}
-              <Button hierarchy="link" size="xs" aria-label="Open it on claude.ai" onClick={() => onOpenExternal(url)}>
-                Open
-              </Button>
+              {openOnClaude}
             </Text>
           )}
           {earlier && (
@@ -163,9 +189,7 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
           {needsYou && (
             <Text variant="body-sm" tone="system-warning" role="note">
               {'Waiting on you: answer on claude.ai. '}
-              <Button hierarchy="link" size="xs" aria-label="Answer on claude.ai" onClick={() => onOpenExternal(url)}>
-                Open
-              </Button>
+              {openOnClaude}
             </Text>
           )}
         </div>

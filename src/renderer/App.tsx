@@ -59,7 +59,7 @@ import { familyPanelProps } from './thread/FamilyTabs'
 import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
 import { RemoteThreadView } from './thread/RemoteThreadView'
-import { claudeProjectUrl } from '../shared/claudeProjects'
+import { claudeProjectRowId, claudeProjectUrl } from '../shared/claudeProjects'
 import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
@@ -233,14 +233,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Settings or setup over the content area: the view under it stays laid out, only unseen.
   const covered = settingsOpen || asking
   // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
-  // every minute while the board shows, uncovered by Settings or setup.
-  const claudeProjects = useClaudeProjects(bridge, view.kind === 'board' && !covered)
-  // The Claude Project conversation on screen, as its card shows it (its name, whether it waits on Chad).
-  const viewedClaudeProject = useMemo(() => {
-    if (view.kind !== 'claude-project') return null
-    const { projectId, threadId } = view.ref
-    return claudeProjects.rows.find((r) => r.remote?.conversation.projectId === projectId && r.remote.conversation.threadId === threadId) ?? null
-  }, [view, claudeProjects.rows])
+  // every minute while the board or one of their conversations shows, uncovered by Settings or setup: a conversation's
+  // name and whether it waits on Chad come from that read.
+  const claudeProjects = useClaudeProjects(bridge, (view.kind === 'board' || view.kind === 'claude-project') && !covered)
   // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
   const boardRows = useMemo(
     () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),
@@ -270,19 +265,23 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // and every shift item at work. Read on every view, for the tab's count: those and the standing agents running live.
   const running = useMemo(() => [...runningNow(boardRows, now), ...shiftWorkers(boardRows, shifts?.active ?? [])], [boardRows, now, shifts])
   const agentsCount = running.length + liveRunningAgents(orbit.standing, running)
-  // The card a viewed session sits on, for its tabs: refreshed as the board's rows change.
+  // The session on screen.
   const viewedId = view.kind === 'session' ? view.ref.id : null
+  // The card a viewed session or Claude Project conversation sits on, for its tabs: a project's chat and threads are one card.
+  const cardId = viewedId ?? (view.kind === 'claude-project' ? claudeProjectRowId(view.ref) : null)
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
   // A Claude Project's coordinator or thread (remote) opens its conversation, read only.
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
+  // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
+  const viewedRemote = useMemo(() => (cardId && !viewedId ? boardRows.find((r) => r.id === cardId) : undefined), [boardRows, cardId, viewedId])
   // A session just started from a card's thread view, until the board lists it: the card's tabs show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const { family, pending } = useMemo(() => {
-    const own = viewedId ? familyOf(families, viewedId) : null
+    const own = cardId ? familyOf(families, cardId) : null
     if (own || !joining || joining.id !== viewedId) return { family: own, pending: null }
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
-  }, [families, viewedId, joining])
+  }, [families, cardId, viewedId, joining])
   // The open session's title for the top strip, as its tab names it: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
@@ -525,10 +524,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 // The top strip holds search in the top layout; the rail has no room for it, so it stays here.
                 end={layout === 'left' && searchBar}
                 card={
-                  view.kind === 'session' && tabbed && !settingsOpen
+                  cardId && tabbed && !settingsOpen
                     ? {
                         family,
-                        activeId: view.ref.id,
+                        activeId: cardId,
                         onSelect: viewRow,
                         pending,
                       }
@@ -645,17 +644,20 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       onOpenSettings={() => setSettingsSection('shifts')}
                     />
                   ) : view.kind === 'claude-project' ? (
-                    <RemoteThreadView
-                      key={viewKey(view)}
-                      bridge={bridge}
-                      conversation={view.ref}
-                      title={viewedClaudeProject?.title ?? null}
-                      url={viewedClaudeProject?.remote?.url ?? claudeProjectUrl(view.ref.projectId, view.ref.threadId ?? undefined)}
-                      needsYou={viewedClaudeProject?.needsYou ?? false}
-                      onBack={() => void orbit.select(BOARD)}
-                      onOpenExternal={orbit.openExternal}
-                      onShow={(ref) => void orbit.select(claudeProjectView(ref))}
-                    />
+                    <div className={styles.threadView}>
+                      <div className={styles.threadBody} {...(tabbed && cardId ? familyPanelProps(cardId) : {})}>
+                        <RemoteThreadView
+                          key={viewKey(view)}
+                          bridge={bridge}
+                          conversation={view.ref}
+                          title={viewedRemote?.title ?? null}
+                          url={claudeProjectUrl(view.ref)}
+                          needsYou={viewedRemote?.needsYou ?? false}
+                          onBack={() => void orbit.select(BOARD)}
+                          onOpenExternal={orbit.openExternal}
+                        />
+                      </div>
+                    </div>
                   ) : view.kind === 'session' ? (
                     <div className={styles.threadView}>
                       <div

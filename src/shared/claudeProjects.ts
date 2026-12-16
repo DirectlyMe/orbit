@@ -3,8 +3,10 @@
  * claude.ai's unpublished API on Claude Code's sign-in. Always "Claude Project" in names: `claudeProjectsDir` and its
  * friends mean `~/.claude/projects`, which is something else.
  */
+import { msFromIso } from './dates'
 import { offUnlessOn } from './onOff'
-import type { ThreadItem } from './thread'
+import { joinParagraphs } from './text'
+import { withFiles, type ThreadItem } from './thread'
 import type { OutsideRow } from './types'
 
 /** How often what Orbit shows of Claude Projects is read again while it shows: a minute, well under claude.ai's own app. */
@@ -91,33 +93,42 @@ const linkText = (s: string): string => s.replace(/[[\]\\]/g, (c) => `\\${c}`)
 /** A conversation's messages as the thread view's items: Claude's links follow its words, one per line. */
 export function conversationItems(messages: readonly ClaudeProjectMessage[]): ThreadItem[] {
   return messages.map((m): ThreadItem => {
-    const files = m.files.length > 0 ? { files: m.files } : {}
-    if (m.from === 'person') return { kind: 'user', id: m.id, text: m.text, at: m.at, ...files }
+    if (m.from === 'person') return { kind: 'user', id: m.id, text: m.text, at: m.at, ...withFiles(m.files) }
     const links = m.links.map((l) => `- [${linkText(l.title)}](<${l.url}>)`).join('\n')
-    return { kind: 'assistant', id: m.id, text: [m.text, links].filter(Boolean).join('\n\n'), at: m.at, ...files }
+    return { kind: 'assistant', id: m.id, text: joinParagraphs(m.text, links), at: m.at, ...withFiles(m.files) }
   })
 }
 
 /**
  * The messages of two reads together, oldest first, each once: a newer read's copy of a message wins. Times are
- * claude.ai's ISO strings; a message without one keeps its place after those with one.
+ * claude.ai's ISO strings; a message without one keeps its place after those with one. A message the newer read has
+ * unchanged stays the same object, and when nothing was added or changed `older` itself comes back, so a poll that
+ * found nothing new renders nothing again.
  */
 export function mergeMessages(older: readonly ClaudeProjectMessage[], newer: readonly ClaudeProjectMessage[]): ClaudeProjectMessage[] {
   const byId = new Map(older.map((m) => [m.id, m]))
-  for (const m of newer) byId.set(m.id, m)
-  const at = (m: ClaudeProjectMessage) => {
-    const t = m.at === null ? NaN : Date.parse(m.at)
-    return Number.isNaN(t) ? Infinity : t
+  let changed = false
+  for (const m of newer) {
+    const had = byId.get(m.id)
+    if (had && JSON.stringify(had) === JSON.stringify(m)) continue
+    byId.set(m.id, m)
+    changed = true
   }
-  return [...byId.values()].sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0))
+  const merged = [...byId.values()].map((m) => ({ m, t: msFromIso(m.at) ?? Infinity }))
+  merged.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0))
+  if (!changed && merged.every(({ m }, i) => m === older[i])) return older as ClaudeProjectMessage[]
+  return merged.map(({ m }) => m)
 }
 
 /** claude.ai's page for a Claude Project, or for one of its threads. */
-export const claudeProjectUrl = (projectId: string, threadId?: string): string =>
+export const claudeProjectUrl = ({ projectId, threadId }: ClaudeProjectConversationRef): string =>
   `https://claude.ai/code/project/${encodeURIComponent(projectId)}${threadId ? `?thread=${encodeURIComponent(threadId)}` : ''}`
 
 /** The board's id and card key for a project's coordinator or a thread: prefixed, so they never meet a tracked session's. */
 const rowKey = (id: string): string => `claudeai:${id}`
+
+/** The board row (and card key) of a conversation: its project's card for the project chat, else its thread's. */
+export const claudeProjectRowId = ({ projectId, threadId }: ClaudeProjectConversationRef): string => rowKey(threadId ?? projectId)
 
 const EPOCH = new Date(0).toISOString()
 const newest = (...times: (string | null)[]): string =>
@@ -177,7 +188,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
         seenAt: project.hasUnread ? null : coordinatorAt,
         markedDoneAt: null,
         parentId: null,
-        remote: { url: claudeProjectUrl(project.id), conversation: { projectId: project.id, threadId: null } },
+        remote: { conversation: { projectId: project.id, threadId: null } },
       }
       return [
         coordinator,
@@ -194,7 +205,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
             lastActivityAt: at,
             seenAt: t.hasUnread ? null : at,
             parentId: coordinator.id,
-            remote: { url: claudeProjectUrl(project.id, t.id), conversation: { projectId: project.id, threadId: t.id } },
+            remote: { conversation: { projectId: project.id, threadId: t.id } },
           }
         }),
       ]

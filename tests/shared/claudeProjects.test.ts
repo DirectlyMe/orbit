@@ -47,7 +47,7 @@ describe('claudeProjectRows', () => {
 
   it('makes each live project one card, named for it, with its threads as side sessions that open on claude.ai', () => {
     const rows = claudeProjectRows(ready([project(), project({ id: 'chan_old', name: 'Old', archivedAt: ago(100) })], [thread('cmsg_1', 'idle')]))
-    expect(rows.map((r) => [r.id, r.title, r.parentId, r.remote?.url])).toEqual([
+    expect(rows.map((r) => [r.id, r.title, r.parentId, r.remote && claudeProjectUrl(r.remote.conversation)])).toEqual([
       ['claudeai:chan_a', 'Ship billing', null, 'https://claude.ai/code/project/chan_a'],
       ['claudeai:cmsg_1', 'Thread cmsg_1', 'claudeai:chan_a', 'https://claude.ai/code/project/chan_a?thread=cmsg_1'],
     ])
@@ -104,7 +104,7 @@ describe('claudeProjectRows', () => {
   })
 
   it('escapes ids in its links', () => {
-    expect(claudeProjectUrl('chan a', 'cmsg/1')).toBe('https://claude.ai/code/project/chan%20a?thread=cmsg%2F1')
+    expect(claudeProjectUrl({ projectId: 'chan a', threadId: 'cmsg/1' })).toBe('https://claude.ai/code/project/chan%20a?thread=cmsg%2F1')
   })
 })
 
@@ -131,6 +131,14 @@ describe('a Claude Project conversation', () => {
       ['c', 'Text c'],
       ['x', 'Text x'],
     ])
+  })
+
+  it('gives back what it had when a read found nothing new, keeping unchanged messages as they were', () => {
+    const shown = [msg('a', ago(5)), msg('b', ago(4))]
+    expect(mergeMessages(shown, [msg('b', ago(4))])).toBe(shown)
+    const grown = mergeMessages(shown, [msg('b', ago(4)), msg('c', ago(1))])
+    expect(grown.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+    expect(grown[1]).toBe(shown[1])
   })
 
   it('names the conversation on each row: the project chat for its card, the thread for each side session', () => {
