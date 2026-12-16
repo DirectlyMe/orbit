@@ -18,6 +18,12 @@
   min-height: 0;
 }
 
+.voiceNotice {
+  padding: var(--padding-sm) var(--padding-2xl);
+  text-align: center;
+  background: var(--bg-elevation-1);
+}
+
 /* The content area: the view's scroller, and Settings over it in its own. */
 .area {
   position: relative;
