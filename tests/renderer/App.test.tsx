@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { VoiceDepsProvider } from '../../src/renderer/voice/deps'
+import { fakeDeps } from './voiceFakes'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { OPEN_STARTED_KEY, STAY } from '../../src/renderer/composer/send'
@@ -106,6 +108,31 @@ describe('App', () => {
 
     await viaTasks()
     expect(homeBox()).toHaveValue('Draft the launch notes')
+  })
+
+  it('keeps the voice warning visible through mute and Settings until leaving the session', async () => {
+    const env = fakeDeps()
+    render(
+      <VoiceDepsProvider value={env.deps}>
+        <App bridge={homeBridge()} />
+      </VoiceDepsProvider>,
+    )
+    await screen.findByRole('region', { name: 'Needs you' })
+    await openCard()
+    const notice = 'Leaving this session ends voice. Any work in progress continues.'
+    const start = await screen.findByRole('button', { name: 'Start voice' })
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    fireEvent.click(start)
+    expect(await screen.findByText(notice)).toBeVisible()
+    const mute = screen.getByRole('button', { name: 'Mute' })
+    fireEvent.click(mute)
+    expect(mute).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByText(notice)).toBeVisible()
+    expect(env.micStop).not.toHaveBeenCalled()
+    await backHome()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    expect(env.micStop).toHaveBeenCalledTimes(1)
   })
 
   it("each session's reply box keeps its own unsent text across the card's tabs, another card and another page", async () => {

@@ -1,4 +1,5 @@
 import { Button, Tag, Text } from '@orbit/design-system'
+import { createPortal } from 'react-dom'
 import { Settings as SettingsIcon } from 'lucide-react'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
@@ -56,7 +57,7 @@ import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
 import { WeekHoursProvider } from './usage/useWeekHours'
-import { VoiceProvider } from './voice/VoiceProvider'
+import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
 import { BOARD, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
@@ -144,6 +145,7 @@ function StartDock({
 }
 
 function Shell({ bridge }: { bridge: OrbitBridge }) {
+  const [voiceBar, setVoiceBar] = useState<HTMLDivElement | null>(null)
   // The Settings section showing; null while Settings is closed. The gear opens General, the bell's All release notes
   // and the menu bar's release notifications Release notes.
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
@@ -496,6 +498,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     : undefined
                 }
               />
+              {/* Settings covers the thread while voice stays on. Keep its notice with the navigation. */}
+              <div ref={setVoiceBar} aria-live="polite" />
             </div>
             <main className={styles.area}>
               {/* The view stays laid out under Settings, only unseen: its scroll, drafts and voice are as they were on Back. */}
@@ -616,6 +620,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           startedBy={orbit.intent?.voice ?? null}
                           onStartedBy={orbit.consumeIntent}
                         >
+                          {voiceBar && createPortal(<VoiceNotice />, voiceBar)}
                           <ThreadView
                             key={viewKey(view)}
                             bridge={bridge}
@@ -734,4 +739,13 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     </OpenLink.Provider>
     </OpenExternal.Provider>
   )
+}
+
+function VoiceNotice() {
+  const on = useSessionVoiceOn()
+  return on ? (
+    <Text variant="body-sm" tone="secondary" className={styles.voiceNotice}>
+      Leaving this session ends voice. Any work in progress continues.
+    </Text>
+  ) : null
 }
