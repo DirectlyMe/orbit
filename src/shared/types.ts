@@ -32,10 +32,10 @@ import type { OrbitNotification, ReleaseNotes, ShownThrough } from './notificati
 export type StatusKind = 'ready' | 'working' | 'needs_you' | 'ready_to_review' | 'done'
 
 /**
- * Why a card in Needs you waits on Chad: a tool approval, a question card, or a question housekeeping judged its last
- * message to ask in text. When several apply the most explicit wins (needsYouReason).
+ * Why a card in Needs you waits on Chad: its session failed, a tool approval, a question card, or a question
+ * housekeeping judged its last message to ask in text. When several apply the most explicit wins (needsYouReason).
  */
-export type NeedsYouReason = 'approval' | 'question' | 'text'
+export type NeedsYouReason = 'failed' | 'approval' | 'question' | 'text'
 
 /** An open request the board can approve once, addressed to the same handler as its thread card. */
 export interface BoardApproval {
@@ -471,6 +471,19 @@ export interface OutsideRow {
   cost?: SessionCost
   /** Its shift: on an item's own session, that item; on the thread an item was added from, that item; absent when none. */
   shift?: ShiftLink
+  /**
+   * A session Orbit only shows, read from a service (a Claude Project's coordinator or thread on claude.ai): nothing on
+   * its card acts on it, and it opens at its page there. Absent on every session Orbit tracks itself.
+   */
+  remote?: RemoteSession
+}
+
+/** A session Orbit only shows (OutsideRow.remote): where it opens, and the name of the place it lives. */
+export interface RemoteSession {
+  /** Its https page, which opening it goes to. */
+  url: string
+  /** Where it lives, as "Open on claude.ai" names it. */
+  place: string
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */
@@ -637,6 +650,10 @@ export interface OrbitBridge {
     status(): Promise<ClaudeProjectsStatus>
     /** Reads them again now and answers where they stand then. */
     refresh(): Promise<ClaudeProjectsStatus>
+    /** This window shows them (its board): they are read again every minute until it unwatches or closes. */
+    watch(): Promise<void>
+    /** This window no longer shows them. */
+    unwatch(): Promise<void>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

@@ -88,6 +88,7 @@ export const supportedFeatures = (claudeVersion: string | null = null): Feature[
 /** What Orbit does on trial, outside the per-agent table: it may change or stop working. */
 export const EXPERIMENTAL: string[] = [
   "ChatGPT dot: your dot as one ongoing session, with its confirmations, the tasks it starts, and batched updates on your sessions and new agent work for its notes.",
+  "Claude Projects: your claude.ai Projects on the board, read only, each one's coordinator a card with its threads as side sessions, opened on claude.ai; off until you turn it on.",
 ]
 
 /** What Orbit does not do, so nobody has to ask. */

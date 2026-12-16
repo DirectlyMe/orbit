@@ -16,8 +16,11 @@ import { isActive, runWaitingReason } from '../../shared/status'
 import type { NeedsYouReason, Run } from '../../shared/types'
 import { deliverySince, finalAnswerSince, getRun, lastEventSeq, lastMessageSeq, openPendingKinds } from '../store/runs'
 
-/** What the user answers on a card mid-turn: an approval or a question (one asked in text is a turn that ended). */
-export type CardReason = Exclude<NeedsYouReason, 'text'>
+/**
+ * What the user answers on a card mid-turn: an approval or a question (one asked in text is a turn that ended; a
+ * failure, which only a session Orbit shows says, is no request).
+ */
+export type CardReason = Exclude<NeedsYouReason, 'text' | 'failed'>
 
 /** Where a waited-on turn stands once the wait ends. */
 export type TurnOutcome =
@@ -84,7 +87,7 @@ export class TurnWaits {
   /** held, but for a message on its way: a wait is on one turn, and work queued behind it is not that turn's. */
   private holds(run: Run): CardReason | 'working' | null {
     const reason = runWaitingReason(run, openPendingKinds(this.db, [run.id]).get(run.id) ?? [])
-    if (reason && reason !== 'text') return reason
+    if (reason && reason !== 'text' && reason !== 'failed') return reason
     // As the board judges it: one Orbit only observes (a terminal's) works while its record and process say so.
     return runTurnLive(run, Date.now()) || run.stopping ? 'working' : null
   }

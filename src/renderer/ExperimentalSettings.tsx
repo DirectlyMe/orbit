@@ -1,13 +1,12 @@
 import { Button, DropdownSelect, HStack, Text } from '@orbit/design-system'
-import { useCallback } from 'react'
 import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProjectsStatus } from '../shared/claudeProjects'
 import { DOT_ENABLED_KEY, DOT_UPDATES_KEY, type DotStatus } from '../shared/dot'
 import { offUnlessOn, ON_OFF_OPTIONS, readOnOff } from '../shared/onOff'
-import type { ChangeEvent, OrbitBridge } from '../shared/types'
+import type { OrbitBridge } from '../shared/types'
 import { SettingsError } from './HousekeepingPicker'
 import styles from './Settings.module.css'
 import { useAction } from './state/useAction'
-import { useBridgeRead } from './state/useBridgeRead'
+import { useClaudeProjectsStatus } from './state/useClaudeProjects'
 import { useDot } from './state/useDot'
 import { useSettingsChoice } from './state/useSettingsChoice'
 
@@ -87,8 +86,6 @@ export function ExperimentalSettings({
   )
 }
 
-const claudeProjectsChanged = (e: ChangeEvent) => e.kind === 'claudeProjects' || (e.kind === 'settings' && e.key === CLAUDE_PROJECTS_ENABLED_KEY)
-
 /**
  * The Claude Projects row: its switch (off unless turned on: with it off Orbit sends nothing and reads no sign-in),
  * where they stand while on (claudeProjectsStatusLine, kept current by their change events), with Try again on a
@@ -96,8 +93,7 @@ const claudeProjectsChanged = (e: ChangeEvent) => e.kind === 'claudeProjects' ||
  */
 function ClaudeProjectsSettings({ settings, bridge }: { settings: OrbitBridge['settings']; bridge: Pick<OrbitBridge, 'claudeProjects' | 'onChange'> }) {
   const enabled = useSettingsChoice(settings, 'off', readClaudeProjects)
-  const read = useCallback(() => bridge.claudeProjects.status(), [bridge])
-  const status = useBridgeRead(bridge.onChange, read, claudeProjectsChanged)
+  const status = useClaudeProjectsStatus(bridge)
   const { run, busy, error } = useAction()
   const line = enabled.value === 'on' && status ? claudeProjectsStatusLine(status) : null
   const failed = status?.state === 'error'

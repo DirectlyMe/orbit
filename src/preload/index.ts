@@ -60,6 +60,8 @@ const orbit: OrbitBridge = {
   claudeProjects: {
     status: () => ipcRenderer.invoke('orbit:claudeProjects:status'),
     refresh: () => ipcRenderer.invoke('orbit:claudeProjects:refresh'),
+    watch: () => ipcRenderer.invoke('orbit:claudeProjects:watch'),
+    unwatch: () => ipcRenderer.invoke('orbit:claudeProjects:unwatch'),
   },
   dot: {
     status: () => ipcRenderer.invoke('orbit:dot:status'),

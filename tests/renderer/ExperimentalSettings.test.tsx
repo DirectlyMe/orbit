@@ -147,7 +147,7 @@ describe('Settings > Experimental', () => {
 describe('Claude Projects in Experimental', () => {
   function showProjects(settings: Record<string, string>, claudeProjects?: ClaudeProjectsStatus) {
     const { bridge, emit } = bridgeWith({ state: 'off' }, settings)
-    if (claudeProjects) bridge.claudeProjects = { status: async () => claudeProjects, refresh: async () => claudeProjects }
+    if (claudeProjects) bridge.claudeProjects = { ...bridge.claudeProjects, status: async () => claudeProjects, refresh: async () => claudeProjects }
     render(
       <DotProvider bridge={bridge}>
         <ExperimentalSettings settings={bridge.settings} claudeProjects={bridge} />

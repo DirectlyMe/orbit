@@ -76,7 +76,7 @@ export function ReasonTag({
     return <ApproveButton key={row.approval.id} approval={row.approval} title={rowTitle(row)} onApprove={onApprove} />
   }
   return (
-    <Tag color="warning" className={styles.reason}>
+    <Tag color={reason === 'failed' ? 'destructive' : 'warning'} className={styles.reason}>
       {NEEDS_YOU_LABEL[reason]}
     </Tag>
   )

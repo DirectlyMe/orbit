@@ -3092,3 +3092,40 @@ describe('onBroadcast', () => {
     errors.mockRestore()
   })
 })
+
+describe('Claude Projects channels', () => {
+  /** A window's contents as the watch channel uses them: its id, and its `destroyed` listeners (`destroy` runs them). */
+  function sender(id: number) {
+    const gone: (() => void)[] = []
+    return { id, once: (_: 'destroyed', fn: () => void) => void gone.push(fn), destroy: () => gone.forEach((fn) => fn()), listeners: () => gone.length }
+  }
+
+  it('watches once per window until it unwatches or goes, however often its board comes back', async () => {
+    const stops: ReturnType<typeof vi.fn>[] = []
+    const watch = vi.fn(() => {
+      const stop = vi.fn()
+      stops.push(stop)
+      return stop
+    })
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch } })
+    const call = (channel: string, from: ReturnType<typeof sender>) => Promise.resolve(handlers.get(channel)!({ sender: from }))
+    const a = sender(1)
+    const b = sender(2)
+    await call('orbit:claudeProjects:watch', a)
+    await call('orbit:claudeProjects:watch', a)
+    expect(watch).toHaveBeenCalledTimes(1)
+    await call('orbit:claudeProjects:unwatch', a)
+    expect(stops[0]).toHaveBeenCalledTimes(1)
+    await call('orbit:claudeProjects:watch', a)
+    await call('orbit:claudeProjects:watch', b)
+    expect(watch).toHaveBeenCalledTimes(3)
+    // One listener per window, however often it watched.
+    expect(a.listeners()).toBe(1)
+    a.destroy()
+    expect(stops[1]).toHaveBeenCalledTimes(1)
+    expect(stops[2]).not.toHaveBeenCalled()
+    await call('orbit:claudeProjects:unwatch', b)
+    expect(stops[2]).toHaveBeenCalledTimes(1)
+  })
+})

@@ -1,6 +1,6 @@
 import { Button, HoverTooltip, Input, Tag, Text, VisuallyHidden } from '@orbit/design-system'
 import { ArrowUpRight, ChevronRight, Pencil } from 'lucide-react'
-import { Fragment, useState } from 'react'
+import { Fragment, useContext, useState } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { costLines } from '../../shared/cost'
 import { activityAt, familyOpens, isLive, rowTitle } from '../../shared/outside'
@@ -10,6 +10,7 @@ import { SESSION_TITLE_MAX } from '../../shared/thread'
 import type { BoardColumn, Placement, SessionFamily } from '../../shared/outside'
 import type { NeedsYouReason, OutsideRow, SessionStep } from '../../shared/types'
 import { PROVIDER_LABEL } from '../composer/send'
+import { OpenExternal } from '../openExternal'
 import { useAction } from '../state/useAction'
 import { useInlineEdit } from '../state/useInlineEdit'
 import styles from './Board.module.css'
@@ -41,6 +42,19 @@ function dotted(parts: ReactNode[]): ReactNode {
       {part}
     </Fragment>
   ))
+}
+
+/**
+ * Where a session opens outside Orbit, as its out-arrow says it ("in Claude", "on claude.ai"), and the click that opens
+ * it there: a read-only session (`remote`) at its page, any other in the app it lives in. Null when it opens nowhere.
+ */
+function useOutside(row: OutsideRow, onOpen: (id: string) => void): { place: string; open(): void } | null {
+  const openExternal = useContext(OpenExternal)
+  if (row.remote) {
+    const { url, place } = row.remote
+    return { place: `on ${place}`, open: () => openExternal(url) }
+  }
+  return row.opensIn ? { place: `in ${PROVIDER_LABEL[row.opensIn]}`, open: () => onOpen(row.id) } : null
 }
 
 /** A card active this recently shows its title on a band of its column's color. */
@@ -186,6 +200,8 @@ export function SessionCard({
   // mark while its answers wait unread, and
   // always first in its column (arrangeBoard), so it carries no Pin and no Mark done.
   const assistant = PROVIDER_TRAITS[row.provider].oneConversation
+  // A session Orbit only shows (a Claude Project's) has nothing that acts on it: no Pin, Rename or Mark done.
+  const readOnly = row.remote !== undefined
   const line = rowTitle(row)
   const folders = row.folder ? folderSummary(row.folder, row.extraFolders) : null
   const edit = useInlineEdit(line, (title) => void run(() => onRename!(row, title)))
@@ -201,7 +217,7 @@ export function SessionCard({
   const className = [styles.card, fresh ? styles.fresh : '', dropActive ? styles.dropTarget : '', assistant ? styles.assistant : '']
     .filter(Boolean)
     .join(' ')
-  const app = row.opensIn ? PROVIDER_LABEL[row.opensIn] : null
+  const outside = useOutside(row, (id) => void run(() => onOpen(id)))
   // The card's cost is its own and its side sessions' together.
   const costs = costLines(row.cost, sideSessions.map((s) => s.row.cost))
   const host = row.route ?? row.provider
@@ -259,16 +275,16 @@ export function SessionCard({
             {costs.length > 0 && <VisuallyHidden>{`, ${costs.join(', ')}`}</VisuallyHidden>}
           </HoverTooltip>
         </span>
-        {app && (
-          <HoverTooltip content={`Open in ${app}`} focusable={false} className={styles.outWrap}>
+        {outside && (
+          <HoverTooltip content={`Open ${outside.place}`} focusable={false} className={styles.outWrap}>
             <Button
               hierarchy="ghost"
               size="xs"
               iconOnly
               startIcon={<ArrowUpRight />}
-              aria-label={`Open ${line} in ${app}`}
+              aria-label={`Open ${line} ${outside.place}`}
               disabled={busy}
-              onClick={() => void run(() => onOpen(row.id))}
+              onClick={outside.open}
             />
           </HoverTooltip>
         )}
@@ -291,11 +307,13 @@ export function SessionCard({
         </Text>
         <div className={styles.iconActions}>
           {/* The dot's card is never done and always leads: it keeps only Rename. */}
-          {!assistant && (
+          {!assistant && !readOnly && (
             <PinButton title={line} pinned={pinned} disabled={busy} onToggle={() => void run(() => onPin(row.cardKey, !pinned))} />
           )}
-          {onRename && <RenameButton title={line} disabled={busy} onRename={edit.begin} />}
-          {!assistant && <DoneCheck title={line} done={done} pinned={pinned} disabled={busy} onToggle={() => void run(() => onSetDone(row, !done))} />}
+          {onRename && !readOnly && <RenameButton title={line} disabled={busy} onRename={edit.begin} />}
+          {!assistant && !readOnly && (
+            <DoneCheck title={line} done={done} pinned={pinned} disabled={busy} onToggle={() => void run(() => onSetDone(row, !done))} />
+          )}
         </div>
       </div>
       {sideSessions.length > 0 && (
@@ -431,10 +449,12 @@ export function SideRows({
       busy={busy}
       onView={onView}
       onOpen={onOpen}
-      // The dot is never done (sessionPlacement): a dot row shows no check, as its own card does not.
+      // The dot is never done (sessionPlacement): a dot row shows no check, as its own card does not; nor does a
+      // session Orbit only shows (remote).
       actions={
         onSetDone &&
-        !PROVIDER_TRAITS[row.provider].oneConversation && (
+        !PROVIDER_TRAITS[row.provider].oneConversation &&
+        !row.remote && (
           <DoneCheck title={rowTitle(row)} done={placement.done} disabled={busy} onToggle={() => onSetDone(row, !placement.done)} />
         )
       }
@@ -483,11 +503,11 @@ export function SessionRow({
   label?: string
 }) {
   const line = rowTitle(row)
-  const app = row.opensIn ? PROVIDER_LABEL[row.opensIn] : null
+  const outside = useOutside(row, onOpen)
   const step = liveTurn(placement, [{ row, placement: ownPlacement }])
-  const out = app && (
-    <HoverTooltip content={`Open in ${app}`} focusable={false} className={actions ? undefined : styles.outWrap}>
-      <Button hierarchy="ghost" size="xs" iconOnly startIcon={<ArrowUpRight />} aria-label={`Open ${line} in ${app}`} disabled={busy} onClick={() => onOpen(row.id)} />
+  const out = outside && (
+    <HoverTooltip content={`Open ${outside.place}`} focusable={false} className={actions ? undefined : styles.outWrap}>
+      <Button hierarchy="ghost" size="xs" iconOnly startIcon={<ArrowUpRight />} aria-label={`Open ${line} ${outside.place}`} disabled={busy} onClick={outside.open} />
     </HoverTooltip>
   )
   return (

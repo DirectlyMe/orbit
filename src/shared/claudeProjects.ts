@@ -4,6 +4,7 @@
  * friends mean `~/.claude/projects`, which is something else.
  */
 import { offUnlessOn } from './onOff'
+import type { NeedsYouReason, OutsideRow } from './types'
 
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
@@ -52,3 +53,89 @@ export type ClaudeProjectsStatus =
   | { state: 'loading' }
   | { state: 'ready'; projects: ClaudeProject[]; threads: ClaudeProjectThread[]; readAt: number; warning?: string }
   | { state: 'error'; error: string; projects: ClaudeProject[]; threads: ClaudeProjectThread[] }
+
+/** claude.ai's page for a Claude Project, or for one of its threads. */
+export const claudeProjectUrl = (projectId: string, threadId?: string): string =>
+  `https://claude.ai/code/project/${encodeURIComponent(projectId)}${threadId ? `?thread=${encodeURIComponent(threadId)}` : ''}`
+
+/** The board's id and card key for a project's coordinator or a thread: prefixed, so they never meet a tracked session's. */
+const rowKey = (id: string): string => `claudeai:${id}`
+
+const EPOCH = new Date(0).toISOString()
+const newest = (...times: (string | null)[]): string =>
+  times.reduce<string>((a, t) => (t !== null && Date.parse(t) > Date.parse(a) ? t : a), EPOCH)
+
+/** What a thread's status says to the board: waiting on you (and why), done, or a turn running. */
+function threadState(t: ClaudeProjectThread): { needsYou?: NeedsYouReason; done?: true; working?: true } {
+  if (t.status === 'failed') return { needsYou: 'failed' }
+  if (t.status === 'needs_input') return { needsYou: 'question' }
+  if (t.status === 'resolved' || t.status === 'archived') return { done: true }
+  if (t.status === 'working' || t.working) return { working: true }
+  return {}
+}
+
+/**
+ * The read Claude Projects as board rows, which the board places as it places any session: each live project is its
+ * coordinator's card (named for the project), with its threads as side sessions. A thread that failed or needs input
+ * is in Needs you, one at work is Working, a resolved or archived one is done (Previous work), and the rest are Recent
+ * or Previous by age. Unread on claude.ai reads as new output. The rows are read-only (`remote`): they open on claude.ai.
+ * None while off or before the first read.
+ */
+export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
+  if (status.state !== 'ready' && status.state !== 'error') return []
+  const remote = (url: string) => ({ url, place: 'claude.ai' })
+  const base = {
+    kind: 'outside' as const,
+    provider: 'claude' as const,
+    sync: null,
+    folder: null,
+    extraFolders: [],
+    recordActivityAt: null,
+    opensIn: null,
+    resumeCommand: null,
+  }
+  return status.projects
+    .filter((p) => p.archivedAt === null)
+    .flatMap((project): OutsideRow[] => {
+      const threads = status.threads.filter((t) => t.projectId === project.id)
+      const coordinatorAt = newest(project.lastActivityAt, ...threads.map((t) => t.lastActivityAt))
+      const coordinator: OutsideRow = {
+        ...base,
+        id: rowKey(project.id),
+        cardKey: rowKey(project.id),
+        title: project.name,
+        firstMessage: project.topic ?? '',
+        lastActivityAt: coordinatorAt,
+        lastTurn: 'completed',
+        processRunning: null,
+        needsYou: false,
+        seenAt: project.hasUnread ? null : coordinatorAt,
+        markedDoneAt: null,
+        parentId: null,
+        remote: remote(claudeProjectUrl(project.id)),
+      }
+      return [
+        coordinator,
+        ...threads.map((t): OutsideRow => {
+          const at = t.lastActivityAt ?? coordinatorAt
+          const state = threadState(t)
+          return {
+            ...base,
+            id: rowKey(t.id),
+            cardKey: rowKey(t.id),
+            title: t.title,
+            firstMessage: '',
+            lastActivityAt: at,
+            lastTurn: state.working ? 'in_progress' : state.needsYou === 'failed' ? 'failed' : 'completed',
+            processRunning: state.working ? true : null,
+            needsYou: state.needsYou !== undefined,
+            ...(state.needsYou ? { waitingReason: state.needsYou } : {}),
+            seenAt: t.hasUnread ? null : at,
+            markedDoneAt: state.done ? at : null,
+            parentId: coordinator.id,
+            remote: remote(claudeProjectUrl(project.id, t.id)),
+          }
+        }),
+      ]
+    })
+}

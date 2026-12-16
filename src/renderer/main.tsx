@@ -14,7 +14,7 @@ import { registerLevels } from './theme/levels'
 async function boot() {
   // Fixture data only outside Electron (no preload bridge) and only when asked for; the build drops this branch otherwise.
   if (!window.orbit && import.meta.env.VITE_ORBIT_FIXTURES === '1') {
-    const { createFixtureBridge, sampleSeed, withAgentPreview, withDotPreview, withHandoffPreview, withOpenRouterPreview, withPhonePreview, withShiftsPreview, withTasksPreview } = await import(
+    const { createFixtureBridge, sampleSeed, withAgentPreview, withClaudeProjectsPreview, withDotPreview, withHandoffPreview, withOpenRouterPreview, withPhonePreview, withShiftsPreview, withTasksPreview } = await import(
       './fixtures/orbit.fixture'
     )
     const params = new URLSearchParams(window.location.search)
@@ -27,8 +27,9 @@ async function boot() {
     // with a reply whose post failed (not sent, with Send again); `?handoff=loop` adds a Claude session that handed its
     // work to a Codex side session and back, for the website; `?openrouter=key|shell` gives OpenRouter a key (saved, with
     // spend and an Auto Code session on the board; or the shell's), for its band in Settings > Providers and the pickers.
-    // Shifts in every state show unless `?shifts=none`.
-    const seed = withShiftsPreview(
+    // Shifts in every state show unless `?shifts=none`. `?claudeProjects=ready|error` turns Claude Projects on with a
+    // project whose threads are in five states, read or with a read that failed.
+    const seed = withClaudeProjectsPreview(withShiftsPreview(
       withOpenRouterPreview(
         withHandoffPreview(
           withDotPreview(
@@ -40,7 +41,7 @@ async function boot() {
         params.get('openrouter'),
       ),
       params.get('shifts'),
-    )
+    ), params.get('claudeProjects'))
     window.orbit = createFixtureBridge(seed, { simulate: true })
   }
   // The chosen themes go on before the first paint, so a light theme never flashes the default dark.

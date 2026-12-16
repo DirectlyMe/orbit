@@ -148,13 +148,14 @@ describe('Supported features', () => {
 
   // Pinned: the ChatGPT dot is experimental (TOOL-311); Claude Cowork and chat, and ChatGPT chat, stay unsupported, each
   // pointing to the surface that is (TOOL-303), first in the list.
-  it('lists the ChatGPT dot under Experimental, and still not ChatGPT chat', () => {
+  it('lists the ChatGPT dot and Claude Projects (read only) under Experimental, and still not ChatGPT chat', () => {
     render(<SupportedFeatures />)
     expect(screen.getByRole('heading', { name: 'Experimental' })).toBeInTheDocument()
     const items = within(screen.getByRole('list', { name: 'Experimental' })).getAllByRole('listitem')
     expect(items.map((li) => li.textContent)).toEqual(EXPERIMENTAL)
-    expect(EXPERIMENTAL).toHaveLength(1)
+    expect(EXPERIMENTAL).toHaveLength(2)
     expect(EXPERIMENTAL[0]).toMatch(/^ChatGPT dot: /)
+    expect(EXPERIMENTAL[1]).toMatch(/^Claude Projects: .*read only/)
     expect(NOT_SUPPORTED.slice(0, 2)).toEqual(['Claude Cowork and chat sessions (Claude Code only supported)', 'ChatGPT Chat/Work sessions (ChatGPT Codex only supported)'])
     expect(supportedFeatures().map((f) => f.name).join('\n')).not.toMatch(/dot/i)
   })
