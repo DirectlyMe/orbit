@@ -4,6 +4,9 @@
  * windows as it comes and is kept, bounded, only in memory, so a panel opened again (or a new window) shows it; it is
  * never logged or stored. Terminals end with Orbit, before their worktree is removed, and idle ones with their session.
  */
+import { ProgramStatus } from '../programStatus'
+import { throttleByKey } from '../throttle'
+import type { Activities } from '../../shared/shell'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -125,6 +128,7 @@ const realPath = (folder: string): string => {
 export const HOST_STOPPED = 'The terminal stopped because its host process ended'
 
 interface Rec {
+  status: ProgramStatus
   info: TerminalInfo
   /** The folder it started in, until its program's current one is read (cwd). */
   cwd: string
@@ -160,6 +164,21 @@ export class TerminalManager {
     private readonly cwds: ReadCwds = readCwds,
     private readonly descendants: ReadDescendants = readDescendants,
   ) {}
+
+  private readonly report = throttleByKey((key) => this.changed(key), 200)
+
+  roots(key: string): number[] {
+    return [...this.recs.values()].flatMap(({ info, pid }) => info.key === key && info.running && !info.closed && pid ? [pid] : [])
+  }
+
+  activity(): Activities {
+    const result: Activities = []
+    for (const { info, status } of this.recs.values()) {
+      const entries = status.list()
+      if (entries.length && !info.closed) result.push([info.key, entries])
+    }
+    return result
+  }
 
   /** The session's terminals, agent first. */
   list(key: string): TerminalInfo[] {
@@ -199,6 +218,7 @@ export class TerminalManager {
     let end!: () => void
     const ended = new Promise<void>((resolve) => (end = resolve))
     const rec: Rec = {
+      status: new ProgramStatus(),
       info: { id, key, kind, running: true, exitCode: null, signal: null, error: null, closed: false, busy: kind === 'agent' },
       cwd: spec.cwd,
       pid: null,
@@ -416,12 +436,14 @@ export class TerminalManager {
       case 'failed':
         return this.finish(rec, { exitCode: null, signal: null, error: msg.message })
       case 'data':
+        if (rec.status.feed(msg.data)) this.report(rec.info.key)
         this.keep(rec, msg.data)
         return this.events.data(msg.id, msg.data)
       case 'activity': {
         // An agent's TUI is always busy; a shell is while another program is in front or it has children of its own
         // (a script it runs, a background job, an editor stopped with Ctrl+Z).
         const busy = rec.info.kind === 'agent' || basename(msg.foreground) !== rec.program || msg.children
+        if (!busy && rec.status.end()) this.report(rec.info.key)
         if (busy === rec.info.busy) return
         rec.info.busy = busy
         return this.changed(rec.info.key)
@@ -434,6 +456,7 @@ export class TerminalManager {
   private finish(rec: Rec, how: Pick<TerminalInfo, 'exitCode' | 'signal' | 'error'>): void {
     if (!rec.info.running) return
     Object.assign(rec.info, how, { running: false, busy: false })
+    rec.status.end()
     rec.end()
     const onEnd = rec.onEnd
     rec.onEnd = undefined

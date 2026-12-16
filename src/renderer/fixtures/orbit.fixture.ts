@@ -1939,6 +1939,10 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       shell: async () => {
         throw new Error('The fixture runs no shell commands')
       },
+      activity: async () => [],
+      previews: async () => [],
+      openPreview: async () => {},
+      dismissCheck: async () => {},
       stopShell: async () => {},
       warmShell: async () => {},
       retryHeld: async () => {},

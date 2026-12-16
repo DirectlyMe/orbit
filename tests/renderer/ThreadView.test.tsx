@@ -67,7 +67,7 @@ function thread(over: Partial<SessionThread> = {}): SessionThread {
 }
 
 function fakeBridge(first: SessionThread) {
-  let listener: ((e: ChangeEvent) => void) | null = null
+  const listeners = new Set<(e: ChangeEvent) => void>()
   let current = first
   const bridge = {
     sessions: {
@@ -77,6 +77,8 @@ function fakeBridge(first: SessionThread) {
       reply: vi.fn(async (ref: SessionRef) => ref),
       shell: vi.fn(async () => {}),
       stopShell: vi.fn(async () => {}),
+      previews: vi.fn(async () => []),
+      dismissCheck: vi.fn(async () => {}),
       warmShell: vi.fn(async () => {}),
       retryHeld: vi.fn(async (_ref: SessionRef) => {}),
       rename: vi.fn(async (_ref: SessionRef, _title: string): Promise<RenameReach> => ({ orbitOnly: false })),
@@ -100,16 +102,14 @@ function fakeBridge(first: SessionThread) {
     openLink: vi.fn(async (_href: string, _folder: string | null) => {}),
     openPrivacySettings: vi.fn(async () => {}),
     onChange: (cb: (e: ChangeEvent) => void) => {
-      listener = cb
-      return () => {
-        listener = null
-      }
+      listeners.add(cb)
+      return () => listeners.delete(cb)
     },
   }
   return {
     bridge: bridge as unknown as OrbitBridge,
     fake: bridge,
-    emit: (e: ChangeEvent) => listener?.(e),
+    emit: (e: ChangeEvent) => [...listeners].forEach((listener) => listener(e)),
     set: (next: SessionThread) => (current = next),
   }
 }
@@ -1316,6 +1316,16 @@ describe('ThreadView', () => {
     expect(fake.sessions.stopShell).toHaveBeenLastCalledWith(RUN_REF, undefined)
   })
 
+  it('keeps a check that finished during the first read even when more output arrives', async () => {
+    const check = { id: 'c', watched: true as const, command: 'make', stdout: '', stderr: '', exitCode: null, signal: null, error: null, stopped: false, running: true }
+    const { emit } = show(thread({ shells: [check] }))
+    act(() => {
+      emit({ kind: 'shells', key: 'run:r1', shells: [{ ...check, running: false, exitCode: 1 }] })
+      emit({ kind: 'shells', key: 'run:r1', shells: [], outputOnly: true })
+    })
+    expect(await screen.findByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
+  })
+
   it("a thread read that started before a command's latest change does not put the older state back", async () => {
     const run = (running: boolean) => ({ id: 's1', command: 'make', stdout: 'built', stderr: '', exitCode: running ? null : 0, signal: null, error: null, stopped: false, running })
     const { fake, emit } = show(thread({ shells: [run(true)] }))
@@ -2316,4 +2326,17 @@ describe('ThreadView: Add to a shift', () => {
     expect(strip).toHaveTextContent('Added to a shift·Night shift: Done')
     expect(addButton()).toBeInTheDocument()
   })
+})
+
+it('runs a watched command explicitly and keeps the failure available for a handoff', async () => {
+  const { fake, emit } = show(thread())
+  const box = await screen.findByRole('combobox', { name: 'Message' })
+  fireEvent.change(box, { target: { value: '!npm test' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Watch' }))
+  await waitFor(() => expect(fake.sessions.shell).toHaveBeenCalledWith(RUN_REF, 'npm test', true))
+  const check = { watched: true as const, command: 'npm test', id: 'test', running: false, exitCode: 7, stdout: '', stderr: 'fail', stopped: false, signal: null, error: null }
+  act(() => emit({ kind: 'shells', key: 'run:r1', shells: [check] }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+  expect(fake.sessions.dismissCheck).toHaveBeenCalledWith(RUN_REF, 'test')
+  expect(fake.sessions.reply).not.toHaveBeenCalled()
 })

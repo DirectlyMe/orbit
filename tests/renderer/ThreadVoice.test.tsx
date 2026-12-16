@@ -55,6 +55,7 @@ describe('voice in the thread view', () => {
     const env = fakeDeps()
     const bridge = {
       sessions: {
+        previews: async () => [],
         thread: vi.fn(async () => current),
         watch: vi.fn(async () => {}),
         unwatch: vi.fn(async () => {}),
@@ -121,6 +122,7 @@ function moving(
   const env = fakeDeps()
   const bridge = {
     sessions: {
+      previews: async () => [],
       thread: vi.fn(async (ref: SessionRef) => {
         const key = sessionKey(ref)
         if (!threads.has(key)) await new Promise<void>((resolve) => waiting.set(key, resolve))

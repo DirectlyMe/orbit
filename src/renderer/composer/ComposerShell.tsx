@@ -63,7 +63,7 @@ export interface ComposerShellProps extends ShellProps {
    */
   onSend(text: string, images: Attachment[], command?: string): Promise<unknown>
   /** Runs a `!` message's command instead of sending it (replying); the attached files stay for the next send. */
-  onShell?: ((command: string) => Promise<unknown>) | undefined
+  onShell?: ((command: string, watched?: boolean) => Promise<unknown>) | undefined
   warmShell?: (() => void) | undefined
   /** False while the mode is not ready to send, without a reason to show. */
   canSend?: boolean
@@ -239,14 +239,15 @@ export function ComposerShell({
     if (typingShell) warmShell?.()
   }, [typingShell]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const send = () => {
+  const send = (watched = false) => {
     if (!canSend) return
     slash.sendOrRun(text, () => {
       const message = text.trim()
       if (command !== null) {
         void run(async () => {
           if (!command) throw new Error(EMPTY_COMMAND)
-          await onShell!(command)
+          if (watched) await onShell!(command, true)
+          else await onShell!(command)
           setText('')
         })
         return
@@ -325,6 +326,11 @@ export function ComposerShell({
                 />
               </HoverTooltip>
             )}
+            {command && (
+              <Button size="xs" hierarchy="ghost" disabled={!canSend} title="Run as a check. Keep output local and show failures on Home." onClick={() => send(true)}>
+                Watch
+              </Button>
+            )}
             {voice.available && <VoiceControls voice={voice} label={label} />}
             {showStop ? (
               <HoverTooltip inline focusable={false} content={stopping ? STOPPING : "Stop the session's turn"}>
@@ -348,7 +354,7 @@ export function ComposerShell({
                 aria-label={labelled('Send', label)}
                 className={styles.round}
                 disabled={!canSend}
-                onClick={send}
+                onClick={() => send()}
               />
             )}
           </HStack>
@@ -369,7 +375,7 @@ export function ComposerShell({
       ) : (
         (command !== null || note) && (
           <Text variant="body-xs" tone="tertiary" className={styles.line}>
-            {command !== null ? SHELL_NOTE : note}
+            {command !== null ? <><span>{SHELL_NOTE}</span>{command && " · Watch keeps the output here instead."}</> : note}
           </Text>
         )
       )}

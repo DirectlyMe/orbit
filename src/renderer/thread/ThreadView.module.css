@@ -301,6 +301,10 @@
 }
 
 /* A shell command Chad ran (`!cmd`): his command on the right, its output under it, a message's gap apart. */
+.shell > details[open] + .excerpt {
+  display: none;
+}
+
 .shell {
   display: flex;
   flex-direction: column;

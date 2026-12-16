@@ -21,7 +21,8 @@ import { NO_UPDATE } from '../shared/updates'
 import { type CliProvider, isCliProvider } from '../shared/types'
 import type { ChangeEvent, NewTodo, Provider, RenameReach, RequestAnswer, SendRequest, TodoPatch, Worktree, WorktreeCleanup } from '../shared/types'
 import { homeRelative } from '../shared/outside'
-import { SCRATCH, type SessionRef } from '../shared/thread'
+import { discover } from './previews'
+import { SCRATCH, sessionFromKey, sessionKey as threadKey, type SessionRef } from '../shared/thread'
 import { acceptMessage, isRecorded, sendOrDiscard } from './attachments'
 import { mentioned } from '../shared/attachments'
 import { type ApprovalHookPaths, approvalHookInfo, setApprovalHook } from './hooks/approvalHook'
@@ -325,7 +326,7 @@ export interface IpcOptions {
   pushRename?: PushRename
   shells?: ShellRuns
   /** The sessions' terminals: those in a worktree end before it is removed, and a session marked done closes its idle ones. */
-  terminals?: Pick<TerminalManager, 'closeInside' | 'closeIdle'>
+  terminals?: Pick<TerminalManager, 'closeInside' | 'closeIdle'> & Partial<Pick<TerminalManager, 'roots' | 'activity'>>
   /** The composer's `/` menu, and which command Chad's typed message calls; without it, the menu is unavailable and messages are text. */
   commands?: Pick<CommandCatalog, 'list' | 'call'>
   /**
@@ -907,7 +908,7 @@ export function registerIpc(
     home: homedir(),
     folderChecks,
     grantFolder,
-    threadChanged: (key) => broadcast({ kind: 'thread', key }),
+    threadChanged: (key, filed) => broadcast({ kind: 'thread', key, ...filed }),
     ...(held ? { held } : {}),
     ...(providerShown ? { providerShown } : {}),
     routerAvailable,
@@ -1000,11 +1001,39 @@ export function registerIpc(
     const extras = runId ? (getRun(db, runId)?.extraFolders ?? []) : []
     return folder ? listSessionFiles(folder, extras) : { files: [], truncated: false }
   })
-  handle('orbit:sessions:shell', (_e, ref: unknown, command: unknown) => {
+  handle('orbit:sessions:activity', () => {
+    const entries = [...(shells?.activity() ?? []), ...(terminals?.activity?.() ?? [])]
+    return entries.map(([key, signals]) => {
+      const ref = sessionFromKey(key)
+      const runId = ref?.type === 'outside' ? getExternalSession(db, ref.id)?.runId : null
+      return [runId ? threadKey({ type: 'run', id: runId }) : key, signals]
+    })
+  })
+  const previews = (ref: SessionRef) => {
+    const resolved = resolveSession(db, ref)
+    const run = 'run' in resolved ? resolved.run : null
+    const ptyKey = terminalKey(run?.id ?? null, ref)
+    const commandsKey = shellKey(sessions, ref)
+    return discover(() => {
+      const agent = run && supervisor.previewPid(run)
+      return [...(shells?.roots(commandsKey) ?? []), ...(terminals?.roots?.(ptyKey) ?? []), ...(agent ? [agent] : [])]
+    })
+  }
+  handle('orbit:sessions:previews', (_e, ref: unknown) => previews(parseSessionRef(ref)))
+  handle('orbit:sessions:openPreview', async (_e, ref: unknown, requested: unknown, https: unknown) => {
+    const available = await previews(parseSessionRef(ref))
+    const match = isRecord(requested) && available.find((p) => p.address === requested['address'] && p.pid === requested['pid'])
+    if (!match) throw new Error('That preview is no longer running in this session.')
+    await shell.openExternal((https === true ? 'https://' : 'http://') + match.address + '/')
+  })
+  handle('orbit:sessions:dismissCheck', (_e, ref: unknown, id: unknown) => {
+    if (typeof id === 'string') shells?.dismiss(shellKey(sessions, parseSessionRef(ref)), id)
+  })
+  handle('orbit:sessions:shell', (_e, ref: unknown, command: unknown, watched: unknown) => {
     if (!shells) throw new Error('Shell commands are not available')
     if (typeof command !== 'string' || !command.trim()) throw new Error(EMPTY_COMMAND)
     const from = parseSessionRef(ref)
-    shells.start(shellKey(sessions, from), sessionFolder(sessions, from), command.trim())
+    shells.start(shellKey(sessions, from), sessionFolder(sessions, from), command.trim(), watched === true)
   })
   // Send again on a failed held reply, from the session's thread view (the reply waits for its session's outside row).
   handle('orbit:sessions:retryHeld', (_e, ref: unknown) => {

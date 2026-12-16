@@ -415,6 +415,10 @@ interface Session {
 
 /** Drives `claude -p` in stream-json mode: one long-lived child per live run. */
 export class ClaudeAdapter implements ProviderAdapter {
+  previewPid(runId: string) {
+    return this.sessions.get(runId)?.proc?.child.pid
+  }
+
   readonly provider = 'claude' as const
   private sessions = new Map<string, Session>()
   /** When each run's last child ended or was stopped (epoch ms), until a new child starts for it. */

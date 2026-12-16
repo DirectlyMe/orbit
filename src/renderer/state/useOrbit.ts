@@ -13,6 +13,7 @@ import { opensStarted } from '../composer/send'
 import type { NewSession, SessionRef } from '../../shared/thread'
 import { sessionFromKey } from '../../shared/thread'
 import { RELEASE_NOTES_PLACE } from '../../shared/navigate'
+import { initialHistory, visit, destination, moveVisits } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
 import type { Layout, NavLabels, ThreadWidth, View, ViewIntent, VoiceStart } from '../views'
 import { useSettingsChoice } from './useSettingsChoice'
@@ -104,7 +105,11 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   const railWidth = useSettingsChoice<number>(bridge.settings, RAIL_DEFAULT, readRailWidth)
   const threadWidth = useSettingsChoice<ThreadWidth>(bridge.settings, 'standard', readThreadWidth)
   /** The stored view key ('board', 'for-you', a session's); see views.ts. */
-  const [selectedSetting, setSelectedSetting] = useState<string | null>(null)
+  const [history, setHistory] = useState(() => initialHistory('board'))
+  const currentVisit = history.entries[history.at]
+  const selectedSetting = currentVisit.key
+  const selected = useRef(selectedSetting)
+  selected.current = selectedSetting
   /** A one-shot intent carried by the last navigation (with its view's key), until that view consumes it. */
   const [intent, setIntent] = useState<{ key: string; intent: ViewIntent } | null>(null)
   /** The view key Chad last navigated to himself (select); null for the view restored at launch. */
@@ -164,7 +169,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     void bridge.settings.get(SELECTED_KEY).then(
       (s) => {
         if (!live) return
-        setSelectedSetting(viewKey(viewFromKey(s)))
+        setHistory(initialHistory(viewKey(viewFromKey(s))))
         setReady(true)
       },
       (err: unknown) => {
@@ -223,6 +228,15 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
       (err: unknown) => live && setLaunchError(errorMessage(err)),
     )
     const off = bridge.onChange((e) => {
+      if (e.kind === 'thread' && e.movedTo) {
+        const from = sessionFromKey(e.key)
+        const to = viewKey(sessionView(e.movedTo))
+        if (from) {
+          const key = viewKey(sessionView(from))
+          if (e.replyError && selected.current === key) setActionError(e.replyError)
+          setHistory((old) => moveVisits(old, key, to))
+        }
+      }
       if (e.kind === 'outside') void loadOutside()
       // Replying to an outside session files it as a run, so outside changes can move rows between the two.
       if (e.kind === 'sessions' || e.kind === 'outside') void loadSessions()
@@ -379,13 +393,20 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * board must not look dead meanwhile.
    */
   const select = useCallback(
-    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'continuation' = 'visit') => {
+    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | SessionRef | number = 'visit') => {
       const key = viewKey(next)
-      setSelectedSetting(key)
+      if (typeof source === 'object') {
+        const from = viewKey(sessionView(source))
+        setHistory((old) => moveVisits(old, from, key))
+        if (selected.current !== from) return
+      } else {
+        setHistory((old) => typeof source === 'number' ? { ...old, at: source } : visit(old, key))
+      }
+      selected.current = key
       setOpenedKey(key)
       setIntent(withIntent ? { key, intent: withIntent } : null)
       // Every explicit visit, including a link to the already selected thread. Restores and refreshes leave alerts alone.
-      if (source === 'visit' && next.kind === 'session') {
+      if (typeof source !== 'object' && next.kind === 'session') {
         void bridge.sessions.clearNotices(next.ref).catch((err) => console.warn('[orbit] could not clear session notifications', err))
       }
       await bridge.settings.set(SELECTED_KEY, key)
@@ -521,6 +542,12 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     consumeIntent,
     /** Whether Chad navigated to the view on screen himself (a click, a link), not the view restored at launch. */
     opened: openedKey !== null && openedKey === viewKey(view),
+    currentVisit,
+    navigate(delta: 1 | -1) {
+      const target = destination(history, delta, (v) => v.kind !== 'session' ||
+        (v.ref.type === 'run' ? sessionRows : outside).some((row) => row.id === v.ref.id))
+      return target ? () => void act(() => select(target.view, null, target.index)) : null
+    },
     select,
     setLayout: (next: Layout) => layout.write(next, [[LAYOUT_KEY, next]]),
     setTopLabels: (next: NavLabels) => topLabels.write(next, [[TOP_LABELS_KEY, next]]),

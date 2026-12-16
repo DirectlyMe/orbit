@@ -30,6 +30,7 @@ export interface PinnedRowProps {
   /** In a thread of a card with sessions to tab between: that card, whose sessions show where it (or its group) is pinned. */
   card?: FamilyTabsProps
   /** At the row's far right, outside the tabs' scroller: search, in the left layout (the top strip holds it otherwise). */
+  start?: ReactNode
   end?: ReactNode
   /** The top tabs' labels: names, or only icons (each tab's name still its accessible name and tooltip). */
   labels?: NavLabels
@@ -48,7 +49,7 @@ const keyAt = (target: EventTarget): string | null =>
  * The leading tab (the dot's, first in pinnedTabs) stays first: it does not move, and no other tab moves before it.
  * Arrow keys, Home and End move focus between the pinned tabs.
  */
-export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, card, end, labels = 'text' }: PinnedRowProps) {
+export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, card, start, end, labels = 'text' }: PinnedRowProps) {
   const iconOnly = labels === 'icons'
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -169,6 +170,7 @@ export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, ca
 
   return (
     <div className={styles.bar} data-labels={labels}>
+      {start}
       <div ref={rowRef} className={styles.row}>
         {pinList(before, 'Pinned')}
         {card && (

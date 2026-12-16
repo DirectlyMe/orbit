@@ -757,8 +757,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const heldReplies = new HeldReplies(broadcast, { providersKnown })
   // Shell commands Chad runs from a thread view (`!cmd`): each change goes to that view as the commands themselves. A
   // change follows every command's end, so a pending quit-when-idle hears of it there.
-  shellRuns = new ShellRuns((key, shells) => {
-    broadcast({ kind: 'shells', key, shells })
+  shellRuns = new ShellRuns((key, shells, outputOnly) => {
+    broadcast({ kind: 'shells', key, shells, outputOnly })
     quitGuard.turnEnded()
   })
   // The thread view's terminal panels. Each change goes to the views; a terminal that stops being busy may let a pending

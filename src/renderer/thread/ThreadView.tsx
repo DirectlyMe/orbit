@@ -13,13 +13,16 @@ import { AGENT_TERMINAL_TITLE, terminalKey } from '../../shared/terminal'
 import { TerminalPanel } from '../terminal/TerminalPanel'
 import type { ChildDefaults, SessionRef, SessionThread, ThreadItem, ThreadToolCall } from '../../shared/thread'
 import { isCliProvider } from '../../shared/types'
-import type { OrbitBridge, Provider } from '../../shared/types'
+import type { ChangeEvent, OrbitBridge, Provider } from '../../shared/types'
 import { HostBadge, WorktreeBadge } from '../board/brands'
 import { ACCENT_ICON, DoneCheck, PinButton } from '../board/status'
 import { folderSummary } from '../board/folders'
 import { GitChip } from '../board/GitChip'
 import { TicketChip } from '../board/TicketChip'
-import { draftFor, moveDraft, type Drafts } from '../composer/drafts'
+import type { Visit } from '../state/history'
+import { Previews } from './Previews'
+import { StatusLines } from '../state/signals'
+import { draftFor, updateDraft, moveDraft, type Drafts } from '../composer/drafts'
 import { threadPrompts } from '../composer/promptHistory'
 import { SessionComposer } from '../composer/SessionComposer'
 import type { SessionComposerProps } from '../composer/SessionComposer'
@@ -62,6 +65,7 @@ const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientH
 
 export interface ThreadViewProps {
   bridge: OrbitBridge
+  visit?: Visit
   sessionRef: SessionRef
   /** Back to the board, or to the page that opened it. */
   onBack(): void
@@ -131,7 +135,7 @@ interface ThreadCard {
  * New Child Session turns the composer into one that starts a session under the card's top session (fresh or forked), and
  * the view moves to it once started.
  */
-export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
+export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
   const key = sessionKey(sessionRef)
   const draft = useMemo(() => drafts && draftFor(drafts, key), [drafts, key])
   const [data, setData] = useState<SessionThread | null>(null)
@@ -152,25 +156,31 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
 
   // Reads overlap when broadcasts arrive fast; only the newest read lands.
   const seq = useRef(0)
-  // Shell command events seen: a read that started before the latest one keeps the commands that event showed.
-  const shellEvents = useRef(0)
+  // The first read also races shell events. Its storage key may belong to a filed outside session.
+  const reading = useRef<Map<string, ShellChange> | null>(null)
   // Chad opening the view counts once, for its first load only.
   const openedNow = useRef(opened)
   const load = useCallback(async () => {
     const mine = ++seq.current
-    const shellsAt = shellEvents.current
+    const during = new Map<string, ShellChange>()
+    reading.current = during
     const asOpened = openedNow.current
     openedNow.current = false
     try {
       const next = await bridge.sessions.thread(sessionRef, asOpened ? { opened: true } : undefined)
       if (mine !== seq.current) return
+      reading.current = null
+      const latest = during.get(next.shellsKey)
       setData((prev) => {
         const merged = reconcile(prev, next)
-        return { ...merged, shells: prev && shellEvents.current !== shellsAt ? prev.shells : keepShells(prev?.shells ?? [], merged.shells) }
+        return { ...merged, shells: keepShells(prev?.shells ?? [], latest ? applyShells(merged.shells, latest) : merged.shells) }
       })
       setLoadError(null)
     } catch (err) {
-      if (mine === seq.current) setLoadError(errorMessage(err))
+      if (mine === seq.current) {
+        reading.current = null
+        setLoadError(errorMessage(err))
+      }
     }
     // sessionRef is read through its key: a new object for the same session is the same session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -188,11 +198,10 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
       }
       // Shell commands change only themselves: no re-read of the record while their output streams.
       if (e.kind === 'shells') {
-        return setData((d) => {
-          if (!d || e.key !== d.shellsKey) return d
-          shellEvents.current++
-          return { ...d, shells: keepShells(d.shells, e.shells) }
-        })
+        const buffered = reading.current?.get(e.key)
+        reading.current?.set(e.key, buffered && !buffered.outputOnly && e.outputOnly
+          ? { ...buffered, shells: applyShells(buffered.shells, e) } : e)
+        return setData((d) => d && e.key === d.shellsKey ? { ...d, shells: applyShells(d.shells, e) } : d)
       }
       if ((e.kind === 'thread' && e.key === key) || e.kind === 'sessions' || (e.kind === 'outside' && sessionRef.type === 'outside')) void load()
     })
@@ -259,9 +268,14 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
   }, [])
   useLayoutEffect(() => {
     if (!data) return
+    if (holdFirst.current === null && visit?.scroll !== undefined && scrollRef.current) {
+      holdFirst.current = false
+      atBottom.current = false
+      scrollRef.current.scrollTop = visit.scroll
+    }
     holdFirst.current ??= pendingRef.current !== null
     place()
-  }, [data, place])
+  }, [data, place, visit])
   // A size change with no read (an image arriving, the window resized) keeps the same place.
   const contentRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -279,6 +293,10 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
   const onScroll = () => {
     const el = scrollRef.current
     if (!el) return
+    if (visit) {
+      if (nearEnd(el)) delete visit.scroll
+      else visit.scroll = el.scrollTop
+    }
     if (holdFirst.current && Math.abs(el.scrollTop - (heldAt.current ?? el.scrollTop)) > 1) holdFirst.current = false
     atBottom.current = nearEnd(el)
     noteSeen()
@@ -329,8 +347,9 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
   // `!cmd` from the composer and Run on an agent's shell block: the command runs in the session's folder and shows at
   // the thread's end at once; it starts no turn.
   const runShell = useCallback(
-    async (command: string) => {
-      await bridge.sessions.shell(sessionRef, command)
+    async (command: string, watched?: boolean) => {
+      if (watched) await bridge.sessions.shell(sessionRef, command, true)
+      else await bridge.sessions.shell(sessionRef, command)
       followEnd()
     },
     [bridge, key], // eslint-disable-line react-hooks/exhaustive-deps
@@ -441,11 +460,11 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
   const [runError, setRunError] = useState<string | null>(null)
   const lastRun = useRef(0)
   const runCommand = useCallback(
-    (command: string) => {
+    (command: string, watched?: boolean) => {
       const mine = ++lastRun.current
       setRunError(null)
       // Only the latest Run's failure shows, as with links.
-      runShell(command).catch((err: unknown) => mine === lastRun.current && setRunError(errorMessage(err)))
+      runShell(command, watched).catch((err: unknown) => mine === lastRun.current && setRunError(errorMessage(err)))
     },
     [runShell],
   )
@@ -522,6 +541,8 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
               </>
             )}
           </div>
+          {data && <Previews bridge={bridge} session={sessionRef} />}
+          <StatusLines id={data?.run ? sessionKey({ type: 'run', id: data.run.id }) : key} />
           {shift?.link && <ShiftStrip link={shift.link} onView={shift.onView} />}
           {barError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
@@ -562,7 +583,18 @@ export function ThreadView({ bridge, sessionRef, onBack, backTo = 'Home', onShow
               {/* Commands Chad ran here that his next message has not carried yet, after everything recorded. */}
               {data.shells.map((r) => (
                 <li key={r.id}>
-                  <RunBlock run={r} onStop={stopShell} />
+                  <RunBlock run={r} onStop={stopShell}
+                    onDismiss={() => void bridge.sessions.dismissCheck(sessionRef, r.id).catch((e: unknown) => setRunError(errorMessage(e)))}
+                    onDraft={draft && !child ? (excerpt) => {
+                      if (draft.sending || /^[!\/]/.test(draft.text.trimStart())) {
+                        setRunError('Finish the current command before adding a failure.')
+                        return
+                      }
+                      setRunError(null)
+                      updateDraft(draft, { text: [draft.text, excerpt].filter(Boolean).join('\n\n') })
+                      followEnd()
+                    } : undefined}
+                  />
                 </li>
               ))}
               {/* While the turn runs, what the agent is on now, where its work ends: after everything recorded, ahead of
@@ -827,6 +859,14 @@ function reconcile(prev: SessionThread | null, next: SessionThread): SessionThre
   return { ...next, thread: { ...next.thread, items } }
 }
 
+type ShellChange = Extract<ChangeEvent, { kind: 'shells' }>
+
+function applyShells(rows: ShellRun[], event: ShellChange) {
+  if (!event.outputOnly) return keepShells(rows, event.shells)
+  const updates = new Map(event.shells.map((r) => [r.id, r]))
+  return rows.map((r) => updates.get(r.id) ?? r)
+}
+
 /** Commands as main sent them, each one that did not change kept as the object already shown, so its RunBlock skips. */
 function keepShells(prev: ShellRun[], next: ShellRun[]): ShellRun[] {
   const shown = new Map(prev.map((r) => [r.id, r]))
@@ -867,7 +907,7 @@ const Item = memo(function Item({
   /** Where the session works now, where a relative file link in a message is (`src/a.ts`). */
   folder: string | null
   onOpenLink(href: string, folder: string | null): void
-  onRunCommand?: ((command: string) => void) | undefined
+  onRunCommand?: ((command: string, watched?: boolean) => void) | undefined
 }) {
   if (item.kind === 'tools') return <Tools item={item} provider={provider} folder={folder} />
   // Orbit's own line (a speed notice), quieter than the agent's words, where it happened.

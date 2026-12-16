@@ -1,3 +1,4 @@
+import { CardSignals } from '../state/signals'
 import { Button, HoverTooltip, Input, Text } from '@orbit/design-system'
 import { CircleMinus, Layers, Ungroup } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -117,6 +118,7 @@ export function GroupCard({
           </HoverTooltip>
         </div>
       </div>
+      <CardSignals rows={members.flatMap((m) => [m.row, ...m.children.map((c) => c.row)])} onView={onView} />
       <FoldedRows count={`${members.length} session${members.length === 1 ? '' : 's'}`} label={`Sessions in ${label}`} rows={members} defaultOpen>
         {members.map((member) => (
           <MemberRow

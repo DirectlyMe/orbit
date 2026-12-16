@@ -347,6 +347,10 @@ export async function letRunsGo(
  * Owns the provider adapters, persists their events, and broadcasts run changes (the board's sessions).
  */
 export class RunSupervisor {
+  previewPid(run: Run) {
+    return this.adapters[run.provider].previewPid?.(run.id)
+  }
+
   /** Runs whose current turn produced a final assistant message. */
   private finalSeen = new Set<string>()
   /** Observed outside runs a continue is taking over right now. */
