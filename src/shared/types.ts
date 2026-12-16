@@ -32,10 +32,10 @@ import type { OrbitNotification, ReleaseNotes, ShownThrough } from './notificati
 export type StatusKind = 'ready' | 'working' | 'needs_you' | 'ready_to_review' | 'done'
 
 /**
- * Why a card in Needs you waits on Chad: its session failed, a tool approval, a question card, or a question
- * housekeeping judged its last message to ask in text. When several apply the most explicit wins (needsYouReason).
+ * Why a card in Needs you waits on Chad: a tool approval, a question card, or a question housekeeping judged its last
+ * message to ask in text. When several apply the most explicit wins (needsYouReason).
  */
-export type NeedsYouReason = 'failed' | 'approval' | 'question' | 'text'
+export type NeedsYouReason = 'approval' | 'question' | 'text'
 
 /** An open request the board can approve once, addressed to the same handler as its thread card. */
 export interface BoardApproval {
@@ -439,7 +439,10 @@ export interface OutsideRow {
   approval?: BoardApproval
   /** ISO time Chad last looked at it: focused in Claude desktop or opened from Orbit; null when never. */
   seenAt: string | null
-  /** ISO time Chad marked it done (finished with it); null when he has not. */
+  /**
+   * ISO time Chad marked it done (finished with it); null when he has not. On a session Orbit only shows (`remote`),
+   * when its service says it is finished (a resolved thread).
+   */
   markedDoneAt: string | null
   /** The row id of the tracked session that started this one as a side session; null when none is tracked. */
   parentId: string | null
@@ -472,18 +475,10 @@ export interface OutsideRow {
   /** Its shift: on an item's own session, that item; on the thread an item was added from, that item; absent when none. */
   shift?: ShiftLink
   /**
-   * A session Orbit only shows, read from a service (a Claude Project's coordinator or thread on claude.ai): nothing on
-   * its card acts on it, and it opens at its page there. Absent on every session Orbit tracks itself.
+   * A session Orbit only shows, read from claude.ai (a Claude Project's coordinator or thread): nothing on its card acts
+   * on it, and it opens at its page there (`url`). Absent on every session Orbit tracks itself.
    */
-  remote?: RemoteSession
-}
-
-/** A session Orbit only shows (OutsideRow.remote): where it opens, and the name of the place it lives. */
-export interface RemoteSession {
-  /** Its https page, which opening it goes to. */
-  url: string
-  /** Where it lives, as "Open on claude.ai" names it. */
-  place: string
+  remote?: { url: string }
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */

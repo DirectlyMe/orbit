@@ -9,7 +9,6 @@ import { runWaitingReason, runWorking } from '../../shared/status'
 import type { NeedsYouReason, PendingRequest, Run } from '../../shared/types'
 
 export const WAITING: Record<NeedsYouReason, string> = {
-  failed: 'Failed, waiting on the user',
   approval: 'Waiting on the user to approve a tool call',
   question: 'Waiting on the user to answer its question',
   text: 'Waiting on the user (its reply asks something)',

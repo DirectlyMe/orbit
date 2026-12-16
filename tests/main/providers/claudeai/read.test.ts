@@ -210,6 +210,22 @@ describe('ClaudeProjectsService', () => {
     expect(changes).toEqual(['loading', 'ready', 'off'])
   })
 
+  it('reads at once when watched again after its last read went stale, not when it is fresh', async () => {
+    const r = reader()
+    let now = 1_000
+    const t = timers()
+    const s = new ClaudeProjectsService({ makeReader: () => r, now: () => now, setInterval: t.setInterval, clearInterval: t.clearInterval })
+    s.setEnabled(true)
+    await s.refresh()
+    const reads = r.paths.length
+    s.watch()()
+    expect(r.paths).toHaveLength(reads)
+    now += POLL_MS
+    s.watch()
+    await s.refresh()
+    expect(r.paths.length).toBeGreaterThan(reads)
+  })
+
   it('reads again when turned back on while a read of before is still under way', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))

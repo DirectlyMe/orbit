@@ -70,15 +70,16 @@ describe('claudeProjectRows', () => {
       ),
     )
     expect(threads['ask']).toMatchObject({ column: 'needs_you', reason: 'question' })
-    expect(threads['fail']).toMatchObject({ column: 'needs_you', reason: 'failed' })
+    expect(threads['fail']).toMatchObject({ column: 'needs_you' })
     expect(threads['work']).toMatchObject({ column: 'working' })
     expect(threads['idle']).toMatchObject({ column: 'recent', done: false })
     expect(threads['done']).toMatchObject({ column: 'previous', done: true })
     expect(threads['gone']).toMatchObject({ column: 'previous', done: true })
     expect(threads['odd']).toMatchObject({ column: 'recent' })
-    // The card sits with its most pressing thread, naming the failure first.
-    expect(card.placement).toMatchObject({ column: 'needs_you', reason: 'failed' })
-    expect(card.waitingOn?.id).toBe('claudeai:fail')
+    // The card sits in Needs you, naming the thread with a question (a failure gives no reason; its tag says Failed).
+    expect(card.placement).toMatchObject({ column: 'needs_you', reason: 'question' })
+    expect(card.waitingOn?.id).toBe('claudeai:ask')
+    expect(card.children.find((c) => c.row.id === 'claudeai:fail')!.row).toMatchObject({ needsYou: true, lastTurn: 'failed' })
   })
 
   it('reads a thread at work by its working flag too, and unread as new output', () => {

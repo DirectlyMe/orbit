@@ -3094,13 +3094,18 @@ describe('onBroadcast', () => {
 })
 
 describe('Claude Projects channels', () => {
-  /** A window's contents as the watch channel uses them: its id, and its `destroyed` listeners (`destroy` runs them). */
-  function sender(id: number) {
-    const gone: (() => void)[] = []
-    return { id, once: (_: 'destroyed', fn: () => void) => void gone.push(fn), destroy: () => gone.forEach((fn) => fn()), listeners: () => gone.length }
+  /** A window's contents as the watch channel uses them: listeners on and off, `emit` running one event's. */
+  function sender() {
+    const on = new Map<string, Set<(arg?: unknown) => void>>()
+    return {
+      on: (event: string, fn: (arg?: unknown) => void) => void on.set(event, (on.get(event) ?? new Set()).add(fn)),
+      off: (event: string, fn: (arg?: unknown) => void) => void on.get(event)?.delete(fn),
+      emit: (event: string, arg?: unknown) => [...(on.get(event) ?? [])].forEach((fn) => fn(arg)),
+      listeners: () => [...on.values()].reduce((n, fns) => n + fns.size, 0),
+    }
   }
 
-  it('watches once per window until it unwatches or goes, however often its board comes back', async () => {
+  it('watches once per window until it unwatches or its page goes (closed, crashed or reloaded)', async () => {
     const stops: ReturnType<typeof vi.fn>[] = []
     const watch = vi.fn(() => {
       const stop = vi.fn()
@@ -3110,22 +3115,29 @@ describe('Claude Projects channels', () => {
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
     registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch } })
     const call = (channel: string, from: ReturnType<typeof sender>) => Promise.resolve(handlers.get(channel)!({ sender: from }))
-    const a = sender(1)
-    const b = sender(2)
+    const a = sender()
+    const b = sender()
     await call('orbit:claudeProjects:watch', a)
     await call('orbit:claudeProjects:watch', a)
     expect(watch).toHaveBeenCalledTimes(1)
     await call('orbit:claudeProjects:unwatch', a)
+    await call('orbit:claudeProjects:unwatch', a)
     expect(stops[0]).toHaveBeenCalledTimes(1)
+    // Released, the window holds no listener of the watch's.
+    expect(a.listeners()).toBe(0)
     await call('orbit:claudeProjects:watch', a)
     await call('orbit:claudeProjects:watch', b)
     expect(watch).toHaveBeenCalledTimes(3)
-    // One listener per window, however often it watched.
-    expect(a.listeners()).toBe(1)
-    a.destroy()
+    // A route change within the page keeps the watch; a reload, a crash or a closed window ends it.
+    a.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+    expect(stops[1]).not.toHaveBeenCalled()
+    a.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
     expect(stops[1]).toHaveBeenCalledTimes(1)
-    expect(stops[2]).not.toHaveBeenCalled()
-    await call('orbit:claudeProjects:unwatch', b)
+    b.emit('render-process-gone')
     expect(stops[2]).toHaveBeenCalledTimes(1)
+    await call('orbit:claudeProjects:watch', b)
+    b.emit('destroyed')
+    expect(stops[3]).toHaveBeenCalledTimes(1)
+    expect(b.listeners()).toBe(0)
   })
 })

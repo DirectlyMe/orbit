@@ -1,4 +1,5 @@
 import { Button, HStack, Text } from '@orbit/design-system'
+import { SettingsError } from '../HousekeepingPicker'
 import type { ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { useAction } from '../state/useAction'
 
@@ -18,11 +19,7 @@ export function ClaudeProjectsNotice({ status, onRetry }: { status: ClaudeProjec
       <Button hierarchy="secondary" size="xs" disabled={busy} onClick={() => void run(onRetry)}>
         Try again
       </Button>
-      {error && (
-        <Text variant="body-sm" tone="system-destructive" role="alert">
-          {error}
-        </Text>
-      )}
+      {error && <SettingsError error={error} />}
     </HStack>
   )
 }

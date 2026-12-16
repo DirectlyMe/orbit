@@ -4,7 +4,7 @@
  * friends mean `~/.claude/projects`, which is something else.
  */
 import { offUnlessOn } from './onOff'
-import type { NeedsYouReason, OutsideRow } from './types'
+import type { OutsideRow } from './types'
 
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
@@ -65,13 +65,19 @@ const EPOCH = new Date(0).toISOString()
 const newest = (...times: (string | null)[]): string =>
   times.reduce<string>((a, t) => (t !== null && Date.parse(t) > Date.parse(a) ? t : a), EPOCH)
 
-/** What a thread's status says to the board: waiting on you (and why), done, or a turn running. */
-function threadState(t: ClaudeProjectThread): { needsYou?: NeedsYouReason; done?: true; working?: true } {
-  if (t.status === 'failed') return { needsYou: 'failed' }
-  if (t.status === 'needs_input') return { needsYou: 'question' }
-  if (t.status === 'resolved' || t.status === 'archived') return { done: true }
-  if (t.status === 'working' || t.working) return { working: true }
-  return {}
+type ThreadState = Pick<OutsideRow, 'needsYou' | 'waitingReason' | 'lastTurn' | 'processRunning' | 'markedDoneAt'>
+
+/**
+ * A thread's status as the row fields the board places by: failed waits on you with its turn failed (its card says
+ * Failed), needs input waits on a question, resolved and archived are done as of `at`, and at work runs a turn.
+ */
+function threadState(t: ClaudeProjectThread, at: string): ThreadState {
+  const idle: ThreadState = { needsYou: false, lastTurn: 'completed', processRunning: null, markedDoneAt: null }
+  if (t.status === 'failed') return { ...idle, needsYou: true, lastTurn: 'failed' }
+  if (t.status === 'needs_input') return { ...idle, needsYou: true, waitingReason: 'question' }
+  if (t.status === 'resolved' || t.status === 'archived') return { ...idle, markedDoneAt: at }
+  if (t.status === 'working' || t.working) return { ...idle, lastTurn: 'in_progress', processRunning: true }
+  return idle
 }
 
 /**
@@ -83,7 +89,8 @@ function threadState(t: ClaudeProjectThread): { needsYou?: NeedsYouReason; done?
  */
 export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
   if (status.state !== 'ready' && status.state !== 'error') return []
-  const remote = (url: string) => ({ url, place: 'claude.ai' })
+  const threadsOf = new Map<string, ClaudeProjectThread[]>()
+  for (const t of status.threads) threadsOf.set(t.projectId, [...(threadsOf.get(t.projectId) ?? []), t])
   const base = {
     kind: 'outside' as const,
     provider: 'claude' as const,
@@ -97,7 +104,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
   return status.projects
     .filter((p) => p.archivedAt === null)
     .flatMap((project): OutsideRow[] => {
-      const threads = status.threads.filter((t) => t.projectId === project.id)
+      const threads = threadsOf.get(project.id) ?? []
       const coordinatorAt = newest(project.lastActivityAt, ...threads.map((t) => t.lastActivityAt))
       const coordinator: OutsideRow = {
         ...base,
@@ -112,28 +119,23 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
         seenAt: project.hasUnread ? null : coordinatorAt,
         markedDoneAt: null,
         parentId: null,
-        remote: remote(claudeProjectUrl(project.id)),
+        remote: { url: claudeProjectUrl(project.id) },
       }
       return [
         coordinator,
         ...threads.map((t): OutsideRow => {
           const at = t.lastActivityAt ?? coordinatorAt
-          const state = threadState(t)
           return {
             ...base,
+            ...threadState(t, at),
             id: rowKey(t.id),
             cardKey: rowKey(t.id),
             title: t.title,
             firstMessage: '',
             lastActivityAt: at,
-            lastTurn: state.working ? 'in_progress' : state.needsYou === 'failed' ? 'failed' : 'completed',
-            processRunning: state.working ? true : null,
-            needsYou: state.needsYou !== undefined,
-            ...(state.needsYou ? { waitingReason: state.needsYou } : {}),
             seenAt: t.hasUnread ? null : at,
-            markedDoneAt: state.done ? at : null,
             parentId: coordinator.id,
-            remote: remote(claudeProjectUrl(project.id, t.id)),
+            remote: { url: claudeProjectUrl(project.id, t.id) },
           }
         }),
       ]

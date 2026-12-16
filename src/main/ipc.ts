@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { realpath, stat } from 'node:fs/promises'
 import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
+import type { IpcMainInvokeEvent, OpenDialogOptions, WebContents } from 'electron'
 import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
@@ -651,25 +651,30 @@ export function registerIpc(
     await claudeProjects?.refresh()
     return claudeProjects?.status() ?? { state: 'off' }
   })
-  // Each window's watch, by its contents' id: its stop while it watches, null once it stopped. A window's entry (and the
-  // listener that ends its watch when it goes) is made once, however often its board comes and goes.
-  const claudeProjectWatches = new Map<number, (() => void) | null>()
-  const unwatchClaudeProjects = (id: number) => {
-    claudeProjectWatches.get(id)?.()
-    if (claudeProjectWatches.has(id)) claudeProjectWatches.set(id, null)
-  }
+  // Each window's watch and its release, by its contents, as terminals hold their pauses: released by unwatch, or when
+  // its page goes (closed, crashed or reloaded; a reloaded page watches again as its board mounts).
+  const claudeProjectWatches = new Map<WebContents, () => void>()
   handle('orbit:claudeProjects:watch', (e) => {
-    const id = e.sender.id
-    if (!claudeProjects || claudeProjectWatches.get(id)) return
-    if (!claudeProjectWatches.has(id)) {
-      e.sender.once('destroyed', () => {
-        unwatchClaudeProjects(id)
-        claudeProjectWatches.delete(id)
-      })
+    const sender = e.sender
+    if (!claudeProjects || claudeProjectWatches.has(sender)) return
+    const stop = claudeProjects.watch()
+    const release = () => {
+      sender.off('destroyed', release)
+      sender.off('render-process-gone', release)
+      sender.off('did-start-navigation', reload)
+      claudeProjectWatches.delete(sender)
+      stop()
     }
-    claudeProjectWatches.set(id, claudeProjects.watch())
+    // A new page in the window (a reload), not a route change within the page.
+    const reload = (details: { isSameDocument: boolean; isMainFrame: boolean }) => {
+      if (details.isMainFrame && !details.isSameDocument) release()
+    }
+    sender.on('destroyed', release)
+    sender.on('render-process-gone', release)
+    sender.on('did-start-navigation', reload)
+    claudeProjectWatches.set(sender, release)
   })
-  handle('orbit:claudeProjects:unwatch', (e) => unwatchClaudeProjects(e.sender.id))
+  handle('orbit:claudeProjects:unwatch', (e) => claudeProjectWatches.get(e.sender)?.())
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))
   // Settings > Providers' OpenRouter band. The key comes in here and never goes back out; it is never in an error.

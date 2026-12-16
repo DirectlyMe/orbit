@@ -51,8 +51,8 @@ function dotted(parts: ReactNode[]): ReactNode {
 function useOutside(row: OutsideRow, onOpen: (id: string) => void): { place: string; open(): void } | null {
   const openExternal = useContext(OpenExternal)
   if (row.remote) {
-    const { url, place } = row.remote
-    return { place: `on ${place}`, open: () => openExternal(url) }
+    const { url } = row.remote
+    return { place: 'on claude.ai', open: () => openExternal(url) }
   }
   return row.opensIn ? { place: `in ${PROVIDER_LABEL[row.opensIn]}`, open: () => onOpen(row.id) } : null
 }
@@ -200,8 +200,9 @@ export function SessionCard({
   // mark while its answers wait unread, and
   // always first in its column (arrangeBoard), so it carries no Pin and no Mark done.
   const assistant = PROVIDER_TRAITS[row.provider].oneConversation
-  // A session Orbit only shows (a Claude Project's) has nothing that acts on it: no Pin, Rename or Mark done.
-  const readOnly = row.remote !== undefined
+  // Pin and Mark done, which neither the dot's card nor a session Orbit only shows (a Claude Project's, `remote`) has;
+  // the latter has no Rename either.
+  const markable = !assistant && !row.remote
   const line = rowTitle(row)
   const folders = row.folder ? folderSummary(row.folder, row.extraFolders) : null
   const edit = useInlineEdit(line, (title) => void run(() => onRename!(row, title)))
@@ -307,13 +308,9 @@ export function SessionCard({
         </Text>
         <div className={styles.iconActions}>
           {/* The dot's card is never done and always leads: it keeps only Rename. */}
-          {!assistant && !readOnly && (
-            <PinButton title={line} pinned={pinned} disabled={busy} onToggle={() => void run(() => onPin(row.cardKey, !pinned))} />
-          )}
-          {onRename && !readOnly && <RenameButton title={line} disabled={busy} onRename={edit.begin} />}
-          {!assistant && !readOnly && (
-            <DoneCheck title={line} done={done} pinned={pinned} disabled={busy} onToggle={() => void run(() => onSetDone(row, !done))} />
-          )}
+          {markable && <PinButton title={line} pinned={pinned} disabled={busy} onToggle={() => void run(() => onPin(row.cardKey, !pinned))} />}
+          {onRename && !row.remote && <RenameButton title={line} disabled={busy} onRename={edit.begin} />}
+          {markable && <DoneCheck title={line} done={done} pinned={pinned} disabled={busy} onToggle={() => void run(() => onSetDone(row, !done))} />}
         </div>
       </div>
       {sideSessions.length > 0 && (

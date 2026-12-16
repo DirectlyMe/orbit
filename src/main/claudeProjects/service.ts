@@ -76,10 +76,14 @@ export class ClaudeProjectsService {
     void this.refresh()
   }
 
-  /** Something shows Claude Projects: they are read every POLL_MS until the returned call says it no longer does. */
+  /**
+   * Something shows Claude Projects: they are read every POLL_MS until the returned call says it no longer does, and at
+   * once when the last read is older than that (a board shown again after a while).
+   */
   watch(): () => void {
     this.watchers++
     this.syncTimer()
+    if (this.current.state === 'ready' && this.now() - this.current.readAt >= POLL_MS) void this.refresh()
     let watching = true
     return () => {
       if (!watching) return
