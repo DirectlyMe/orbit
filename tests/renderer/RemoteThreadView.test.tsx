@@ -43,8 +43,10 @@ describe('RemoteThreadView', () => {
   it('shows the newest messages, reads back a page at a time, and offers nothing that acts on the conversation', async () => {
     const b = bridge({ newest: { messages: [msg('c', 3), msg('d', 4, 'person')], earlier: 'p1' }, p1: { messages: [msg('a', 1), msg('b', 2)], earlier: null } })
     const onOpenExternal = vi.fn()
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou onBack={vi.fn()} onOpenExternal={onOpenExternal} />)
+    const onRead = vi.fn()
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou onBack={vi.fn()} onOpenExternal={onOpenExternal} onRead={onRead} />)
     expect(await screen.findByText('Message d')).toBeInTheDocument()
+    expect(onRead).toHaveBeenCalledTimes(1)
     expect(shown()).toEqual(['Message c', 'Message d'])
     expect(screen.getByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -105,11 +107,30 @@ describe('RemoteThreadView', () => {
     expect(b.calls).toEqual([null, null, 'p2'])
   })
 
+  it('drops a page read back from before what a newer page set aside', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p0' } })
+    let land: (page: { messages: ClaudeProjectMessage[]; earlier: string | null }) => void = () => {}
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    expect(await screen.findByText('Message b')).toBeInTheDocument()
+    b.claudeProjects.conversation.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+    fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+    b.pages['newest'] = { messages: [msg('y', 8), msg('z', 9)], earlier: 'p3' }
+    await act(async () => void vi.advanceTimersByTime(CLAUDE_PROJECTS_POLL_MS))
+    expect(shown()).toEqual(['Message y', 'Message z'])
+    await act(async () => land({ messages: [msg('a', 1)], earlier: null }))
+    expect(shown()).toEqual(['Message y', 'Message z'])
+    expect(screen.getByRole('button', { name: 'Show earlier messages' })).toBeInTheDocument()
+  })
+
   it('says why a conversation cannot be read, with a way to open it on claude.ai', async () => {
     const b = bridge({ newest: new Error('claude.ai no longer has what Orbit asked for; its interface may have changed.') })
     const onOpenExternal = vi.fn()
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship" url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={onOpenExternal} />)
+    const onRead = vi.fn()
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship" url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={onOpenExternal} onRead={onRead} />)
     const alert = await screen.findByRole('alert')
+    // Nothing was shown, so nothing reads as seen.
+    expect(onRead).not.toHaveBeenCalled()
     expect(alert).toHaveTextContent('claude.ai no longer has what Orbit asked for')
     fireEvent.click(within(alert).getByRole('button', { name: 'Open it on claude.ai' }))
     expect(onOpenExternal).toHaveBeenCalledWith('https://claude.ai/code/project/chan_a')

@@ -234,12 +234,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const covered = settingsOpen || asking
   // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
   // every minute while the board or one of their conversations shows, uncovered by Settings or setup: a conversation's
-  // name and whether it waits on Chad come from that read, and one read here reads as seen on its card.
-  const claudeProjects = useClaudeProjects(
-    bridge,
-    (view.kind === 'board' || view.kind === 'claude-project') && !covered,
-    view.kind === 'claude-project' ? claudeProjectRowId(view.ref) : null,
-  )
+  // name and whether it waits on Chad come from that read, and one read here reads as seen on its card (markSeen).
+  const claudeProjects = useClaudeProjects(bridge, (view.kind === 'board' || view.kind === 'claude-project') && !covered)
   // A conversation needs Claude Projects on: one restored at launch, or left open as they are turned off, goes to the board.
   const claudeProjectsOff = claudeProjects.status?.state === 'off'
   useEffect(() => {
@@ -664,6 +660,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           needsYou={viewedRemote?.needsYou ?? false}
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
+                          onRead={() => cardId && claudeProjects.markSeen(cardId)}
                         />
                       </div>
                     </div>

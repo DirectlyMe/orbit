@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useClaudeProjects } from '../../src/renderer/state/useClaudeProjects'
 import type { ClaudeProject, ClaudeProjectsStatus } from '../../src/shared/claudeProjects'
@@ -41,12 +41,10 @@ function bridge(first: ClaudeProjectsStatus) {
 describe('useClaudeProjects', () => {
   it('reads a conversation opened in Orbit as seen on its card, until something newer comes', async () => {
     const b = bridge({ state: 'ready', projects: [project({})], threads: [] })
-    const { result, rerender } = renderHook(({ viewing }) => useClaudeProjects(b, true, viewing), { initialProps: { viewing: null as string | null } })
+    const { result } = renderHook(() => useClaudeProjects(b, true))
     await waitFor(() => expect(result.current.rows).toHaveLength(1))
     expect(result.current.rows[0]!.seenAt).toBeNull()
-    rerender({ viewing: 'claudeai:chan_a' })
-    await waitFor(() => expect(result.current.rows[0]!.seenAt).toBe('2026-12-16T10:00:00Z'))
-    rerender({ viewing: null })
+    act(() => result.current.markSeen('claudeai:chan_a'))
     expect(result.current.rows[0]!.seenAt).toBe('2026-12-16T10:00:00Z')
     b.set({ state: 'ready', projects: [project({ lastActivityAt: '2026-12-16T11:00:00Z' })], threads: [] })
     await waitFor(() => expect(result.current.rows[0]!.lastActivityAt).toBe('2026-12-16T11:00:00Z'))

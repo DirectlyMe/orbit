@@ -28,14 +28,10 @@ export interface RemoteThreadViewProps {
   needsYou: boolean
   onBack(): void
   onOpenExternal(url: string): void
+  /** A read of its newest messages showed: what its card holds of it has been seen. */
+  onRead?(): void
 }
 
-/**
- * A Claude Project's conversation, read only: its project chat (the coordinator's) or a thread's, as claude.ai shows it,
- * in the thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS
- * while it is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page at a time. What it reads lives only in this view: nothing is kept
- * when it closes. Nothing here acts on the conversation: answering, and everything else, happens on claude.ai.
- */
 /**
  * Whether the newest page leaves a gap after what is shown: it does not reach back to the start, and none of its
  * messages is one already shown (a thread's page always opens with the thread's first message, which does not count).
@@ -48,9 +44,19 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
   return replies.length > 0 && !replies.some((m) => known.has(m.id))
 }
 
-export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal }: RemoteThreadViewProps) {
+/**
+ * A Claude Project's conversation, read only: its project chat (the coordinator's) or a thread's, as claude.ai shows it,
+ * in the thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS
+ * while it is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page
+ * at a time. What it reads lives only in this view: nothing is kept when it closes. Nothing here acts on the conversation: answering, and everything else, happens on claude.ai.
+ */
+export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal, onRead }: RemoteThreadViewProps) {
   /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
   const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
+  const shownRead = useRef(read)
+  shownRead.current = read
+  const readDone = useRef(onRead)
+  readDone.current = onRead
   const [loadError, setLoadError] = useState<string | null>(null)
   const older = useAction()
   const links = useAction()
@@ -76,6 +82,7 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
       failed.current = false
       setRead((prev) => (prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
+      readDone.current?.()
     } catch (err) {
       if (mine !== seq.current) return
       failed.current = true
@@ -111,6 +118,8 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
     if (!earlier) return
     void older.run(async () => {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, earlier)
+      // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
+      if (shownRead.current?.earlier !== earlier) return
       const el = scrollRef.current
       fromEnd.current = el ? el.scrollHeight - el.scrollTop : null
       setRead((prev) => ({ messages: mergeMessages(page.messages, prev?.messages ?? []), earlier: page.earlier }))

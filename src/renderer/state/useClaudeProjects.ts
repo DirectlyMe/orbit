@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectRows, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import type { ChangeEvent, OrbitBridge, OutsideRow } from '../../shared/types'
 import { useDocumentVisible } from './attended'
@@ -20,10 +20,13 @@ export function useClaudeProjectsStatus(bridge: ClaudeProjectsBridge): ClaudePro
 /**
  * Claude Projects as the board's rows (claudeProjectRows) and where they stand. While `shown` (the board or a conversation
  * is in view) and the window can be seen, this window watches them, so main reads them again every minute; it stops when
- * either ends. `viewing` is the row whose conversation is open in Orbit: what it has shown there reads as seen, as
- * opening it on claude.ai would have marked it, until something newer comes (kept in this window only).
+ * either ends. markSeen(id) says a row's conversation was read in Orbit: it reads as seen on its card, as opening it on
+ * claude.ai would have marked it, until something newer comes (kept in this window only).
  */
-export function useClaudeProjects(bridge: ClaudeProjectsBridge, shown: boolean, viewing: string | null = null): { status: ClaudeProjectsStatus | null; rows: OutsideRow[] } {
+export function useClaudeProjects(
+  bridge: ClaudeProjectsBridge,
+  shown: boolean,
+): { status: ClaudeProjectsStatus | null; rows: OutsideRow[]; markSeen(id: string): void } {
   const status = useClaudeProjectsStatus(bridge)
   const visible = useDocumentVisible()
   const watching = shown && visible
@@ -33,15 +36,17 @@ export function useClaudeProjects(bridge: ClaudeProjectsBridge, shown: boolean, 
     return () => void bridge.claudeProjects.unwatch().catch(() => {})
   }, [bridge, watching])
   const read = useMemo(() => (status ? claudeProjectRows(status) : []), [status])
-  // Each row read in Orbit, and the activity it had then.
+  // Each row read in Orbit, and the activity its card had then.
   const [seen, setSeen] = useState<ReadonlyMap<string, string>>(new Map())
-  const viewed = viewing ? read.find((r) => r.id === viewing) : undefined
-  useEffect(() => {
-    if (viewed && seen.get(viewed.id) !== viewed.lastActivityAt) setSeen((s) => new Map(s).set(viewed.id, viewed.lastActivityAt))
-  }, [viewed, seen])
+  const latest = useRef(read)
+  latest.current = read
+  const markSeen = useCallback((id: string) => {
+    const at = latest.current.find((r) => r.id === id)?.lastActivityAt
+    if (at) setSeen((s) => (s.get(id) === at ? s : new Map(s).set(id, at)))
+  }, [])
   const rows = useMemo(
     () => read.map((r) => (r.seenAt === null && seen.get(r.id) === r.lastActivityAt ? { ...r, seenAt: r.lastActivityAt } : r)),
     [read, seen],
   )
-  return { status, rows }
+  return { status, rows, markSeen }
 }
