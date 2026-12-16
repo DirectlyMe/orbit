@@ -227,9 +227,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     shift: shiftTarget,
   }
   const forYouCount = useMemo(() => sectionTodos(orbit.todos, today).due.length, [orbit.todos, today])
+  const settingsOpen = settingsSection !== null
+  // Settings or setup over the content area: the view under it stays laid out, only unseen.
+  const covered = settingsOpen || asking
   // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
   // every minute while the board shows, uncovered by Settings or setup.
-  const claudeProjects = useClaudeProjects(bridge, view.kind === 'board' && settingsSection === null && !asking)
+  const claudeProjects = useClaudeProjects(bridge, view.kind === 'board' && !covered)
   // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
   const boardRows = useMemo(
     () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),
@@ -298,14 +301,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Settings covers the content area while the view under it stays mounted, hidden: an unsent draft, its attachments
   // and a live voice conversation are all still there on Back. Any change of view (a search hit, a link) leaves Settings
   // for it, and so does picking a tab, a pin or a hit for the view already under it.
-  const settingsOpen = settingsSection !== null
   const delegation = useDelegationControls(bridge, setSettingsSection)
   const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [])
   // A session opened from elsewhere (the bell) shows: Settings goes even when it was over that same session.
   const dismissSettings = useCallback(() => setSettingsSection(null), [])
   useEffect(() => setSettingsSection(null), [shownKey])
-  // Settings or setup over the content area: the view under it stays laid out, only unseen.
-  const covered = settingsOpen || asking
   const signals = useSignals(bridge, viewedRow, orbit.currentVisit)
   // Back and Escape hand focus back to the gear, which the page's controls held.
   const gearRef = useRef<HTMLButtonElement>(null)

@@ -18,3 +18,14 @@ export function useAttended(): boolean {
   }, [])
   return attended
 }
+
+/** Whether the window can be seen (not minimized, hidden or on another Space), re-checked as that changes. */
+export function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() => !document.hidden)
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
+  return visible
+}

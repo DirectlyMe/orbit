@@ -1453,7 +1453,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     // Like main: off unless turned on, else the seed's state (none seeded: no projects).
     claudeProjects: (() => {
       const status = async (): Promise<ClaudeProjectsStatus> =>
-        settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [], readAt: Date.now() })
+        settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [] })
       // Watching changes nothing here: nothing is read again on a timer.
       return { status, refresh: status, watch: async () => {}, unwatch: async () => {} }
     })(),
@@ -2314,7 +2314,7 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
   ]
   const claudeProjects: ClaudeProjectsStatus =
     name === 'ready'
-      ? { state: 'ready', projects, threads, readAt: now }
+      ? { state: 'ready', projects, threads }
       : { state: 'error', error: 'claude.ai refused your sign-in. Sign in again with Claude Code, then try again.', projects, threads }
   return { ...seed, claudeProjects, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
 }

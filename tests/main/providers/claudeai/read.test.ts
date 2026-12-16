@@ -175,7 +175,7 @@ describe('ClaudeProjectsService', () => {
     await s.refresh()
     expect(r.paths).toEqual(['/v1/code/channels?scope=all', '/v1/code/channels/chan_live1/threads'])
     const status = s.status()
-    expect(status).toMatchObject({ state: 'ready', readAt: 42 })
+    expect(status).toMatchObject({ state: 'ready' })
     if (status.state !== 'ready') throw new Error('not ready')
     expect(status.projects.map((p) => [p.id, p.archivedAt !== null])).toEqual([
       ['chan_live1', false],
@@ -246,6 +246,10 @@ describe('ClaudeProjectsService', () => {
     expect(s.status().state).toBe('error')
     r.fail = null
     reads = r.paths.length
+    s.watch(1)
+    s.unwatch(1)
+    expect(r.paths).toHaveLength(reads)
+    now += 10_000
     s.watch(1)
     expect(r.paths.length).toBeGreaterThan(reads)
     await s.refresh()

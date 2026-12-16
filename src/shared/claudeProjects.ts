@@ -51,7 +51,7 @@ export interface ClaudeProjectThread {
 export type ClaudeProjectsStatus =
   | { state: 'off' }
   | { state: 'loading' }
-  | { state: 'ready'; projects: ClaudeProject[]; threads: ClaudeProjectThread[]; readAt: number; warning?: string }
+  | { state: 'ready'; projects: ClaudeProject[]; threads: ClaudeProjectThread[]; warning?: string }
   | { state: 'error'; error: string; projects: ClaudeProject[]; threads: ClaudeProjectThread[] }
 
 /** claude.ai's page for a Claude Project, or for one of its threads. */

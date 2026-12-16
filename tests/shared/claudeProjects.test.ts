@@ -30,7 +30,7 @@ const thread = (id: string, status: ClaudeProjectThread['status'], over: Partial
   ...over,
 })
 
-const ready = (projects: ClaudeProject[], threads: ClaudeProjectThread[]): ClaudeProjectsStatus => ({ state: 'ready', projects, threads, readAt: NOW })
+const ready = (projects: ClaudeProject[], threads: ClaudeProjectThread[]): ClaudeProjectsStatus => ({ state: 'ready', projects, threads })
 
 /** Where each thread's row sits on the board, by thread id, and the coordinator card's column. */
 function placed(status: ClaudeProjectsStatus) {

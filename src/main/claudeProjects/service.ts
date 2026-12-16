@@ -12,6 +12,8 @@ import { parseProjects, parseThreads } from '../providers/claudeai/parse'
 
 /** How often a watched list is read again: a minute, well under what claude.ai's own web app asks. */
 export const POLL_MS = 60_000
+/** How soon a watch reads again after a failed read. */
+const RETRY_MS = 10_000
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
 interface ClaudeProjectsReader {
@@ -81,12 +83,14 @@ export class ClaudeProjectsService {
 
   /**
    * A window shows Claude Projects: they are read every POLL_MS until it unwatches (or closeAll), and at once when the
-   * last read failed or is older than that (a board shown again after a while). Watching again from one window is one watch.
+   * last read failed over RETRY_MS ago or is older than POLL_MS (a board shown again after a while). Watching again from one window is one watch.
    */
   watch(owner: number): void {
     this.watchers.add(owner)
     this.syncTimer()
-    if (this.current.state === 'error' || this.now() - this.readStartedAt >= POLL_MS) void this.refresh()
+    // A failed read is tried again sooner, but not on every show of the board: Try again is the way to ask at once.
+    const due = this.current.state === 'error' ? RETRY_MS : POLL_MS
+    if (this.now() - this.readStartedAt >= due) void this.refresh()
   }
 
   unwatch(owner: number): void {
@@ -126,7 +130,7 @@ export class ClaudeProjectsService {
         ...(failed.length > 0 ? [`The threads of ${names(failed)} could not be read: ${errorMessage((reads.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)}`] : []),
         ...(cut.length > 0 ? [`Some threads of ${names(cut)} were left out: claude.ai sent only the most recent.`] : []),
       ]
-      this.set({ state: 'ready', projects, threads, readAt: this.now(), ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) })
+      this.set({ state: 'ready', projects, threads, ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) })
     } catch (err) {
       if (reader !== this.reader) return
       const last = this.current.state === 'ready' || this.current.state === 'error' ? this.current : { projects: [], threads: [] }
