@@ -836,3 +836,22 @@ CREATE TABLE IF NOT EXISTS delegation_workers (
   corrected INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_lead ON delegation_workers(lead_id, seq);
+
+-- Only an agent-created Scratch child gets the exception to the project folder check.
+CREATE TABLE IF NOT EXISTS side_workspaces (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  parent_key TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  identity TEXT NOT NULL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  retired INTEGER NOT NULL DEFAULT 0
+);
+
+-- A result is a stable copy, independent of later revisions and expiry of the working folder.
+CREATE TABLE IF NOT EXISTS side_results (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  message_seq INTEGER NOT NULL,
+  folder TEXT NOT NULL,
+  files TEXT NOT NULL,
+  PRIMARY KEY (run_id, message_seq)
+);
