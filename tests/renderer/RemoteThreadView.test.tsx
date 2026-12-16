@@ -46,7 +46,7 @@ describe('RemoteThreadView', () => {
     const onRead = vi.fn()
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou onBack={vi.fn()} onOpenExternal={onOpenExternal} onRead={onRead} />)
     expect(await screen.findByText('Message d')).toBeInTheDocument()
-    expect(onRead).toHaveBeenCalledTimes(1)
+    expect(onRead).toHaveBeenCalledWith('2026-12-16T10:04:00Z')
     expect(shown()).toEqual(['Message c', 'Message d'])
     expect(screen.getByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()

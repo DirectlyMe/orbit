@@ -660,7 +660,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           needsYou={viewedRemote?.needsYou ?? false}
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
-                          onRead={() => cardId && claudeProjects.markSeen(cardId)}
+                          onRead={(upTo) => cardId && claudeProjects.markSeen(cardId, upTo)}
                         />
                       </div>
                     </div>

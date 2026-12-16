@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectRows, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
+import { msFromIso } from '../../shared/dates'
 import type { ChangeEvent, OrbitBridge, OutsideRow } from '../../shared/types'
 import { useDocumentVisible } from './attended'
 import { useBridgeRead } from './useBridgeRead'
@@ -20,13 +21,14 @@ export function useClaudeProjectsStatus(bridge: ClaudeProjectsBridge): ClaudePro
 /**
  * Claude Projects as the board's rows (claudeProjectRows) and where they stand. While `shown` (the board or a conversation
  * is in view) and the window can be seen, this window watches them, so main reads them again every minute; it stops when
- * either ends. markSeen(id) says a row's conversation was read in Orbit: it reads as seen on its card, as opening it on
- * claude.ai would have marked it, until something newer comes (kept in this window only).
+ * either ends. markSeen(id, upTo) says a row's conversation showed in Orbit up to a time: its card reads as seen while its
+ * activity is no newer, as opening it on claude.ai would have marked it (kept in this window only). A project's card
+ * counts its threads' activity too, so its chat alone clears it only when nothing newer happened in a thread.
  */
 export function useClaudeProjects(
   bridge: ClaudeProjectsBridge,
   shown: boolean,
-): { status: ClaudeProjectsStatus | null; rows: OutsideRow[]; markSeen(id: string): void } {
+): { status: ClaudeProjectsStatus | null; rows: OutsideRow[]; markSeen(id: string, upTo: string | null): void } {
   const status = useClaudeProjectsStatus(bridge)
   const visible = useDocumentVisible()
   const watching = shown && visible
@@ -36,16 +38,19 @@ export function useClaudeProjects(
     return () => void bridge.claudeProjects.unwatch().catch(() => {})
   }, [bridge, watching])
   const read = useMemo(() => (status ? claudeProjectRows(status) : []), [status])
-  // Each row read in Orbit, and the activity its card had then.
-  const [seen, setSeen] = useState<ReadonlyMap<string, string>>(new Map())
-  const latest = useRef(read)
-  latest.current = read
-  const markSeen = useCallback((id: string) => {
-    const at = latest.current.find((r) => r.id === id)?.lastActivityAt
-    if (at) setSeen((s) => (s.get(id) === at ? s : new Map(s).set(id, at)))
+  // Each row read in Orbit, and the time (ms) of the newest message it showed.
+  const [seen, setSeen] = useState<ReadonlyMap<string, number>>(new Map())
+  const markSeen = useCallback((id: string, upTo: string | null) => {
+    const ms = msFromIso(upTo)
+    if (ms !== null) setSeen((s) => ((s.get(id) ?? -Infinity) >= ms ? s : new Map(s).set(id, ms)))
   }, [])
   const rows = useMemo(
-    () => read.map((r) => (r.seenAt === null && seen.get(r.id) === r.lastActivityAt ? { ...r, seenAt: r.lastActivityAt } : r)),
+    () =>
+      read.map((r) => {
+        const upTo = seen.get(r.id)
+        const at = msFromIso(r.lastActivityAt)
+        return r.seenAt === null && upTo !== undefined && at !== null && upTo >= at ? { ...r, seenAt: r.lastActivityAt } : r
+      }),
     [read, seen],
   )
   return { status, rows, markSeen }

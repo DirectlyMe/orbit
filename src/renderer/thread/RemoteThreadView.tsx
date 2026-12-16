@@ -28,8 +28,8 @@ export interface RemoteThreadViewProps {
   needsYou: boolean
   onBack(): void
   onOpenExternal(url: string): void
-  /** A read of its newest messages showed: what its card holds of it has been seen. */
-  onRead?(): void
+  /** A read of its newest messages showed, up to the time of the newest (null when it has none): seen up to there. */
+  onRead?(upTo: string | null): void
 }
 
 /**
@@ -53,8 +53,6 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
 export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal, onRead }: RemoteThreadViewProps) {
   /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
   const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
-  const shownRead = useRef(read)
-  shownRead.current = read
   const readDone = useRef(onRead)
   readDone.current = onRead
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -82,7 +80,7 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
       failed.current = false
       setRead((prev) => (prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
-      readDone.current?.()
+      readDone.current?.(page.messages.at(-1)?.at ?? null)
     } catch (err) {
       if (mine !== seq.current) return
       failed.current = true
@@ -118,11 +116,14 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
     if (!earlier) return
     void older.run(async () => {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, earlier)
-      // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
-      if (shownRead.current?.earlier !== earlier) return
       const el = scrollRef.current
-      fromEnd.current = el ? el.scrollHeight - el.scrollTop : null
-      setRead((prev) => ({ messages: mergeMessages(page.messages, prev?.messages ?? []), earlier: page.earlier }))
+      const keep = el ? el.scrollHeight - el.scrollTop : null
+      setRead((prev) => {
+        // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
+        if (prev?.earlier !== earlier) return prev
+        fromEnd.current = keep
+        return { messages: mergeMessages(page.messages, prev.messages), earlier: page.earlier }
+      })
     })
   }
 
