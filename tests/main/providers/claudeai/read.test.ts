@@ -224,28 +224,30 @@ describe('ClaudeProjectsService', () => {
     expect(changes).toEqual(['loading', 'ready', 'off'])
   })
 
-  it('reads at once when watched again after its last read went stale, failed or not, not when it is fresh', async () => {
+  it('reads at once when watched again after its last read went stale or failed, not when it is fresh', async () => {
     const r = reader()
     let now = 1_000
     const t = timers()
     const s = new ClaudeProjectsService({ makeReader: () => r, now: () => now, setInterval: t.setInterval, clearInterval: t.clearInterval })
     s.setEnabled(true)
     await s.refresh()
-    const reads = r.paths.length
+    let reads = r.paths.length
     s.watch(1)
     s.unwatch(1)
     expect(r.paths).toHaveLength(reads)
+    // The read starts as the watch does (its first request is sent at once), with no refresh asked for.
     now += POLL_MS
     s.watch(1)
-    await s.refresh()
     expect(r.paths.length).toBeGreaterThan(reads)
+    await s.refresh()
     s.unwatch(1)
     r.fail = new Error('Orbit could not reach claude.ai. It will try again.')
     await s.refresh()
     expect(s.status().state).toBe('error')
     r.fail = null
-    now += POLL_MS
+    reads = r.paths.length
     s.watch(1)
+    expect(r.paths.length).toBeGreaterThan(reads)
     await s.refresh()
     expect(s.status().state).toBe('ready')
   })

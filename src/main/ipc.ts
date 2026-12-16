@@ -342,13 +342,13 @@ export interface IpcOptions {
    * codes. Without it every provider reads as off and Codex has no phones.
    */
   remoteControl?: RemoteControlService
+  /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
+  claudeProjects?: { status(): ClaudeProjectsStatus; refresh(): Promise<void>; watch(owner: number): void; unwatch(owner: number): void }
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
    * Without it the dot reads as off.
    */
-  /** Claude Projects (experimental): where they stand, and a read now. */
-  claudeProjects?: { status(): ClaudeProjectsStatus; refresh(): Promise<void>; watch(owner: number): void; unwatch(owner: number): void }
   dot?: { status(): DotStatus; refresh(): Promise<DotStatus>; board?(): DotBoard | null; taskIds?(): ReadonlySet<string> }
   /**
    * OpenRouter's key and spend (Settings > Providers). Without it OpenRouter reads as having no key, and a key cannot be
@@ -644,15 +644,13 @@ export function registerIpc(
     if (!remoteControl) throw new Error('Codex is not available, so there is no phone to pair.')
     return remoteControl.pair()
   })
-  // Settings > Experimental and the board: where Claude Projects stand. A window watches them while its board shows
-  // (one watch per window, ended by unwatch or when the window goes), so they are read again every minute only then.
+  // Settings > Experimental and the board: where Claude Projects stand. A window watches them while its board is in view,
+  // so they are read again every minute only then.
   handle('orbit:claudeProjects:status', (): ClaudeProjectsStatus => claudeProjects?.status() ?? { state: 'off' })
   handle('orbit:claudeProjects:refresh', async (): Promise<ClaudeProjectsStatus> => {
     await claudeProjects?.refresh()
     return claudeProjects?.status() ?? { state: 'off' }
   })
-  // Each window's watch and its release, by its contents, as terminals hold their pauses: released by unwatch, or when
-  // its page goes (closed, crashed or reloaded; a reloaded page watches again as its board mounts).
   // Ended by the window's unwatch, or by the app when its page goes (closeAll), as the thread views' watches are.
   handle('orbit:claudeProjects:watch', (e) => claudeProjects?.watch(e.sender.id))
   handle('orbit:claudeProjects:unwatch', (e) => claudeProjects?.unwatch(e.sender.id))

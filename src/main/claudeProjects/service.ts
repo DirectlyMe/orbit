@@ -81,12 +81,12 @@ export class ClaudeProjectsService {
 
   /**
    * A window shows Claude Projects: they are read every POLL_MS until it unwatches (or closeAll), and at once when the
-   * last read is older than that (a board shown again after a while). Watching again from the same window is one watch.
+   * last read failed or is older than that (a board shown again after a while). Watching again from one window is one watch.
    */
   watch(owner: number): void {
     this.watchers.add(owner)
     this.syncTimer()
-    if (this.now() - this.readStartedAt >= POLL_MS) void this.refresh()
+    if (this.current.state === 'error' || this.now() - this.readStartedAt >= POLL_MS) void this.refresh()
   }
 
   unwatch(owner: number): void {
