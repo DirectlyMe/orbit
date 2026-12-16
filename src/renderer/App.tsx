@@ -42,12 +42,15 @@ import { ModelsProvider } from './state/useModels'
 import { OpenRouterProvider } from './state/useOpenRouter'
 import { useOrbit } from './state/useOrbit'
 import { useToday } from './state/useToday'
+import { HistoryButtons } from './tabs/HistoryButtons'
+import { useSignals, Signals } from './state/signals'
 import { NavTabs } from './tabs/NavTabs'
 import { PinnedRow } from './tabs/PinnedRow'
 import { pinnedTabs } from './tabs/pinnedTabs'
 import { readHomeFolder, readPermission, SessionComposer } from './composer/SessionComposer'
 import type { ComposerMode, ShiftTarget } from './composer/SessionComposer'
-import { newDraft, updateDraft, useDrafts } from './composer/drafts'
+import { sessionKey } from '../shared/thread'
+import { moveDraft, newDraft, updateDraft, useDrafts } from './composer/drafts'
 import { useStartingChoice } from './composer/send'
 import type { Draft } from './composer/drafts'
 import { familyPanelProps } from './thread/FamilyTabs'
@@ -196,6 +199,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   )
   // Each session's unsent reply, likewise, for a return from another session, card or page.
   const threadDrafts = useDrafts()
+  // Held replies can move a session while another view is open. The active thread also follows voice.
+  useEffect(() => bridge.onChange((event) => {
+    if (event.kind !== 'thread' || !event.movedTo || event.key === sessionKey(event.movedTo)) return
+    moveDraft(threadDrafts, event.key, sessionKey(event.movedTo))
+  }), [bridge, threadDrafts])
   // The host filter, kept here so the board, Sites and a search landing share it.
   const hostFilter = useHostFilter()
   const [host, setHost] = hostFilter
@@ -288,6 +296,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   useEffect(() => setSettingsSection(null), [shownKey])
   // Settings or setup over the content area: the view under it stays laid out, only unseen.
   const covered = settingsOpen || asking
+  const signals = useSignals(bridge, viewedRow, orbit.currentVisit)
   // Back and Escape hand focus back to the gear, which the page's controls held.
   const gearRef = useRef<HTMLButtonElement>(null)
   const closeSettings = useCallback(() => {
@@ -417,7 +426,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // rail fold or width that could not be saved (the rail is back as it was) or read, while the rail shows or Settings
   // (with its Left nav row) does.
   const railError = layout === 'left' || settingsOpen ? (orbit.railLabelsError ?? orbit.railWidthError) : null
-  const shellError = orbit.error ?? railError
+  const shellError = orbit.error ?? railError ?? signals.error
   const errorLine = shellError && (
     <Text variant="body-sm" tone="system-destructive" role="alert" className={styles.error}>
       {shellError}
@@ -430,6 +439,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     <OpenExternal.Provider value={orbit.openExternal}>
     <OpenLink.Provider value={orbit.openLink}>
     <DelegationControls.Provider value={delegation}>
+    <Signals.Provider value={signals.value}>
     <SessionNames.Provider value={sessionName}>
       {/* While setup shows, dialogs (rendered under document.body, outside the inert parts) and Settings' Escape stand down. */}
       <SetupCovers.Provider value={asking}>
@@ -479,6 +489,15 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
           <div className={styles.pane}>
             <div className={styles.strip} {...inertWhen(asking)}>
               <PinnedRow
+                start={
+                  <HistoryButtons
+                    back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
+                    forward={settingsOpen ? null : orbit.navigate(1)}
+                    blocked={asking}
+                    toggle={covered ? null : signals.toggle}
+                    unread={signals.unread}
+                  />
+                }
                 pins={pins}
                 labels={orbit.topLabels}
                 selected={settingsOpen ? null : pinnedSelected}
@@ -625,6 +644,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             key={viewKey(view)}
                             bridge={bridge}
                             sessionRef={view.ref}
+                            visit={orbit.currentVisit}
                             opened={orbit.opened}
                             drafts={threadDrafts}
                             sideCosts={sideCosts}
@@ -636,7 +656,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             wideDefault={orbit.threadWidth === 'wide'}
                             onBack={() => void orbit.select(backToShift ? shiftRunView(backToShift) : BOARD)}
                             {...(backToShift ? { backTo: 'Shift' } : {})}
-                            onShow={(ref) => void orbit.select(sessionView(ref), null, 'continuation')}
+                            onShow={(ref) => void orbit.select(sessionView(ref), null, view.ref)}
                             // New Child Session starts under the card's top session, so it joins this card's tabs. A card
                             // whose top keeps one conversation of its own (the dot) takes none: no button, no `/clear`.
                             parent={family && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}
@@ -735,6 +755,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
         </ImageViewer>
       </SetupCovers.Provider>
     </SessionNames.Provider>
+    </Signals.Provider>
     </DelegationControls.Provider>
     </OpenLink.Provider>
     </OpenExternal.Provider>

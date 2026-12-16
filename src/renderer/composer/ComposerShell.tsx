@@ -63,7 +63,7 @@ export interface ComposerShellProps extends ShellProps {
    */
   onSend(text: string, images: Attachment[], command?: string): Promise<unknown>
   /** Runs a `!` message's command instead of sending it (replying); the attached files stay for the next send. */
-  onShell?: ((command: string) => Promise<unknown>) | undefined
+  onShell?: ((command: string, watched?: boolean) => Promise<unknown>) | undefined
   warmShell?: (() => void) | undefined
   /** False while the mode is not ready to send, without a reason to show. */
   canSend?: boolean
@@ -239,14 +239,15 @@ export function ComposerShell({
     if (typingShell) warmShell?.()
   }, [typingShell]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const send = () => {
+  const send = (watched = false) => {
     if (!canSend) return
     slash.sendOrRun(text, () => {
       const message = text.trim()
       if (command !== null) {
         void run(async () => {
           if (!command) throw new Error(EMPTY_COMMAND)
-          await onShell!(command)
+          if (watched) await onShell!(command, true)
+          else await onShell!(command)
           setText('')
         })
         return
@@ -304,13 +305,13 @@ export function ComposerShell({
           onKeyDown={onKeyDown}
         />
         <div className={styles.row}>
-          <HStack gap="gap-xs" align="center" className={styles.pickers}>
+          <HStack gap="gap-sm" align="center" className={styles.pickers}>
             {attach && <PlusMenu focusBox={() => slash.boxProps.ref.current?.focus()} attachments={attachments} folders={folders} disabled={sending} label={label} />}
             {pickers}
           </HStack>
           {/* The row's right end: the session's cost, then voice and Send. It never wraps, and stays
               on the row's first line however the controls before it wrap (extra-folder chips), so it never moves. */}
-          <HStack gap="gap-xs" align="center" className={styles.actions}>
+          <HStack gap="gap-sm" align="center" className={styles.actions}>
             {cost}
             {shift && (
               <HoverTooltip inline focusable={false} content="Add to a shift">
@@ -324,6 +325,11 @@ export function ComposerShell({
                   onClick={() => void addToShift(shift)}
                 />
               </HoverTooltip>
+            )}
+            {command && (
+              <Button size="xs" hierarchy="ghost" disabled={!canSend} title="Run as a check. Keep output local and show failures on Home." onClick={() => send(true)}>
+                Watch
+              </Button>
             )}
             {voice.available && <VoiceControls voice={voice} label={label} />}
             {showStop ? (
@@ -348,7 +354,7 @@ export function ComposerShell({
                 aria-label={labelled('Send', label)}
                 className={styles.round}
                 disabled={!canSend}
-                onClick={send}
+                onClick={() => send()}
               />
             )}
           </HStack>
@@ -369,7 +375,7 @@ export function ComposerShell({
       ) : (
         (command !== null || note) && (
           <Text variant="body-xs" tone="tertiary" className={styles.line}>
-            {command !== null ? SHELL_NOTE : note}
+            {command !== null ? <><span>{SHELL_NOTE}</span>{command && " · Watch keeps the output here instead."}</> : note}
           </Text>
         )
       )}
@@ -447,7 +453,7 @@ function VoiceControls({ voice, label }: { voice: Pick<ComposerVoice, 'on' | 'mu
         iconOnly
         startIcon={<PhoneOff color="var(--fg-system-destructive)" />}
         aria-label={labelled('End voice', label)}
-        className={styles.round}
+        className={styles.endVoice}
         onClick={voice.end}
       />
       {endTip.tooltip}

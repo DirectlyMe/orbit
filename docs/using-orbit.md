@@ -11,6 +11,18 @@ See the [README](../README.md#install) for installation and the [feature table](
 - Press **⌘K** or use Search in the top bar to find sessions, tasks, sites and agents. Use the provider filter above the board to narrow the cards. Pins stay out of Previous work, and a pinned side session opens its own thread from Home.
 - In **Settings › General**, choose text or icons independently for the top and left navigation. Drag the right edge of the left sidebar to resize it, or collapse it to icons.
 
+Use **←** and **→** beside the pins to go back and forward across pages and sessions, including side sessions. The shortcuts are **⌥⌘[** and **⌥⌘]**. Click the envelope or press **⌥⌘U** to leave a quiet unread reminder on Home. Reopening the session clears the reminder.
+
+## Watch a check or open a local preview
+
+Type a command starting with `!` in a session, then choose **Watch**. You can also choose **Watch** on a runnable shell snippet. The command runs in the session folder. Home shows running checks and failures. Passing output folds up. Expand a result to read it or choose **Dismiss** to remove it. A newer result for the same command replaces the previous one on Home.
+
+Enter still runs an ordinary `!` command and includes the output with your next message. Watched results stay local until you choose what to share. **Draft a fix** adds the failed command and the end of its output to your draft. **Copy handoff** lets you paste that request into another session. Review it before sending. Quitting Orbit ends checks and clears their results.
+
+Programs that report activity using OSC 7501 in an Orbit terminal or command can show progress and questions on Home and in the thread. Open the session to respond in the originating program. Reports cannot grant approval.
+
+**Preview** opens a local listening port in your browser. Option-click for HTTPS. Orbit checks the processes behind a session’s commands, terminals and dedicated Claude process. A port can belong to a service without a web page. A detached process or a provider server shared by several sessions may have no preview.
+
 ## Approve requests and see alerts
 
 Use **Approve?** on a card in **Needs you** to approve a pending request. Open the thread to review the full request, deny it or answer a question. See the [provider table](https://jinkxed.github.io/orbit/features.html#supported) for approvals in sessions started outside Orbit.
@@ -30,6 +42,8 @@ Use **Settings › Delegation** to choose a default and allow individual models 
 
 The lead decides when to delegate. Sharing context and checking results uses tokens, so even Economy can cost more for a small task. Workers inherit the lead's permissions. If cross-provider delegation is enabled, workers on other providers can receive task prompts and project data.
 
+For a standalone site, document or analysis, the agent can start a **Scratch** side session on any provider. Orbit copies selected files from the starting folder into a fresh workspace and returns a copy of the files in `output/` when the agent collects the reply. Revisions can use the same workspace. Earlier copies stay available. Once a collected session has been marked done and inactive for 90 days, Orbit can remove its working folder. Project work still defaults to the starting folder.
+
 Side sessions stay under their parent card and have their own done checks. Use the parent's check and choose **Mark all done** to finish the parent and its side sessions together. If the parent is already done, click its check again to finish any remaining side sessions. Marking a session done leaves a running turn working.
 
 ## Organize tasks and run a shift
@@ -40,11 +54,13 @@ Use **Add to a shift** from a prompt box to queue project work for Night shift. 
 
 Each shift task runs in a separate git worktree on its own local branch. Add an optional check such as a test command. A failed check gets one repair attempt. Open the shift's morning brief to see requests that need you, failed checks and completed work. A week after the run, Orbit removes the task's worktree and check logs. Unclaimed work is saved to its branch before cleanup, and the branch stays until the work is merged.
 
-## Read the weekly usage ratio
+## Read the agent hours ratio
 
-The ratio next to provider usage divides this week’s active agent hours by your capacity through today. By default, capacity starts at 8 hours on Monday, reaches 16 on Tuesday and grows to 40 by Friday. It stays at 40 through Sunday. Each day counts in full from midnight Eastern.
+The ratio next to provider usage divides active agent hours over the last seven days by a fixed 40-hour workweek. For example, 80 active hours gives you 2.00×. The window moves throughout the day and includes nights and weekends. Your shift schedule has no effect on it.
 
-In **Settings › Schedule**, you can adjust **Eligible hours** and **Planned leave (hours)** for the current week. Orbit subtracts leave and spreads the remaining hours evenly across the five weekdays. Last week’s ratio uses that week’s full adjusted capacity.
+Hover over the ratio or open **Settings › Schedule** to compare the last 168 hours with the 168 hours immediately before them. An asterisk marks incomplete records. Orbit shows the percentage change when both periods have complete records and the previous period has activity.
+
+After an upgrade from eight-day history, the previous period may be marked incomplete for six days, or longer if a session spans the old cutoff. Orbit rereads available session records, but older waits may be missing.
 
 Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours.
 

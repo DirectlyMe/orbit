@@ -1,5 +1,5 @@
 import type { ListHits } from './search'
-import type { ShellRun } from './shell'
+import type { ShellRun, Activities, Preview } from './shell'
 import type { TerminalInfo, TerminalKind, TerminalMenuAction } from './terminal'
 import type { FileListing } from './files'
 import type { GitProgress } from './git'
@@ -83,9 +83,9 @@ export type ChangeEvent =
    * A session's record changed. When a reply Orbit held for it went out: `movedTo` is the session it continues in, and
    * `sent` the text delivered (every held message, joined as one reply).
    */
-  | { kind: 'thread'; key: string; movedTo?: SessionRef; sent?: string }
-  /** The shell commands Chad ran in a session's thread view (`!cmd`) changed: `shells` is them all now, by session key. */
-  | { kind: 'shells'; key: string; shells: ShellRun[] }
+  | { kind: 'thread'; key: string; movedTo?: SessionRef; sent?: string; replyError?: string }
+  /** The shell commands Chad ran in a session's thread view (`!cmd`) changed. Output-only updates include just the running commands. */
+  | { kind: 'shells'; key: string; shells: ShellRun[]; outputOnly?: boolean }
   /** A session's terminals changed (one opened or ended, or became busy or idle): `terminals` is them all now, by session key. */
   | { kind: 'terminals'; key: string; terminals: TerminalInfo[] }
   /** A theme file was added, edited or removed. */
@@ -769,7 +769,11 @@ export interface OrbitBridge {
      * Runs a shell command (`!cmd`) in the session's folder through Chad's login shell; starts no turn. It shows in the
      * thread as it runs, and his next reply carries it and its output to the agent. Rejects when the folder is unknown.
      */
-    shell(ref: SessionRef, command: string): Promise<void>
+    shell(ref: SessionRef, command: string, watched?: boolean): Promise<void>
+    dismissCheck(ref: SessionRef, id: string): Promise<void>
+    activity(): Promise<Activities>
+    previews(ref: SessionRef): Promise<Preview[]>
+    openPreview(ref: SessionRef, preview: Preview, https: boolean): Promise<void>
     /** Stops the shell commands running in the session, or only the one `runId` names. */
     stopShell(ref: SessionRef, runId?: string): Promise<void>
     /** Starts reading the terminal environment shell commands run with (a `!` was typed), so the first one does not wait. */
@@ -995,7 +999,7 @@ export interface OrbitBridge {
     get(): Promise<DiscoveredModels>
   }
   hours: {
-    /** This week's agent hours, capacity through today and ratio, plus last week's final ratio. */
+    /** Active agent time in the last seven days and the preceding seven. */
     get(): Promise<WeekHours>
   }
   /** A session's terminal panel (shared/terminal.ts). */

@@ -31,7 +31,7 @@ describe('useOrbit refresh', () => {
     await waitFor(() => expect(result.current.ready).toBe(true))
     await act(async () => result.current.viewSession({ type: 'outside', id: 'o1' }))
     const ref = { type: 'run' as const, id: 'r1' }
-    await act(async () => result.current.select({ kind: 'session', ref }, null, 'continuation'))
+    await act(async () => result.current.select({ kind: 'session', ref }, null, { type: 'outside', id: 'o1' }))
     expect(clear).toHaveBeenCalledExactlyOnceWith({ type: 'outside', id: 'o1' })
     await act(async () => result.current.viewSession(ref))
     expect(clear).toHaveBeenLastCalledWith(ref)
@@ -280,4 +280,16 @@ describe('keep', () => {
     const first = [{ id: 'a' }]
     expect(keep(undefined, first)).toBe(first)
   })
+})
+
+it('a late reply updates only its own history entry after leaving the session', async () => {
+  const { bridge } = setup()
+  const { result } = renderHook(() => useOrbit(bridge))
+  await waitFor(() => expect(result.current.ready).toBe(true))
+  const from = { type: 'outside' as const, id: 'o1' }
+  await act(async () => result.current.viewSession(from))
+  await act(async () => result.current.select({ kind: 'board' }))
+  await act(async () => result.current.select({ kind: 'session', ref: { type: 'run', id: 'r1' } }, null, from))
+  expect(result.current.view.kind).toBe('board')
+  expect(await bridge.settings.get('ui.selected')).toBe('board')
 })

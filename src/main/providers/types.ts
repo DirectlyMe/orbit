@@ -7,7 +7,11 @@ import type { Skill } from '../skills/discover'
 export type { NormalizedEvent, Provider, RequestAnswer }
 
 // Recheck at preparation boundaries. Reserve the one allowed correction only on dispatch.
-export type DeliveryGuard = (dispatch?: boolean) => void
+export interface DeliveryGuard {
+  (dispatch?: boolean): void
+  /** A refused file handoff must be sent anew. Replaying its prompt alone loses the staged inputs. */
+  requiresFreshInputs?: boolean
+}
 
 // Only the provider receives this hook. Call after asynchronous preparation, immediately before dispatch.
 export interface OutgoingMessage extends UserMessage {
@@ -262,6 +266,8 @@ export interface StopOutcome {
 }
 
 export interface ProviderAdapter {
+  /** Only a dedicated per-session process. Never a server shared between runs. */
+  previewPid?(runId: string): number | undefined
   readonly provider: Provider
   /**
    * Starts a session with its first message (its images as saved under Orbit's attachments folder). `signal` is the

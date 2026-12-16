@@ -1,12 +1,12 @@
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
-import { useCallback, useState } from 'react'
-import { capacityKey, DEFAULT_CAPACITY, parseCapacity, validCapacity, DAY_SHORT, defaultSchedule, isTime, minutesOf, parseSchedule, SCHEDULE_KEY } from '../shared/schedule'
+import { useState } from 'react'
+import { DAY_SHORT, defaultSchedule, isTime, minutesOf, parseSchedule, SCHEDULE_KEY } from '../shared/schedule'
 import type { WeekHours, WorkSchedule } from '../shared/schedule'
 import type { OrbitBridge } from '../shared/types'
 import { SettingsError } from './HousekeepingPicker'
 import styles from './Settings.module.css'
 import { useSettingsChoice } from './state/useSettingsChoice'
-import { coverage, formatRatio, hoursSummary } from './usage/format'
+import { coverage, hoursSummary } from './usage/format'
 import { useWeekHours } from './usage/useWeekHours'
 
 type Settings = OrbitBridge['settings']
@@ -29,8 +29,6 @@ const timesProblem = (start: string, end: string) => {
   return minutesOf(end) > minutesOf(start) ? null : 'End must be after start'
 }
 
-const hoursLine = (h: WeekHours) => `${hoursSummary(h)} · ${formatRatio(h.ratio)}`
-
 /** A row of day buttons, Sun to Sat, each pressed while its day is on; a press turns it on or off (the days kept in order). */
 export function DayToggles({ label, days, onChange }: { label: string; days: readonly number[]; onChange(days: number[]): void }) {
   const toggle = (day: number) => onChange(days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b))
@@ -48,45 +46,18 @@ export function DayToggles({ label, days, onChange }: { label: string; days: rea
   )
 }
 
-function CapacitySettings({ settings, week }: { settings: Settings; week: WeekHours }) {
-  const key = capacityKey(week.weekStart)
-  const read = useCallback(async (s: Settings) => parseCapacity(await s.get(key)), [key])
-  const { value, write, error, loaded } = useSettingsChoice(settings, DEFAULT_CAPACITY, read)
-  const [draft, setDraft] = useState<{ eligible: string; leave: string } | null>(null)
-  const fields = draft ?? { eligible: String(value.eligible), leave: String(value.leave) }
-  const change = (field: keyof typeof fields, text: string) => {
-    const next = { ...fields, [field]: text }
-    const eligible = Number(next.eligible)
-    const leave = Number(next.leave)
-    if (!next.eligible || !next.leave || !validCapacity({ eligible, leave })) {
-      setDraft(next)
-      return
-    }
-    setDraft(null)
-    write({ eligible, leave }, [[key, JSON.stringify({ eligible, leave })]])
-  }
+function AgentHours({ hours }: { hours: WeekHours }) {
+  const { periods, totals, detail } = hoursSummary(hours)
   return (
     <>
       <div className={styles.row}>
-        <Text variant="body-sm" tone="secondary">This week</Text>
-        <Text variant="body-sm" tone="primary" role="status">{hoursLine(week)}</Text>
+        <Text variant="body-sm" tone="secondary">Agent hours</Text>
+        <Text variant="body-sm" tone="primary" role="status">{periods}</Text>
       </div>
+      <Text variant="body-sm" tone="secondary">{totals}{detail && ` · ${detail}`}</Text>
       <Text variant="body-sm" tone="secondary">
-        The ratio uses capacity through today. Orbit spreads this week’s eligible hours minus leave evenly across five weekdays. Each counts from midnight Eastern. The schedule above applies to shifts.
+        Each ratio divides active agent hours by 40. Both periods include nights and weekends. The schedule above applies to shifts. {coverage}
       </Text>
-      {(['eligible', 'leave'] as const).map((field) => {
-        const label = field === 'eligible' ? 'Eligible hours' : 'Planned leave (hours)'
-        return (
-          <div key={field} className={styles.row}>
-            <Text variant="body-sm" tone="secondary">{label}</Text>
-            <Input type="number" min={0} max={40} step="any" aria-label={label} className={styles.time}
-              disabled={!loaded} value={fields[field]} onChange={(e) => change(field, e.target.value)} />
-          </div>
-        )
-      })}
-      {draft && <SettingsError error="Enter 0 to 40 eligible hours and leave within those hours." />}
-      {error && <SettingsError error={error} />}
-      <Text variant="body-sm" tone="secondary">{week.partial && 'Some execution records are incomplete. '}{coverage}</Text>
     </>
   )
 }
@@ -146,7 +117,7 @@ export function ScheduleSettings({ settings }: { settings: Settings }) {
           hierarchy="secondary"
         />
       </div>
-      {week && <CapacitySettings key={week.weekStart} settings={settings} week={week} />}
+      {week && <AgentHours hours={week} />}
       {error && <SettingsError error={error} />}
     </div>
   )

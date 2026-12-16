@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { msFromIso } from '../shared/dates'
-import { capacityKey, capacityMs, capacityToDateMs, parseCapacity, weekHours, weekStart, type WeekHours } from '../shared/schedule'
+import type { WeekHours } from '../shared/schedule'
 import { OUTSIDE_STALE_AFTER_MS } from '../shared/status'
 import type { Provider } from '../shared/types'
 import { inBatches, watchedLastTurn } from './outside/observe'
@@ -17,15 +17,12 @@ import {
   type SessionToScan,
 } from './store/agentTurns'
 import { stmt, transaction } from './store/db'
-import { getSetting } from './store/settings'
+import { getSetting, HOURS_WAITS_SINCE } from './store/settings'
 
-/**
- * The normal ledger horizon covers a full week plus a day for daylight-saving shifts. A late rollover temporarily
- * extends the scan through the closing week, then restores normal retention once its ratio is saved.
- */
-export const HOURS_HORIZON_MS = 8 * 24 * 60 * 60_000
+const PERIOD_MS = 7 * 24 * 60 * 60_000
+export const HOURS_HORIZON_MS = 2 * PERIOD_MS
 
-/** How long a get() answers with the last result, while capacity and the week's start are unchanged. */
+/** A second view can share a recent scan between the renderer's minute ticks. */
 export const HOURS_REUSE_MS = 30_000
 
 /**
@@ -82,21 +79,18 @@ function backgroundBlocks(record: TurnsRecord): BackgroundBlock[] {
   return blocks
 }
 
-/** Keep unreadable sessions due. A failure can affect either side of a rollover. */
+/** Keep unreadable sessions due. A missing record can affect both periods. */
 export async function scanOutsideTurns(deps: {
   db: DatabaseSync
   readHistory: ReadTurns
   now?: number
-  horizon?: number
-  closing?: { start: number; end: number }
   log?: (message: string) => void
-  onGap?: (activity: number) => void
-}): Promise<boolean> {
+  onGap?: (session: SessionToScan) => void
+}): Promise<void> {
   const { db, readHistory } = deps
   const now = deps.now ?? Date.now()
-  const horizon = deps.horizon ?? now - HOURS_HORIZON_MS
+  const horizon = now - HOURS_HORIZON_MS
   const log = deps.log ?? console.warn
-  let closingComplete = true
   const read: { session: SessionToScan; turns: OutsideTurn[]; blocks: BackgroundBlock[]; readAgain: boolean; partial: boolean }[] = []
   await inBatches(sessionsToScan(db, horizon), () => false, async (session) => {
     let incomplete = true
@@ -112,34 +106,16 @@ export async function scanOutsideTurns(deps: {
     } catch {
       log(`[orbit] agent hours: could not read a ${session.provider} record`)
     }
-    if (incomplete) {
-      deps.onGap?.(session.mark)
-      if (deps.closing) {
-        const row = stmt(db, 'SELECT session_started_at FROM external_sessions WHERE provider = ? AND native_ref = ?')
-          .get(session.provider, session.nativeRef)
-        if (!row?.session_started_at || Number(row.session_started_at) < deps.closing.end) closingComplete = false
-      }
-    }
+    if (incomplete) deps.onGap?.(session)
   })
   transaction(db, () => {
     for (const { session: s, turns, blocks, readAgain, partial } of read) {
       upsertOutsideTurns(db, s.provider, s.nativeRef, turns)
       upsertBackground(db, s.provider, s.nativeRef, blocks)
-      if (!readAgain) markTurnsRead(db, s.provider, s.nativeRef, s.mark, partial)
+      if (!readAgain) markTurnsRead(db, s.provider, s.nativeRef, s.mark, partial, horizon)
     }
     pruneAgentTurns(db, horizon)
   })
-  return closingComplete
-}
-
-// Never compare the old schedule/reset snapshots with active execution.
-const VERSION = 2
-
-interface SavedWeek {
-  start: number
-  /** Full week, even if Orbit last ran early in the week. */
-  capacity: number
-  previousRatio: number | null
 }
 
 export function createHours(deps: {
@@ -152,60 +128,45 @@ export function createHours(deps: {
   const { db } = deps
   const clock = deps.now ?? Date.now
   const log = deps.log ?? console.warn
-  let saved = db.prepare(`SELECT week_start AS start, capacity_ms AS capacity, previous_ratio AS previousRatio
-    FROM weekly_hours WHERE version=?`).get(VERSION) as SavedWeek | undefined
   let pending: Promise<WeekHours> | null = null
-  let last: { at: number; capacity: number; hours: WeekHours } | null = null
+  let last: { at: number; hours: WeekHours } | null = null
+  const waitsSince = Number(getSetting(db, HOURS_WAITS_SINCE))
 
-  async function read(now: number, start: number, capacity: number, throughToday: number): Promise<WeekHours> {
-    const closing = saved?.start === weekStart(start - 1) ? saved : null
-    const horizon = now - HOURS_HORIZON_MS
-    let previousRatio = saved?.start === start ? saved.previousRatio : null
+  async function read(now: number): Promise<WeekHours> {
+    const split = now - PERIOD_MS
     let partial = false
+    let previousPartial = false
     try {
-      const discovered = !closing || (await deps.discoverOutsideSessions?.()) !== false
-      const complete = await scanOutsideTurns({
-        db, readHistory: deps.readHistory, now, horizon: Math.min(horizon, closing?.start ?? horizon), log,
-        closing: closing ? { start: closing.start, end: start } : undefined,
-        onGap: (at) => { if (at >= start) partial = true },
+      const discovered = (await deps.discoverOutsideSessions?.()) !== false
+      await scanOutsideTurns({
+        db, readHistory: deps.readHistory, now, log,
+        onGap: (session) => {
+          if (session.mark >= split) partial = true
+          const row = stmt(db, 'SELECT session_started_at FROM external_sessions WHERE provider = ? AND native_ref = ?')
+            .get(session.provider, session.nativeRef)
+          if (!row?.session_started_at || Number(row.session_started_at) < split) previousPartial = true
+        },
       })
-      if (closing && discovered && complete && closing.capacity > 0) {
-        const prior = execution(db, closing.start, start, now)
-        if (!prior.partial) previousRatio = prior.agentMs / closing.capacity
-      }
-      if (discovered && complete && (saved?.start !== start || saved.capacity !== capacity)) {
-        transaction(db, () => {
-          stmt(db, `INSERT OR REPLACE INTO weekly_hours (id,week_start,schedule,version,capacity_ms,previous_ratio)
-            VALUES (1,?,'{}',?,?,?)`).run(start, VERSION, capacity, previousRatio)
-          if (closing && closing.start < horizon) pruneAgentTurns(db, horizon)
-        })
-        saved = { start, capacity, previousRatio }
-      }
-      if (!discovered) partial = true
+      if (!discovered) partial = previousPartial = true
     } catch {
-      partial = true
-      log('[orbit] agent hours: incomplete weekly refresh')
+      partial = previousPartial = true
+      log('[orbit] agent hours: incomplete rolling refresh')
     }
-    const current = execution(db, start, now, now)
-    const hours = weekHours(current.agentMs, throughToday, start, previousRatio)
-    if (partial || current.partial) {
-      hours.partial = true
-      hours.previousRatio = null
-    }
-    last = { at: now, capacity, hours }
+    const current = execution(db, split, now, now, waitsSince)
+    const previous = execution(db, now - HOURS_HORIZON_MS, split, now, waitsSince)
+    const hours: WeekHours = { agentMs: current.agentMs, previousAgentMs: previous.agentMs }
+    if (partial || current.partial) hours.partial = true
+    if (previousPartial || previous.partial) hours.previousPartial = true
+    last = { at: now, hours }
     return hours
   }
 
   return {
     async get() {
       const now = clock()
-      const start = weekStart(now)
-      const capacity = capacityMs(parseCapacity(getSetting(db, capacityKey(start))))
-      const throughToday = capacityToDateMs(capacity, now)
       while (pending) await pending
-      if (last && now >= last.at && now - last.at < HOURS_REUSE_MS &&
-          start === last.hours.weekStart && capacity === last.capacity && throughToday === last.hours.humanMs) return last.hours
-      pending = read(now, start, capacity, throughToday).finally(() => (pending = null))
+      if (last && now >= last.at && now - last.at < HOURS_REUSE_MS) return last.hours
+      pending = read(now).finally(() => (pending = null))
       return pending
     },
   }

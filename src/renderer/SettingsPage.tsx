@@ -51,7 +51,7 @@ const onlyShown = (s: (typeof SECTIONS)[number]): boolean => 'onlyShown' in s &&
  * Settings as a page in the content area: a sidebar on its own surface (Back, the title, the section nav) and the
  * chosen section's rows beside it, each side scrolling on its own. General holds the default agent, the tab layout and labels,
  * how wide a session's thread opens, whether new sessions open, the housekeeping backend, and the version with Check for updates; Providers each agent's
- * presence, whether it is shown, and its usage; Schedule the shift schedule and weekly capacity,
+ * presence, whether it is shown, and its usage; Schedule the shift schedule and rolling agent hours,
  * with this week's; Shifts when Night shift runs, the model shifts use and whether the Mac stays awake; Approvals the
  * Claude and Codex approval hooks; then Tasks,
  * Appearance, Voice, Export (where session history lives and how to reach it without Orbit), and Experimental (the

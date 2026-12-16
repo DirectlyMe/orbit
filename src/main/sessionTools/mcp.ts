@@ -91,6 +91,11 @@ const WAIT_DESCRIPTION =
   'True to wait until its turn ends and get its whole reply back in this call; false (default) to return at once ' +
   `while it works on its own (then ${WAIT_TOOL} or ${LIST_TOOL} for its reply).`
 
+const INPUTS = {
+  type: 'array', items: { type: 'string' },
+  description: 'For Scratch only. Files or folders relative to your working folder to copy in. No links, protected files or paths outside it. Up to 256 entries including folders, 20 MiB per file, 100 MiB total.',
+}
+
 const TOOLS = [
   {
     name: START_TOOL,
@@ -100,7 +105,9 @@ const TOOLS = [
       'parallel, shows on this session\'s card in Orbit, and knows nothing of this conversation: write the prompt as a ' +
       'complete, self-contained task (what to do, where, what done looks like). By default it runs on this session\'s ' +
       'provider, model and folder; choose another provider or model when asked or authorized by Orbit automatic delegation. It runs with this session\'s ' +
-      'permissions. Unless this session runs with full permissions, a folder outside its own is only for a Claude ' +
+      'permissions. For a standalone deliverable (a site, document or analysis), use workspace="scratch" with optional inputs. ' +
+      'Orbit makes a fresh working folder for any provider and returns copies of output/ with the reply. Use the returned paths for links. ' +
+      'For project work keep the default workspace. For a named folder, unless this session runs with full permissions, a folder outside its own is only for a Claude ' +
       `side session started by a Claude session (never one on or from ${FENCED_PROVIDERS}), and never the home folder ` +
       'or above, or a protected location (git, agent settings, CI). When a refusal gives the user a next step (start it ' +
       'from this session\'s + in Orbit), tell the user that step. Returns its orbit:// link, which opens it in Orbit.',
@@ -111,7 +118,9 @@ const TOOLS = [
         provider: { type: 'string', enum: [...CLI_PROVIDERS], description: 'The agent to run it on (gemini is Antigravity). Default: this session\'s.' },
         role: { type: 'string', enum: ['execute', 'review'], description: 'When automatic delegation is on, always supply a role and eligible model. Use the composer for manual choices outside the policy. Otherwise omit role.' },
         model: { type: 'string', description: 'A model id of that provider. Default: this session\'s model, or the provider\'s default.' },
-        folder: { type: 'string', description: 'The absolute folder it works in. Default: this session\'s folder.' },
+        workspace: { type: 'string', enum: ['project', 'scratch'], description: 'Default project. Scratch creates a dedicated folder. Omit folder for Scratch.' },
+        inputs: INPUTS,
+        folder: { type: 'string', description: 'The absolute project folder it works in. Default: this session\'s folder.' },
         requiredCommands: { type: 'array', maxItems: 16, items: { type: 'string' }, description: 'Executable names that must already be on the selected provider\'s PATH. Include only hard requirements, without paths or arguments.' },
         requiredCapabilities: {
           type: 'array', maxItems: 16, items: { type: 'string' },
@@ -138,6 +147,7 @@ const TOOLS = [
       properties: {
         session: { type: 'string', description: SESSION_DESCRIPTION },
         prompt: { type: 'string', description: 'The message to send it.' },
+        inputs: INPUTS,
         wait: { type: 'boolean', description: WAIT_DESCRIPTION },
       },
       required: ['session', 'prompt'],

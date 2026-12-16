@@ -67,7 +67,7 @@ import { offUnlessOn } from '../../shared/onOff'
 import { REMOTE_CONTROL_KEYS, REMOTE_CONTROL_PROVIDERS } from '../../shared/remoteControl'
 import type { RemoteControlDevices, RemoteControlProvider, RemoteControlStatus } from '../../shared/remoteControl'
 import type { UsageSnapshot } from '../../shared/usage'
-import { capacityKey, capacityMs, capacityToDateMs, DEFAULT_CAPACITY, parseCapacity, weekStart, weekHours, type WeekHours } from '../../shared/schedule'
+import type { WeekHours } from '../../shared/schedule'
 import type { StorageKind } from '../../shared/storage'
 import { CLOSED_LIST_MS, checkDate, checkKind, checkText, foldText, GROUP_NEEDS_HOUSEKEEPING, isUnsent, NOT_SCREENED_OFF, stateForClose, undoKind, unsentInGroup } from '../../shared/todos'
 import { trimmedText } from '../../shared/guards'
@@ -257,7 +257,7 @@ export interface FixtureSeed {
   sites?: SiteList
   /** Chad's groups of sites, as sites.layout returns them; absent: none. */
   siteLayout?: SiteLayout
-  /** This week's hours as main counts them; absent: no agent time yet. */
+  /** Rolling agent hours as main counts them; absent: no agent time yet. */
   hours?: WeekHours
   /** Folders macOS kept a run's tools from, by run id, as main reads them from its record. */
   blockedFolders?: Record<string, string[]>
@@ -389,7 +389,6 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     const visible = installedAgents(withHidden(agents, parseHidden(settings.get(HIDDEN_KEY) ?? null)))
     return clone(Object.fromEntries(visible.flatMap((p) => (byProvider[p] ? [[p, byProvider[p]]] : []))))
   }
-  const fixedHours = opts.simulate ? undefined : seed.hours
   const blockedFolders = new Map(Object.entries(clone(seed.blockedFolders ?? {})))
   const threads = new Map(Object.entries(clone(seed.threads ?? {})))
   const taskLists = new Map(Object.entries(clone(seed.taskLists ?? {})))
@@ -1815,14 +1814,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       emit({ kind: 'models' })
     },
     hours: {
-      get: async () => {
-        const now = Date.now()
-        const start = fixedHours?.weekStart ?? weekStart(now)
-        const adjustment = settings.get(capacityKey(start))
-        if (fixedHours && !adjustment) return clone(fixedHours)
-        const weekly = capacityMs(parseCapacity(adjustment ?? null))
-        return weekHours(seed.hours?.agentMs ?? 0, capacityToDateMs(weekly, now), start, seed.hours?.previousRatio)
-      },
+      get: async () => clone(seed.hours ?? { agentMs: 0, previousAgentMs: 0 }),
     },
     board: {
       markDone: async (refs) => {
@@ -1947,6 +1939,10 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       shell: async () => {
         throw new Error('The fixture runs no shell commands')
       },
+      activity: async () => [],
+      previews: async () => [],
+      openPreview: async () => {},
+      dismissCheck: async () => {},
       stopShell: async () => {},
       warmShell: async () => {},
       retryHeld: async () => {},
@@ -3091,7 +3087,7 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
         checkedAt: ago(3),
       },
     },
-    hours: weekHours(12 * 3_600_000, capacityToDateMs(capacityMs(DEFAULT_CAPACITY), now), weekStart(now), 1.8),
+    hours: { agentMs: 136.8 * 3_600_000, previousAgentMs: 112.4 * 3_600_000 },
     standing: sampleStanding(now),
     sites: sampleSites(now),
     // The docs-site run's tools were kept from ~/Documents, so its thread shows the folder notice.
