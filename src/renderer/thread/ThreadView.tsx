@@ -901,6 +901,7 @@ export const Item = memo(function Item({
   folder,
   onOpenLink,
   onRunCommand,
+  webOnly,
 }: {
   item: ThreadItem
   provider: Provider
@@ -908,6 +909,8 @@ export const Item = memo(function Item({
   folder: string | null
   onOpenLink(href: string, folder: string | null): void
   onRunCommand?: ((command: string, watched?: boolean) => void) | undefined
+  /** The thread is read from elsewhere (a Claude Project's): its messages open only web links (MarkdownProps.webOnly). */
+  webOnly?: boolean
 }) {
   if (item.kind === 'tools') return <Tools item={item} provider={provider} folder={folder} />
   // Orbit's own line (a speed notice), quieter than the agent's words, where it happened.
@@ -948,7 +951,7 @@ export const Item = memo(function Item({
   // The agent's words, then the files it sent with them by name (the ChatGPT dot's attachments).
   return (
     <li>
-      <Markdown text={item.text} folder={folder} onOpenLink={onOpenLink} onRunCommand={onRunCommand} />
+      <Markdown text={item.text} folder={folder} onOpenLink={onOpenLink} onRunCommand={onRunCommand} webOnly={webOnly} />
       {item.files && item.files.length > 0 && <FileChips names={item.files} className={styles.agentFiles} />}
     </li>
   )

@@ -7,6 +7,7 @@
 import {
   CLAUDE_PROJECTS_ENABLED_KEY,
   CLAUDE_PROJECTS_POLL_MS,
+  CLAUDE_PROJECTS_RETRY_MS,
   claudeProjectsOn,
   type ClaudeProject,
   type ClaudeProjectConversation,
@@ -19,8 +20,6 @@ import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient } from '../providers/claudeai/client'
 import { parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
 
-/** How soon a watch reads again after a failed read. */
-export const RETRY_MS = 10_000
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
 const CONVERSATION_PAGE = 50
 
@@ -51,7 +50,7 @@ export class ClaudeProjectsService {
   /** The windows that show Claude Projects (by their contents' id). */
   private readonly watchers = new Set<number>()
   private timer: unknown = null
-  /** When the last read started, or ended if it failed: what a watch measures CLAUDE_PROJECTS_POLL_MS (or RETRY_MS) from. */
+  /** When the last read started, or ended if it failed: what a watch measures CLAUDE_PROJECTS_POLL_MS (or CLAUDE_PROJECTS_RETRY_MS) from. */
   private triedAt = -Infinity
   private readonly makeReader: () => ClaudeProjectsReader
   private readonly now: () => number
@@ -92,14 +91,14 @@ export class ClaudeProjectsService {
 
   /**
    * A window shows Claude Projects: they are read every CLAUDE_PROJECTS_POLL_MS until it unwatches (or closeAll), and at once when the
-   * last read failed over RETRY_MS ago or is older than CLAUDE_PROJECTS_POLL_MS (a board shown again after a while). Watching again from one window is one watch.
+   * last read failed over CLAUDE_PROJECTS_RETRY_MS ago or is older than CLAUDE_PROJECTS_POLL_MS (a board shown again after a while). Watching again from one window is one watch.
    */
   watch(owner: number): void {
     this.watchers.add(owner)
     this.syncTimer()
     // Shown again after a failed read, the board reads sooner than the poll, but not on every show (Try again asks at once);
     // while it stays in view, a failed read is tried again with the poll.
-    const due = this.current.state === 'error' ? RETRY_MS : CLAUDE_PROJECTS_POLL_MS
+    const due = this.current.state === 'error' ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS
     if (this.now() - this.triedAt >= due) void this.refresh()
   }
 

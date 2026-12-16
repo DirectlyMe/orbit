@@ -89,6 +89,7 @@ export const THREAD_PAGE = {
       attached_outputs: [
         { kind: 'link', filename: 'PR 3: Show projects', href: 'https://github.com/example/repo/pull/3' },
         { kind: 'file', filename: 'board.png', href: '', path: 'board.png' },
+        { kind: 'file', filename: 'report.pdf', href: 'https://claude.ai/files/report.pdf' },
         { kind: 'link', filename: 'Bad link', href: 'javascript:alert(1)' },
       ],
     }),

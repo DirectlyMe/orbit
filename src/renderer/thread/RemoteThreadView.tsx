@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
+  CLAUDE_PROJECTS_RETRY_MS,
   conversationItems,
   mergeMessages,
   type ClaudeProjectConversation,
@@ -35,6 +36,18 @@ export interface RemoteThreadViewProps {
  * while it is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page at a time. What it reads lives only in this view: nothing is kept
  * when it closes. Nothing here acts on the conversation: answering, and everything else, happens on claude.ai.
  */
+/**
+ * Whether the newest page leaves a gap after what is shown: it does not reach back to the start, and none of its
+ * messages is one already shown (a thread's page always opens with the thread's first message, which does not count).
+ * More came in between reads than a page holds, so what is shown is set aside for the page, which reads back from there.
+ */
+function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConversation, thread: boolean): boolean {
+  if (page.earlier === null) return false
+  const known = new Set(shown.messages.map((m) => m.id))
+  const replies = thread ? page.messages.slice(1) : page.messages
+  return replies.length > 0 && !replies.some((m) => known.has(m.id))
+}
+
 export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal }: RemoteThreadViewProps) {
   /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
   const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
@@ -48,8 +61,9 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
   const fromEnd = useRef<number | null>(null)
   /** The newest read started last: an older one that lands after it is dropped. */
   const seq = useRef(0)
-  /** When the last newest read started. */
+  /** When the last newest read started, and whether it failed: what coming back into view measures a poll (or retry) from. */
   const readAt = useRef(-Infinity)
+  const failed = useRef(false)
   const { projectId, threadId } = conversation
   const messages = read?.messages ?? null
 
@@ -59,11 +73,13 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
     try {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
       if (mine !== seq.current) return
-      // A later read keeps the cursor the first one gave: the pages before it are read back from there.
-      setRead((prev) => (prev ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
+      failed.current = false
+      setRead((prev) => (prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
     } catch (err) {
-      if (mine === seq.current) setLoadError(errorMessage(err))
+      if (mine !== seq.current) return
+      failed.current = true
+      setLoadError(errorMessage(err))
     }
   }, [bridge, projectId, threadId])
 
@@ -80,7 +96,7 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
       poll()
       timer = setInterval(poll, CLAUDE_PROJECTS_POLL_MS)
     }
-    const due = readAt.current + CLAUDE_PROJECTS_POLL_MS - Date.now()
+    const due = readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now()
     let wait: ReturnType<typeof setTimeout> | undefined
     if (due > 0) wait = setTimeout(start, due)
     else start()
@@ -161,6 +177,9 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
               {`${loadError} You can still open it on claude.ai. `}
+              <Button hierarchy="link" size="xs" onClick={() => void readNewest()}>
+                Try again
+              </Button>{' '}
               {openOnClaude}
             </Text>
           )}
@@ -177,11 +196,11 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
           {messages && (
             <ol className={styles.items} aria-label="Thread">
               {items.map((item) => (
-                <Item key={item.id} item={item} provider="claude" folder={null} onOpenLink={openLink} />
+                <Item key={item.id} item={item} provider="claude" folder={null} onOpenLink={openLink} webOnly />
               ))}
             </ol>
           )}
-          {messages?.length === 0 && !loadError && (
+          {messages?.length === 0 && !earlier && !loadError && (
             <Text variant="body-sm" tone="tertiary">
               No messages yet
             </Text>

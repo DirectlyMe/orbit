@@ -125,7 +125,8 @@ export function parseConversation(body: unknown): ClaudeProjectConversation {
       const url = httpUrl(o['href'])
       return url ? [{ title: str(o['filename']) ?? url.href, url: url.href }] : []
     })
-    const files = [...fileNames(raw['attachments']), ...fileNames(outputs.filter((o) => o['kind'] === 'file'))]
+    // A file output claude.ai serves at a web address is already a link.
+    const files = [...fileNames(raw['attachments']), ...fileNames(outputs.filter((o) => o['kind'] === 'file' && !httpUrl(o['href'])))]
     if (!text && links.length === 0 && files.length === 0) return []
     return [{ id, from: str(raw['author_account_id']) ? 'person' : 'claude', text, at: str(raw['created_at']), links, files }]
   })

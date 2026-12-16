@@ -11,6 +11,8 @@ import type { OutsideRow } from './types'
 
 /** How often what Orbit shows of Claude Projects is read again while it shows: a minute, well under claude.ai's own app. */
 export const CLAUDE_PROJECTS_POLL_MS = 60_000
+/** How soon a read that failed is tried again while what it reads shows. */
+export const CLAUDE_PROJECTS_RETRY_MS = 10_000
 
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
@@ -153,7 +155,8 @@ function threadState(t: ClaudeProjectThread, at: string): ThreadState {
  * The read Claude Projects as board rows, which the board places as it places any session: each live project is its
  * coordinator's card (named for the project), with its threads as side sessions. A thread that failed or needs input
  * is in Needs you, one at work is Working, a resolved or archived one is done (Previous work), and the rest are Recent
- * or Previous by age. Unread on claude.ai reads as new output. The rows are read-only (`remote`): they open on claude.ai.
+ * or Previous by age. Unread on claude.ai reads as new output. The rows are read-only (`remote`): they open in Orbit's read-only view of
+ * their conversation, and their out-arrow on claude.ai.
  * None while off or before the first read.
  */
 export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {

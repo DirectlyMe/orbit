@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { RETRY_MS, ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
+import { ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
 import { reachesOutside } from '../../../../src/main/paths'
-import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_POLL_MS } from '../../../../src/shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, type Fetch } from '../../../../src/main/providers/claudeai/client'
 import { parseConversation, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
@@ -50,7 +50,11 @@ describe('parseConversation', () => {
           from: 'claude',
           text: 'PR 3 is up for review.',
           at: '2026-12-16T22:35:49.000000Z',
-          links: [{ title: 'PR 3: Show projects', url: 'https://github.com/example/repo/pull/3' }],
+          links: [
+            { title: 'PR 3: Show projects', url: 'https://github.com/example/repo/pull/3' },
+            { title: 'report.pdf', url: 'https://claude.ai/files/report.pdf' },
+          ],
+          // A file claude.ai serves at a web address is its link only, not a file chip too.
           files: ['board.png'],
         },
         { id: 'cmsg_r2', from: 'person', text: 'Thanks, keep going', at: '2026-12-16T22:38:27.000000Z', links: [], files: [] },
@@ -282,7 +286,7 @@ describe('ClaudeProjectsService', () => {
     s.watch(1)
     s.unwatch(1)
     expect(r.paths).toHaveLength(reads)
-    now += RETRY_MS
+    now += CLAUDE_PROJECTS_RETRY_MS
     s.watch(1)
     expect(r.paths.length).toBeGreaterThan(reads)
     await s.refresh()

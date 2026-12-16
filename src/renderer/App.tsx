@@ -234,8 +234,17 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const covered = settingsOpen || asking
   // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
   // every minute while the board or one of their conversations shows, uncovered by Settings or setup: a conversation's
-  // name and whether it waits on Chad come from that read.
-  const claudeProjects = useClaudeProjects(bridge, (view.kind === 'board' || view.kind === 'claude-project') && !covered)
+  // name and whether it waits on Chad come from that read, and one read here reads as seen on its card.
+  const claudeProjects = useClaudeProjects(
+    bridge,
+    (view.kind === 'board' || view.kind === 'claude-project') && !covered,
+    view.kind === 'claude-project' ? claudeProjectRowId(view.ref) : null,
+  )
+  // A conversation needs Claude Projects on: one restored at launch, or left open as they are turned off, goes to the board.
+  const claudeProjectsOff = claudeProjects.status?.state === 'off'
+  useEffect(() => {
+    if (claudeProjectsOff && view.kind === 'claude-project') void orbit.select(BOARD)
+  }, [claudeProjectsOff, view.kind]) // eslint-disable-line react-hooks/exhaustive-deps
   // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
   const boardRows = useMemo(
     () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),
