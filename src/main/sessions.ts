@@ -387,7 +387,9 @@ async function startDotSession(deps: SessionsDeps, s: ReturnType<typeof parseNew
  */
 export function newScratchFolder(root = scratchRoot(), now = new Date()): string {
   const folder = join(root, `scratch-${todayLocal(now.getTime())}-${randomBytes(3).toString('hex')}`)
-  mkdirSync(folder, { recursive: true })
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  // Never reuse another session’s directory, even on a random-name collision.
+  mkdirSync(folder, { mode: 0o700 })
   return folder
 }
 
@@ -819,7 +821,10 @@ export async function sendInOrbit(deps: SessionsDeps, run: Run, message: UserMes
     if (!(err instanceof WriterHeldError)) throw err
     // Recorded before the hold refused it, it goes no further (replyToSession would queue it in the app): the log says
     // that message was not sent, and a wait on it says so (deliverySince).
-    if (err.messageSeq !== undefined) appendEvent(deps.db, run.id, { type: 'delivery.uncertain', text: message.text, messageSeq: err.messageSeq })
+    if (err.messageSeq !== undefined) appendEvent(deps.db, run.id, {
+      type: 'delivery.uncertain', text: message.text, messageSeq: err.messageSeq,
+      ...(beforeDelivery?.requiresFreshInputs ? { resend: 'none' } : {}),
+    })
     throw new HeldElsewhereError()
   }
 }

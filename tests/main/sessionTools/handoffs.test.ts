@@ -2,23 +2,24 @@
 // Agent-to-agent handoffs (TOOL-376): start_side_session and send_to_session with wait, wait_for_session and
 // read_session, through the real supervisor on fake adapters. A wait ends on the run (its turn ending, it needing the
 // user, the caller's own turn ending), never on a clock.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { macOSBlocks } from '../../../src/main/folderGrant'
-import { dbPath } from '../../../src/main/paths'
+import { retireScratch } from '../../../src/main/sessionTools/scratch'
+import { dbPath, scratchRoot } from '../../../src/main/paths'
 import { FakeAdapter } from '../../../src/main/providers/fake'
 import { type SessionsDeps, sessionThread, startSession } from '../../../src/main/sessions'
-import { MAX_LIVE_SIDE_SESSIONS, outcomeText, sessionToolHandlers } from '../../../src/main/sessionTools/tools'
+import { listSideSessions, MAX_LIVE_SIDE_SESSIONS, outcomeText, sessionToolHandlers } from '../../../src/main/sessionTools/tools'
 import { waitBudgetMs } from '../../../src/main/sessionTools/launch'
 import { TRANSCRIPT_CHARS, transcriptPage } from '../../../src/main/sessionTools/read'
 import { TurnWaits } from '../../../src/main/sessionTools/waits'
 import type { SessionToolHandlers } from '../../../src/main/sessionTools/mcp'
 import { openDb } from '../../../src/main/store/db'
 import { markContinuedElsewhere, setTrackedRecord, upsertExternalSession } from '../../../src/main/store/external'
-import { appendEvent, deliverySince, finalAnswerSince, getRun, lastMessageSeq } from '../../../src/main/store/runs'
+import { appendEvent, deliverySince, finalAnswerSince, getRun, lastMessageSeq, openDelivery } from '../../../src/main/store/runs'
 import { RunSupervisor } from '../../../src/main/supervisor'
 import { WriterHeldError } from '../../../src/main/providers/types'
 import { delegationRunKey, DELEGATION_KEY, parseDelegation } from '../../../src/shared/delegation'
@@ -939,5 +940,171 @@ describe('automatic model delegation', () => {
     db.prepare("UPDATE runs SET origin='external' WHERE id=?").run(lead.id)
     await sup.continueRun(lead.id, { text: 'Continue', images: [] })
     expect(adapters.claude.callsOf('send').at(-1)!.text).not.toContain('enabled balanced')
+  })
+})
+
+describe('Scratch file handoffs', () => {
+  const scratch = { workspace: 'scratch', prompt: 'Make a site' }
+  const returned = (text: string) => {
+    const line = text.split('\n').find((line) => line.endsWith('/output/index.html'))
+    expect(line).toBeDefined()
+    return line!
+  }
+
+  it.each([
+    ['claude', 'codex'], ['codex', 'claude'], ['gemini', 'codex'], ['codex', 'gemini'],
+    ['claude', 'gemini'], ['gemini', 'claude'],
+  ] as const)('%s to %s and back, with a revision and a resumed wait', async (from, provider) => {
+    const parent = await session({ provider: from, model: DEFAULT_MODEL[from].model })
+    writeFileSync(join(folder, 'guide.md'), 'first')
+    const call = tools.start(parent.id, { ...scratch, provider, inputs: ['guide.md'], wait: true })
+    await blocked()
+    const child = newestRun()
+    expect(child.folder).toMatch(/^\//)
+    expect(child.folder.startsWith(realpathSync(scratchRoot()) + '/scratch-')).toBe(true)
+    expect(child.permissionProfile).toBe('auto')
+    expect(child.extraFolders).toEqual([])
+    writeFileSync(join(folder, 'guide.md'), 'second')
+    expect(readFileSync(join(child.folder, 'inputs/guide.md'), 'utf8')).toBe('first')
+    expect(readdirSync(folder)).toEqual(['guide.md'])
+    const site = join(child.folder, 'output/index.html')
+    writeFileSync(site, 'version 1')
+    mkdirSync(join(child.folder, 'output/css'))
+    writeFileSync(join(child.folder, 'output/css/site.css'), 'styles')
+    finish(child, 'See my site')
+    const first = returned(await call)
+    expect(first.startsWith(child.folder)).toBe(false)
+    expect(readFileSync(join(first, '../css/site.css'), 'utf8')).toBe('styles')
+    const target = { session: linkOf(child) }
+    const again = sessionToolHandlers(deps, async () => {}, waits)
+    expect(returned(await again.wait(parent.id, target))).toBe(first)
+    await again.send(parent.id, { ...target, prompt: 'Revise', inputs: ['guide.md'] })
+    const batch = readdirSync(child.folder).find((name) => name.startsWith('inputs-'))!
+    expect(readFileSync(join(child.folder, batch, 'guide.md'), 'utf8')).toBe('second')
+    writeFileSync(site, 'version 2')
+    finish(child, 'Revised')
+    const second = returned(await again.list(parent.id))
+    expect(readFileSync(second, 'utf8')).toBe('version 2')
+    expect(readFileSync(first, 'utf8')).toBe('version 1')
+    expect(returned(await again.wait(parent.id, target))).toBe(second)
+  })
+
+  it('isolates concurrent starts, refuses an upward send and detects replacement before a revision', async () => {
+    const parent = await session()
+    await Promise.all([1, 2].map(() => tools.start(parent.id, { ...scratch, provider: 'codex' })))
+    const child = newestRun()
+    expect(new Set(db.prepare('SELECT folder FROM side_workspaces').all().map((w) => w.folder)).size).toBe(2)
+    await expect(tools.send(child.id, { session: linkOf(parent), prompt: 'Go' })).rejects.toThrow(/further than/)
+    finish(child, 'Ok')
+    renameSync(child.folder, child.folder + '-old')
+    symlinkSync(folder, child.folder)
+    await expect(tools.send(parent.id, { session: linkOf(child), prompt: 'Again' })).rejects.toThrow(/replaced/)
+    expect(await tools.wait(parent.id, { session: linkOf(child) })).toContain('could not collect')
+  })
+
+  it('never lets an agent select an arbitrary path or leave a failed input batch behind', async () => {
+    const parent = await session()
+    for (const args of [{ folder }, { workspace: 'other' }, { workspace: 'project', inputs: [] }, { inputs: ['../escape'] }]) {
+      await expect(tools.start(parent.id, { ...scratch, ...args })).rejects.toThrow()
+    }
+    expect(newestRun().id).toBe(parent.id)
+    expect(readdirSync(scratchRoot())).toEqual([])
+  })
+
+  it('keeps revision files out of a held session, including a refusal at dispatch', async () => {
+    const parent = await session()
+    await tools.start(parent.id, { ...scratch, provider: 'codex' })
+    const child = newestRun()
+    finish(child, 'Draft')
+    writeFileSync(join(folder, 'changes'), 'new')
+    const args = { session: linkOf(child), prompt: 'Revise', inputs: ['changes'] }
+    const held = handlersWith({ appHolds: (ref) => ref === child.nativeRef })
+    await expect(held.send(parent.id, args)).rejects.toThrow(/cannot take a message/)
+    expect(readdirSync(child.folder)).toEqual(['output'])
+    vi.spyOn(adapters.codex, 'send').mockImplementationOnce(async (_run, message) => {
+      message.beforeWrite?.()
+      expect(readdirSync(child.folder)).toEqual(['output'])
+      throw new WriterHeldError('held')
+    })
+    await expect(tools.send(parent.id, args)).rejects.toThrow(/cannot take a message/)
+    expect(openDelivery(db, child.id)?.event.resend).toBe('none')
+    expect(readdirSync(child.folder)).toEqual(['output'])
+    expect(readdirSync(scratchRoot())).toHaveLength(1)
+  })
+
+  it('omits an older set of files when a newer reply arrived during collection', async () => {
+    const parent = await session()
+    await tools.start(parent.id, scratch)
+    const child = newestRun()
+    finish(child, 'Draft')
+    const earlier = new Map([[child.id, { seq: lastMessageSeq(db, child.id)!, text: 'old results' }]])
+    await tools.send(parent.id, { session: linkOf(child), prompt: 'Revise' })
+    finish(child, 'New answer')
+    const list = listSideSessions(db, parent.id, undefined, earlier)
+    expect(list).toContain('New answer')
+    expect(list).not.toContain('old results')
+  })
+
+  it('never pairs new files with an older answer on a file-only turn', async () => {
+    const parent = await session()
+    await tools.start(parent.id, scratch)
+    const child = newestRun()
+    finish(child, 'Draft from before')
+    await tools.send(parent.id, { session: linkOf(child), prompt: 'Revise' })
+    writeFileSync(join(child.folder, 'output/index.html'), 'current')
+    adapterOf(child).emit(child.id, { type: 'turn.completed' })
+    const list = await tools.list(parent.id)
+    expect(list).not.toContain('Draft from before')
+    expect(readFileSync(returned(list), 'utf8')).toBe('current')
+  })
+
+  it('preserves a workspace reused through a project symlink', async () => {
+    const parent = await session()
+    await tools.start(parent.id, scratch)
+    const child = newestRun()
+    finish(child, 'Done')
+    await tools.list(parent.id)
+    const alias = join(folder, 'alias')
+    symlinkSync(join(child.folder, 'output'), alias)
+    await session({ folder: alias })
+    db.prepare('UPDATE runs SET done_at = 1 WHERE id = ?').run(child.id)
+    await retireScratch(db, Date.now() + 1000, () => false)
+    expect(existsSync(alias)).toBe(true)
+  })
+
+  it('retires a failed launch with no provider session after it is marked done', async () => {
+    const parent = await session()
+    adapters.codex.startError = new Error('CLI unavailable')
+    await expect(tools.start(parent.id, { ...scratch, provider: 'codex' })).rejects.toThrow(/CLI unavailable/)
+    const child = newestRun()
+    expect(child.nativeRef).toBeNull()
+    db.prepare('UPDATE runs SET done_at = 1 WHERE id = ?').run(child.id)
+    await retireScratch(db, Date.now() + 1000, () => false)
+    expect(existsSync(child.folder)).toBe(false)
+  })
+
+  it('keeps active, uncollected and ordinary work, then retires collected work without breaking its returned files', async () => {
+    const parent = await session()
+    await tools.start(parent.id, scratch)
+    const child = newestRun()
+    const sweep = () => retireScratch(db, Date.now() + 1000, () => false)
+    writeFileSync(join(child.folder, 'output/index.html'), 'kept')
+    finish(child, 'Finished')
+    await sweep()
+    expect(existsSync(child.folder)).toBe(true)
+    db.prepare('UPDATE runs SET done_at = 1 WHERE id = ?').run(child.id)
+    await sweep()
+    expect(existsSync(child.folder)).toBe(true)
+    const file = returned(await tools.list(parent.id))
+    const extras = db.prepare('UPDATE runs SET extra_folders = ? WHERE id = ?')
+    extras.run(JSON.stringify([join(child.folder, 'output')]), parent.id)
+    await sweep()
+    expect(existsSync(child.folder)).toBe(true)
+    extras.run('[]', parent.id)
+    await sweep()
+    expect(existsSync(child.folder)).toBe(false)
+    expect(existsSync(folder)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('kept')
+    expect(returned(await tools.list(parent.id))).toBe(file)
   })
 })

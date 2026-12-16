@@ -63,7 +63,8 @@ import {
   touch,
   type StoredUserTurn,
 } from './store/runs'
-import { afterCommit, transaction } from './store/db'
+import { realOrSelf } from './paths'
+import { afterCommit, stmt, transaction } from './store/db'
 import { unlessAborted, waitAtMost, withDeadline } from './timeout'
 import { cannotGo, Outbox, shownReply, StopUnderWayError, type OutboxEntry } from './outbox'
 
@@ -1561,7 +1562,7 @@ export class RunSupervisor {
       // Every refusal from here comes after the run recorded the message: the log says it was not sent, Send again can
       // send it, and its files stay with that record (isRecorded).
       try {
-        this.sendRefused(err, { run, message, recordedSeq, remote, entry, undoTakeover })
+        this.sendRefused(err, { run, message, recordedSeq, remote, entry, undoTakeover }, beforeDelivery)
       } catch (refused) {
         throw markRecorded(refused)
       }
@@ -1592,8 +1593,9 @@ export class RunSupervisor {
       entry: OutboxEntry | undefined
       undoTakeover: () => void
     },
+    guard?: DeliveryGuard,
   ): void {
-    const unsent = { messageSeq: recordedSeq }
+    const unsent = { messageSeq: recordedSeq, ...(guard?.requiresFreshInputs ? { resend: 'none' as const } : {}) }
     // Refused for a Stop (here, or by the adapter while it prepared the session): nothing reached the session, and the
     // Stop settles the run's state itself. The log says the message was not sent (StoppedBeforeSendError).
     if (err instanceof StoppedBeforeSendError) {
@@ -2394,6 +2396,12 @@ export class RunSupervisor {
   private enterFolder(run: Run): void {
     if (!PROVIDER_TRAITS[run.provider].local) return
     assertFolder(run.folder)
+    // Remember aliases on entry. Retention must never crawl project directories at launch to resolve links.
+    const real = realOrSelf(run.folder)
+    if (real !== run.folder) {
+      stmt(this.db, `UPDATE side_workspaces SET pinned = 1
+        WHERE retired = 0 AND run_id != ? AND (folder = ? OR instr(?, folder || '/') = 1)`).run(run.id, real, real)
+    }
     this.notify('onFolderReached', run)
   }
 

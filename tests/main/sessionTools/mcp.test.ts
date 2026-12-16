@@ -46,7 +46,7 @@ describe('the orbit MCP server', () => {
     expect(res.result.tools.map((t) => t.name)).toEqual([START_TOOL, SEND_TOOL, WAIT_TOOL, READ_TOOL, LIST_TOOL, COST_TOOL, NOTIFY_TOOL])
     const [start, send, wait, read, list, cost, notify] = res.result.tools
     expect(send!.inputSchema['required']).toEqual(['session', 'prompt'])
-    expect(Object.keys(send!.inputSchema['properties'] as object)).toEqual(['session', 'prompt', 'wait'])
+    expect(Object.keys(send!.inputSchema['properties'] as object)).toEqual(['session', 'prompt', 'inputs', 'wait'])
     expect(send!.annotations['readOnlyHint']).toBe(false)
     expect(wait!.inputSchema['required']).toEqual(['session'])
     expect(wait!.annotations['readOnlyHint']).toBe(true)
@@ -70,7 +70,7 @@ describe('the orbit MCP server', () => {
     )
     expect(start!.inputSchema['required']).toEqual(['prompt'])
     expect(Object.keys(start!.inputSchema['properties'] as object)).toEqual([
-      'prompt', 'provider', 'role', 'model', 'folder', 'requiredCommands', 'requiredCapabilities', 'wait',
+      'prompt', 'provider', 'role', 'model', 'workspace', 'inputs', 'folder', 'requiredCommands', 'requiredCapabilities', 'wait',
     ])
     expect((start!.inputSchema['properties'] as Record<string, { enum?: string[] }>)['provider']!.enum).toEqual(['claude', 'codex', 'gemini'])
     expect(list!.annotations['readOnlyHint']).toBe(true)
