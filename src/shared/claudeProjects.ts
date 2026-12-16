@@ -3,8 +3,17 @@
  * claude.ai's unpublished API on Claude Code's sign-in. Always "Claude Project" in names: `claudeProjectsDir` and its
  * friends mean `~/.claude/projects`, which is something else.
  */
+import { sessionCardKey } from './board'
+import { msFromIso } from './dates'
 import { offUnlessOn } from './onOff'
+import { joinParagraphs } from './text'
+import { withFiles, type ThreadItem } from './thread'
 import type { OutsideRow } from './types'
+
+/** How often what Orbit shows of Claude Projects is read again while it shows: a minute, well under claude.ai's own app. */
+export const CLAUDE_PROJECTS_POLL_MS = 60_000
+/** How soon a read that failed is tried again while what it reads shows. */
+export const CLAUDE_PROJECTS_RETRY_MS = 10_000
 
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
@@ -28,6 +37,8 @@ export interface ClaudeProject {
   hasUnread: boolean
   /** The project's coordinator session (`cse_…`), or null when claude.ai names none. */
   coordinatorSessionId: string | null
+  /** The native ref of the Claude Code session on this Mac that runs its coordinator; absent when none does. */
+  localRef?: string
 }
 
 /** A thread of a Claude Project as a list row shows it. */
@@ -45,6 +56,11 @@ export interface ClaudeProjectThread {
   working: boolean
   /** The thread's session (`cse_…`), or null when none is bound. */
   sessionId: string | null
+  /**
+   * The native ref of the Claude Code session on this Mac that runs it (one the Claude app started for the thread);
+   * absent when none does.
+   */
+  localRef?: string
 }
 
 /** Where Claude Projects stand: off, being read for the first time, read, or failed (with a sentence why). */
@@ -54,14 +70,78 @@ export type ClaudeProjectsStatus =
   | { state: 'ready'; projects: ClaudeProject[]; threads: ClaudeProjectThread[]; warning?: string }
   | { state: 'error'; error: string; projects: ClaudeProject[]; threads: ClaudeProjectThread[] }
 
+/** A Claude Project's conversation: its project chat (the coordinator's, `threadId` null) or one of its threads. */
+export interface ClaudeProjectConversationRef {
+  projectId: string
+  threadId: string | null
+}
+
+/**
+ * One message of a conversation as claude.ai shows it: a person's (`person`) or Claude's. `links` are what Claude
+ * attached (a pull request, a doc); `files` are the names of attached files. Claude.ai's own notices (status checklists,
+ * session joins, widgets) are not messages.
+ */
+export interface ClaudeProjectMessage {
+  id: string
+  from: 'person' | 'claude'
+  text: string
+  at: string | null
+  links: { title: string; url: string }[]
+  files: string[]
+}
+
+/** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
+export interface ClaudeProjectConversation {
+  messages: ClaudeProjectMessage[]
+  /** The cursor for the messages before these, or null at the conversation's start. */
+  earlier: string | null
+}
+
+/** Escapes the characters that would end a Markdown link's text early. */
+const linkText = (s: string): string => s.replace(/[[\]\\]/g, (c) => `\\${c}`)
+
+/** A conversation's messages as the thread view's items: Claude's links follow its words, one per line. */
+export function conversationItems(messages: readonly ClaudeProjectMessage[]): ThreadItem[] {
+  return messages.map((m): ThreadItem => {
+    if (m.from === 'person') return { kind: 'user', id: m.id, text: m.text, at: m.at, ...withFiles(m.files) }
+    const links = m.links.map((l) => `- [${linkText(l.title)}](<${l.url}>)`).join('\n')
+    return { kind: 'assistant', id: m.id, text: joinParagraphs(m.text, links), at: m.at, ...withFiles(m.files) }
+  })
+}
+
+/**
+ * The messages of two reads together, oldest first, each once: a newer read's copy of a message wins. Times are
+ * claude.ai's ISO strings; a message without one keeps its place after those with one. A message the newer read has
+ * unchanged stays the same object, and when nothing was added or changed `older` itself comes back, so a poll that
+ * found nothing new renders nothing again.
+ */
+export function mergeMessages(older: readonly ClaudeProjectMessage[], newer: readonly ClaudeProjectMessage[]): ClaudeProjectMessage[] {
+  const byId = new Map(older.map((m) => [m.id, m]))
+  let changed = false
+  for (const m of newer) {
+    const had = byId.get(m.id)
+    if (had && JSON.stringify(had) === JSON.stringify(m)) continue
+    byId.set(m.id, m)
+    changed = true
+  }
+  const merged = [...byId.values()].map((m) => ({ m, t: msFromIso(m.at) ?? Infinity }))
+  merged.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0))
+  if (!changed && merged.every(({ m }, i) => m === older[i])) return older as ClaudeProjectMessage[]
+  return merged.map(({ m }) => m)
+}
+
 /** claude.ai's page for a Claude Project, or for one of its threads. */
-export const claudeProjectUrl = (projectId: string, threadId?: string): string =>
+export const claudeProjectUrl = ({ projectId, threadId }: ClaudeProjectConversationRef): string =>
   `https://claude.ai/code/project/${encodeURIComponent(projectId)}${threadId ? `?thread=${encodeURIComponent(threadId)}` : ''}`
 
 /** The board's id and card key for a project's coordinator or a thread: prefixed, so they never meet a tracked session's. */
 const rowKey = (id: string): string => `claudeai:${id}`
 
+/** The board row (and card key) of a conversation: its project's card for the project chat, else its thread's. */
+export const claudeProjectRowId = ({ projectId, threadId }: ClaudeProjectConversationRef): string => rowKey(threadId ?? projectId)
+
 const EPOCH = new Date(0).toISOString()
+const localKey = (localRef: string | undefined): { local?: string } => (localRef ? { local: sessionCardKey('claude', localRef) } : {})
 const newest = (...times: (string | null)[]): string =>
   times.reduce<string>((a, t) => (t !== null && Date.parse(t) > Date.parse(a) ? t : a), EPOCH)
 
@@ -84,7 +164,8 @@ function threadState(t: ClaudeProjectThread, at: string): ThreadState {
  * The read Claude Projects as board rows, which the board places as it places any session: each live project is its
  * coordinator's card (named for the project), with its threads as side sessions. A thread that failed or needs input
  * is in Needs you, one at work is Working, a resolved or archived one is done (Previous work), and the rest are Recent
- * or Previous by age. Unread on claude.ai reads as new output. The rows are read-only (`remote`): they open on claude.ai.
+ * or Previous by age. Unread on claude.ai reads as new output. The rows are read-only (`remote`): they open in Orbit's read-only view of
+ * their conversation, and their out-arrow on claude.ai.
  * None while off or before the first read.
  */
 export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
@@ -119,7 +200,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
         seenAt: project.hasUnread ? null : coordinatorAt,
         markedDoneAt: null,
         parentId: null,
-        remote: { url: claudeProjectUrl(project.id) },
+        remote: { conversation: { projectId: project.id, threadId: null }, projectName: project.name, ...localKey(project.localRef) },
       }
       return [
         coordinator,
@@ -136,7 +217,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
             lastActivityAt: at,
             seenAt: t.hasUnread ? null : at,
             parentId: coordinator.id,
-            remote: { url: claudeProjectUrl(project.id, t.id) },
+            remote: { conversation: { projectId: project.id, threadId: t.id }, projectName: project.name, ...localKey(t.localRef) },
           }
         }),
       ]

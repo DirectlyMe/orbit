@@ -122,6 +122,20 @@ export async function readDesktopMetadata(env: NodeJS.ProcessEnv = process.env):
   return byCliSession
 }
 
+/**
+ * The Claude Project sessions these app states run on this Mac: by claude.ai session (`cse_…`), the native ref that runs
+ * it; the newest started when the app started more than one for it.
+ */
+export function projectSessions(states: ReadonlyMap<string, AppState>): Map<string, string> {
+  const newest = new Map<string, { ref: string; at: number }>()
+  for (const [ref, s] of states) {
+    if (!s.projectSessionId) continue
+    const at = s.startedAt ?? 0
+    if ((newest.get(s.projectSessionId)?.at ?? -1) < at) newest.set(s.projectSessionId, { ref, at })
+  }
+  return new Map([...newest].map(([id, { ref }]) => [id, ref]))
+}
+
 const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null)
 
 /** The desktop app's postTurnSummary as AppState.summary; null when absent or without a category. Empty strings are null. */
@@ -170,6 +184,7 @@ async function readDesktopFile(path: string): Promise<DesktopEntry | null> {
     lastTurnEdgeAt?: unknown
     latestUserFrameAt?: unknown
     spawnedFrom?: unknown
+    remoteControlSpawn?: unknown
   }
   try {
     meta = JSON.parse(await readFile(path, 'utf8'))
@@ -180,12 +195,15 @@ async function readDesktopFile(path: string): Promise<DesktopEntry | null> {
   const summary = readSummary(meta.postTurnSummary)
   const wrapUp = asRecord(meta.turnWrapUp)
   const scheduledTaskId = nonEmpty(meta.scheduledTaskId)
+  const spawn = asRecord(meta.remoteControlSpawn)
+  const projectSessionId = spawn?.['projectThreadChild'] === true ? nonEmpty(spawn['ccrSessionId']) : null
   return {
     cliSessionId: meta.cliSessionId,
     parentDesktopId: nonEmpty(asRecord(meta.spawnedFrom)?.['sessionId']),
     meta: {
       title: nonEmpty(meta.title),
       desktopSessionId: typeof meta.sessionId === 'string' && /^local_[\w-]+$/.test(meta.sessionId) ? meta.sessionId : null,
+      projectSessionId,
       lastFocusedAt: typeof meta.lastFocusedAt === 'number' ? meta.lastFocusedAt : null,
       awaitingPerson: (meta.interruptedAwaitingPerson === true && typeof meta.interruptedByQuitAt === 'number') || endedWaitingOnChad(meta, summary, wrapUp),
       cwd: nonEmpty(meta.cwd),

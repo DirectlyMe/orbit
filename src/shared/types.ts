@@ -7,7 +7,7 @@ import type { LinearTicket } from './tickets'
 import type { Attachment, StoredAttachment } from './attachments'
 import type { ApprovalHookInfo, HookProvider } from './approvalHook'
 import type { StorageKind, StorageLocation } from './storage'
-import type { ClaudeProjectsStatus } from './claudeProjects'
+import type { ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from './claudeProjects'
 import type { DotStatus } from './dot'
 import type { ModelRoute, OpenRouterStatus } from './openrouter'
 import type { NewShiftItem, ShiftGroup, ShiftItem, ShiftItemPatch, ShiftLink, ShiftRun, ShiftsState } from './shifts'
@@ -476,9 +476,12 @@ export interface OutsideRow {
   shift?: ShiftLink
   /**
    * A session Orbit only shows, read from claude.ai (a Claude Project's coordinator or thread): nothing on its card acts
-   * on it, and it opens at its page there (`url`). Absent on every session Orbit tracks itself.
+   * on it. It opens in Orbit's read-only view of its `conversation`, and its out-arrow at that conversation's page on
+   * claude.ai (claudeProjectUrl). `projectName` is its Claude Project's name; `local` is the card key of the Claude Code
+   * session on this Mac that runs it, when one does, which the board shows as this row (oneRowPerCard). Absent on
+   * every session Orbit tracks itself.
    */
-  remote?: { url: string }
+  remote?: { conversation: ClaudeProjectConversationRef; projectName: string; local?: string }
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */
@@ -649,6 +652,11 @@ export interface OrbitBridge {
     watch(): Promise<void>
     /** This window no longer shows them. */
     unwatch(): Promise<void>
+    /**
+     * One page of a project's chat or a thread's, read now: the newest messages, or those before `cursor` (a page's
+     * `earlier`). Main keeps none of it. Rejects with a sentence while off or when claude.ai cannot be read.
+     */
+    conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

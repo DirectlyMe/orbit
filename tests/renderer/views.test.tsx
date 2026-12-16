@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { useOrbit } from '../../src/renderer/state/useOrbit'
-import { AGENTS, BOARD, FOR_YOU, hasComposer, sessionView, shiftRunView, SHIFTS, SITES, viewFromKey, viewKey } from '../../src/renderer/views'
+import { AGENTS, BOARD, claudeProjectView, FOR_YOU, hasComposer, sessionView, shiftRunView, SHIFTS, SITES, viewFromKey, viewKey } from '../../src/renderer/views'
 import type { ChangeEvent, OrbitBridge } from '../../src/shared/types'
 
 describe('views', () => {
@@ -37,6 +37,17 @@ describe('views', () => {
     expect(viewKey(run)).toBe('session:run:r-9')
     for (const v of [outside, run]) expect(viewFromKey(viewKey(v))).toEqual(v)
     expect(viewFromKey('session:nope:1')).toEqual(BOARD)
+  })
+
+  it("a Claude Project's conversation round trips as claude-project:<project>[:<thread>], with no composer", () => {
+    const chat = claudeProjectView({ projectId: 'chan_a', threadId: null })
+    const thread = claudeProjectView({ projectId: 'chan_a', threadId: 'cmsg_b' })
+    expect(viewKey(thread)).toBe('claude-project:chan_a:cmsg_b')
+    for (const v of [chat, thread]) {
+      expect(viewFromKey(viewKey(v))).toEqual(v)
+      expect(hasComposer(v)).toBe(false)
+    }
+    for (const key of ['claude-project:', 'claude-project:a:b:c']) expect(viewFromKey(key)).toEqual(BOARD)
   })
 
   it('useOrbit exposes the view, persists its key, and carries an intent once', async () => {

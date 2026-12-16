@@ -34,6 +34,11 @@ export interface AppState {
   title: string | null
   /** The desktop app's own id for the session (local_…), which its claude://code links take; null when absent. */
   desktopSessionId: string | null
+  /**
+   * The claude.ai session (`cse_…`) this one runs on this Mac for a Claude Project's thread, when the desktop app
+   * started it for one (its remoteControlSpawn with projectThreadChild); absent or null otherwise.
+   */
+  projectSessionId?: string | null
   /** When Chad last focused the session in the desktop app (epoch ms); null when never. */
   lastFocusedAt: number | null
   /** The app quit while the session waited on Chad (an approval or a question); it still does until he opens it. */

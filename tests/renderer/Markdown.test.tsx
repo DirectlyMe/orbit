@@ -126,3 +126,15 @@ describe('Markdown session links', () => {
     expect(screen.getByRole('link', { name: 'the fork' }).getAttribute('title')).toBe(url)
   })
 })
+
+describe('Markdown from elsewhere (webOnly)', () => {
+  it('opens only web links and shows nothing from this Mac: a local image or file link stays text', () => {
+    const opened: string[] = []
+    render(<Markdown text={'![shot](/Users/me/a.png) [notes](/Users/me/notes.html) [site](https://example.com)'} onOpenLink={(href) => opened.push(href)} folder="/Users/me" webOnly />)
+    expect(screen.getByText('shot').closest('a')).toBeNull()
+    expect(screen.getByText('notes').closest('a')).toBeNull()
+    expect(screen.queryByRole('img')).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: 'site' }))
+    expect(opened).toEqual(['https://example.com'])
+  })
+})

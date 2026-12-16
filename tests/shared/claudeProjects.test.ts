@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { boardFamilies } from '../../src/shared/board'
-import { claudeProjectRows, claudeProjectUrl, type ClaudeProject, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
+import { boardFamilies, oneRowPerCard } from '../../src/shared/board'
+import type { OutsideRow } from '../../src/shared/types'
+import { claudeProjectRows, claudeProjectUrl, conversationItems, mergeMessages, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
@@ -47,7 +48,7 @@ describe('claudeProjectRows', () => {
 
   it('makes each live project one card, named for it, with its threads as side sessions that open on claude.ai', () => {
     const rows = claudeProjectRows(ready([project(), project({ id: 'chan_old', name: 'Old', archivedAt: ago(100) })], [thread('cmsg_1', 'idle')]))
-    expect(rows.map((r) => [r.id, r.title, r.parentId, r.remote?.url])).toEqual([
+    expect(rows.map((r) => [r.id, r.title, r.parentId, r.remote && claudeProjectUrl(r.remote.conversation)])).toEqual([
       ['claudeai:chan_a', 'Ship billing', null, 'https://claude.ai/code/project/chan_a'],
       ['claudeai:cmsg_1', 'Thread cmsg_1', 'claudeai:chan_a', 'https://claude.ai/code/project/chan_a?thread=cmsg_1'],
     ])
@@ -104,6 +105,65 @@ describe('claudeProjectRows', () => {
   })
 
   it('escapes ids in its links', () => {
-    expect(claudeProjectUrl('chan a', 'cmsg/1')).toBe('https://claude.ai/code/project/chan%20a?thread=cmsg%2F1')
+    expect(claudeProjectUrl({ projectId: 'chan a', threadId: 'cmsg/1' })).toBe('https://claude.ai/code/project/chan%20a?thread=cmsg%2F1')
+  })
+})
+
+const msg = (id: string, at: string | null, over: Partial<ClaudeProjectMessage> = {}): ClaudeProjectMessage => ({ id, from: 'claude', text: `Text ${id}`, at, links: [], files: [], ...over })
+
+describe('a Claude Project conversation', () => {
+  it("shows a person's words as theirs and Claude's with its links after them", () => {
+    expect(
+      conversationItems([
+        msg('a', ago(3), { from: 'person', files: ['notes.pdf'] }),
+        msg('b', ago(2), { text: 'Done.', links: [{ title: 'PR [3]', url: 'https://github.com/x/y/pull/3' }] }),
+      ]),
+    ).toEqual([
+      { kind: 'user', id: 'a', text: 'Text a', at: ago(3), files: ['notes.pdf'] },
+      { kind: 'assistant', id: 'b', text: 'Done.\n\n- [PR \\[3\\]](<https://github.com/x/y/pull/3>)', at: ago(2) },
+    ])
+  })
+
+  it('merges reads oldest first, each message once, the newer copy winning', () => {
+    const merged = mergeMessages([msg('a', ago(5)), msg('b', ago(4))], [msg('c', ago(1)), msg('b', ago(4), { text: 'edited' }), msg('x', null)])
+    expect(merged.map((m) => [m.id, m.text])).toEqual([
+      ['a', 'Text a'],
+      ['b', 'edited'],
+      ['c', 'Text c'],
+      ['x', 'Text x'],
+    ])
+  })
+
+  it('gives back what it had when a read found nothing new, keeping unchanged messages as they were', () => {
+    const shown = [msg('a', ago(5)), msg('b', ago(4))]
+    expect(mergeMessages(shown, [msg('b', ago(4))])).toBe(shown)
+    const grown = mergeMessages(shown, [msg('b', ago(4)), msg('c', ago(1))])
+    expect(grown.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+    expect(grown[1]).toBe(shown[1])
+  })
+
+  it('names the conversation on each row: the project chat for its card, the thread for each side session', () => {
+    const rows = claudeProjectRows(ready([project()], [thread('cmsg_1', 'idle')]))
+    expect(rows.map((r) => r.remote?.conversation)).toEqual([
+      { projectId: 'chan_a', threadId: null },
+      { projectId: 'chan_a', threadId: 'cmsg_1' },
+    ])
+  })
+
+  it('folds the local session that runs a thread into that thread: one row, its side sessions moved to the thread', () => {
+    const rows = claudeProjectRows(ready([project()], [thread('cmsg_1', 'idle', { localRef: 'ref-1' }), thread('cmsg_2', 'idle')]))
+    expect(rows.map((r) => r.remote?.local)).toEqual([undefined, 'claude:ref-1', undefined])
+    const local = (id: string, cardKey: string, parentId: string | null, kind: OutsideRow['kind'] = 'outside') => ({ ...rows[0]!, remote: undefined, id, cardKey, parentId, kind })
+    const all = [local('o1', 'claude:ref-1', null), local('o2', 'claude:side', 'o1'), local('o3', 'claude:other', null), ...rows]
+    expect(oneRowPerCard(all).map((r) => [r.id, r.parentId])).toEqual([
+      ['o2', 'claudeai:cmsg_1'],
+      ['o3', null],
+      ['claudeai:chan_a', null],
+      ['claudeai:cmsg_1', 'claudeai:chan_a'],
+      ['claudeai:cmsg_2', 'claudeai:chan_a'],
+    ])
+    // A run Orbit drives of it keeps its own row, with its controls, in the thread's place.
+    const driven = oneRowPerCard([local('r1', 'claude:ref-1', null, 'run'), ...rows]).map((r) => r.id)
+    expect(driven).toEqual(['r1', 'claudeai:chan_a', 'claudeai:cmsg_2'])
   })
 })

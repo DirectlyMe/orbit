@@ -1,11 +1,13 @@
 import { Button, HoverTooltip, Input, Tag, Text, VisuallyHidden } from '@orbit/design-system'
-import { ArrowUpRight, ChevronRight, Pencil } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, Cloud, Pencil } from 'lucide-react'
 import { Fragment, useContext, useState } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import { claudeProjectUrl } from '../../shared/claudeProjects'
 import { costLines } from '../../shared/cost'
 import { activityAt, familyOpens, isLive, rowTitle } from '../../shared/outside'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
 import { formatAgo } from '../../shared/status'
+import { plural } from '../../shared/text'
 import { SESSION_TITLE_MAX } from '../../shared/thread'
 import type { BoardColumn, Placement, SessionFamily } from '../../shared/outside'
 import type { NeedsYouReason, OutsideRow, SessionStep } from '../../shared/types'
@@ -51,7 +53,7 @@ function dotted(parts: ReactNode[]): ReactNode {
 function useOutside(row: OutsideRow, onOpen: (id: string) => void): { place: string; open(): void } | null {
   const openExternal = useContext(OpenExternal)
   if (row.remote) {
-    const { url } = row.remote
+    const url = claudeProjectUrl(row.remote.conversation)
     return { place: 'on claude.ai', open: () => openExternal(url) }
   }
   return row.opensIn ? { place: `in ${PROVIDER_LABEL[row.opensIn]}`, open: () => onOpen(row.id) } : null
@@ -205,6 +207,10 @@ export function SessionCard({
   const markable = !assistant && !row.remote
   const line = rowTitle(row)
   const folders = row.folder ? folderSummary(row.folder, row.extraFolders) : null
+  // A Claude Project's card says so where a session's folder goes; one of its threads on a card of its own names its project.
+  const project = row.remote && (row.remote.conversation.threadId ? `Thread in ${row.remote.projectName}` : 'Claude Project')
+  // A Claude Project's side sessions are its threads, unless a local session's own side session joined them.
+  const threads = row.remote && sideSessions.every((s) => s.row.remote)
   const edit = useInlineEdit(line, (title) => void run(() => onRename!(row, title)))
   const opens = familyOpens({ row, waitingOn })
   const at = activeAt ?? activityAt(row)
@@ -265,16 +271,23 @@ export function SessionCard({
             </Tag>
           )}
           {row.worktree && <WorktreeBadge worktree={row.worktree} />}
-          <HoverTooltip
-            content={[`Hosted by ${HOST[host]}`, ...costs].map((text) => (
-              <div key={text}>{text}</div>
-            ))}
-            focusable={false}
-            data-host={host}
-          >
-            <HostBadge provider={host} />
-            {costs.length > 0 && <VisuallyHidden>{`, ${costs.join(', ')}`}</VisuallyHidden>}
-          </HoverTooltip>
+          {row.remote ? (
+            <HoverTooltip content="Claude Project" focusable={false} data-host={host}>
+              <Cloud size={13} aria-hidden />
+              <VisuallyHidden>Claude Project</VisuallyHidden>
+            </HoverTooltip>
+          ) : (
+            <HoverTooltip
+              content={[`Hosted by ${HOST[host]}`, ...costs].map((text) => (
+                <div key={text}>{text}</div>
+              ))}
+              focusable={false}
+              data-host={host}
+            >
+              <HostBadge provider={host} />
+              {costs.length > 0 && <VisuallyHidden>{`, ${costs.join(', ')}`}</VisuallyHidden>}
+            </HoverTooltip>
+          )}
         </span>
         {outside && (
           <HoverTooltip content={`Open ${outside.place}`} focusable={false} className={styles.outWrap}>
@@ -299,6 +312,7 @@ export function SessionCard({
         <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
           <VisuallyHidden>{PROVIDER_LABEL[row.provider]}</VisuallyHidden>
           {dotted([
+            project,
             folders && <span title={folders.title}>{folders.label}</span>,
             row.git && <GitChip git={row.git} density="card" />,
             row.checks?.length ? <CardChecks checks={row.checks} /> : null,
@@ -314,7 +328,11 @@ export function SessionCard({
         </div>
       </div>
       {sideSessions.length > 0 && (
-        <FoldedRows count={sideCount(sideSessions.length)} label="Side sessions" rows={sideSessions}>
+        <FoldedRows
+          count={threads ? plural(sideSessions.length, 'thread', 'threads') : sideCount(sideSessions.length)}
+          label={threads ? 'Threads' : 'Side sessions'}
+          rows={sideSessions}
+        >
           <SideRows
             rows={sideSessions}
             now={now}

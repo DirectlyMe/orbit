@@ -1,19 +1,27 @@
 /**
  * Claude Projects (experimental): the user's claude.ai Projects, their coordinators and their threads, read by polling
  * while the setting is on. With it off nothing is sent and no credential is read: the client, and the sign-in it holds,
- * exist only while it is on. It reads once when turned on, then every POLL_MS while something in Orbit watches it
+ * exist only while it is on. It reads once when turned on, then every CLAUDE_PROJECTS_POLL_MS while something in Orbit watches it
  * (watch()). A failure keeps what was last read, says why in one sentence, and the next read recovers on its own.
  */
-import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectsOn, type ClaudeProject, type ClaudeProjectThread, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
+import {
+  CLAUDE_PROJECTS_ENABLED_KEY,
+  CLAUDE_PROJECTS_POLL_MS,
+  CLAUDE_PROJECTS_RETRY_MS,
+  claudeProjectsOn,
+  type ClaudeProject,
+  type ClaudeProjectConversation,
+  type ClaudeProjectConversationRef,
+  type ClaudeProjectThread,
+  type ClaudeProjectsStatus,
+} from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient } from '../providers/claudeai/client'
-import { parseProjects, parseThreads } from '../providers/claudeai/parse'
+import { parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
 
-/** How often a watched list is read again: a minute, well under what claude.ai's own web app asks. */
-export const POLL_MS = 60_000
-/** How soon a watch reads again after a failed read. */
-export const RETRY_MS = 10_000
+/** How many messages a conversation read asks for: the newest page, then each page further back. */
+const CONVERSATION_PAGE = 50
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
 interface ClaudeProjectsReader {
@@ -42,8 +50,10 @@ export class ClaudeProjectsService {
   /** The windows that show Claude Projects (by their contents' id). */
   private readonly watchers = new Set<number>()
   private timer: unknown = null
-  /** When the last read started, or ended if it failed: what a watch measures POLL_MS (or RETRY_MS) from. */
+  /** When the last read started, or ended if it failed: what a watch measures CLAUDE_PROJECTS_POLL_MS (or CLAUDE_PROJECTS_RETRY_MS) from. */
   private triedAt = -Infinity
+  /** By claude.ai session (`cse_…`), the native ref of the Claude Code session on this Mac that runs it (setLocalSessions). */
+  private local: ReadonlyMap<string, string> = new Map()
   private readonly makeReader: () => ClaudeProjectsReader
   private readonly now: () => number
 
@@ -52,8 +62,29 @@ export class ClaudeProjectsService {
     this.now = deps.now ?? Date.now
   }
 
+  /** What was read, each project and thread naming the local session that runs it (localRef) when there is one. */
   status(): ClaudeProjectsStatus {
-    return this.current
+    const c = this.current
+    if ((c.state !== 'ready' && c.state !== 'error') || this.local.size === 0) return c
+    const localRef = (id: string | null): { localRef?: string } => {
+      const ref = id ? this.local.get(id) : undefined
+      return ref ? { localRef: ref } : {}
+    }
+    return {
+      ...c,
+      projects: c.projects.map((p) => ({ ...p, ...localRef(p.coordinatorSessionId) })),
+      threads: c.threads.map((t) => ({ ...t, ...localRef(t.sessionId) })),
+    }
+  }
+
+  /**
+   * The Claude Code sessions on this Mac that run a claude.ai session, as a scan of the Claude app's records read them
+   * (by `cse_…` id, each one's native ref). A change is heard (onChange) once something has been read.
+   */
+  setLocalSessions(local: ReadonlyMap<string, string>): void {
+    if (local.size === this.local.size && [...local].every(([id, ref]) => this.local.get(id) === ref)) return
+    this.local = local
+    if (this.current.state === 'ready' || this.current.state === 'error') this.deps.onChange?.(this.status())
   }
 
   /** Turns on or off as the stored setting (and whether this launch may reach claude.ai) says. */
@@ -82,15 +113,15 @@ export class ClaudeProjectsService {
   }
 
   /**
-   * A window shows Claude Projects: they are read every POLL_MS until it unwatches (or closeAll), and at once when the
-   * last read failed over RETRY_MS ago or is older than POLL_MS (a board shown again after a while). Watching again from one window is one watch.
+   * A window shows Claude Projects: they are read every CLAUDE_PROJECTS_POLL_MS until it unwatches (or closeAll), and at once when the
+   * last read failed over CLAUDE_PROJECTS_RETRY_MS ago or is older than CLAUDE_PROJECTS_POLL_MS (a board shown again after a while). Watching again from one window is one watch.
    */
   watch(owner: number): void {
     this.watchers.add(owner)
     this.syncTimer()
-    // Shown again after a failed read, the board reads sooner than POLL_MS, but not on every show (Try again asks at once);
+    // Shown again after a failed read, the board reads sooner than the poll, but not on every show (Try again asks at once);
     // while it stays in view, a failed read is tried again with the poll.
-    const due = this.current.state === 'error' ? RETRY_MS : POLL_MS
+    const due = this.current.state === 'error' ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS
     if (this.now() - this.triedAt >= due) void this.refresh()
   }
 
@@ -115,6 +146,21 @@ export class ClaudeProjectsService {
     })
     this.reading = { reader, promise }
     return promise
+  }
+
+  /**
+   * Reads one page of a conversation now: the newest messages, or those before `cursor`. Nothing of it is kept here or
+   * written anywhere: the window that shows it holds it while it is open. Rejects with a sentence while off.
+   */
+  async conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation> {
+    const reader = this.reader
+    if (!reader) throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+    const project = encodeURIComponent(ref.projectId)
+    const page = `limit=${CONVERSATION_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+    const path = ref.threadId
+      ? `/v1/code/channels/${project}/threads/${encodeURIComponent(ref.threadId)}?${page}&newest_first=true`
+      : `/v1/code/channels/${project}/timeline?${page}`
+    return parseConversation(await reader.get(path))
   }
 
   private async read(reader: ClaudeProjectsReader): Promise<void> {
@@ -143,7 +189,7 @@ export class ClaudeProjectsService {
   private syncTimer(): void {
     const want = this.reader !== null && this.watchers.size > 0
     if (want && this.timer === null) {
-      this.timer = (this.deps.setInterval ?? setInterval)(() => void this.refresh(), POLL_MS)
+      this.timer = (this.deps.setInterval ?? setInterval)(() => void this.refresh(), CLAUDE_PROJECTS_POLL_MS)
     } else if (!want) this.stopTimer()
   }
 
@@ -155,7 +201,7 @@ export class ClaudeProjectsService {
 
   private set(next: ClaudeProjectsStatus): void {
     this.current = next
-    this.deps.onChange?.(next)
+    this.deps.onChange?.(this.status())
   }
 }
 

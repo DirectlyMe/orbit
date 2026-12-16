@@ -332,11 +332,11 @@ describe('Board tracks outside sessions', () => {
     expect(within(card).getByTitle('Working in background: 2 jobs: Build approval box, codex review')).toBeInTheDocument()
   })
 
-  it("a Claude Project's card is read-only: no Pin, Rename, Done or drag, a failed thread in red, and its out-arrows open claude.ai", async () => {
+  it("a Claude Project's card is read-only and says so: no Pin, Rename, Done or drag, a failed thread in red, its threads, and its out-arrows open claude.ai", async () => {
     const openExternal = vi.fn()
     const onViewSession = vi.fn()
-    const remote = (path: string) => ({ url: `https://claude.ai/code/project/${path}` })
-    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote: remote('chan') })
+    const remote = (threadId: string | null) => ({ conversation: { projectId: 'chan', threadId }, projectName: 'Ship billing' })
+    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote: remote(null) })
     const failed = session({
       id: 'claudeai:t1',
       title: 'Migrate the tax table',
@@ -346,7 +346,7 @@ describe('Board tracks outside sessions', () => {
       parentId: 'claudeai:chan',
       needsYou: true,
       lastTurn: 'failed',
-      remote: remote('chan?thread=t1'),
+      remote: remote('t1'),
     })
     render(
       <OpenExternal.Provider value={openExternal}>
@@ -357,13 +357,16 @@ describe('Board tracks outside sessions', () => {
     expect(card).not.toHaveAttribute('draggable', 'true')
     expect(within(card).queryByRole('button', { name: /^(Pin|Unpin|Rename|Mark) / })).not.toBeInTheDocument()
     expect(within(card).getByText('Failed').closest('[data-color]')).toHaveAttribute('data-color', 'destructive')
+    // Named a Claude Project where a folder goes, with its mark in place of the host's.
+    expect(card).toHaveTextContent('Claude Project · 2m ago')
+    expect(within(card).queryByText('Anthropic')).not.toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing on claude.ai' }))
     expect(openExternal).toHaveBeenCalledWith('https://claude.ai/code/project/chan')
     // The card body opens the waiting thread, as any card's does.
     fireEvent.click(within(card).getByRole('button', { name: 'Open Migrate the tax table' }))
     expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['claudeai:t1'])
-    fireEvent.click(within(card).getByRole('button', { name: /side session/ }))
-    const side = within(within(card).getByRole('list', { name: 'Side sessions' })).getByRole('listitem')
+    fireEvent.click(within(card).getByRole('button', { name: '1 thread' }))
+    const side = within(within(card).getByRole('list', { name: 'Threads' })).getByRole('listitem')
     expect(within(side).queryByRole('button', { name: /^Mark .* done$/ })).not.toBeInTheDocument()
     fireEvent.click(within(side).getByRole('button', { name: 'Open Migrate the tax table on claude.ai' }))
     expect(openExternal).toHaveBeenLastCalledWith('https://claude.ai/code/project/chan?thread=t1')

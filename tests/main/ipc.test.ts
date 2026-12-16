@@ -3098,10 +3098,28 @@ describe('Claude Projects channels', () => {
     const watch = vi.fn()
     const unwatch = vi.fn()
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch } })
+    const conversation = vi.fn(async () => ({ messages: [], earlier: null }))
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch, conversation } })
     await handlers.get('orbit:claudeProjects:watch')!({ sender: { id: 7 } })
     await handlers.get('orbit:claudeProjects:unwatch')!({ sender: { id: 7 } })
     expect(watch).toHaveBeenCalledWith(7)
     expect(unwatch).toHaveBeenCalledWith(7)
+  })
+
+  it("reads a conversation only for claude.ai's own ids", async () => {
+    const conversation = vi.fn(async () => ({ messages: [], earlier: null }))
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation } })
+    const read = (ref: unknown, cursor: unknown) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:conversation')!({}, ref, cursor))
+    await read({ projectId: 'chan_A1', threadId: 'cmsg_B2' }, 'c1')
+    await read({ projectId: 'chan_A1', threadId: null }, null)
+    expect(conversation.mock.calls).toEqual([
+      [{ projectId: 'chan_A1', threadId: 'cmsg_B2' }, 'c1'],
+      [{ projectId: 'chan_A1', threadId: null }, null],
+    ])
+    await expect(read({ projectId: '../v1/other', threadId: null }, null)).rejects.toThrow('Invalid Claude Project id')
+    await expect(read({ projectId: 'chan_A1', threadId: 'cmsg_x/../y' }, null)).rejects.toThrow('Invalid Claude Project thread id')
+    await expect(read({ projectId: 'chan_A1', threadId: null }, 5)).rejects.toThrow('Invalid conversation cursor')
+    expect(conversation).toHaveBeenCalledTimes(2)
   })
 })

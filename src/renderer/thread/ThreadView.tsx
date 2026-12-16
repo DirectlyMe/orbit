@@ -61,7 +61,7 @@ import { ShiftStrip } from '../shifts/ShiftLinks'
 
 /** Within this many pixels of the end counts as at the bottom: new messages keep the view pinned there. */
 const BOTTOM_SLACK = 48
-const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
+export const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
 
 export interface ThreadViewProps {
   bridge: OrbitBridge
@@ -895,12 +895,13 @@ const sameCalls = (a: ThreadToolCall[], b: ThreadToolCall[]): boolean =>
   a.length === b.length && a.every((c, i) => c.name === b[i]!.name && c.summary === b[i]!.summary)
 
 /** One thread entry. Memoized: reconcile keeps an unchanged item's object across re-reads, so it does not re-render. */
-const Item = memo(function Item({
+export const Item = memo(function Item({
   item,
   provider,
   folder,
   onOpenLink,
   onRunCommand,
+  webOnly,
 }: {
   item: ThreadItem
   provider: Provider
@@ -908,6 +909,8 @@ const Item = memo(function Item({
   folder: string | null
   onOpenLink(href: string, folder: string | null): void
   onRunCommand?: ((command: string, watched?: boolean) => void) | undefined
+  /** The thread is read from elsewhere (a Claude Project's): its messages open only web links (MarkdownProps.webOnly). */
+  webOnly?: boolean
 }) {
   if (item.kind === 'tools') return <Tools item={item} provider={provider} folder={folder} />
   // Orbit's own line (a speed notice), quieter than the agent's words, where it happened.
@@ -948,7 +951,7 @@ const Item = memo(function Item({
   // The agent's words, then the files it sent with them by name (the ChatGPT dot's attachments).
   return (
     <li>
-      <Markdown text={item.text} folder={folder} onOpenLink={onOpenLink} onRunCommand={onRunCommand} />
+      <Markdown text={item.text} folder={folder} onOpenLink={onOpenLink} onRunCommand={onRunCommand} webOnly={webOnly} />
       {item.files && item.files.length > 0 && <FileChips names={item.files} className={styles.agentFiles} />}
     </li>
   )

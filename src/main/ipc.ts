@@ -7,10 +7,11 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
-import type { ClaudeProjectsStatus } from '../shared/claudeProjects'
+import type { ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from '../shared/claudeProjects'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
+import type { ClaudeProjectsService } from './claudeProjects/service'
 import { errorMessage } from '../shared/errors'
 import { folderList, folderListJson } from '../shared/extraFolders'
 import { isRecord, isStrings } from '../shared/guards'
@@ -164,6 +165,16 @@ function id(v: unknown, what: string, max = Infinity): string {
 
 /** id(), or null for null. */
 const optionalText = (v: unknown, what: string, max: number): string | null => (v === null ? null : id(v, what, max))
+
+/** A Claude Project's conversation as the renderer names it: claude.ai's `chan_…` id, and a thread's `cmsg_…` or null. */
+function conversationRef(v: unknown): ClaudeProjectConversationRef {
+  const r = v as { projectId?: unknown; threadId?: unknown } | null
+  const projectId = r?.projectId
+  const threadId = r?.threadId ?? null
+  if (typeof projectId !== 'string' || !/^chan_[A-Za-z0-9]{1,100}$/.test(projectId)) throw new Error('Invalid Claude Project id')
+  if (threadId !== null && (typeof threadId !== 'string' || !/^cmsg_[A-Za-z0-9]{1,200}$/.test(threadId))) throw new Error('Invalid Claude Project thread id')
+  return { projectId, threadId }
+}
 
 /** A folder from the renderer: an absolute path, or null for none. */
 function parseFolder(v: unknown): string | null {
@@ -343,7 +354,7 @@ export interface IpcOptions {
    */
   remoteControl?: RemoteControlService
   /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
-  claudeProjects?: { status(): ClaudeProjectsStatus; refresh(): Promise<void>; watch(owner: number): void; unwatch(owner: number): void }
+  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation'>
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
@@ -654,6 +665,11 @@ export function registerIpc(
   // Ended by the window's unwatch, or by the app when its page goes (closeAll), as the thread views' watches are.
   handle('orbit:claudeProjects:watch', (e) => claudeProjects?.watch(e.sender.id))
   handle('orbit:claudeProjects:unwatch', (e) => claudeProjects?.unwatch(e.sender.id))
+  // One page of a project's chat or a thread's, read now and kept nowhere: the ids name claude.ai's records.
+  handle('orbit:claudeProjects:conversation', (_e, ref: unknown, cursor: unknown): Promise<ClaudeProjectConversation> => {
+    if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
+    return claudeProjects.conversation(conversationRef(ref), optionalText(cursor, 'conversation cursor', 500))
+  })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))
   // Settings > Providers' OpenRouter band. The key comes in here and never goes back out; it is never in an error.
