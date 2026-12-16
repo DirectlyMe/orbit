@@ -64,11 +64,11 @@ describe('claudeSource', () => {
   it('appState reads postTurnSummary and turnWrapUp', async () => {
     desktopFile('local_x', {
       sessionId: 'local_x',
-      cliSessionId: '00000009-0000-4000-8000-b6d656abb757',
+      cliSessionId: '00000003-0000-4000-8000-000000000001',
       postTurnSummary: { status_category: 'blocked', needs_action: 'Reply to the vendor', status_detail: '', summarizes_uuid: 'u1' },
       turnWrapUp: { description: 'Shipped the fix' },
     })
-    const state = (await make().appState!()).get('00000009-0000-4000-8000-b6d656abb757')
+    const state = (await make().appState!()).get('00000003-0000-4000-8000-000000000001')
     expect(state).toMatchObject({
       desktopSessionId: 'local_x',
       summary: { category: 'blocked', needsAction: 'Reply to the vendor', detail: null, turnRef: 'u1' },
@@ -136,9 +136,9 @@ describe('claudeSource', () => {
   // claude://resume is what Claude Code's /desktop opens; the app imports the session by it, sdk-cli ones included.
   it("a run's session the app does not have opens by the resume link that hands it over; one the app has, by its own id", () => {
     const source = make()
-    expect(source.open({ nativeRef: '00000009-0000-4000-8000-c821a37051f0', desktopSessionId: null, ofRun: true })).toEqual({
-      url: 'claude://resume?session=00000009-0000-4000-8000-c821a37051f0',
-      resume: 'claude --resume 00000009-0000-4000-8000-c821a37051f0',
+    expect(source.open({ nativeRef: '00000000-0000-4000-8000-000000000203', desktopSessionId: null, ofRun: true })).toEqual({
+      url: 'claude://resume?session=00000000-0000-4000-8000-000000000203',
+      resume: 'claude --resume 00000000-0000-4000-8000-000000000203',
     })
     expect(source.open({ nativeRef: 'abc', desktopSessionId: 'local_x', ofRun: true }).url).toBe('claude://code/continue?session=local_x')
     expect(source.open({ nativeRef: '../../etc?x=1', desktopSessionId: null, ofRun: true })).toEqual({ url: null, resume: null })
@@ -231,6 +231,13 @@ describe('claudeSource', () => {
     const registered = await claudeSource({ env, readHistory: async () => null, live: async () => new LiveSnapshot(new Map([[gone, holder]])) }).appState!()
     expect(registered.get(gone)?.hostRunning).toBe(true)
     expect(registered.get(alive)?.hostRunning).toBe(false)
+  })
+
+  it.each(['interactive', 'bg'])('records a %s terminal already running when its transcript first appears', async (kind) => {
+    const sessionId = '1b000000-0000-4000-8000-000000000003'
+    const holder = { pid: 101, sessionId, hostSessionId: null, socketPath: null, peerProtocol: 1, kind, procStart: null, verified: true }
+    const source = claudeSource({ env, readHistory: async () => null, live: async () => new LiveSnapshot(new Map([[sessionId, holder]])) })
+    expect((await source.appState!()).get(sessionId)).toMatchObject({ hostRunning: true, desktopSessionId: null })
   })
 
   it('lists an SDK entry point as excluded, and a cli entry point as started in a terminal', async () => {
