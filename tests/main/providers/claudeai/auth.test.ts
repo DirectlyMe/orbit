@@ -7,6 +7,7 @@ import {
   ClaudeAiTokenSource,
   credentialsFromItem,
   keychainProblem,
+  keychainService,
   type KeychainRead,
   REFRESH_MARGIN_MS,
 } from '../../../../src/main/providers/claudeai/auth'
@@ -70,6 +71,15 @@ describe('credentialsFromItem', () => {
   it('reads text that is not the expected JSON as unreadable', () => {
     expect(() => credentialsFromItem('not json')).toThrow(expect.objectContaining({ problem: 'unreadable' }))
     expect(() => credentialsFromItem(JSON.stringify({ claudeAiOauth: { accessToken: SECRET } }))).toThrow(expect.objectContaining({ problem: 'unreadable' }))
+  })
+})
+
+describe('keychainService', () => {
+  it("names the item as Claude Code does for its config folder, CLAUDE_CONFIG_DIR hashed exactly as written", () => {
+    expect(keychainService({})).toBe('Claude Code-credentials')
+    expect(keychainService({ CLAUDE_CONFIG_DIR: '' })).toBe('Claude Code-credentials')
+    expect(keychainService({ CLAUDE_CONFIG_DIR: '/Users/me/.claude-work' })).toBe('Claude Code-credentials-1e91dd84')
+    expect(keychainService({ CLAUDE_CONFIG_DIR: '/Users/me/.claude-work/' })).toBe('Claude Code-credentials-d3ebdfac')
   })
 })
 
