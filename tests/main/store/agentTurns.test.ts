@@ -349,6 +349,7 @@ describe('combined execution', () => {
   it('clips a hook wait at the boundary and keeps it after the provider closes its turn', () => {
     upsertOutsideTurns(db, 'codex', 's', [{ startedAt: at(-1), endedAt: at(1) }])
     recordWait(db, 'codex:s', 'approval', true, at(-1, 30))
+    pruneAgentTurns(db, at(0))
     recordWait(db, 'codex:s', 'approval', true, at(0, 5))
     expect(executionMs(db, at(0), at(0, 15), at(0, 15))).toBe(0)
     recordWait(db, 'codex:s', 'approval', false, at(0, 20))

@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useBridgeRead } from '../../src/renderer/state/useBridgeRead'
 import { WeekHoursProvider, useWeekHours } from '../../src/renderer/usage/useWeekHours'
-import { capacityKey, SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
+import { SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
 import { AGENT_PREFERRED_KEY, HIDDEN_KEY } from '../../src/shared/agents'
 import type { ChangeEvent, OrbitBridge } from '../../src/shared/types'
 
@@ -96,9 +96,9 @@ describe('useBridgeRead', () => {
 })
 
 describe('WeekHoursProvider', () => {
-  const HOURS: WeekHours = { weekStart: 0, agentMs: 1, humanMs: 1, ratio: 1, previousRatio: null }
+  const HOURS: WeekHours = { agentMs: 1, previousAgentMs: 0 }
 
-  it('refreshes hours on capacity changes independently of usage and daily shifts', async () => {
+  it('keeps rolling hours independent of usage, old capacity overrides and shifts', async () => {
     const { onChange, emit } = channel()
     const get = vi.fn(async () => HOURS)
     render(
@@ -115,8 +115,8 @@ describe('WeekHoursProvider', () => {
     emit({ kind: 'usage' })
     emit({ kind: 'settings', key: SCHEDULE_KEY })
     expect(get).toHaveBeenCalledTimes(1)
-    emit({ kind: 'settings', key: capacityKey(HOURS.weekStart) })
-    expect(get).toHaveBeenCalledTimes(2)
+    emit({ kind: 'settings', key: 'hours.capacity.0' })
+    expect(get).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the reporting week independent of provider preferences', async () => {

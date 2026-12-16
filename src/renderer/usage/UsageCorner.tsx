@@ -22,7 +22,7 @@ const OF: Record<UsageKind, string> = {
 const CHECKED_TICK_MS = 60_000
 
 /**
- * The week's hours ratio followed by every shown provider's usage in the content area's bottom-right corner: each
+ * The rolling seven-day ratio followed by every shown provider's usage in the content area's bottom-right corner: each
  * provider's mark and the percent of its headline window used, tinted from 75% (warning) and 90% (critical), or ∞ for a
  * sign-in that reports no limits (pay as you go), or "!" when the read failed. Hovering or focusing one lists every
  * window with its reset, or why there is no figure, and why the last check failed when the figure is kept from an

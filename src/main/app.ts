@@ -585,8 +585,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const hours = createHours({
     db,
     discoverOutsideSessions: async () => {
-      const detected = agents.current()
-      const providers = (['claude', 'codex'] as const).filter((p) => detected?.[p] !== 'missing')
+      // Hiding a provider changes the controls, not which recorded work counts.
+      const providers = (['claude', 'codex'] as const).filter(agents.installed)
       return (await watcher?.discoverForHours(new Set(providers))) ?? true
     },
     // The whole record: a Codex last turn another process runs reads interrupted, and openElsewhere keeps it open. A
@@ -595,7 +595,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     // gone from this Mac there is nothing to list them by.
     readHistory: async (provider, nativeRef, since) => {
       const history = await supervisor.readHistory(provider, nativeRef)
-      if (!history || provider !== 'codex' || agents.current()?.codex === 'missing') return history
+      if (!history || provider !== 'codex' || !agents.installed('codex')) return history
       try {
         let incomplete = false
         const background = await codexSubagentSpans(codexAdapter, nativeRef, since, process.env, () => { incomplete = true })

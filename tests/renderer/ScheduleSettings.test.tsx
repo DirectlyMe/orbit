@@ -8,7 +8,7 @@ import type { WeekHours } from '../../src/shared/schedule'
 
 const HOUR = 3_600_000
 const SYSTEM_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
-const HOURS: WeekHours = { weekStart: Date.parse('2026-11-30T08:00:00Z'), agentMs: 61 * HOUR, humanMs: 24 * HOUR, ratio: 61 / 24, previousRatio: null }
+const HOURS: WeekHours = { agentMs: 60 * HOUR, previousAgentMs: 80 * HOUR }
 
 function setup(settings: Record<string, string> = {}, hours: WeekHours = HOURS) {
   const bridge = createFixtureBridge({ settings, hours })
@@ -32,9 +32,9 @@ const time = (name: 'Start' | 'End') => group().getByLabelText(name) as HTMLInpu
 const stored = async (bridge: ReturnType<typeof setup>['bridge']) => JSON.parse((await bridge.settings.get(SCHEDULE_KEY)) ?? 'null')
 
 describe('ScheduleSettings', () => {
-  it('shows the default schedule in the system timezone and this week\'s hours', async () => {
+  it('shows the default schedule in the system timezone and rolling agent hours', async () => {
     setup()
-    expect(await group().findByText('Agents 61h · Capacity 24h · 2.54×')).toBeInTheDocument()
+    expect(await group().findByText('Last 7 days 1.50× · Previous 7 days 2.00×')).toBeInTheDocument()
     expect(within(group().getByRole('group', { name: 'Work days' })).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat',
     ])
@@ -44,15 +44,11 @@ describe('ScheduleSettings', () => {
     expect(group().getByRole('button', { name: /^Time zone:/ })).toHaveAccessibleName(`Time zone: ${SYSTEM_TZ.replace(/_/g, ' ')}`)
   })
 
-  it('adjusts only this week and flags leave above capacity', async () => {
-    using clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T17:00:00Z'))
-    setup({}, { ...HOURS, agentMs: 12 * HOUR, humanMs: 16 * HOUR, ratio: 0.75 })
-    await group().findByText('Agents 12h · Capacity 16h · 0.75×')
-    fireEvent.change(group().getByLabelText('Eligible hours'), { target: { value: '32' } })
-    fireEvent.change(group().getByLabelText('Planned leave (hours)'), { target: { value: '8' } })
-    expect(await group().findByText('Agents 12h · Capacity 9h 36m · 1.25×')).toBeInTheDocument()
-    fireEvent.change(group().getByLabelText('Planned leave (hours)'), { target: { value: '33' } })
-    expect(await group().findByRole('alert')).toBeInTheDocument()
+  it('explains the fixed baseline without offering obsolete weekly adjustments', async () => {
+    setup()
+    expect(await group().findByText('Agents 60h · Human baseline 40h · -25.0% vs previous 7 days')).toBeInTheDocument()
+    expect(group().queryByLabelText('Eligible hours')).not.toBeInTheDocument()
+    expect(group().queryByLabelText('Planned leave (hours)')).not.toBeInTheDocument()
   })
 
   it('reads a stored schedule', async () => {
@@ -65,7 +61,7 @@ describe('ScheduleSettings', () => {
 
   it('saves Tue to Thu, 10:00 to 16:00, as JSON, independently of usage', async () => {
     const { bridge, hoursGet } = setup()
-    await group().findByText('Agents 61h · Capacity 24h · 2.54×')
+    await group().findByText('Last 7 days 1.50× · Previous 7 days 2.00×')
     const before = hoursGet.mock.calls.length
     fireEvent.click(day('Mon'))
     await waitFor(() => expect(pressed()).toEqual(['Tue', 'Wed', 'Thu', 'Fri']))
@@ -93,7 +89,7 @@ describe('ScheduleSettings', () => {
 
   it('picking a time zone saves it', async () => {
     const { bridge } = setup()
-    await group().findByText('Agents 61h · Capacity 24h · 2.54×')
+    await group().findByText('Last 7 days 1.50× · Previous 7 days 2.00×')
     const zone = SYSTEM_TZ === 'Europe/Lisbon' ? 'Europe/Paris' : 'Europe/Lisbon'
     fireEvent.click(group().getByRole('button', { name: /^Time zone:/ }))
     fireEvent.click(screen.getByRole('option', { name: zone }))
@@ -101,8 +97,9 @@ describe('ScheduleSettings', () => {
     expect(group().getByRole('button', { name: /^Time zone:/ })).toHaveAccessibleName(`Time zone: ${zone}`)
   })
 
-  it('shows n/a for the ratio with no eligible capacity', async () => {
-    setup({}, { weekStart: HOURS.weekStart, agentMs: 3 * HOUR, humanMs: 0, ratio: null, previousRatio: null })
-    expect(await group().findByText('Agents 3h · Capacity 0m · n/a')).toBeInTheDocument()
+  it('explains gaps instead of reporting a change', async () => {
+    setup({}, { ...HOURS, partial: true })
+    expect(await group().findByText(/Some execution records are incomplete/)).toBeInTheDocument()
+    expect(group().queryByText(/% vs/)).not.toBeInTheDocument()
   })
 })

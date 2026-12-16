@@ -1,4 +1,3 @@
-// Shift schedules and weekly usage share wall-clock conversions only.
 import { isRecord } from './guards'
 
 /** Work days (0 = Sunday to 6 = Saturday), one daily start and end time as "HH:MM", and the IANA timezone they are in. */
@@ -13,7 +12,6 @@ export interface WorkSchedule {
 export const SCHEDULE_KEY = 'schedule'
 
 const MINUTE_MS = 60_000
-const HOUR_MS = 3_600_000
 const DAY_MS = 86_400_000
 
 /** Monday to Friday, 09:00 to 17:00, in the given timezone or else the system's. */
@@ -159,57 +157,12 @@ export function previousWorkdayStart(schedule: WorkSchedule, at: number): number
   return null
 }
 
-const EASTERN = 'America/New_York'
-
-const daysSinceMonday = (day: number) => (new Date(day * DAY_MS).getUTCDay() + 6) % 7
-
-/** Monday midnight Eastern, including weeks that contain 167 or 169 hours. */
-export function weekStart(now: number): number {
-  const today = localDay(now, EASTERN)
-  return zonedInstant(today - daysSinceMonday(today), 0, EASTERN)
-}
-
-export const CAPACITY_PREFIX = 'hours.capacity.'
-export const capacityKey = (start: number) => CAPACITY_PREFIX + start
-export const DEFAULT_CAPACITY = { eligible: 40, leave: 0 }
-export type Capacity = typeof DEFAULT_CAPACITY
-
-export function validCapacity({ eligible, leave }: Capacity): boolean {
-  return eligible >= 0 && eligible <= DEFAULT_CAPACITY.eligible && leave >= 0 && leave <= eligible
-}
-
-export function parseCapacity(raw: string | null): Capacity {
-  try {
-    const v: unknown = JSON.parse(raw ?? 'null')
-    if (isRecord(v) && typeof v.eligible === 'number' && typeof v.leave === 'number') {
-      const capacity = { eligible: v.eligible, leave: v.leave }
-      if (validCapacity(capacity)) return capacity
-    }
-  } catch { /* Ignore invalid local settings. */ }
-  return DEFAULT_CAPACITY
-}
-
-export const capacityMs = ({ eligible, leave }: Capacity) => Math.round((eligible - leave) * HOUR_MS)
-
-/** Weekly adjustments have no dates, so each weekday counts one fifth from midnight Eastern. */
-export function capacityToDateMs(weeklyMs: number, now: number): number {
-  const weekdays = Math.min(5, daysSinceMonday(localDay(now, EASTERN)) + 1)
-  return Math.round(weeklyMs * weekdays / 5)
-}
-
+/** Active execution in adjacent seven-day windows ending at the same reading. */
 export interface WeekHours {
-  weekStart: number
   agentMs: number
-  /** Capacity through today after planned leave. */
-  humanMs: number
-  ratio: number | null
-  previousRatio: number | null
-  /** Missing records, incomplete timing or a failed scan for this week. */
+  previousAgentMs: number
   partial?: boolean
-}
-
-export function weekHours(agentMs: number, humanMs: number, weekStart: number, previousRatio: number | null = null): WeekHours {
-  return { weekStart, agentMs, humanMs, ratio: humanMs > 0 ? agentMs / humanMs : null, previousRatio }
+  previousPartial?: boolean
 }
 
 /** A duration to the nearest minute. */
