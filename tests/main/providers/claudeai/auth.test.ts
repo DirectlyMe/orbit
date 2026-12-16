@@ -6,6 +6,7 @@ import {
   ClaudeAiToken,
   ClaudeAiTokenSource,
   credentialsFromItem,
+  keychainProblem,
   type KeychainRead,
   REFRESH_MARGIN_MS,
 } from '../../../../src/main/providers/claudeai/auth'
@@ -114,11 +115,32 @@ describe('ClaudeAiTokenSource', () => {
     expect(renewed).toBe(1)
   })
 
-  it('says expired when the CLI hands back the same refused token', async () => {
+  it('says refused, not expired, when the CLI hands back the same refused token', async () => {
     const r = reads(ok(item(SECRET, NOW + 3_600_000)), ok(item(SECRET, NOW + 3_600_000)))
     const source = new ClaudeAiTokenSource({ read: r.read, renew: async () => {}, now: () => NOW })
     const first = await source.get()
-    expect(await problemOf(source.get(true, first.token))).toBe('expired')
+    expect(await problemOf(source.get(true, first.token))).toBe('refused')
+  })
+
+  it('uses a token near expiry that the CLI left as it was, without asking the CLI again', async () => {
+    const r = reads(ok(item(SECRET, NOW + 60_000)), ok(item(SECRET, NOW + 60_000)))
+    let renewed = 0
+    const source = new ClaudeAiTokenSource({ read: r.read, renew: async () => void renewed++, now: () => NOW })
+    const c = await source.get()
+    expect(c.token.authorization()).toBe(`Bearer ${SECRET}`)
+    expect(await source.get()).toBe(c)
+    expect(renewed).toBe(1)
+    expect(r.count).toBe(2)
+  })
+
+  it('renews a refused token even when the kept one was read again with the same value', async () => {
+    const r = reads(ok(item('refused', NOW + 3_600_000)), ok(item(SECRET, NOW + 3_600_000)))
+    let renewed = 0
+    const source = new ClaudeAiTokenSource({ read: r.read, renew: async () => void renewed++, now: () => NOW })
+    await source.get()
+    const c = await source.get(true, new ClaudeAiToken('refused'))
+    expect(c.token.authorization()).toBe(`Bearer ${SECRET}`)
+    expect(renewed).toBe(1)
   })
 
   it('gives a distinct reason for each missing sign-in', async () => {
@@ -128,6 +150,15 @@ describe('ClaudeAiTokenSource', () => {
     expect(await problemOf(no.get())).toBe('no-item')
     expect(await problemOf(denied.get())).toBe('denied')
     expect(await problemOf(apiKey.get())).toBe('not-claude-ai')
+  })
+
+  it("reads security's exit status as the problem it names", () => {
+    expect(keychainProblem(44)).toEqual({ problem: 'no-item' })
+    expect(keychainProblem(51)).toEqual({ problem: 'denied' })
+    expect(keychainProblem(128)).toEqual({ problem: 'denied' })
+    expect(keychainProblem(36)).toEqual({ problem: 'locked' })
+    expect(keychainProblem(1)).toEqual({ problem: 'unreadable', code: 1 })
+    expect(keychainProblem('ENOENT')).toEqual({ problem: 'unreadable' })
   })
 
   it('never shows the token in its redacted forms', () => {
