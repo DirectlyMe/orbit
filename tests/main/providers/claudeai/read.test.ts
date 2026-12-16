@@ -49,6 +49,11 @@ describe('parseProjects', () => {
     ])
   })
 
+  it('dates a project with no activity yet by when it was made', () => {
+    const [p] = parseProjects({ data: [{ id: 'chan_new', name: 'New', last_activity_at: null, created_at: '2026-12-16T09:00:00Z' }] })
+    expect(p?.lastActivityAt).toBe('2026-12-16T09:00:00Z')
+  })
+
   it('skips entries it cannot use and rejects an answer of another outline', () => {
     expect(parseProjects({ data: [null, { id: 'chan_x' }, { name: 'no id' }] })).toEqual([])
     expect(() => parseProjects({ channels: [] })).toThrow(/form Orbit does not know/)
@@ -158,7 +163,7 @@ describe('ClaudeProjectsService', () => {
     const s = new ClaudeProjectsService({ makeReader: () => (made++, reader()) })
     s.setEnabled(false)
     await s.refresh()
-    s.watch()
+    s.watch(1)
     expect(made).toBe(0)
     expect(s.status()).toEqual({ state: 'off' })
   })
@@ -196,21 +201,30 @@ describe('ClaudeProjectsService', () => {
     const t = timers()
     const changes: string[] = []
     const s = new ClaudeProjectsService({ makeReader: reader, setInterval: t.setInterval, clearInterval: t.clearInterval, onChange: (x) => changes.push(x.state) })
-    const unwatch = s.watch()
+    s.watch(1)
     expect(t.fns).toHaveLength(0)
     s.setEnabled(true)
     expect(t.ms).toEqual([POLL_MS])
     await s.refresh()
-    unwatch()
+    // One window watching twice is one watch: its one unwatch stops the polling.
+    s.watch(1)
+    s.unwatch(1)
     expect(t.cleared).toBe(1)
-    s.watch()
-    s.setEnabled(false)
+    s.watch(1)
+    s.watch(2)
+    s.unwatch(2)
+    expect(t.cleared).toBe(1)
+    // The page went without unwatching: every watch ends.
+    s.closeAll()
     expect(t.cleared).toBe(2)
+    s.watch(1)
+    s.setEnabled(false)
+    expect(t.cleared).toBe(3)
     expect(s.status()).toEqual({ state: 'off' })
     expect(changes).toEqual(['loading', 'ready', 'off'])
   })
 
-  it('reads at once when watched again after its last read went stale, not when it is fresh', async () => {
+  it('reads at once when watched again after its last read went stale, failed or not, not when it is fresh', async () => {
     const r = reader()
     let now = 1_000
     const t = timers()
@@ -218,12 +232,22 @@ describe('ClaudeProjectsService', () => {
     s.setEnabled(true)
     await s.refresh()
     const reads = r.paths.length
-    s.watch()()
+    s.watch(1)
+    s.unwatch(1)
     expect(r.paths).toHaveLength(reads)
     now += POLL_MS
-    s.watch()
+    s.watch(1)
     await s.refresh()
     expect(r.paths.length).toBeGreaterThan(reads)
+    s.unwatch(1)
+    r.fail = new Error('Orbit could not reach claude.ai. It will try again.')
+    await s.refresh()
+    expect(s.status().state).toBe('error')
+    r.fail = null
+    now += POLL_MS
+    s.watch(1)
+    await s.refresh()
+    expect(s.status().state).toBe('ready')
   })
 
   it('reads again when turned back on while a read of before is still under way', async () => {

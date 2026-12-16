@@ -37,8 +37,11 @@ export class ClaudeProjectsService {
   private reader: ClaudeProjectsReader | null = null
   /** The read under way and the reader it uses: shared only while that reader is still the current one. */
   private reading: { reader: ClaudeProjectsReader; promise: Promise<void> } | null = null
-  private watchers = 0
+  /** The windows that show Claude Projects (by their contents' id). */
+  private readonly watchers = new Set<number>()
   private timer: unknown = null
+  /** When the last read started, failed or not: a watch after POLL_MS without one reads at once. */
+  private readStartedAt = -Infinity
   private readonly makeReader: () => ClaudeProjectsReader
   private readonly now: () => number
 
@@ -77,20 +80,23 @@ export class ClaudeProjectsService {
   }
 
   /**
-   * Something shows Claude Projects: they are read every POLL_MS until the returned call says it no longer does, and at
-   * once when the last read is older than that (a board shown again after a while).
+   * A window shows Claude Projects: they are read every POLL_MS until it unwatches (or closeAll), and at once when the
+   * last read is older than that (a board shown again after a while). Watching again from the same window is one watch.
    */
-  watch(): () => void {
-    this.watchers++
+  watch(owner: number): void {
+    this.watchers.add(owner)
     this.syncTimer()
-    if (this.current.state === 'ready' && this.now() - this.current.readAt >= POLL_MS) void this.refresh()
-    let watching = true
-    return () => {
-      if (!watching) return
-      watching = false
-      this.watchers--
-      this.syncTimer()
-    }
+    if (this.now() - this.readStartedAt >= POLL_MS) void this.refresh()
+  }
+
+  unwatch(owner: number): void {
+    if (this.watchers.delete(owner)) this.syncTimer()
+  }
+
+  /** The page went (reloaded, crashed or closed) without unwatching: its watches end, as the thread views' do. */
+  closeAll(): void {
+    this.watchers.clear()
+    this.syncTimer()
   }
 
   /** Reads the projects and their threads once (a read under way is shared). Does nothing while off. */
@@ -98,6 +104,7 @@ export class ClaudeProjectsService {
     const reader = this.reader
     if (!reader) return Promise.resolve()
     if (this.reading?.reader === reader) return this.reading.promise
+    this.readStartedAt = this.now()
     const promise = this.read(reader).finally(() => {
       if (this.reading?.promise === promise) this.reading = null
     })
@@ -128,7 +135,7 @@ export class ClaudeProjectsService {
   }
 
   private syncTimer(): void {
-    const want = this.reader !== null && this.watchers > 0
+    const want = this.reader !== null && this.watchers.size > 0
     if (want && this.timer === null) {
       this.timer = (this.deps.setInterval ?? setInterval)(() => void this.refresh(), POLL_MS)
     } else if (!want) this.stopTimer()

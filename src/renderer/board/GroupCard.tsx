@@ -98,7 +98,7 @@ export function GroupCard({
       {/* The session that needs Chad opens from here (sessionToOpen); the label above stays the rename control. */}
       {waitingOn && <WaitingLine row={waitingOn} onOpen={onView} />}
       <div className={styles.foot}>
-        <ReasonTag reason={card.reason} row={waitingOn} onApprove={onApprove} />
+        <ReasonTag reason={card.reason} row={waitingOn} column={card.column} onApprove={onApprove} />
         <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
           {[placementLook(card).note, when].filter(Boolean).join(' · ')}
           {live && <TurnTimer {...live} />}

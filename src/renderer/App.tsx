@@ -228,8 +228,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   }
   const forYouCount = useMemo(() => sectionTodos(orbit.todos, today).due.length, [orbit.todos, today])
   // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
-  // every minute while the board shows.
-  const claudeProjects = useClaudeProjects(bridge, view.kind === 'board')
+  // every minute while the board shows, uncovered by Settings or setup.
+  const claudeProjects = useClaudeProjects(bridge, view.kind === 'board' && settingsSection === null && !asking)
   // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
   const boardRows = useMemo(
     () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),

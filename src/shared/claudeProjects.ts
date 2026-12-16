@@ -124,7 +124,8 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
       return [
         coordinator,
         ...threads.map((t): OutsideRow => {
-          const at = t.lastActivityAt ?? coordinatorAt
+          // A thread claude.ai gives no time keeps its project's own, which its siblings' activity does not move.
+          const at = t.lastActivityAt ?? project.lastActivityAt ?? EPOCH
           return {
             ...base,
             ...threadState(t, at),

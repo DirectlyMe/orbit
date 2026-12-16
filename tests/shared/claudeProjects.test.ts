@@ -94,6 +94,11 @@ describe('claudeProjectRows', () => {
     expect(boardFamilies(rows, NO_LAYOUT, NOW)).toHaveLength(1)
   })
 
+  it("dates a thread claude.ai gives no time by its project's own, not by its siblings'", () => {
+    const rows = claudeProjectRows(ready([project({ lastActivityAt: ago(30) })], [thread('undated', 'idle', { lastActivityAt: null }), thread('busy', 'idle', { lastActivityAt: ago(1) })]))
+    expect(rows.find((r) => r.id === 'claudeai:undated')!.lastActivityAt).toBe(ago(30))
+  })
+
   it('keeps what was last read when a read failed', () => {
     expect(claudeProjectRows({ state: 'error', error: 'No.', projects: [project()], threads: [] })).toHaveLength(1)
   })

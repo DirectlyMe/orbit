@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectRows, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import type { ChangeEvent, OrbitBridge, OutsideRow } from '../../shared/types'
 import { useBridgeRead } from './useBridgeRead'
@@ -17,12 +17,25 @@ export function useClaudeProjectsStatus(bridge: ClaudeProjectsBridge): ClaudePro
   return useBridgeRead(bridge.onChange, read, changed, { same: sameRead })
 }
 
+/** Whether the window can be seen (not minimized, hidden or on another Space), re-checked as that changes. */
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() => !document.hidden)
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
+  return visible
+}
+
 /**
- * Claude Projects as the board's rows (claudeProjectRows) and where they stand. While `watching` (the board shows), this
- * window watches them, so main reads them again every minute; it stops when the board goes.
+ * Claude Projects as the board's rows (claudeProjectRows) and where they stand. While `shown` (the board is in view) and
+ * the window can be seen, this window watches them, so main reads them again every minute; it stops when either ends.
  */
-export function useClaudeProjects(bridge: ClaudeProjectsBridge, watching: boolean): { status: ClaudeProjectsStatus | null; rows: OutsideRow[] } {
+export function useClaudeProjects(bridge: ClaudeProjectsBridge, shown: boolean): { status: ClaudeProjectsStatus | null; rows: OutsideRow[] } {
   const status = useClaudeProjectsStatus(bridge)
+  const visible = useDocumentVisible()
+  const watching = shown && visible
   useEffect(() => {
     if (!watching) return
     void bridge.claudeProjects.watch().catch(() => {})
