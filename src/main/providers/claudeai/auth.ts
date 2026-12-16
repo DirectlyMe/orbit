@@ -9,14 +9,23 @@
  * reads the item again, once.
  */
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { userInfo } from 'node:os'
 import { isRecord } from '../../../shared/guards'
 import { SECURITY_BIN, SECURITY_NOT_FOUND } from '../../openrouter/keychain'
 import { claudeChildEnv, resolveClaudeBin } from '../claude/binary'
 import { BearerToken, REFRESH_MARGIN_MS } from '../tokens'
 
-/** The Keychain generic password Claude Code keeps its sign-ins in (service; the account is the Mac user name). */
-const KEYCHAIN_SERVICE = 'Claude Code-credentials'
+/**
+ * The Keychain generic password (service; the account is the Mac user name) Claude Code keeps its sign-ins in for the
+ * config folder `env` names: `Claude Code-credentials`, and with CLAUDE_CONFIG_DIR set, that name followed by `-` and the
+ * first 8 hex digits of the SHA-256 of CLAUDE_CONFIG_DIR exactly as written (no trailing slash or `.` taken off).
+ * Checked on Claude Code 2.1.345 by giving the CLI an item under each name and reading `claude auth status`.
+ */
+export function keychainService(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env['CLAUDE_CONFIG_DIR']
+  return dir ? `Claude Code-credentials-${createHash('sha256').update(dir).digest('hex').slice(0, 8)}` : 'Claude Code-credentials'
+}
 
 export { REFRESH_MARGIN_MS }
 
@@ -100,7 +109,7 @@ export function keychainProblem(code: unknown): { problem: 'no-item' | 'denied' 
  */
 function readKeychainItem(account: string = userInfo().username): Promise<KeychainRead> {
   return new Promise((resolve) => {
-    execFile(SECURITY_BIN, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', account, '-w'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
+    execFile(SECURITY_BIN, ['find-generic-password', '-s', keychainService(), '-a', account, '-w'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
       if (!err) return resolve({ ok: true, text: out })
       resolve({ ok: false, ...keychainProblem((err as { code?: unknown }).code) })
     })
