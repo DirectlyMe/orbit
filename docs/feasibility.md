@@ -547,7 +547,10 @@ Settings turns Claude Projects on (off by default).
 - **Sign-in.** The macOS Keychain generic password `Claude Code-credentials` (account: the Mac user name) holds JSON
   with `claudeAiOauth` (`accessToken`, `refreshToken`, `expiresAt` in ms, `refreshTokenExpiresAt`, `scopes`,
   `subscriptionType`, `rateLimitTier`, `accountUuid`, `organizationUuid`) and `mcpOAuth` (every connector's sign-in).
-  Orbit keeps only `accessToken`, `expiresAt` and `organizationUuid`. Read with `/usr/bin/security
+  Orbit keeps only `accessToken`, `expiresAt` and `organizationUuid`. With `CLAUDE_CONFIG_DIR` set, the CLI reads and
+  writes `Claude Code-credentials-<first 8 hex digits of sha256(CLAUDE_CONFIG_DIR)>` instead, hashing the value exactly
+  as written (`/x/` and `/x` differ); it never falls back to the bare item. Shown by giving the CLI a stand-in item under
+  each name and reading `claude auth status`. Read with `/usr/bin/security
   find-generic-password -w`, macOS asked nothing: Claude Code writes the item with the same tool, so it is already on
   the item's access list. `claude auth status --json` reports `authMethod` (`claude.ai` for this sign-in) and starts no
   model turn; Orbit runs it to have the CLI renew an expired token (renewal of an actually expired token: not yet seen).
