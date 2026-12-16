@@ -757,6 +757,24 @@ describe('quick screenshot attachment', () => {
     expect(screen.queryByRole('button', { name: 'Paste image' })).toBeNull()
   })
 
+  it('preserves the draft and any prior error when the Desktop chooser is canceled', async () => {
+    const bridge = createFixtureBridge()
+    const pending = deferred<ArrayBuffer | null>()
+    vi.spyOn(bridge.screenshots, 'last').mockReturnValue(pending.promise)
+    const draft = newDraft()
+    draft.problem = 'Prior attachment error'
+    render(<ScreenshotProvider bridge={bridge}><SessionComposer mode={replyMode()} draft={draft} /></ScreenshotProvider>)
+    type('still here')
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Paste last screenshot' }))
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    await act(async () => pending.resolve(null))
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+    expect(box()).toHaveValue('still here')
+    expect(thumbs()).toHaveLength(0)
+    expect(screen.getByRole('alert')).toHaveTextContent('Prior attachment error')
+  })
+
   it('keeps the file picker available after Desktop access is denied', async () => {
     const bridge = createFixtureBridge()
     vi.spyOn(bridge.screenshots, 'last').mockRejectedValue(new Error('Desktop access denied'))

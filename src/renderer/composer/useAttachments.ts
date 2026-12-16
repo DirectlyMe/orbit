@@ -110,9 +110,9 @@ export function useAttachments(kept: Draft) {
 
   // Reserve a read before asking main for the image. A send must wait even if the draft changes boxes
   // before the bytes arrive. The regular file path checks the limits and takes over the reservation.
-  const addImage = async (read: () => Promise<File>) => {
-    updateDraft(kept, { reading: { ...kept.reading, count: kept.reading.count + 1 }, problem: null })
-    let image: File
+  const addImage = async (read: () => Promise<File | null>) => {
+    updateDraft(kept, { reading: { ...kept.reading, count: kept.reading.count + 1 } })
+    let image: File | null
     try {
       image = await read()
     } catch (err) {
@@ -121,7 +121,7 @@ export function useAttachments(kept: Draft) {
     } finally {
       updateDraft(kept, { reading: { ...kept.reading, count: kept.reading.count - 1 } })
     }
-    add([image])
+    if (image) add([image])
   }
 
   const remove = useCallback(

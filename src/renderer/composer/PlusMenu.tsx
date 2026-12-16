@@ -29,7 +29,7 @@ export function PlusMenu({ focusBox, attachments, folders, disabled, label }: Pl
   const { open, setOpen, close, rootRef, triggerRef } = useDropdown()
   const [showFolders, setShowFolders] = useState(false)
   const { clipboard, last } = useScreenshots()
-  const attach = (read: () => Promise<File>) => {
+  const attach = (read: () => Promise<File | null>) => {
     focusBox()
     void attachments.addImage(read)
   }
