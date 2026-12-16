@@ -468,9 +468,23 @@ export function registerIpc(
   // The launch, as a page follows it: answers once `ready` settles, or fails with it.
   handle('orbit:launched', () => {})
 
+  async function chooseFolder(e: IpcMainInvokeEvent, props: OpenDialogOptions) {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    const result = win ? await dialog.showOpenDialog(win, props) : await dialog.showOpenDialog(props)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  }
+
   handle('orbit:screenshots:hasClipboardImage', () => clipboard.has('image/png'))
   handle('orbit:screenshots:read', () => clipboardImage(clipboard))
-  handle('orbit:screenshots:last', () => lastScreenshot(guardedPath('~/Desktop', homedir())))
+  handle('orbit:screenshots:last', (e) => {
+    const desktop = guardedPath('~/Desktop', homedir())
+    return lastScreenshot(desktop, () => chooseFolder(e, {
+      properties: ['openDirectory'],
+      defaultPath: desktop,
+      message: 'Choose your Desktop folder so Orbit can find your latest screenshot.',
+      buttonLabel: 'Choose Desktop',
+    }))
+  })
 
   /** A write that tells every window `event` once it succeeds. */
   const mutate = <A extends unknown[], R>(channel: string, fn: (...args: A) => R, event: ChangeEvent) =>
@@ -1031,12 +1045,7 @@ export function registerIpc(
     if (typeof folder !== 'string' || typeof text !== 'string') throw new Error('Invalid folder check')
     return checkFolder(db, folder, text)
   })
-  handle('orbit:sessions:chooseFolder', async (e) => {
-    const win = BrowserWindow.fromWebContents(e.sender)
-    const props: OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
-    const result = win ? await dialog.showOpenDialog(win, props) : await dialog.showOpenDialog(props)
-    return result.canceled ? null : (result.filePaths[0] ?? null)
-  })
+  handle('orbit:sessions:chooseFolder', (e) => chooseFolder(e, { properties: ['openDirectory', 'createDirectory'] }))
   // Follow-ups: every change here is Chad's (Tasks' own changes come from its session in main). A change tells the
   // tab to refresh once it is done; one that changed nothing (a no-op edit, closing a closed todo) tells nothing.
   const todoMutate = <A extends unknown[], R>(channel: string, fn: (...args: A) => R) =>

@@ -3,7 +3,7 @@ import type { OrbitBridge } from '../../shared/types'
 
 interface Screenshots {
   clipboard?: () => Promise<File>
-  last(): Promise<File>
+  last(): Promise<File | null>
 }
 
 const Screenshots = createContext<Screenshots>({
@@ -44,6 +44,9 @@ export function ScreenshotProvider({ bridge, children }: { bridge: OrbitBridge; 
       throw err
     }
   }
-  const last = async () => png(await api.last())
+  const last = async () => {
+    const bytes = await api.last()
+    return bytes && png(bytes)
+  }
   return <Screenshots.Provider value={{ clipboard: available ? clipboard : undefined, last }}>{children}</Screenshots.Provider>
 }

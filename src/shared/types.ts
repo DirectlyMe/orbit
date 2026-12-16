@@ -520,8 +520,8 @@ export interface OrbitBridge {
     hasClipboardImage(): Promise<boolean>
     /** The current clipboard image as PNG. */
     read(): Promise<ArrayBuffer>
-    /** The last screenshot saved to the Desktop, looked up only on a menu selection. */
-    last(): Promise<ArrayBuffer>
+    /** The last screenshot saved to the Desktop, or null if the Desktop chooser was canceled. */
+    last(): Promise<ArrayBuffer | null>
   }
   commands: {
     list(target: CommandTarget, refreshPlugins?: boolean): Promise<CommandListing>
