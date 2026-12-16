@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
+import type { ClaudeProjectsStatus } from '../shared/claudeProjects'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
@@ -346,6 +347,8 @@ export interface IpcOptions {
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
    * Without it the dot reads as off.
    */
+  /** Claude Projects (experimental): where they stand, and a read now. */
+  claudeProjects?: { status(): ClaudeProjectsStatus; refresh(): Promise<void> }
   dot?: { status(): DotStatus; refresh(): Promise<DotStatus>; board?(): DotBoard | null; taskIds?(): ReadonlySet<string> }
   /**
    * OpenRouter's key and spend (Settings > Providers). Without it OpenRouter reads as having no key, and a key cannot be
@@ -427,6 +430,7 @@ export function registerIpc(
     onAgentUpdated,
     onClaudeVersion,
     remoteControl,
+    claudeProjects,
     dot,
     openrouter,
     routerAvailable,
@@ -641,6 +645,11 @@ export function registerIpc(
     return remoteControl.pair()
   })
   // Settings > Experimental, the picker and the dot's thread: where the dot stands.
+  handle('orbit:claudeProjects:status', (): ClaudeProjectsStatus => claudeProjects?.status() ?? { state: 'off' })
+  handle('orbit:claudeProjects:refresh', async (): Promise<ClaudeProjectsStatus> => {
+    await claudeProjects?.refresh()
+    return claudeProjects?.status() ?? { state: 'off' }
+  })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))
   // Settings > Providers' OpenRouter band. The key comes in here and never goes back out; it is never in an error.

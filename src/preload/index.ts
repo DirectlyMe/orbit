@@ -57,6 +57,10 @@ const orbit: OrbitBridge = {
   chrome: {
     installed: () => ipcRenderer.invoke('orbit:chrome:installed'),
   },
+  claudeProjects: {
+    status: () => ipcRenderer.invoke('orbit:claudeProjects:status'),
+    refresh: () => ipcRenderer.invoke('orbit:claudeProjects:refresh'),
+  },
   dot: {
     status: () => ipcRenderer.invoke('orbit:dot:status'),
     refresh: () => ipcRenderer.invoke('orbit:dot:refresh'),

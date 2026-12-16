@@ -833,7 +833,11 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // when its run or its state changes.
   // Claude Projects (experimental, off unless turned on): only a launch on the real data root, or one that asks
   // (ORBIT_CLAUDE_PROJECTS=1), reaches claude.ai; tests, smoke and checks read them as off. Followed from the start (below).
-  claudeProjects = new ClaudeProjectsService({ allowed: reachesOutside(process.env, 'ORBIT_CLAUDE_PROJECTS'), getSetting: (key) => getSetting(db, key) })
+  claudeProjects = new ClaudeProjectsService({
+    allowed: reachesOutside(process.env, 'ORBIT_CLAUDE_PROJECTS'),
+    getSetting: (key) => getSetting(db, key),
+    onChange: () => broadcast({ kind: 'claudeProjects' }),
+  })
   const dotParts = wireDot({
     db,
     adapter: dot,
@@ -1011,6 +1015,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       ),
     // The model menu asks for the version each time it opens: an upgrade since Claude's list was read reads it again.
     onClaudeVersion: (version) => void modelService.claudeVersionSeen(version),
+    claudeProjects,
     dot: { status: () => dotParts.service.status(), refresh: () => dotParts.service.refresh(), board: dotParts.board, taskIds: dotParts.taskIds },
     openrouter: openRouter,
     routerAvailable,

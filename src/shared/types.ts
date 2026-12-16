@@ -7,6 +7,7 @@ import type { LinearTicket } from './tickets'
 import type { Attachment, StoredAttachment } from './attachments'
 import type { ApprovalHookInfo, HookProvider } from './approvalHook'
 import type { StorageKind, StorageLocation } from './storage'
+import type { ClaudeProjectsStatus } from './claudeProjects'
 import type { DotStatus } from './dot'
 import type { ModelRoute, OpenRouterStatus } from './openrouter'
 import type { NewShiftItem, ShiftGroup, ShiftItem, ShiftItemPatch, ShiftLink, ShiftRun, ShiftsState } from './shifts'
@@ -108,6 +109,8 @@ export type ChangeEvent =
   | { kind: 'remoteControl'; provider: RemoteControlProvider }
   /** The ChatGPT dot's state changed (found, lost, live or polling, failed); dot.status() reads it. */
   | { kind: 'dot' }
+  /** Where Claude Projects stand changed (turned on or off, read, failed); claudeProjects.status() reads it. */
+  | { kind: 'claudeProjects' }
   /** OpenRouter's key was saved or removed, or its spend read again; openrouter.status() reads it. */
   | { kind: 'openrouter' }
   /** A shift group, item or run changed (added, moved, started, an item's state, a stop); shifts.state() reads them. */
@@ -627,6 +630,13 @@ export interface OrbitBridge {
     devices(): Promise<RemoteControlDevices | null>
     /** Codex only: a new short-lived pairing code for the ChatGPT app; rejects with why when Codex cannot make one. */
     pair(): Promise<RemoteControlPairing>
+  }
+  /** Claude Projects (experimental): whether they are on, and what was last read. */
+  claudeProjects: {
+    /** Where Claude Projects stand now. */
+    status(): Promise<ClaudeProjectsStatus>
+    /** Reads them again now and answers where they stand then. */
+    refresh(): Promise<ClaudeProjectsStatus>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

@@ -735,6 +735,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     storage={bridge.storage}
                     updates={bridge}
                     releaseNotes={bridge.releaseNotes}
+                    claudeProjects={bridge}
                     onInstallUpdate={orbit.installUpdate}
                     section={settingsSection}
                     onSection={setSettingsSection}
