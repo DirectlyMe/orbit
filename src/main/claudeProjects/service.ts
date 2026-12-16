@@ -35,7 +35,8 @@ interface ClaudeProjectsServiceDeps {
 export class ClaudeProjectsService {
   private current: ClaudeProjectsStatus = { state: 'off' }
   private reader: ClaudeProjectsReader | null = null
-  private reading: Promise<void> | null = null
+  /** The read under way and the reader it uses: shared only while that reader is still the current one. */
+  private reading: { reader: ClaudeProjectsReader; promise: Promise<void> } | null = null
   private watchers = 0
   private timer: unknown = null
   private readonly makeReader: () => ClaudeProjectsReader
@@ -90,31 +91,31 @@ export class ClaudeProjectsService {
 
   /** Reads the projects and their threads once (a read under way is shared). Does nothing while off. */
   refresh(): Promise<void> {
-    if (!this.reader) return Promise.resolve()
-    if (this.reading) return this.reading
     const reader = this.reader
-    const reading = this.read(reader).finally(() => {
-      if (this.reading === reading) this.reading = null
+    if (!reader) return Promise.resolve()
+    if (this.reading?.reader === reader) return this.reading.promise
+    const promise = this.read(reader).finally(() => {
+      if (this.reading?.promise === promise) this.reading = null
     })
-    this.reading = reading
-    return reading
+    this.reading = { reader, promise }
+    return promise
   }
 
   private async read(reader: ClaudeProjectsReader): Promise<void> {
     try {
       const projects = parseProjects(await reader.get('/v1/code/channels?scope=all'))
       const live = projects.filter((p) => p.archivedAt === null)
-      const reads = await Promise.all(live.map(async (p) => parseThreads(p.id, await reader.get(`/v1/code/channels/${encodeURIComponent(p.id)}/threads`))))
+      // One project whose threads cannot be read leaves out only its own threads, with a warning naming it.
+      const reads = await Promise.allSettled(live.map(async (p) => parseThreads(p.id, await reader.get(`/v1/code/channels/${encodeURIComponent(p.id)}/threads`))))
       if (reader !== this.reader) return // Turned off (or off and on) meanwhile: this read is stale.
-      const threads: ClaudeProjectThread[] = reads.flatMap((r) => r.threads)
-      const cut = live.filter((_, i) => reads[i]?.truncated)
-      this.set({
-        state: 'ready',
-        projects,
-        threads,
-        readAt: this.now(),
-        ...(cut.length > 0 ? { warning: `Some threads of ${names(cut)} were left out: claude.ai sent only the most recent.` } : {}),
-      })
+      const threads: ClaudeProjectThread[] = reads.flatMap((r) => (r.status === 'fulfilled' ? r.value.threads : []))
+      const failed = live.filter((_, i) => reads[i]?.status === 'rejected')
+      const cut = live.filter((_, i) => { const r = reads[i]; return r?.status === 'fulfilled' && r.value.truncated })
+      const warnings = [
+        ...(failed.length > 0 ? [`The threads of ${names(failed)} could not be read: ${errorMessage((reads.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)}`] : []),
+        ...(cut.length > 0 ? [`Some threads of ${names(cut)} were left out: claude.ai sent only the most recent.`] : []),
+      ]
+      this.set({ state: 'ready', projects, threads, readAt: this.now(), ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}) })
     } catch (err) {
       if (reader !== this.reader) return
       const last = this.current.state === 'ready' || this.current.state === 'error' ? this.current : { projects: [], threads: [] }

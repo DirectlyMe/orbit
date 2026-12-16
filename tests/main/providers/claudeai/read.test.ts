@@ -29,7 +29,8 @@ function tokens(first = 'tok-1', renewed = 'tok-2'): ClaudeAiTokens & { renewals
 type Call = { url: string; method: string; headers: Record<string, string> }
 function fetcher(answer: (call: Call) => { status: number; body?: unknown } | Error): Fetch & { calls: Call[] } {
   const calls: Call[] = []
-  const f = async (url: string, init: { method: 'GET'; headers: Record<string, string> }) => {
+  const f = async (url: string, init: { method: 'GET'; headers: Record<string, string>; signal: AbortSignal }) => {
+    expect(init.signal).toBeInstanceOf(AbortSignal)
     const call = { url, method: init.method, headers: init.headers }
     calls.push(call)
     const a = answer(call)
@@ -207,6 +208,33 @@ describe('ClaudeProjectsService', () => {
     expect(t.cleared).toBe(2)
     expect(s.status()).toEqual({ state: 'off' })
     expect(changes).toEqual(['loading', 'ready', 'off'])
+  })
+
+  it('reads again when turned back on while a read of before is still under way', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const slow = { get: async (path: string) => (await gate, path.includes('/threads') ? THREADS : PROJECTS) }
+    const fresh = reader()
+    let made = 0
+    const s = new ClaudeProjectsService({ makeReader: () => (made++ === 0 ? slow : fresh) })
+    s.setEnabled(true)
+    s.setEnabled(false)
+    s.setEnabled(true)
+    await s.refresh()
+    release()
+    expect(s.status().state).toBe('ready')
+    expect(fresh.paths[0]).toBe('/v1/code/channels?scope=all')
+  })
+
+  it("leaves out only the threads of a project that cannot be read, and says so", async () => {
+    const twoLive = { data: [PROJECTS.data[0], { ...PROJECTS.data[0], id: 'chan_gone', name: 'Gone project' }] }
+    const r = { get: async (path: string) => (path.includes('chan_gone') ? Promise.reject(new Error('claude.ai no longer has what Orbit asked for.')) : path.includes('/threads') ? THREADS : twoLive) }
+    const s = new ClaudeProjectsService({ makeReader: () => r })
+    s.setEnabled(true)
+    await s.refresh()
+    expect(s.status()).toMatchObject({ state: 'ready', warning: 'The threads of Gone project could not be read: claude.ai no longer has what Orbit asked for.' })
+    const status = s.status()
+    if (status.state === 'ready') expect(status.threads.every((t) => t.projectId === 'chan_live1')).toBe(true)
   })
 
   it('drops a read that finishes after it was turned off', async () => {

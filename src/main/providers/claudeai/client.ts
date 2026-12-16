@@ -7,6 +7,12 @@ import { type ClaudeAiCredentials, ClaudeAiSignInError, type ClaudeAiToken, type
 
 const CLAUDE_AI_API = 'https://api.anthropic.com'
 
+/**
+ * A request that has not answered in this long is given up (a stalled connection, a sleep mid-request), so one hung
+ * request cannot hold every later read. A network deadline, not a process start: AGENTS.md's rule is for those.
+ */
+const REQUEST_TIMEOUT_MS = 30_000
+
 /** A request that failed, with the HTTP status when there was one. */
 export class ClaudeAiError extends Error {
   constructor(
@@ -19,7 +25,7 @@ export class ClaudeAiError extends Error {
 }
 
 /** The fetch the client calls: the global one by default, a stand-in in tests. */
-export type Fetch = (url: string, init: { method: 'GET'; headers: Record<string, string> }) => Promise<{ status: number; json(): Promise<unknown> }>
+export type Fetch = (url: string, init: { method: 'GET'; headers: Record<string, string>; signal: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>
 
 export class ClaudeAiClient {
   constructor(
@@ -60,6 +66,7 @@ export class ClaudeAiClient {
     try {
       return await this.fetcher(`${CLAUDE_AI_API}${path}`, {
         method: 'GET',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         headers: {
           authorization: creds.token.authorization(),
           'anthropic-version': '2023-06-01',
