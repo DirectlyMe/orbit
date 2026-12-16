@@ -39,13 +39,13 @@ function bridge(first: ClaudeProjectsStatus) {
 }
 
 describe('useClaudeProjects', () => {
-  it('reads a conversation shown in Orbit as seen on its card up to its newest message, until something newer comes', async () => {
+  it('reads a conversation shown in Orbit as seen on its card up to when it was read, until something newer comes', async () => {
     const b = bridge({ state: 'ready', projects: [project({})], threads: [] })
     const { result } = renderHook(() => useClaudeProjects(b, true))
     // Shown before the board listed it: it counts once the row comes.
     act(() => result.current.markSeen('claudeai:chan_a', '2026-12-16T09:00:00Z'))
     await waitFor(() => expect(result.current.rows).toHaveLength(1))
-    // What showed is older than the card's activity: not seen.
+    // Read before the card's activity: not seen.
     expect(result.current.rows[0]!.seenAt).toBeNull()
     act(() => result.current.markSeen('claudeai:chan_a', '2026-12-16T10:00:00Z'))
     expect(result.current.rows[0]!.seenAt).toBe('2026-12-16T10:00:00Z')

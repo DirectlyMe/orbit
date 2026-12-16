@@ -28,8 +28,8 @@ export interface RemoteThreadViewProps {
   needsYou: boolean
   onBack(): void
   onOpenExternal(url: string): void
-  /** A read of its newest messages showed, up to the time of the newest (null when it has none): seen up to there. */
-  onRead?(upTo: string | null): void
+  /** A read of its newest messages showed: what happened before `upTo`, when that read was sent, has been seen. */
+  onRead?(upTo: string): void
 }
 
 /**
@@ -61,8 +61,11 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
-  /** Set while a page of earlier messages lands: how far the reader was from the end, kept as they are added above. */
-  const fromEnd = useRef<number | null>(null)
+  /**
+   * Set while a page of earlier messages lands: how far the reader was from the end, kept as they are added above, and
+   * the cursor the joined read has (a page that did not join leaves it unused).
+   */
+  const fromEnd = useRef<{ keep: number; earlier: string | null } | null>(null)
   /** The newest read started last: an older one that lands after it is dropped. */
   const seq = useRef(0)
   /** When the last newest read started, and whether it failed: what coming back into view measures a poll (or retry) from. */
@@ -73,14 +76,15 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
 
   const readNewest = useCallback(async () => {
     const mine = ++seq.current
-    readAt.current = Date.now()
+    const sent = Date.now()
+    readAt.current = sent
     try {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
       if (mine !== seq.current) return
       failed.current = false
       setRead((prev) => (prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
-      readDone.current?.(page.messages.at(-1)?.at ?? null)
+      readDone.current?.(new Date(sent).toISOString())
     } catch (err) {
       if (mine !== seq.current) return
       failed.current = true
@@ -117,13 +121,9 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
     void older.run(async () => {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, earlier)
       const el = scrollRef.current
-      const keep = el ? el.scrollHeight - el.scrollTop : null
-      setRead((prev) => {
-        // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
-        if (prev?.earlier !== earlier) return prev
-        fromEnd.current = keep
-        return { messages: mergeMessages(page.messages, prev.messages), earlier: page.earlier }
-      })
+      fromEnd.current = el ? { keep: el.scrollHeight - el.scrollTop, earlier: page.earlier } : null
+      // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
+      setRead((prev) => (prev?.earlier === earlier ? { messages: mergeMessages(page.messages, prev.messages), earlier: page.earlier } : prev))
     })
   }
 
@@ -136,11 +136,11 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el || !messages) return
-    if (fromEnd.current !== null) {
-      el.scrollTop = el.scrollHeight - fromEnd.current
-      fromEnd.current = null
-    } else place()
-  }, [messages, place])
+    const back = fromEnd.current
+    fromEnd.current = null
+    if (back && back.earlier === earlier) el.scrollTop = el.scrollHeight - back.keep
+    else place()
+  }, [messages, earlier, place])
   useEffect(() => {
     const observer = new ResizeObserver(place)
     for (const el of [scrollRef.current, contentRef.current]) if (el) observer.observe(el)
