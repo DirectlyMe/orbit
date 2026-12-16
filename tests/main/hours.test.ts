@@ -7,11 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHours, HOURS_HORIZON_MS, HOURS_REUSE_MS, scanOutsideTurns } from '../../src/main/hours'
 import { dbPath } from '../../src/main/paths'
 import type { BackgroundSpan, ProviderHistoryTurn } from '../../src/main/providers/types'
-import { execution, markTurnsRead, upsertOutsideTurns } from '../../src/main/store/agentTurns'
+import { execution, markTurnsRead, pruneAgentTurns, recordWait, upsertOutsideTurns } from '../../src/main/store/agentTurns'
 import { migrate, openDb } from '../../src/main/store/db'
 import { upsertExternalSession } from '../../src/main/store/external'
 import { createRun } from '../../src/main/store/runs'
-import { capacityKey } from '../../src/shared/schedule'
 import { BACKGROUND_STALE_AFTER_MS, OUTSIDE_STALE_AFTER_MS } from '../../src/shared/status'
 import { setSetting } from '../../src/main/store/settings'
 import type { Provider, Run, RunStatus } from '../../src/shared/types'
@@ -37,9 +36,6 @@ const MONDAY = Date.UTC(2026, 10, 30, 5)
 /** A time in the test week: `day` days after Monday, at `h`:`m` Eastern. */
 const at = (day: number, h: number, m = 0) => MONDAY + day * 24 * HOUR + h * HOUR + m * MIN
 const iso = (ms: number) => new Date(ms).toISOString()
-
-const adjust = (start: number, eligible: number, leave: number) =>
-  setSetting(db, capacityKey(start), JSON.stringify({ eligible, leave }))
 
 const executionMs = (...args: Parameters<typeof execution>) => execution(...args).agentMs
 
@@ -108,7 +104,7 @@ describe('scanOutsideTurns', () => {
     outside('claude', 'c1', at(2, 10))
     outside('codex', 'x1', at(2, 11))
     outside('gemini', 'g1', at(2, 11))
-    // Last active before the horizon (eight days before now).
+    // Last active before the horizon (fourteen days before now).
     outside('claude', 'old', at(2, 12) - HOURS_HORIZON_MS - 1)
     const { readHistory, reads } = records({
       'claude:c1': [turn(at(2, 9), at(2, 9, 20)), { ...turn(at(2, 9, 30), at(2, 9, 40)), startedAt: null }],
@@ -275,8 +271,8 @@ describe('scanOutsideTurns', () => {
     expect(ledger()).toHaveLength(6)
   })
 
-  it('keeps eight days of turns, whatever the week start: drops only turns that ended before that horizon', async () => {
-    expect(HOURS_HORIZON_MS).toBe(8 * 24 * HOUR)
+  it('keeps fourteen days of turns, whatever the week start: drops only turns that ended before that horizon', async () => {
+    expect(HOURS_HORIZON_MS).toBe(14 * 24 * HOUR)
     const horizon = at(2, 12) - HOURS_HORIZON_MS
     db.prepare('INSERT INTO agent_turns (provider, native_ref, started_at, ended_at) VALUES (?, ?, ?, ?)').run('claude', 'old', horizon - 2 * HOUR, horizon - HOUR)
     db.prepare('INSERT INTO agent_turns (provider, native_ref, started_at, ended_at) VALUES (?, ?, ?, ?)').run('claude', 'span', horizon - HOUR, horizon + HOUR)
@@ -431,13 +427,13 @@ describe('background work', () => {
     expect(reads).toEqual(['claude:c1', 'claude:c1'])
   })
 
-  it("hands each record read the scan's horizon, so a late closing week reads background work that far back", async () => {
+  it("hands each record read the scan's horizon, so both periods include background work", async () => {
     outside('codex', 'x1', at(2, 10))
     const { readHistory } = records({})
 
-    await scanOutsideTurns({ db, readHistory, now: at(2, 12), horizon: at(0, 0), log: () => {} })
+    await scanOutsideTurns({ db, readHistory, now: at(2, 12), log: () => {} })
 
-    expect(readHistory).toHaveBeenCalledWith('codex', 'x1', at(0, 0))
+    expect(readHistory).toHaveBeenCalledWith('codex', 'x1', at(2, 12) - HOURS_HORIZON_MS)
   })
 
   it("counts a sub-agent turn its own record times as it says, never kept alive by its session's later activity", async () => {
@@ -594,9 +590,9 @@ describe('background work', () => {
   it('stores the turns of a session whose background work was only partly read, reads it again, and defers the comparison', async () => {
     outside('codex', 'x1', at(2, 9, 20))
     const { readHistory, reads } = records({ 'codex:x1': { turns: [turn(at(2, 9), at(2, 9, 20))], readAgain: true } })
-    const closing = { start: at(2, 0), end: at(3, 0) }
-
-    expect(await scanOutsideTurns({ db, readHistory, now: at(2, 10), closing, log: () => {} })).toBe(false)
+    const onGap = vi.fn()
+    await scanOutsideTurns({ db, readHistory, now: at(2, 10), onGap, log: () => {} })
+    expect(onGap).toHaveBeenCalledWith(expect.objectContaining({ nativeRef: 'x1' }))
     expect(ledger()).toEqual([{ provider: 'codex', native_ref: 'x1', started_at: at(2, 9), ended_at: at(2, 9, 20) }])
     expect(db.prepare('SELECT * FROM agent_turn_reads').all()).toEqual([])
 
@@ -620,39 +616,30 @@ describe('createHours', () => {
       log: () => {},
     })
 
-  it('counts one day of capacity on Monday, ignores shift settings and counts independent sessions overnight', async () => {
+  it('counts weekends, overnights and parallel sessions independently of Monday, shifts and old overrides', async () => {
     setSetting(db, 'schedule', JSON.stringify({ days: [], timeZone: 'Asia/Tokyo' }))
+    setSetting(db, 'hours.capacity.' + MONDAY, JSON.stringify({ eligible: 32, leave: 32 }))
     events(newRun(), ['turn.started', at(-1, 23)], ['turn.completed', at(0, 8)])
     events(newRun(), ['turn.started', at(0, 2)], ['turn.completed', at(0, 6)])
-    const h = hours({ now: () => at(0, 12) })
-    expect(await h.get()).toEqual({ weekStart: MONDAY, agentMs: 12 * HOUR, humanMs: 8 * HOUR, ratio: 1.5, previousRatio: null })
-    adjust(MONDAY, 32, 8)
-    expect((await h.get()).ratio).toBe(2.5)
-    adjust(MONDAY, 32, 32)
-    expect((await h.get()).ratio).toBeNull()
+    expect(await hours({ now: () => at(0, 12) }).get()).toEqual({ agentMs: 13 * HOUR, previousAgentMs: 0 })
   })
 
-  it('counts Tuesday in full at Eastern midnight even within the cache window', async () => {
-    let now = at(1, 0) - 1
-    events(newRun(), ['turn.started', MONDAY], ['turn.completed', at(0, 19, 52)])
+  it('clips both ends and moves work across the split without a reset or double count', async () => {
+    let now = at(2, 12)
+    events(newRun(), ['turn.started', at(-12, 10)], ['turn.completed', at(-12, 14)])
+    events(newRun(), ['turn.started', at(-5, 11)], ['turn.completed', at(-5, 15)])
+    events(newRun(), ['turn.started', at(2, 11)], ['turn.completed', at(2, 13)])
     const h = hours({ now: () => now })
-    expect((await h.get()).humanMs).toBe(8 * HOUR)
-    now++
-    const tuesday = await h.get()
-    expect(tuesday.humanMs).toBe(16 * HOUR)
-    expect(tuesday.ratio).toBe((19 * HOUR + 52 * MIN) / (16 * HOUR))
+    expect(await h.get()).toEqual({ agentMs: 4 * HOUR, previousAgentMs: 3 * HOUR })
+    now += 2 * HOUR
+    expect(await h.get()).toEqual({ agentMs: 3 * HOUR, previousAgentMs: 3 * HOUR })
   })
 
-  it('saves a new weekly total even when the capacity through today stays the same', async () => {
-    let now = at(1, 0) - 1
-    events(newRun(), ['turn.started', MONDAY], ['turn.completed', at(0, 4)])
-    const h = hours({ now: () => now })
-    expect((await h.get()).humanMs).toBe(8 * HOUR)
-    now++
-    adjust(MONDAY, 20, 0)
-    expect((await h.get()).humanMs).toBe(8 * HOUR)
-    now = at(7, 0)
-    expect((await h.get()).previousRatio).toBe(4 / 20)
+  it.each(['2026-03-09T04:00Z', '2026-11-02T05:00Z'])('uses exactly 168 hours across DST at %s', async (date) => {
+    const now = Date.parse(date)
+    const split = now - 168 * HOUR
+    upsertOutsideTurns(db, 'claude', 'dst', [{ startedAt: split - HOUR, endedAt: split + 2 * HOUR }])
+    expect(await hours({ now: () => now }).get()).toEqual({ agentMs: 2 * HOUR, previousAgentMs: HOUR })
   })
 
   it('subtracts an outside question and a child wait independently before union', async () => {
@@ -678,40 +665,57 @@ describe('createHours', () => {
     const { readHistory } = records({ 'claude:s': [{ ...turn(at(1, 10), at(1, 11)), startedAt: null }] })
     for (const hour of [12, 13]) expect((await hours({ now: () => at(1, hour), readHistory }).get()).partial).toBe(true)
     expect(readHistory).toHaveBeenCalledTimes(1)
-    expect((await hours({ now: () => at(8, 10), readHistory }).get()).previousRatio).toBeNull()
+    expect((await hours({ now: () => at(8, 12), readHistory }).get()).previousPartial).toBe(true)
   })
 
-  it('flags missing history and suppresses comparisons until it can read it', async () => {
+  it('limits a missing record to the periods its session could cover', async () => {
     outside('claude', 's', at(1, 11))
+    db.prepare('UPDATE external_sessions SET session_started_at=?').run(at(1, 9))
     const { readHistory } = records({ 'claude:s': null })
-    expect(await hours({ now: () => at(1, 12), readHistory }).get()).toMatchObject({ partial: true, previousRatio: null })
+    let now = at(1, 12)
+    const h = hours({ now: () => now, readHistory })
+    expect(await h.get()).toEqual({ agentMs: 0, previousAgentMs: 0, partial: true })
+    now += 7 * 24 * HOUR
+    expect(await h.get()).toEqual({ agentMs: 0, previousAgentMs: 0, previousPartial: true })
   })
 
-  it('freezes the full week before pruning on a late reopening and replaces only that comparison at the next reset', async () => {
-    let now = at(0, 12)
-    adjust(MONDAY, 32, 8)
-    const { readHistory } = records({
-      'claude:early': [turn(at(0, 9), at(0, 11))],
-      'codex:late': [turn(at(2, 9), at(2, 11))],
-    })
-    const service = () => hours({ now: () => now, readHistory })
-    outside('claude', 'early', at(0, 11))
-    expect(await service().get()).toMatchObject({ ratio: 2 / 4.8, previousRatio: null })
-
-    // Both an unread outside session and an Orbit turn that crosses the boundary arrived after the last read.
-    outside('codex', 'late', at(2, 11))
-    events(newRun(), ['turn.started', at(6, 23)], ['turn.completed', at(7, 2)])
-    now = at(12, 12)
-    adjust(at(7, 0), 20, 0)
-    expect(await service().get()).toMatchObject({ ratio: 2 / 20, previousRatio: 5 / 24 })
-    expect(ledger()).toEqual([])
-
-    // A restart and later record changes cannot revise last week's frozen ratio.
+  it('backfills unchanged sessions once after upgrade and recomputes late arrivals after restart', async () => {
+    const now = at(12, 12)
+    using clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    outside('codex', 'long', at(11, 11))
+    recordWait(db, 'codex:long', 'side', true, at(0, 9))
+    recordWait(db, 'codex:long', 'side', false, at(0, 10))
+    pruneAgentTurns(db, now - 8 * 24 * HOUR)
+    expect(db.prepare('SELECT * FROM agent_waits').all()).toHaveLength(0)
+    db.exec('ALTER TABLE agent_turn_reads DROP COLUMN read_since')
+    db.prepare("INSERT INTO agent_turn_reads(provider,native_ref,activity) VALUES('codex','long',?)").run(at(11, 11))
+    migrate(db)
+    const { readHistory } = records({ 'codex:long': [turn(at(0, 9), at(0, 11)), turn(at(11, 9), at(11, 11))] })
+    const service = () => hours({ now: Date.now, readHistory })
+    expect(await service().get()).toEqual({ agentMs: 2 * HOUR, previousAgentMs: 2 * HOUR, previousPartial: true })
     events(newRun(), ['turn.started', at(3, 9)], ['turn.completed', at(3, 11)])
-    expect((await service().get()).previousRatio).toBe(5 / 24)
-    now = at(14, 0)
-    expect((await service().get()).previousRatio).toBe(2 / 20)
-    expect(db.prepare('SELECT count(*) AS n FROM weekly_hours').get()).toEqual({ n: 1 })
+    migrate(db)
+    expect(await service().get()).toMatchObject({ previousAgentMs: 4 * HOUR, previousPartial: true })
+    clock.mockReturnValue(now + 6 * 24 * HOUR)
+    expect(await service().get()).toEqual({ agentMs: 0, previousAgentMs: 2 * HOUR })
+    expect(readHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the warning for a crossing turn whose open wait was pruned before upgrade', async () => {
+    const upgrade = at(12, 12)
+    using clock = vi.spyOn(Date, 'now').mockReturnValue(upgrade)
+    db.exec('ALTER TABLE agent_turn_reads DROP COLUMN read_since')
+    db.prepare("INSERT INTO weekly_hours(id,week_start,schedule) VALUES (1,?,'{}')").run(MONDAY)
+    upsertOutsideTurns(db, 'codex', 'long', [{ startedAt: at(3, 9), endedAt: at(4, 13) }])
+    recordWait(db, 'codex:long', 'side', true, at(3, 10))
+    db.prepare('DELETE FROM agent_waits WHERE coalesce(ended_at,started_at) < ?').run(at(4, 12))
+    recordWait(db, 'codex:long', 'side', false, at(4, 13))
+    migrate(db)
+    clock.mockReturnValue(at(18, 12))
+    const service = hours({ now: Date.now })
+    expect(await service.get()).toEqual({ agentMs: 0, previousAgentMs: HOUR, previousPartial: true })
+    clock.mockReturnValue(at(18, 13))
+    expect(await service.get()).toEqual({ agentMs: 0, previousAgentMs: 0 })
   })
 
   it('invalidates old merged job blocks and their read marks only on upgrade', () => {
@@ -727,37 +731,28 @@ describe('createHours', () => {
     expect(db.prepare('SELECT * FROM agent_turn_reads').all()).toHaveLength(1)
   })
 
-  it('never compares a legacy snapshot or a skipped week', async () => {
-    db.prepare("INSERT INTO weekly_hours(id,week_start,schedule,previous_ratio) VALUES (1,?,'{}',9)").run(MONDAY)
-    expect((await hours({ now: () => at(1, 12) }).get()).previousRatio).toBeNull()
-    expect((await hours({ now: () => at(7, 12) }).get()).previousRatio).toBe(0)
-    expect((await hours({ now: () => at(28, 12) }).get()).previousRatio).toBeNull()
-  })
-
-  it('waits for discovery and retries an unreadable closing record before freezing its ratio', async () => {
-    let now = at(1, 12)
-    let discovered = false
+  it('ignores frozen weekly snapshots and retries discovery and missing prior records', async () => {
+    db.prepare("INSERT INTO weekly_hours(id,week_start,schedule,version,previous_ratio) VALUES (1,?,'{}',2,9)").run(MONDAY)
+    let now = at(10, 17)
     const map: Parameters<typeof records>[0] = { 'claude:found': new Error('record busy') }
     const { readHistory } = records(map)
     const discoverOutsideSessions = vi.fn(async () => {
-      if (discovered) outside('claude', 'found', at(0, 11))
-      return discovered
-    })
-    const h = hours({ now: () => now, readHistory, discoverOutsideSessions })
-    await h.get()
-    expect(discoverOutsideSessions).not.toHaveBeenCalled()
+      outside('claude', 'found', at(0, 11))
+      return true
+    }).mockResolvedValueOnce(false)
     events(newRun(), ['turn.started', at(8, 9)], ['turn.completed', at(8, 11)])
-    now = at(10, 17)
-    expect(await h.get()).toMatchObject({ agentMs: 2 * HOUR, previousRatio: null })
-    discovered = true
+    const h = hours({ now: () => now, readHistory, discoverOutsideSessions })
+    expect(await h.get()).toEqual({ agentMs: 2 * HOUR, previousAgentMs: 0, partial: true, previousPartial: true })
     now += HOURS_REUSE_MS
-    expect((await h.get()).previousRatio).toBeNull()
+    expect(await h.get()).toEqual({ agentMs: 2 * HOUR, previousAgentMs: 0, previousPartial: true })
     map['claude:found'] = [turn(at(0, 10), at(0, 11))]
     now += HOURS_REUSE_MS
-    expect((await h.get()).previousRatio).toBe(1 / 40)
+    expect(await h.get()).toEqual({ agentMs: 2 * HOUR, previousAgentMs: HOUR })
+    discoverOutsideSessions.mockResolvedValueOnce(false)
     now += HOURS_REUSE_MS
-    await h.get()
-    expect(discoverOutsideSessions).toHaveBeenCalledTimes(3)
+    expect(await h.get()).toMatchObject({ partial: true, previousPartial: true })
+    now += HOURS_REUSE_MS
+    expect(await h.get()).toEqual({ agentMs: 2 * HOUR, previousAgentMs: HOUR })
   })
 
   it('reads a session again only once its record has moved', async () => {
@@ -796,17 +791,14 @@ describe('createHours', () => {
     expect(reads).toEqual(['claude:c1', 'claude:c1'])
   })
 
-  it('reuses a read for 30 seconds unless capacity changes', async () => {
+  it('moves the window once the shared 30-second read expires', async () => {
     let now = at(2, 12)
     const h = hours({ now: () => now })
     const first = await h.get()
     now += HOURS_REUSE_MS - 1
     expect(await h.get()).toBe(first)
-    adjust(MONDAY, 30, 0)
-    const changed = await h.get()
-    expect(changed.humanMs).toBe(18 * HOUR)
-    now += HOURS_REUSE_MS
-    expect(await h.get()).not.toBe(changed)
+    now++
+    expect(await h.get()).not.toBe(first)
   })
 
   it('counts an open turn to now while its session is fresh and to its last activity after, without reading it again', async () => {
@@ -844,7 +836,7 @@ describe('createHours', () => {
     expect((await hours({ now: () => at(2, 12) }).get()).agentMs).toBe(30 * MIN)
   })
 
-  it('computes its own result for a call with another capacity made while one runs', async () => {
+  it('computes its own result for a later window requested during a slow read', async () => {
     outside('claude', 'c1', at(2, 10))
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
@@ -856,17 +848,14 @@ describe('createHours', () => {
       open--
       return { turns: [turn(at(2, 9), at(2, 10))] }
     })
-    adjust(MONDAY, 32, 8)
-    const h = hours({ now: () => at(2, 12), readHistory })
-
+    let now = at(2, 12)
+    const h = hours({ now: () => now, readHistory })
     const first = h.get()
-    adjust(MONDAY, 24, 4)
+    now += 7 * 24 * HOUR
     const second = h.get()
     release()
-
-    expect((await first).humanMs).toBe(14.4 * HOUR)
-    expect((await second).humanMs).toBe(12 * HOUR)
-    expect((await second).agentMs).toBe(HOUR)
+    expect(await first).toEqual({ agentMs: HOUR, previousAgentMs: 0 })
+    expect(await second).toEqual({ agentMs: 0, previousAgentMs: HOUR })
     // The second waited for the first: never two scans at once.
     expect(most).toBe(1)
   })
@@ -896,8 +885,7 @@ describe('createHours', () => {
     upsertOutsideTurns(db, 'claude', 'long', [{ startedAt: now - 9 * 24 * HOUR, endedAt: null }])
     markTurnsRead(db, 'claude', 'long', now - MIN)
 
-    // From the week's start (Monday) to now.
-    expect((await hours({ now: () => now }).get()).agentMs).toBe(now - MONDAY)
+    expect(await hours({ now: () => now }).get()).toEqual({ agentMs: 168 * HOUR, previousAgentMs: 48 * HOUR })
   })
 
   it('still answers from the ledger and the events when the scan cannot write', async () => {
@@ -911,7 +899,7 @@ describe('createHours', () => {
     const result = await createHours({ db, readHistory, now: () => at(2, 12), log }).get()
 
     expect(result.agentMs).toBe(90 * MIN)
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('incomplete weekly refresh'))
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('incomplete rolling refresh'))
     expect(db.prepare('SELECT * FROM agent_turn_reads').all()).toEqual([])
   })
 

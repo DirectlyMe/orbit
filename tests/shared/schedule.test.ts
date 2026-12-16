@@ -6,11 +6,6 @@ import {
   nextWorkdayStart,
   parseSchedule,
   previousWorkdayStart,
-  capacityMs,
-  capacityToDateMs,
-  parseCapacity,
-  weekHours,
-  weekStart,
   type WorkSchedule,
 } from '../../src/shared/schedule'
 
@@ -155,49 +150,6 @@ describe('previousWorkdayStart', () => {
   it('places the start by local time across the DST changes', () => {
     // Monday 2026-03-09 08:00 PDT (15:00Z) looks back to Friday 2026-03-06 09:00 PST (17:00Z).
     expect(previousWorkdayStart(la, at('2026-03-09T15:00:00Z'))).toBe(at('2026-03-06T17:00:00Z'))
-  })
-})
-
-describe('weekStart', () => {
-  it.each([
-    ['2026-03-02T05:00:00Z', '2026-03-09T04:00:00Z', 167],
-    ['2026-10-26T04:00:00Z', '2026-11-02T05:00:00Z', 169],
-  ] as const)('uses Eastern Mondays across DST from %s', (start, end, hours) => {
-    process.env.TZ = 'Asia/Tokyo'
-    expect(weekStart(at(end) - 1)).toBe(at(start))
-    expect(weekStart(at(end))).toBe(at(end))
-    expect(capacityToDateMs(40 * HOUR, at(end) - 1)).toBe(40 * HOUR)
-    expect(capacityToDateMs(40 * HOUR, at(end))).toBe(8 * HOUR)
-    expect(at(end) - at(start)).toBe(hours * HOUR)
-  })
-
-  it('counts each weekday through today and holds the full capacity over the weekend', () => {
-    const monday = at('2026-07-06T04:00:00Z')
-    const week = [8, 16, 24, 32, 40, 40, 40]
-    for (const [day, hours] of week.entries()) {
-      expect(capacityToDateMs(40 * HOUR, monday + day * 24 * HOUR)).toBe(hours * HOUR)
-    }
-  })
-
-  it('uses the whole week less planned leave and rejects invalid adjustments', () => {
-    expect(capacityMs(parseCapacity('{"eligible":32,"leave":4.5}'))).toBe(27.5 * HOUR)
-    for (const raw of [null, '{', '{"eligible":0,"leave":8}', '{"eligible":48,"leave":0}']) {
-      expect(capacityMs(parseCapacity(raw))).toBe(40 * HOUR)
-    }
-  })
-})
-
-describe('weekHours', () => {
-  const ws = at('2026-11-30T08:00:00Z')
-
-  it('divides agent hours by human hours', () => {
-    expect(weekHours(60 * HOUR, 24 * HOUR, ws)).toEqual({ weekStart: ws, agentMs: 60 * HOUR, humanMs: 24 * HOUR, ratio: 2.5, previousRatio: null })
-  })
-
-  it('has no ratio without eligible hours, and keeps the agent hours', () => {
-    const week = weekHours(10 * HOUR, 0, ws)
-    expect(week.ratio).toBeNull()
-    expect(week.agentMs).toBe(10 * HOUR)
   })
 })
 

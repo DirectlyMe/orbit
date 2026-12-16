@@ -6,13 +6,12 @@ import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { UsageCorner } from '../../src/renderer/usage/UsageCorner'
 import { UsageProvider } from '../../src/renderer/usage/useUsage'
 import { WeekHoursProvider } from '../../src/renderer/usage/useWeekHours'
-import { capacityKey, type WeekHours } from '../../src/shared/schedule'
+import type { WeekHours } from '../../src/shared/schedule'
 import type { FixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { pollUntil, tooltipOf } from './tooltip'
 
 const HOUR = 3_600_000
-const WEEK_START = Date.parse('2026-11-30T05:00:00Z')
-const HOURS: WeekHours = { weekStart: WEEK_START, agentMs: 61 * HOUR, humanMs: 24 * HOUR, ratio: 61 / 24, previousRatio: 1.8 }
+const HOURS: WeekHours = { agentMs: 136.8 * HOUR, previousAgentMs: 112.4 * HOUR }
 const REPLY = { kind: 'reply', model: null, provider: 'claude', folder: '/w', onReply: async () => {} } as const
 
 function renderChip(hours: WeekHours, composers?: ReactNode) {
@@ -28,64 +27,45 @@ function renderChip(hours: WeekHours, composers?: ReactNode) {
   return bridge
 }
 
-const chip = () => screen.getByRole('group', { name: /weekly capacity/ })
+const chip = () => screen.getByRole('group', { name: /Last 7 days/ })
 
 describe('RatioChip', () => {
-  it('shows the ratio to two decimals, and agents and your hours since the week began on hover', async () => {
+  it('shows both rolling ratios and their change on hover', async () => {
     renderChip(HOURS)
-    await pollUntil(() => expect(chip()).toHaveTextContent('2.54×'))
-    expect(chip()).toHaveAccessibleName('Agents worked 2.54× of weekly capacity so far. Agents 61h · Capacity 24h')
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
+    expect(chip()).toHaveAccessibleName('Last 7 days 3.42× · Previous 7 days 2.81×. Agents 136h 48m · Human baseline 40h. +21.7% vs previous 7 days')
     const tip = tooltipOf(chip())!
-    expect(tip).toContain('This week 2.54× · Last week 1.80×')
-    expect(tip).toContain(`Agents 61h · Capacity 24h`)
-    expect(tip).toContain('Each weekday counts from midnight Eastern.')
+    expect(tip).toContain('Last 7 days 3.42× · Previous 7 days 2.81×')
+    expect(tip).toContain('Agents 136h 48m · Human baseline 40h')
+    expect(tip).toContain('+21.7% vs previous 7 days')
   })
 
-  it('marks partial coverage on the bar and explains it on hover', async () => {
-    renderChip({ ...HOURS, partial: true, previousRatio: null })
-    await pollUntil(() => expect(chip()).toHaveTextContent('2.54×*'))
+  it('marks incomplete current coverage without claiming a percentage change', async () => {
+    renderChip({ ...HOURS, partial: true })
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×*'))
     expect(tooltipOf(chip())).toContain('Some execution records are incomplete.')
+    expect(tooltipOf(chip())).not.toContain('%')
   })
 
-  it('shows n/a with no eligible capacity, and agent hours still', async () => {
-    renderChip({ weekStart: WEEK_START, agentMs: 3 * HOUR, humanMs: 0, ratio: null, previousRatio: null })
-    await pollUntil(() => expect(chip()).toHaveTextContent('n/a'))
-    expect(chip()).toHaveAccessibleName('No weekly capacity. Agents 3h · Capacity 0m')
-    const tip = tooltipOf(chip())!
-    expect(tip).toContain('This week n/a · Last week n/a')
-    expect(tip).toContain(`Agents 3h · Capacity 0m`)
-    expect(tip).toContain('No eligible hours after planned leave.')
+  it('marks an incomplete previous period separately', async () => {
+    renderChip({ ...HOURS, previousPartial: true })
+    await pollUntil(() => expect(tooltipOf(chip())).toContain('Last 7 days 3.42× · Previous 7 days 2.81×*'))
+    expect(tooltipOf(chip())).not.toContain('%')
   })
 
-  it('keeps a zero last-week ratio visible when this week has no capacity', async () => {
-    renderChip({ ...HOURS, humanMs: 0, ratio: null, previousRatio: 0 })
-    await pollUntil(() => expect(tooltipOf(chip())).toContain('This week n/a · Last week 0.00×'))
-  })
-
-  it('updates the preview on the first refresh after midnight Eastern', async () => {
-    const tuesday = Date.parse('2026-12-01T05:00:00Z')
-    using clock = vi.spyOn(Date, 'now').mockReturnValue(tuesday - 1)
-    const bridge = createFixtureBridge({ hours: HOURS }, { simulate: true })
-    expect((await bridge.hours.get()).humanMs).toBe(8 * HOUR)
-    clock.mockReturnValue(tuesday)
-    expect((await bridge.hours.get()).humanMs).toBe(16 * HOUR)
-  })
-
-  it('reads the hours again on capacity changes only, and every minute', async () => {
+  it('reads the hours every minute independently of settings and usage', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const bridge: FixtureBridge = renderChip(HOURS)
       const get = vi.fn(async () => HOURS)
       bridge.hours.get = get
-      await pollUntil(() => expect(chip()).toHaveTextContent('2.54×'))
+      await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
       act(() => bridge.setUsage({}))
       expect(get).not.toHaveBeenCalled()
-      await act(() => bridge.settings.set(capacityKey(WEEK_START), '{}'))
-      await pollUntil(() => expect(get).toHaveBeenCalledTimes(1))
-      // Unrelated settings have no effect.
-      await act(() => bridge.settings.set('ui.layout', 'left'))
+      await act(() => bridge.settings.set('hours.capacity.0', '{}'))
+      expect(get).not.toHaveBeenCalled()
       await act(async () => vi.advanceTimersByTime(60_000))
-      await pollUntil(() => expect(get).toHaveBeenCalledTimes(2))
+      await pollUntil(() => expect(get).toHaveBeenCalledTimes(1))
     } finally {
       vi.useRealTimers()
     }
@@ -100,19 +80,19 @@ describe('RatioChip', () => {
         <SessionComposer mode={REPLY} />
       </>,
     )
-    const ratio = await screen.findByRole('group', { name: /weekly capacity/ })
+    const ratio = await screen.findByRole('group', { name: /Last 7 days/ })
     expect(screen.getByRole('group', { name: 'Usage' })).toContainElement(ratio)
     expect(ratio.querySelector('svg')).toBeInTheDocument()
   })
 
   it('shows fresh readings without disturbing a draft', async () => {
     const bridge = renderChip(HOURS, <SessionComposer mode={REPLY} />)
-    await pollUntil(() => expect(chip()).toHaveTextContent('2.54×'))
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
     const box = screen.getByRole('combobox', { name: 'Message' })
     fireEvent.change(box, { target: { value: 'Fix the build' } })
-    bridge.hours.get = async () => ({ ...HOURS, humanMs: 30 * HOUR, ratio: 61 / 30 })
-    await act(() => bridge.settings.set(capacityKey(WEEK_START), '{}'))
-    await pollUntil(() => expect(chip()).toHaveTextContent('2.03×'))
+    bridge.hours.get = async () => ({ ...HOURS, agentMs: 80 * HOUR })
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    await pollUntil(() => expect(chip()).toHaveTextContent('2.00×'))
     expect(box).toHaveValue('Fix the build')
   })
 })

@@ -54,11 +54,11 @@ export function upsertBackground(db: DatabaseSync, provider: Provider, nativeRef
   for (const b of blocks) insert.run(provider, nativeRef, b.startedAt, b.endedAt, b.key, b.timing ? JSON.stringify(b.timing) : null)
 }
 
-/** Notes that an outside session's turns were read at its `activity` (epoch ms), so sessionsToScan skips it until that moves. */
-export function markTurnsRead(db: DatabaseSync, provider: Provider, nativeRef: string, activity: number, partial = false): void {
-  const sql = `INSERT INTO agent_turn_reads (provider, native_ref, activity, partial) VALUES (?, ?, ?, ?)
-     ON CONFLICT (provider, native_ref) DO UPDATE SET activity = excluded.activity, partial = excluded.partial`
-  stmt(db, sql).run(provider, nativeRef, activity, Number(partial))
+/** Notes that an outside session's turns were read at its `activity` (epoch ms), and how far back the read reached. */
+export function markTurnsRead(db: DatabaseSync, provider: Provider, nativeRef: string, activity: number, partial = false, since = 0): void {
+  const sql = `INSERT INTO agent_turn_reads (provider, native_ref, activity, partial, read_since) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (provider, native_ref) DO UPDATE SET activity = excluded.activity, partial = excluded.partial, read_since = excluded.read_since`
+  stmt(db, sql).run(provider, nativeRef, activity, Number(partial), since)
 }
 
 /**
@@ -93,7 +93,9 @@ export function pruneAgentTurns(db: DatabaseSync, horizon: number): void {
   stmt(db, `DELETE FROM agent_turns AS t WHERE coalesce(t.ended_at, ${LAST_ACTIVITY}) < ? AND (t.ended_at IS NOT NULL OR ${PROCESS_RUNNING} IS NOT 1)`).run(
     horizon,
   )
-  stmt(db, 'DELETE FROM agent_waits WHERE coalesce(ended_at,started_at) < ?').run(horizon)
+  // An outstanding approval or side-session wait can still cover the start of the older period.
+  stmt(db, `DELETE FROM agent_waits WHERE ended_at < ?1 OR
+    (ended_at IS NULL AND source LIKE 'ended:%' AND started_at < ?1)`).run(horizon)
   stmt(db, 'DELETE FROM agent_background WHERE ended_at < ?').run(horizon)
   stmt(db, 'DELETE FROM agent_turn_reads WHERE activity < ?').run(horizon)
 }
@@ -264,9 +266,12 @@ function unionMs(groups: Map<string, Span[]>) {
 
 /** Prefer Orbit's live boundaries. A matching record may add pauses but must never fill them back in.
  * Provider identities link inherited copies across forks. Without an id, match only within one worker. */
-export function execution(db: DatabaseSync, from: number, to: number, now: number) {
-  let partial = !!stmt(db, 'SELECT 1 FROM agent_turn_reads WHERE partial=1 AND activity>=? AND activity<? LIMIT 1')
-    .get(from, to === now ? Number.MAX_SAFE_INTEGER : to)
+export function execution(db: DatabaseSync, from: number, to: number, now: number, waitsSince = 0) {
+  // A session with missing timing can span the split even when its latest activity is recent.
+  let partial = from < waitsSince || !!stmt(db, `SELECT 1 FROM agent_turn_reads r LEFT JOIN external_sessions es
+    ON es.provider=r.provider AND es.native_ref=r.native_ref
+    WHERE r.partial=1 AND r.activity>=? AND (es.session_started_at IS NULL OR es.session_started_at<?) LIMIT 1`)
+    .get(from, to)
   const gap = () => { partial = true }
   const live = driven(db, from, to, now, gap)
   const byKey = new Map<string, Observation>()
@@ -330,6 +335,8 @@ export function execution(db: DatabaseSync, from: number, to: number, now: numbe
   const root = roots(db)
   const groups = new Map<string, Span[]>()
   function count(turn: Observation) {
+    // The old prune could remove an open wait by its start. Its turn may extend past the cutoff.
+    if (turn.start < waitsSince && turn.end > from) gap()
     const key = root(turn.worker)
     const spans = groups.get(key) ?? []
     active({ ...turn, start: Math.max(from, turn.start), end: Math.min(to, turn.end) }, (span) => spans.push(span))
@@ -391,7 +398,7 @@ export interface SessionToScan {
 
 /**
  * The Claude and Codex sessions whose turns may have changed: their newest activity is at or after `horizon` and past the
- * activity their turns were last read at (markTurnsRead), or they were never read. A session's activity is the newest of
+ * activity their turns were last read at (markTurnsRead), or the last scan did not cover this horizon. A session's activity is the newest of
  * its listing's (SESSION_ACTIVITY) and the last event of each run Orbit has on it, and it is due again, and marked read
  * (`mark`), by that or its running jobs' newest step (JOBS_ACTIVITY) when later: the record is read against its own
  * activity, never stretched to a job's. Activity recorded late is still past the mark, so it is read whenever it
@@ -409,6 +416,6 @@ export function sessionsToScan(db: DatabaseSync, horizon: number): SessionToScan
     )
     SELECT s.provider, s.native_ref AS nativeRef, s.activity, s.mark
     FROM s LEFT JOIN agent_turn_reads r ON r.provider = s.provider AND r.native_ref = s.native_ref
-    WHERE s.mark >= ?1 AND (r.activity IS NULL OR s.mark > r.activity)`
+    WHERE s.mark >= ?1 AND (r.read_since IS NULL OR r.read_since > ?1 OR s.mark > r.activity)`
   return stmt(db, sql).all(horizon) as unknown as SessionToScan[]
 }

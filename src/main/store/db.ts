@@ -8,6 +8,7 @@ import { NIGHT_GROUP_ID } from '../../shared/shifts'
 import type { Provider } from '../../shared/types'
 // board.ts imports this module too; dropCoworkEra only calls into it once both have loaded.
 import { dropCard } from './board'
+import { HOURS_WAITS_SINCE } from './settings'
 import schema from './schema.sql?raw'
 
 /** A stored epoch-ms time as ISO text; null stays null. */
@@ -276,7 +277,16 @@ export function migrate(db: DatabaseSync): void {
   db.exec(schema)
   addMissingColumns(db, 'linear_tickets', [{ column: 'uuid', decl: 'TEXT' }, { column: 'key_at', decl: 'INTEGER' }])
   db.exec('CREATE INDEX IF NOT EXISTS idx_linear_tickets_uuid ON linear_tickets(uuid) WHERE uuid IS NOT NULL')
-  addMissingColumns(db, 'agent_turn_reads', [{ column: 'partial', decl: 'INTEGER NOT NULL DEFAULT 0' }])
+  // Older scans kept only eight days. Provider records can restore turns, but not Orbit-only waits.
+  if (!columnNames(db, 'agent_turn_reads').has('read_since')) {
+    db.prepare(`INSERT OR IGNORE INTO settings(key, value)
+      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM weekly_hours) OR EXISTS (SELECT 1 FROM agent_turn_reads)`)
+      .run(HOURS_WAITS_SINCE, String(Date.now() - 8 * 86_400_000))
+  }
+  addMissingColumns(db, 'agent_turn_reads', [
+    { column: 'partial', decl: 'INTEGER NOT NULL DEFAULT 0' },
+    { column: 'read_since', decl: 'INTEGER' },
+  ])
   addMissingColumns(db, 'agent_turns', [{ column: 'timing', decl: 'TEXT' }])
   addMissingColumns(db, 'weekly_hours', [{ column: 'version', decl: 'INTEGER' }, { column: 'capacity_ms', decl: 'INTEGER' }])
   // The built-in Night shift group, always there (it is never removed or renamed).

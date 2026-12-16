@@ -176,11 +176,11 @@ describe('UsageCorner in the shell', () => {
     const bridge = createFixtureBridge({ ...sampleSeed(), usage: THREE, settings: { 'agent.preferred': 'codex' } })
     render(<App bridge={bridge} />)
     await pollUntil(() => expect(items()).toHaveLength(4))
-    expect(items()[0]).toHaveAccessibleName(/Agents worked/)
+    expect(items()[0]).toHaveAccessibleName(/^Last 7 days .*Previous 7 days/)
     expect(items()[1]).toHaveAccessibleName(/^Claude:/)
     await act(() => bridge.settings.set(HIDDEN_KEY, '["claude"]'))
     await pollUntil(() => expect(items()).toHaveLength(3))
-    expect(items()[0]).toHaveAccessibleName(/Agents worked/)
+    expect(items()[0]).toHaveAccessibleName(/^Last 7 days .*Previous 7 days/)
     expect(items()[1]).toHaveAccessibleName(/^ChatGPT:/)
   })
 

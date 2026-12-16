@@ -40,11 +40,13 @@ Use **Add to a shift** from a prompt box to queue project work for Night shift. 
 
 Each shift task runs in a separate git worktree on its own local branch. Add an optional check such as a test command. A failed check gets one repair attempt. Open the shift's morning brief to see requests that need you, failed checks and completed work. A week after the run, Orbit removes the task's worktree and check logs. Unclaimed work is saved to its branch before cleanup, and the branch stays until the work is merged.
 
-## Read the weekly usage ratio
+## Read the agent hours ratio
 
-The ratio next to provider usage divides this week’s active agent hours by your capacity through today. By default, capacity starts at 8 hours on Monday, reaches 16 on Tuesday and grows to 40 by Friday. It stays at 40 through Sunday. Each day counts in full from midnight Eastern.
+The ratio next to provider usage divides active agent hours over the last seven days by a fixed 40-hour workweek. For example, 80 active hours gives you 2.00×. The window moves throughout the day and includes nights and weekends. Your shift schedule has no effect on it.
 
-In **Settings › Schedule**, you can adjust **Eligible hours** and **Planned leave (hours)** for the current week. Orbit subtracts leave and spreads the remaining hours evenly across the five weekdays. Last week’s ratio uses that week’s full adjusted capacity.
+Hover over the ratio or open **Settings › Schedule** to compare the last 168 hours with the 168 hours immediately before them. An asterisk marks incomplete records. Orbit shows the percentage change when both periods have complete records and the previous period has activity.
+
+After an upgrade from eight-day history, the previous period may be marked incomplete for six days, or longer if a session spans the old cutoff. Orbit rereads available session records, but older waits may be missing.
 
 Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours.
 
