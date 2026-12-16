@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { boardFamilies } from '../../src/shared/board'
-import { claudeProjectRows, claudeProjectUrl, type ClaudeProject, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
+import { claudeProjectRows, claudeProjectUrl, conversationItems, mergeMessages, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
@@ -105,5 +105,39 @@ describe('claudeProjectRows', () => {
 
   it('escapes ids in its links', () => {
     expect(claudeProjectUrl('chan a', 'cmsg/1')).toBe('https://claude.ai/code/project/chan%20a?thread=cmsg%2F1')
+  })
+})
+
+const msg = (id: string, at: string | null, over: Partial<ClaudeProjectMessage> = {}): ClaudeProjectMessage => ({ id, from: 'claude', text: `Text ${id}`, at, links: [], files: [], ...over })
+
+describe('a Claude Project conversation', () => {
+  it("shows a person's words as theirs and Claude's with its links after them", () => {
+    expect(
+      conversationItems([
+        msg('a', ago(3), { from: 'person', files: ['notes.pdf'] }),
+        msg('b', ago(2), { text: 'Done.', links: [{ title: 'PR [3]', url: 'https://github.com/x/y/pull/3' }] }),
+      ]),
+    ).toEqual([
+      { kind: 'user', id: 'a', text: 'Text a', at: ago(3), files: ['notes.pdf'] },
+      { kind: 'assistant', id: 'b', text: 'Done.\n\n- [PR \\[3\\]](<https://github.com/x/y/pull/3>)', at: ago(2) },
+    ])
+  })
+
+  it('merges reads oldest first, each message once, the newer copy winning', () => {
+    const merged = mergeMessages([msg('a', ago(5)), msg('b', ago(4))], [msg('c', ago(1)), msg('b', ago(4), { text: 'edited' }), msg('x', null)])
+    expect(merged.map((m) => [m.id, m.text])).toEqual([
+      ['a', 'Text a'],
+      ['b', 'edited'],
+      ['c', 'Text c'],
+      ['x', 'Text x'],
+    ])
+  })
+
+  it('names the conversation on each row: the project chat for its card, the thread for each side session', () => {
+    const rows = claudeProjectRows(ready([project()], [thread('cmsg_1', 'idle')]))
+    expect(rows.map((r) => r.remote?.conversation)).toEqual([
+      { projectId: 'chan_a', threadId: null },
+      { projectId: 'chan_a', threadId: 'cmsg_1' },
+    ])
   })
 })

@@ -4,16 +4,27 @@
  * exist only while it is on. It reads once when turned on, then every POLL_MS while something in Orbit watches it
  * (watch()). A failure keeps what was last read, says why in one sentence, and the next read recovers on its own.
  */
-import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectsOn, type ClaudeProject, type ClaudeProjectThread, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
+import {
+  CLAUDE_PROJECTS_ENABLED_KEY,
+  CLAUDE_PROJECTS_POLL_MS,
+  claudeProjectsOn,
+  type ClaudeProject,
+  type ClaudeProjectConversation,
+  type ClaudeProjectConversationRef,
+  type ClaudeProjectThread,
+  type ClaudeProjectsStatus,
+} from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient } from '../providers/claudeai/client'
-import { parseProjects, parseThreads } from '../providers/claudeai/parse'
+import { parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
 
-/** How often a watched list is read again: a minute, well under what claude.ai's own web app asks. */
-export const POLL_MS = 60_000
+/** How often a watched list is read again. */
+export const POLL_MS = CLAUDE_PROJECTS_POLL_MS
 /** How soon a watch reads again after a failed read. */
 export const RETRY_MS = 10_000
+/** How many messages a conversation read asks for: the newest page, then each page further back. */
+export const CONVERSATION_PAGE = 50
 
 /** The few calls the service makes, so tests can stand in for claude.ai. */
 interface ClaudeProjectsReader {
@@ -115,6 +126,21 @@ export class ClaudeProjectsService {
     })
     this.reading = { reader, promise }
     return promise
+  }
+
+  /**
+   * Reads one page of a conversation now: the newest messages, or those before `cursor`. Nothing of it is kept here or
+   * written anywhere: the window that shows it holds it while it is open. Rejects with a sentence while off.
+   */
+  async conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation> {
+    const reader = this.reader
+    if (!reader) throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+    const project = encodeURIComponent(ref.projectId)
+    const page = `limit=${CONVERSATION_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+    const path = ref.threadId
+      ? `/v1/code/channels/${project}/threads/${encodeURIComponent(ref.threadId)}?${page}&newest_first=true`
+      : `/v1/code/channels/${project}/timeline?${page}`
+    return parseConversation(await reader.get(path))
   }
 
   private async read(reader: ClaudeProjectsReader): Promise<void> {

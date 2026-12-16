@@ -4,7 +4,11 @@
  * friends mean `~/.claude/projects`, which is something else.
  */
 import { offUnlessOn } from './onOff'
+import type { ThreadItem } from './thread'
 import type { OutsideRow } from './types'
+
+/** How often what Orbit shows of Claude Projects is read again while it shows: a minute, well under claude.ai's own app. */
+export const CLAUDE_PROJECTS_POLL_MS = 60_000
 
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
@@ -53,6 +57,60 @@ export type ClaudeProjectsStatus =
   | { state: 'loading' }
   | { state: 'ready'; projects: ClaudeProject[]; threads: ClaudeProjectThread[]; warning?: string }
   | { state: 'error'; error: string; projects: ClaudeProject[]; threads: ClaudeProjectThread[] }
+
+/** A Claude Project's conversation: its project chat (the coordinator's, `threadId` null) or one of its threads. */
+export interface ClaudeProjectConversationRef {
+  projectId: string
+  threadId: string | null
+}
+
+/**
+ * One message of a conversation as claude.ai shows it: a person's (`person`) or Claude's. `links` are what Claude
+ * attached (a pull request, a doc); `files` are the names of attached files. Claude.ai's own notices (status checklists,
+ * session joins, widgets) are not messages.
+ */
+export interface ClaudeProjectMessage {
+  id: string
+  from: 'person' | 'claude'
+  text: string
+  at: string | null
+  links: { title: string; url: string }[]
+  files: string[]
+}
+
+/** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
+export interface ClaudeProjectConversation {
+  messages: ClaudeProjectMessage[]
+  /** The cursor for the messages before these, or null at the conversation's start. */
+  earlier: string | null
+}
+
+/** Escapes the characters that would end a Markdown link's text early. */
+const linkText = (s: string): string => s.replace(/[[\]\\]/g, (c) => `\\${c}`)
+
+/** A conversation's messages as the thread view's items: Claude's links follow its words, one per line. */
+export function conversationItems(messages: readonly ClaudeProjectMessage[]): ThreadItem[] {
+  return messages.map((m): ThreadItem => {
+    const files = m.files.length > 0 ? { files: m.files } : {}
+    if (m.from === 'person') return { kind: 'user', id: m.id, text: m.text, at: m.at, ...files }
+    const links = m.links.map((l) => `- [${linkText(l.title)}](<${l.url}>)`).join('\n')
+    return { kind: 'assistant', id: m.id, text: [m.text, links].filter(Boolean).join('\n\n'), at: m.at, ...files }
+  })
+}
+
+/**
+ * The messages of two reads together, oldest first, each once: a newer read's copy of a message wins. Times are
+ * claude.ai's ISO strings; a message without one keeps its place after those with one.
+ */
+export function mergeMessages(older: readonly ClaudeProjectMessage[], newer: readonly ClaudeProjectMessage[]): ClaudeProjectMessage[] {
+  const byId = new Map(older.map((m) => [m.id, m]))
+  for (const m of newer) byId.set(m.id, m)
+  const at = (m: ClaudeProjectMessage) => {
+    const t = m.at === null ? NaN : Date.parse(m.at)
+    return Number.isNaN(t) ? Infinity : t
+  }
+  return [...byId.values()].sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0))
+}
 
 /** claude.ai's page for a Claude Project, or for one of its threads. */
 export const claudeProjectUrl = (projectId: string, threadId?: string): string =>
@@ -119,7 +177,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
         seenAt: project.hasUnread ? null : coordinatorAt,
         markedDoneAt: null,
         parentId: null,
-        remote: { url: claudeProjectUrl(project.id) },
+        remote: { url: claudeProjectUrl(project.id), conversation: { projectId: project.id, threadId: null } },
       }
       return [
         coordinator,
@@ -136,7 +194,7 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
             lastActivityAt: at,
             seenAt: t.hasUnread ? null : at,
             parentId: coordinator.id,
-            remote: { url: claudeProjectUrl(project.id, t.id) },
+            remote: { url: claudeProjectUrl(project.id, t.id), conversation: { projectId: project.id, threadId: t.id } },
           }
         }),
       ]

@@ -5,8 +5,12 @@
  */
 import { isRecord, trimmedText } from '../../../shared/guards'
 import { firstLine, oneLine } from '../../../shared/text'
+import { httpUrl } from '../../../shared/urls'
 import {
   CLAUDE_PROJECT_THREAD_STATUSES,
+  mergeMessages,
+  type ClaudeProjectConversation,
+  type ClaudeProjectMessage,
   type ClaudeProject,
   type ClaudeProjectThread,
   type ClaudeProjectThreadStatus,
@@ -89,4 +93,36 @@ export function parseThreads(projectId: string, body: unknown): { threads: Claud
     })
   })
   return { threads, truncated: isRecord(body) && body['truncated'] === true }
+}
+
+/** The name of each file entry (`{filename}` or `{path}`) in a list, skipping the rest. */
+const fileNames = (list: unknown): string[] =>
+  Array.isArray(list) ? list.flatMap((f) => (isRecord(f) ? [str(f['filename']) ?? str(f['path'])].filter((n): n is string => n !== null) : [])) : []
+
+/**
+ * A page of a conversation: a `GET /v1/code/channels/{id}/timeline` answer (the project chat, newest first) or a
+ * `GET /v1/code/channels/{id}/threads/{id}?newest_first=true` one (the thread's opening message, then its newest
+ * replies), as `{data: [...], next_cursor}`. Messages come out oldest first. claude.ai's notices (`server_notice`: status
+ * checklists, session joins, widgets) are left out, and so is a message with nothing to show. A person wrote a message
+ * with `author_account_id`; Claude wrote the rest. Of what Claude attached, http(s) links (a pull request, a doc) are
+ * kept as links and files by name (any other link is dropped); a person's attachments by name.
+ */
+export function parseConversation(body: unknown): ClaudeProjectConversation {
+  const data = isRecord(body) ? body['data'] : undefined
+  if (!Array.isArray(data)) throw UNEXPECTED('a conversation')
+  const messages = data.flatMap((raw): ClaudeProjectMessage[] => {
+    if (!isRecord(raw) || raw['server_notice'] === true) return []
+    const id = str(raw['id'])
+    if (!id) return []
+    const text = typeof raw['body'] === 'string' ? raw['body'].trim() : ''
+    const outputs = Array.isArray(raw['attached_outputs']) ? raw['attached_outputs'].filter(isRecord) : []
+    const links = outputs.flatMap((o) => {
+      const url = httpUrl(o['href'])
+      return url ? [{ title: str(o['filename']) ?? url.href, url: url.href }] : []
+    })
+    const files = [...fileNames(raw['attachments']), ...fileNames(outputs.filter((o) => o['kind'] === 'file'))]
+    if (!text && links.length === 0 && files.length === 0) return []
+    return [{ id, from: str(raw['author_account_id']) ? 'person' : 'claude', text, at: str(raw['created_at']), links, files }]
+  })
+  return { messages: mergeMessages([], messages), earlier: isRecord(body) ? str(body['next_cursor']) : null }
 }

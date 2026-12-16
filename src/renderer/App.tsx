@@ -58,12 +58,14 @@ import type { Draft } from './composer/drafts'
 import { familyPanelProps } from './thread/FamilyTabs'
 import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
+import { RemoteThreadView } from './thread/RemoteThreadView'
+import { claudeProjectUrl } from '../shared/claudeProjects'
 import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
 import { WeekHoursProvider } from './usage/useWeekHours'
 import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
-import { BOARD, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
+import { BOARD, claudeProjectView, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
 import styles from './App.module.css'
@@ -233,6 +235,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Claude Projects (experimental, off unless turned on): their coordinators and threads as read-only rows, read again
   // every minute while the board shows, uncovered by Settings or setup.
   const claudeProjects = useClaudeProjects(bridge, view.kind === 'board' && !covered)
+  // The Claude Project conversation on screen, as its card shows it (its name, whether it waits on Chad).
+  const viewedClaudeProject = useMemo(() => {
+    if (view.kind !== 'claude-project') return null
+    const { projectId, threadId } = view.ref
+    return claudeProjects.rows.find((r) => r.remote?.conversation.projectId === projectId && r.remote.conversation.threadId === threadId) ?? null
+  }, [view, claudeProjects.rows])
   // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
   const boardRows = useMemo(
     () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),
@@ -265,9 +273,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // The card a viewed session sits on, for its tabs: refreshed as the board's rows change.
   const viewedId = view.kind === 'session' ? view.ref.id : null
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
-  // A Claude Project's coordinator or thread (remote) opens on claude.ai: Orbit has no thread view of its own for it.
+  // A Claude Project's coordinator or thread (remote) opens its conversation, read only.
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
-    row.remote ? orbit.openExternal(row.remote.url) : void orbit.viewSession({ type: row.kind, id: row.id })
+    void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // A session just started from a card's thread view, until the board lists it: the card's tabs show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const { family, pending } = useMemo(() => {
@@ -460,7 +468,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
             <NavTabs
               // A session's thread is the board's child: the Home tab stays lit while it shows. No tab is lit under
               // Settings.
-              view={settingsOpen ? null : view.kind === 'session' ? BOARD : view}
+              view={settingsOpen ? null : view.kind === 'session' || view.kind === 'claude-project' ? BOARD : view}
               forYouCount={forYouCount}
               agentsCount={agentsCount}
               layout={layout}
@@ -635,6 +643,18 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       onSelectRun={(runId) => void orbit.select(runId ? shiftRunView(runId) : SHIFTS)}
                       onOpenSession={(run, item) => item.runId !== null && openShiftSession(run.id, item.runId)}
                       onOpenSettings={() => setSettingsSection('shifts')}
+                    />
+                  ) : view.kind === 'claude-project' ? (
+                    <RemoteThreadView
+                      key={viewKey(view)}
+                      bridge={bridge}
+                      conversation={view.ref}
+                      title={viewedClaudeProject?.title ?? null}
+                      url={viewedClaudeProject?.remote?.url ?? claudeProjectUrl(view.ref.projectId, view.ref.threadId ?? undefined)}
+                      needsYou={viewedClaudeProject?.needsYou ?? false}
+                      onBack={() => void orbit.select(BOARD)}
+                      onOpenExternal={orbit.openExternal}
+                      onShow={(ref) => void orbit.select(claudeProjectView(ref))}
                     />
                   ) : view.kind === 'session' ? (
                     <div className={styles.threadView}>

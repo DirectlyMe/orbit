@@ -335,7 +335,7 @@ describe('Board tracks outside sessions', () => {
   it("a Claude Project's card is read-only: no Pin, Rename, Done or drag, a failed thread in red, and its out-arrows open claude.ai", async () => {
     const openExternal = vi.fn()
     const onViewSession = vi.fn()
-    const remote = (path: string) => ({ url: `https://claude.ai/code/project/${path}` })
+    const remote = (path: string) => ({ url: `https://claude.ai/code/project/${path}`, conversation: { projectId: 'chan', threadId: null } })
     const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote: remote('chan') })
     const failed = session({
       id: 'claudeai:t1',

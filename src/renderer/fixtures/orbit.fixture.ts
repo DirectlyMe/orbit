@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProject, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -218,6 +218,8 @@ export interface FixtureSeed {
   dot?: DotStatus
   /** Where Claude Projects stand once turned on. */
   claudeProjects?: ClaudeProjectsStatus
+  /** Each conversation's messages, oldest first, by `projectId` or `projectId:threadId`; none: empty. Read 3 at a time. */
+  claudeProjectConversations?: Record<string, ClaudeProjectMessage[]>
   /** OpenRouter's key and spend; none seeded: no key. */
   openrouter?: OpenRouterStatus
   /** Shifts as main keeps them; none seeded: an empty Night shift and nothing else. */
@@ -1455,7 +1457,15 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       const status = async (): Promise<ClaudeProjectsStatus> =>
         settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [] })
       // Watching changes nothing here: nothing is read again on a timer.
-      return { status, refresh: status, watch: async () => {}, unwatch: async () => {} }
+      // A conversation pages back 3 messages at a time, its cursor the index the page before it ends at.
+      const conversation = async (ref: { projectId: string; threadId: string | null }, cursor: string | null) => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+        const all = seed.claudeProjectConversations?.[ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId] ?? []
+        const end = cursor === null ? all.length : Number(cursor)
+        const start = Math.max(0, end - 3)
+        return { messages: clone(all.slice(start, end)), earlier: start > 0 ? String(start) : null }
+      }
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
@@ -2316,7 +2326,26 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
     name === 'ready'
       ? { state: 'ready', projects, threads }
       : { state: 'error', error: 'claude.ai refused your sign-in. Sign in again with Claude Code, then try again.', projects, threads }
-  return { ...seed, claudeProjects, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
+  const message = (id: string, from: ClaudeProjectMessage['from'], min: number, text: string, links: ClaudeProjectMessage['links'] = []): ClaudeProjectMessage => ({
+    id, from, text, at: ago(min), links, files: [],
+  })
+  const claudeProjectConversations: Record<string, ClaudeProjectMessage[]> = {
+    chan_fixture_app: [
+      message('cmsg_fixture_c1', 'person', 300, 'Ship the new billing page this week: invoices as PDF, the tax table moved, Stripe webhooks wired.'),
+      message('cmsg_fixture_c2', 'claude', 299, "I'll split it into five threads and start them now."),
+      message('cmsg_fixture_c3', 'claude', 20, 'The tax table migration failed on the staging copy: two rows have no region. See the thread.'),
+      message('cmsg_fixture_c4', 'person', 8, 'How are the invoices coming along?'),
+      message('cmsg_fixture_c5', 'claude', 6, 'The layout is ready for your pick in **Pick the invoice PDF layout**.'),
+    ],
+    'chan_fixture_app:cmsg_fixture_1': [
+      message('cmsg_fixture_1', 'person', 60, 'Pick a layout for the invoice PDF.'),
+      message('cmsg_fixture_1a', 'claude', 40, 'I drafted two layouts: one with the logo on top, one with it in the footer.', [
+        { title: 'Invoice layouts', url: 'https://claude.ai/code/artifact/fixture-invoice-layouts' },
+      ]),
+      message('cmsg_fixture_1b', 'claude', 6, 'Which one should ship? Answer on claude.ai and I will finish the PDF.'),
+    ],
+  }
+  return { ...seed, claudeProjects, claudeProjectConversations, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
 }
 
 /** The OpenRouter run `?openrouter=key` adds: a Codex session on Auto Code, billed by OpenRouter. */

@@ -61,7 +61,7 @@ import { ShiftStrip } from '../shifts/ShiftLinks'
 
 /** Within this many pixels of the end counts as at the bottom: new messages keep the view pinned there. */
 const BOTTOM_SLACK = 48
-const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
+export const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
 
 export interface ThreadViewProps {
   bridge: OrbitBridge
@@ -895,7 +895,7 @@ const sameCalls = (a: ThreadToolCall[], b: ThreadToolCall[]): boolean =>
   a.length === b.length && a.every((c, i) => c.name === b[i]!.name && c.summary === b[i]!.summary)
 
 /** One thread entry. Memoized: reconcile keeps an unchanged item's object across re-reads, so it does not re-render. */
-const Item = memo(function Item({
+export const Item = memo(function Item({
   item,
   provider,
   folder,

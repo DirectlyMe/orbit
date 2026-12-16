@@ -5,8 +5,8 @@ import { reachesOutside } from '../../../../src/main/paths'
 import { CLAUDE_PROJECTS_ENABLED_KEY } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, type Fetch } from '../../../../src/main/providers/claudeai/client'
-import { parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
-import { PROJECTS, THREADS } from './fixtures'
+import { parseConversation, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
+import { PROJECTS, THREAD_PAGE, THREADS, TIMELINE_PAGE } from './fixtures'
 
 const creds = (value: string): ClaudeAiCredentials => ({ token: new ClaudeAiToken(value), organizationUuid: 'org-1', expiresAt: Number.MAX_SAFE_INTEGER })
 
@@ -39,6 +39,39 @@ function fetcher(answer: (call: Call) => { status: number; body?: unknown } | Er
   }
   return Object.assign(f, { calls })
 }
+
+describe('parseConversation', () => {
+  it("keeps people's and Claude's messages oldest first, with Claude's links and attached files, and leaves notices out", () => {
+    expect(parseConversation(THREAD_PAGE)).toEqual({
+      messages: [
+        { id: 'cmsg_root', from: 'person', text: 'Start on the tickets', at: '2026-12-16T19:46:48.696962Z', links: [], files: ['notes.pdf'] },
+        {
+          id: 'cmsg_r1',
+          from: 'claude',
+          text: 'PR 3 is up for review.',
+          at: '2026-12-16T22:35:49.000000Z',
+          links: [{ title: 'PR 3: Show projects', url: 'https://github.com/example/repo/pull/3' }],
+          files: ['board.png'],
+        },
+        { id: 'cmsg_r2', from: 'person', text: 'Thanks, keep going', at: '2026-12-16T22:38:27.000000Z', links: [], files: [] },
+      ],
+      earlier: '1797460546058063.22e7c06e',
+    })
+  })
+
+  it("turns a project chat's newest-first page around, and has nothing earlier on its last page", () => {
+    const { messages, earlier } = parseConversation(TIMELINE_PAGE)
+    expect(messages.map((m) => [m.id, m.from])).toEqual([
+      ['cmsg_t1', 'person'],
+      ['cmsg_t2', 'claude'],
+    ])
+    expect(earlier).toBeNull()
+  })
+
+  it('rejects an answer of another outline', () => {
+    expect(() => parseConversation({ messages: [] })).toThrow(/form Orbit does not know/)
+  })
+})
 
 describe('parseProjects', () => {
   it('keeps only what a row shows, and tells archived projects apart', () => {
@@ -254,6 +287,19 @@ describe('ClaudeProjectsService', () => {
     expect(r.paths.length).toBeGreaterThan(reads)
     await s.refresh()
     expect(s.status().state).toBe('ready')
+  })
+
+  it("reads a project chat's or a thread's newest page, or the page before a cursor, and refuses while off", async () => {
+    const paths: string[] = []
+    const s = new ClaudeProjectsService({ makeReader: () => ({ get: async (path: string) => (paths.push(path), path.includes('/timeline') || path.includes('/threads/') ? TIMELINE_PAGE : PROJECTS) }) })
+    await expect(s.conversation({ projectId: 'chan_a', threadId: null }, null)).rejects.toThrow('Claude Projects is off')
+    expect(paths).toEqual([])
+    s.setEnabled(true)
+    await s.refresh()
+    paths.length = 0
+    expect((await s.conversation({ projectId: 'chan_a', threadId: null }, null)).messages).toHaveLength(2)
+    await s.conversation({ projectId: 'chan_a', threadId: 'cmsg_b' }, '17.ab/c')
+    expect(paths).toEqual(['/v1/code/channels/chan_a/timeline?limit=50', '/v1/code/channels/chan_a/threads/cmsg_b?limit=50&cursor=17.ab%2Fc&newest_first=true'])
   })
 
   it('reads again when turned back on while a read of before is still under way', async () => {

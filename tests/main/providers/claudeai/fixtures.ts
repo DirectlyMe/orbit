@@ -60,3 +60,51 @@ export const THREADS = {
   ],
   truncated: false,
 }
+
+const message = (id: string, at: string, extra: Record<string, unknown>) => ({
+  id,
+  channel_id: 'chan_live1',
+  created_at: at,
+  attachments: [],
+  attached_outputs: [],
+  cards: [],
+  open_decisions: [],
+  reactions: [],
+  in_timeline: true,
+  seq: '0',
+  ...extra,
+})
+
+/**
+ * A thread read with `newest_first=true` (recorded 2026-12-16): the thread's opening message, then its newest replies
+ * oldest first, with claude.ai's notices among them and a cursor for the replies before.
+ */
+export const THREAD_PAGE = {
+  data: [
+    message('cmsg_root', '2026-12-16T19:46:48.696962Z', { author_account_id: 'user_1', body: 'Start on the tickets', attachments: [{ filename: 'notes.pdf' }] }),
+    message('cmsg_n1', '2026-12-16T22:35:46.000000Z', { author_session_id: 'cse_t', server_notice: true, body: '{"kind":"status","text":"Checklist"}' }),
+    message('cmsg_r1', '2026-12-16T22:35:49.000000Z', {
+      author_session_id: 'cse_t',
+      body: 'PR 3 is up for review.',
+      attached_outputs: [
+        { kind: 'link', filename: 'PR 3: Show projects', href: 'https://github.com/example/repo/pull/3' },
+        { kind: 'file', filename: 'board.png', href: '', path: 'board.png' },
+        { kind: 'link', filename: 'Bad link', href: 'javascript:alert(1)' },
+      ],
+    }),
+    message('cmsg_r2', '2026-12-16T22:38:27.000000Z', { author_account_id: 'user_1', body: 'Thanks, keep going' }),
+    message('cmsg_empty', '2026-12-16T22:39:00.000000Z', { author_session_id: 'cse_t', body: '   ' }),
+  ],
+  earlier_turns: [],
+  linked_sessions: [],
+  next_cursor: '1797460546058063.22e7c06e',
+}
+
+/** A project's chat timeline (recorded 2026-12-16): newest first, its last page without a cursor. */
+export const TIMELINE_PAGE = {
+  data: [
+    message('cmsg_t2', '2026-12-16T19:48:11.322527Z', { author_agent_id: 'cagt_1', author_session_id: 'cse_coord1', body: 'Here is the plan.' }),
+    message('cmsg_t1', '2026-12-16T19:46:48.696962Z', { author_account_id: 'user_1', body: 'Plan the work', has_thread: true }),
+  ],
+  linked_sessions: [],
+}
