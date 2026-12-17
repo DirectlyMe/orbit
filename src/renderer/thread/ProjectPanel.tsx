@@ -2,8 +2,10 @@ import { Search, Text, VisuallyHidden } from '@orbit/design-system'
 import { ChevronRight, MessageSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { claudeProjectThreadGroups, type ClaudeProjectThread, type ClaudeProjectThreadGroup } from '../../shared/claudeProjects'
+import type { StatusKind } from '../../shared/types'
 import { formatAgo } from '../../shared/status'
 import { StatusIcon } from '../board/status'
+import sideStyles from '../board/sideSessions.module.css'
 import styles from './ProjectPanel.module.css'
 
 export interface ProjectPanelProps {
@@ -89,7 +91,7 @@ function Group({
     <section className={styles.group} aria-label={group.label}>
       {group.folded ? (
         <button type="button" className={styles.heading} aria-expanded={open} onClick={() => setOpened(!opened)} disabled={searching}>
-          <ChevronRight size={12} aria-hidden className={open ? styles.chevronOpen : styles.chevron} />
+          <ChevronRight size={12} aria-hidden className={open ? sideStyles.chevronOpen : sideStyles.chevron} />
           {heading}
         </button>
       ) : (
@@ -98,23 +100,37 @@ function Group({
       {open && (
         <ul className={styles.rows}>
           {group.threads.map((t) => (
-            <li key={t.id}>
-              <button type="button" className={styles.row} aria-current={t.id === openThreadId || undefined} onClick={() => onOpen(t.id)}>
-                <StatusIcon status={group.look} />
-                <Text variant="body-sm" as="span" tone="inherit" className={styles.title} data-unseen={unseen(t.id) || undefined}>
-                  {t.title}
-                </Text>
-                {unseen(t.id) && <Unseen />}
-                {t.lastActivityAt && (
-                  <Text variant="body-xs" as="span" tone="tertiary" className={styles.age}>
-                    {formatAgo(t.lastActivityAt, now)}
-                  </Text>
-                )}
-              </button>
-            </li>
+            <ThreadRow key={t.id} thread={t} look={group.look} open={t.id === openThreadId} unseen={unseen(t.id)} now={now} onOpen={onOpen} />
           ))}
         </ul>
       )}
     </section>
+  )
+}
+
+/** One thread: its status, title (bold while unseen), unread dot and age; highlighted while open. */
+function ThreadRow({
+  thread,
+  look,
+  open,
+  unseen,
+  now,
+  onOpen,
+}: { thread: ClaudeProjectThread; look: StatusKind; open: boolean; unseen: boolean } & Pick<ProjectPanelProps, 'now' | 'onOpen'>) {
+  return (
+    <li>
+      <button type="button" className={styles.row} aria-current={open || undefined} onClick={() => onOpen(thread.id)}>
+        <StatusIcon status={look} />
+        <Text variant="body-sm" as="span" tone="inherit" className={styles.title} data-unseen={unseen || undefined}>
+          {thread.title}
+        </Text>
+        {unseen && <Unseen />}
+        {thread.lastActivityAt && (
+          <Text variant="body-xs" as="span" tone="tertiary" className={styles.age}>
+            {formatAgo(thread.lastActivityAt, now)}
+          </Text>
+        )}
+      </button>
+    </li>
   )
 }

@@ -15,6 +15,7 @@ import { useDocumentVisible } from '../state/attended'
 import { useCovered } from '../state/covered'
 import { useAction } from '../state/useAction'
 import { Item, nearEnd } from './ThreadView'
+import shared from '../shared.module.css'
 import styles from './ThreadView.module.css'
 
 export interface RemoteThreadViewProps {
@@ -188,12 +189,10 @@ export function RemoteThreadView({
           <header className={styles.header}>
             {threadId && onOpenProjectChat && (
               <nav aria-label="Breadcrumb" className={styles.crumbs}>
-                {/* A plain button: the design system's capitalizes its label, and a project's name is shown as written. */}
-                <button type="button" className={styles.crumbLink} onClick={onOpenProjectChat}>
-                  <Text variant="body-sm" tone="inherit" as="span">
-                    {projectName ?? 'Project chat'}
-                  </Text>
-                </button>
+                {/* A project's name shows as written, not title-cased. */}
+                <Button hierarchy="link" size="xs" className={`${shared.verbatimControl} ${styles.crumbLink}`} onClick={onOpenProjectChat}>
+                  {projectName ?? 'Project chat'}
+                </Button>
                 <ChevronRight size={12} aria-hidden />
                 <Text variant="body-sm" tone="tertiary" as="span" aria-current="page" className={styles.crumb}>
                   Thread

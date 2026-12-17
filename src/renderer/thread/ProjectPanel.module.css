@@ -92,16 +92,6 @@ button.heading:disabled {
   cursor: default;
 }
 
-.chevron,
-.chevronOpen {
-  flex: none;
-  transition: transform 120ms ease;
-}
-
-.chevronOpen {
-  transform: rotate(90deg);
-}
-
 .rows {
   list-style: none;
   margin: 0;
@@ -120,11 +110,12 @@ button.heading:disabled {
   font-weight: 600;
 }
 
+/* Unread, as the bell's dot marks it. */
 .dot {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: var(--gap-md);
+  height: var(--gap-md);
+  border-radius: var(--border-radius-rounded);
   background: var(--fg-accent-blue);
 }
 
@@ -135,11 +126,4 @@ button.heading:disabled {
 .empty {
   margin: 0;
   padding: 0 var(--padding-sm);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chevron,
-  .chevronOpen {
-    transition: none;
-  }
 }

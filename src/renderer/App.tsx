@@ -274,31 +274,22 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const agentsCount = running.length + liveRunningAgents(orbit.standing, running)
   // The session on screen.
   const viewedId = view.kind === 'session' ? view.ref.id : null
-  // The board row of a viewed session or Claude Project conversation.
-  const cardId = viewedId ?? (view.kind === 'claude-project' ? claudeProjectRowId(view.ref) : null)
+  // The Claude Project conversation on screen, and its board row.
+  const projectRef = view.kind === 'claude-project' ? view.ref : null
+  const projectRowId = projectRef && claudeProjectRowId(projectRef)
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
   // A Claude Project's coordinator or thread (remote) opens its conversation, read only.
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
-  const viewedRemote = useMemo(() => (cardId && !viewedId ? boardRows.find((r) => r.id === cardId) : undefined), [boardRows, cardId, viewedId])
+  const viewedRemote = useMemo(() => (projectRowId ? boardRows.find((r) => r.id === projectRowId) : undefined), [boardRows, projectRowId])
   // The Claude Project on screen, for its side panel: its name and every read thread.
-  const viewedProjectId = view.kind === 'claude-project' ? view.ref.projectId : null
   const projectsRead = claudeProjects.status?.state === 'ready' || claudeProjects.status?.state === 'error' ? claudeProjects.status : null
-  const viewedProject = useMemo(
-    () => ({ name: projectsRead?.projects.find((p) => p.id === viewedProjectId)?.name ?? null, threads: projectsRead?.threads ?? [] }),
-    [projectsRead, viewedProjectId],
-  )
-  const openProjectConversation = useCallback(
-    (threadId: string | null) => viewedProjectId && void orbit.select(claudeProjectView({ projectId: viewedProjectId, threadId })),
-    [orbit, viewedProjectId],
-  )
-  // Whether the project chat or a thread has something unseen, as its board row says (read in Orbit counts: markSeen).
-  const projectUnseen = useCallback(
-    (threadId: string | null) =>
-      viewedProjectId !== null && claudeProjects.rows.some((r) => r.id === claudeProjectRowId({ projectId: viewedProjectId, threadId }) && r.seenAt === null),
-    [claudeProjects.rows, viewedProjectId],
-  )
+  const viewedProjectName = projectsRead?.projects.find((p) => p.id === projectRef?.projectId)?.name ?? null
+  const openProjectConversation = (threadId: string | null) => projectRef && void orbit.select(claudeProjectView({ projectId: projectRef.projectId, threadId }))
+  // The board rows with something unseen, as their cards say (read in Orbit counts: markSeen).
+  const unseenRows = useMemo(() => new Set(claudeProjects.rows.filter((r) => r.seenAt === null).map((r) => r.id)), [claudeProjects.rows])
+  const projectUnseen = (threadId: string | null) => projectRef !== null && unseenRows.has(claudeProjectRowId({ projectId: projectRef.projectId, threadId }))
   // A session just started from a card's thread view, until the board lists it: the card's tabs show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const { family, pending } = useMemo(() => {
@@ -548,7 +539,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 // The top strip holds search in the top layout; the rail has no room for it, so it stays here.
                 end={layout === 'left' && searchBar}
                 card={
-                  // A Claude Project lists its threads in its own side panel, so its card shows no tabs.
                   viewedId && tabbed && !settingsOpen
                     ? {
                         family,
@@ -678,16 +668,16 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           title={viewedRemote?.title ?? null}
                           url={claudeProjectUrl(view.ref)}
                           needsYou={viewedRemote?.needsYou ?? false}
-                          projectName={viewedProject.name}
+                          projectName={viewedProjectName}
                           onOpenProjectChat={() => openProjectConversation(null)}
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
-                          onRead={(upTo) => cardId && claudeProjects.markSeen(cardId, upTo)}
+                          onRead={(upTo) => projectRowId && claudeProjects.markSeen(projectRowId, upTo)}
                         />
                       </div>
                       <ProjectPanel
                         projectId={view.ref.projectId}
-                        threads={viewedProject.threads}
+                        threads={projectsRead?.threads ?? []}
                         openThreadId={view.ref.threadId}
                         unseen={projectUnseen}
                         now={now}

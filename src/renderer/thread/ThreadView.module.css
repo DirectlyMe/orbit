@@ -389,23 +389,4 @@
 
 .crumbLink {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: none;
-  background: none;
-  padding: 0;
-  font: inherit;
-  color: var(--text-link);
-  cursor: pointer;
-}
-
-.crumbLink:hover {
-  text-decoration: underline;
-}
-
-.crumbLink:focus-visible {
-  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
-  outline-offset: 2px;
-  border-radius: var(--border-radius-2xs);
 }

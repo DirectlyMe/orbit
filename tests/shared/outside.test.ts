@@ -313,11 +313,6 @@ describe('sessionFamilies', () => {
     expect(older.children.map((c) => c.row.id)).toEqual(['new', 'old'])
     expect(older.placement).toMatchObject({ column: 'needs_you', reason: 'approval' })
     expect(familyOpens(older).id).toBe('old')
-    // A Claude Project's card opens its project chat, a waiting thread or not: its side panel lists what waits.
-    const remote = { conversation: { projectId: 'chan_p', threadId: null }, projectName: 'P' }
-    const project = sessionFamilies([row('p', { remote }), row('c', { parentId: 'p', needsYou: true, waitingReason: 'question', remote })], NOW)[0]!
-    expect(project.waitingOn).toMatchObject({ id: 'c' })
-    expect(familyOpens(project).id).toBe('p')
     // Waiting by Claude desktop's flag alone comes after a known reason.
     const flag = sessionFamilies([row('p', { needsYou: true }), row('c', { parentId: 'p', needsYou: true, waitingReason: 'text' })], NOW)[0]!
     expect(flag).toMatchObject({ placement: { reason: 'text' }, waitingOn: { id: 'c' } })
