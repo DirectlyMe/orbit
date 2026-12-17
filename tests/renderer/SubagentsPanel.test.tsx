@@ -70,7 +70,7 @@ describe('SessionSubagents', () => {
     render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
     const panel = await screen.findByRole('complementary', { name: 'Subagents' })
     expect(within(panel).getByText('Survey')).toBeInTheDocument()
-    expect(within(panel).getByText('Read src/a.ts')).toBeInTheDocument()
+    expect(within(panel).getByText('Read a.ts')).toBeInTheDocument()
     expect(within(panel).queryByText('Check layout')).toBeNull()
     // Search finds a row inside the folded group, a workflow's named by its run.
     fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: 'plan' } })
@@ -99,7 +99,7 @@ describe('SessionSubagents', () => {
       await vi.waitFor(() => expect(bridge.sessions.subagents).toHaveBeenCalled())
       fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'half typed' } })
       list = [agent('a1', 'Survey', 'working')]
-      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.advanceTimersByTimeAsync(16_000)
       await screen.findByRole('complementary', { name: 'Subagents' })
       expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('half typed')
     } finally {

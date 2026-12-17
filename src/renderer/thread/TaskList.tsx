@@ -44,6 +44,9 @@ const JobActivity = ({ activity }: { activity: BackgroundJob['activity'] }) => (
   <StepLine provider="claude" step={activity} className={styles.activity} lineClassName={styles.line} />
 )
 
+/** How a background job's row opens its subagent: the opener for a job the session's subagents panel can show; none: the row does not open. */
+export type JobOpener = (job: BackgroundJob) => (() => void) | undefined
+
 /**
  * The background jobs a session runs, one row each: what it is (an agent, a command or a loop), its name, how long it
  * has run, and under it a running agent's latest step. The list is named by its count for screen readers.
@@ -89,9 +92,6 @@ function JobList({ jobs, opener }: { jobs: BackgroundJob[]; opener?: JobOpener |
  * opened it himself. A session that made no list but runs background jobs shows them alone, under "Running in
  * background".
  */
-/** How a background job's row opens its subagent: the opener for a job the session's subagents panel can show; none: the row does not open. */
-export type JobOpener = (job: BackgroundJob) => (() => void) | undefined
-
 export function TaskList({ tasks, onOpenJob }: { tasks: SessionTasks; onOpenJob?: JobOpener | undefined }) {
   // null: follow the list (open, hidden once settled); true or false: what Chad chose with the toggle.
   const [chosen, setChosen] = useState<boolean | null>(null)

@@ -1,16 +1,18 @@
 import { Button, Text } from '@orbit/design-system'
 import { PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { subagentLine, subagentsOfJob, SUBAGENTS_POLL_MS, type Subagent, type SubagentStatus } from '../../shared/subagents'
+import { subagentsOfJob, SUBAGENTS_IDLE_POLL_MS, SUBAGENTS_POLL_MS, type Subagent, type SubagentStatus } from '../../shared/subagents'
 import type { SessionRef } from '../../shared/thread'
 import type { BackgroundJob, OrbitBridge, StatusKind } from '../../shared/types'
 import { inertWhen } from '../inert'
 import { Covered, useCovered } from '../state/covered'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useNow } from '../state/useNow'
-import { ConversationPanel, type PanelGroup, type PanelRow } from './ConversationPanel'
+import { keep } from '../state/useOrbit'
+import { ConversationPanel, type ConversationPanelProps, type PanelGroup, type PanelRow } from './ConversationPanel'
 import { ReadOnlyConversationView } from './ConversationView'
 import { LiveStatus } from './LiveStatus'
+import { stepLine } from './toolViews'
 import type { JobOpener } from './TaskList'
 import styles from './SubagentsPanel.module.css'
 
@@ -30,24 +32,24 @@ const rowOf = (s: Subagent): PanelRow => ({
   title: s.workflowRunId ? `${s.workflowRunId}: ${s.name}` : s.name,
   look: LOOK[s.status].look,
   lastActivityAt: s.lastActiveAt,
-  latestLine: s.status === 'working' ? subagentLine(s) : LOOK[s.status].line,
+  latestLine: s.status === 'working' ? (stepLine('claude', s.step, true)?.line ?? null) : LOOK[s.status].line,
 })
 
-/** A session's subagents, read again while its view can be seen; null until first read, and while `reads` is off. */
+/**
+ * A session's subagents, read again while its view can be seen (quickly while one works); null until first read, and
+ * while `reads` is off (nothing is polled then). Its caller is keyed by session, so one instance reads one session.
+ */
 function useSubagents(bridge: OrbitBridge, session: SessionRef, reads: boolean): Subagent[] | null {
-  const [list, setList] = useState<{ key: string; json: string; agents: Subagent[] } | null>(null)
+  const [agents, setAgents] = useState<Subagent[] | null>(null)
   const { type, id } = session
-  const key = `${type}:${id}`
   // A new object for the same session is no new read; a read that finds nothing new changes nothing.
   const read = useCallback(async () => {
-    if (!reads) return
-    const agents = await bridge.sessions.subagents({ type, id } as SessionRef)
-    const json = JSON.stringify(agents)
-    setList((last) => (last?.key === key && last.json === json ? last : { key, json, agents }))
-  }, [bridge, type, id, key, reads])
-  // A provider whose subagents Orbit cannot read has nothing to poll for: the usual pace keeps the no-op rare.
-  usePollWhileShown(read, reads ? SUBAGENTS_POLL_MS : undefined)
-  return reads && list?.key === key ? list.agents : null
+    const next = await bridge.sessions.subagents({ type, id } as SessionRef)
+    setAgents((last) => keep(last ?? undefined, next))
+  }, [bridge, type, id])
+  const working = !!agents?.some((s) => s.status === 'working')
+  usePollWhileShown(reads ? read : null, working ? SUBAGENTS_POLL_MS : SUBAGENTS_IDLE_POLL_MS)
+  return reads ? agents : null
 }
 
 export interface SessionSubagentsProps {
@@ -73,7 +75,6 @@ export interface SessionSubagentsProps {
  */
 export function SessionSubagents({ bridge, session, sessionTitle, reads, children }: SessionSubagentsProps) {
   const agents = useSubagents(bridge, session, reads)
-  const now = useNow(AGO_TICK_MS)
   const covered = useCovered()
   const [openId, setOpenId] = useState<string | null>(null)
   // null: follow the subagents (shown once any has worked while the view is open); true or false: what the person chose.
@@ -91,18 +92,18 @@ export function SessionSubagents({ bridge, session, sessionTitle, reads, childre
   )
   const open = openId !== null ? agents?.find((s) => s.id === openId) : undefined
   const any = !!agents && agents.length > 0
-  // A job's row opens only once its subagent has been read.
-  const openJob = useCallback(
-    (job: BackgroundJob) => {
-      const target = agents && subagentsOfJob(agents, job)[0]
-      if (!target) return undefined
-      return () => {
-        setOpenId(target.id)
-        setChosen(true)
-      }
-    },
-    [agents],
-  )
+  // A job's row opens only once its subagent has been read. Read through a ref, so a new read does not re-render the
+  // session's view for a new opener.
+  const agentsNow = useRef(agents)
+  agentsNow.current = agents
+  const openJob = useCallback((job: BackgroundJob) => {
+    const target = agentsNow.current && subagentsOfJob(agentsNow.current, job)[0]
+    if (!target) return undefined
+    return () => {
+      setOpenId(target.id)
+      setChosen(true)
+    }
+  }, [])
   // Opened from the session's own view, which then hides: focus goes to the subagent rather than being lost.
   const sessionRef = useRef<HTMLDivElement>(null)
   const subagentRef = useRef<HTMLDivElement>(null)
@@ -126,13 +127,12 @@ export function SessionSubagents({ bridge, session, sessionTitle, reads, childre
         )}
       </div>
       {shown ? (
-        <ConversationPanel
+        <SubagentsList
           label="Subagents"
           pinned={{ label: 'Session' }}
           groups={groups}
           search={{ label: 'Search subagents', none: 'No subagents', noMatch: 'No subagent matches' }}
           openId={open ? open.id : null}
-          now={now}
           onOpen={setOpenId}
           top={
             <Button
@@ -160,6 +160,11 @@ export function SessionSubagents({ bridge, session, sessionTitle, reads, childre
   )
 }
 
+/** The panel with its own clock for the rows' "ago" times, so the tick re-renders the rows and not the session's view. */
+function SubagentsList(props: Omit<ConversationPanelProps, 'now'>) {
+  return <ConversationPanel {...props} now={useNow(AGO_TICK_MS)} />
+}
+
 interface SubagentConversationProps {
   bridge: OrbitBridge
   session: SessionRef
@@ -176,22 +181,13 @@ function SubagentConversation({ bridge, session, sessionTitle, agent }: Subagent
     [bridge, type, sessionId, id],
   )
   const working = agent.status === 'working'
-  // Read at the working pace until a read sent after it stopped has landed, so its last words show at once rather than
-  // at the next slow read.
-  const stoppedAt = useRef<string | null>(null)
-  if (working) stoppedAt.current = null
-  else stoppedAt.current ??= new Date().toISOString()
-  const [caughtUp, setCaughtUp] = useState(!working)
-  if (working && caughtUp) setCaughtUp(false)
-  const onRead = useCallback((sentAt: string) => {
-    if (stoppedAt.current !== null && sentAt > stoppedAt.current) setCaughtUp(true)
-  }, [])
   return (
     <ReadOnlyConversationView
       bridge={bridge}
       read={read}
-      everyMs={caughtUp ? undefined : SUBAGENTS_POLL_MS}
-      onRead={onRead}
+      everyMs={working ? SUBAGENTS_POLL_MS : undefined}
+      // Read once more as it stops, so its last words show at once rather than at the next slow read.
+      readAgainOn={agent.status}
       title={agent.name}
       meta={agent.workflowRunId ? `Subagent in workflow ${agent.workflowRunId}` : 'Subagent'}
       live={working && <LiveStatus provider="claude" step={agent.step ?? { tool: null, text: null }} />}

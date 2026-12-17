@@ -750,7 +750,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           >
                             {(openJob) => (
                           <ThreadView
-                            key={viewKey(view)}
                             onOpenJob={openJob}
                             bridge={bridge}
                             sessionRef={view.ref}

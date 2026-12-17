@@ -47,12 +47,8 @@ export function subagentAtWork(lastActiveAt: string | null, sessionActiveAt: str
 /** How often an open session's subagents, and an open running subagent's conversation, are read again. */
 export const SUBAGENTS_POLL_MS = 3_000
 
-/** A working subagent's latest step as one line: its tool call (name and target) or its text; null when it has none. */
-export function subagentLine(s: Pick<Subagent, 'step'>): string | null {
-  const tool = s.step?.tool
-  if (tool) return [tool.name, tool.summary].filter(Boolean).join(' ')
-  return s.step?.text ?? null
-}
+/** How often an open session's subagents are read while none works, to see a new one start. */
+export const SUBAGENTS_IDLE_POLL_MS = 15_000
 
 /**
  * The subagents a background job (the task list's row) is: an agent job is the subagent of its id; a workflow job is
