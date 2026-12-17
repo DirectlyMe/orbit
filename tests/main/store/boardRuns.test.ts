@@ -59,6 +59,20 @@ describe('runs in the store', () => {
 })
 
 describe('runRows', () => {
+  it('reads only the requested runs, in the same order and with the same fields as the full board', () => {
+    const a = newRun()
+    newRun()
+    const b = newRun()
+    setNativeRef(db, a.id, 'parent')
+    setNativeRef(db, b.id, 'child')
+    db.prepare('UPDATE runs SET parent_ref = ? WHERE id = ?').run('claude:parent', b.id)
+    expect(row(b.id).parentId).toBe(a.id)
+    expect(runRows(db, HOME, SOURCES, { runIds: [b.id] })).toEqual([row(b.id)])
+    const runIds = [a.id, 'unknown', b.id, a.id]
+    expect(runRows(db, HOME, SOURCES, { runIds })).toEqual(rows().filter((r) => runIds.includes(r.id)))
+    expect(runRows(db, HOME, SOURCES, { runIds: [] })).toEqual([])
+  })
+
   it('uses the same preview for the title and message, counting emoji after flattening command wrappers', () => {
     const prompt = (n: number) => `<command-name>go</command-name>   ${'🔎'.repeat(n)}`
     const exact = newRun({ instruction: prompt(496) })
@@ -191,8 +205,8 @@ describe('runRows', () => {
 
   it('a Claude run Orbit started opens in the Claude app (which imports it) and resumes in a terminal', () => {
     const run = newRun()
-    setNativeRef(db, run.id, '00000009-0000-4000-8000-b6d656abb757')
-    expect(row(run.id)).toMatchObject({ opensIn: 'claude', resumeCommand: 'claude --resume 00000009-0000-4000-8000-b6d656abb757' })
+    setNativeRef(db, run.id, '00000003-0000-4000-8000-000000000001')
+    expect(row(run.id)).toMatchObject({ opensIn: 'claude', resumeCommand: 'claude --resume 00000003-0000-4000-8000-000000000001' })
   })
 
   it('unseen output reads as unseen until it is marked seen; a run with no output has nothing to see', () => {
