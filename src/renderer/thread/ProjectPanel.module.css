@@ -7,7 +7,7 @@
   width: clamp(260px, 30%, 360px);
   display: flex;
   flex-direction: column;
-  gap: var(--gap-lg);
+  gap: var(--padding-lg);
   /* The bottom keeps the last rows clear of the usage corner, which sits over the content area's lower right. */
   padding: var(--padding-xl) var(--padding-lg) 64px;
   border-left: var(--border-width-thin) solid var(--border-primary);
@@ -20,7 +20,7 @@
 .heading {
   display: flex;
   align-items: center;
-  gap: var(--gap-sm);
+  gap: var(--gap-lg);
   width: 100%;
   border: none;
   background: none;
@@ -33,12 +33,20 @@
 .chat,
 .row {
   border-radius: var(--border-radius-sm);
-  padding: var(--padding-sm);
+  padding: var(--padding-sm) var(--padding-md);
 }
 
 /* A thread's row holds two lines (title, latest line): its icon sits by the first. */
 .row {
   align-items: flex-start;
+}
+
+/* The status icon, centred on the title's line. */
+.rowIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--type-body-sm-line-height);
 }
 
 .chat {
@@ -78,17 +86,17 @@
 .groups {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-lg);
+  gap: var(--padding-lg);
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-xs);
+  gap: var(--gap-sm);
 }
 
 .heading {
-  padding: 0 var(--padding-sm);
+  padding: 0 var(--padding-md);
   color: var(--fg-secondary);
   cursor: default;
 }
@@ -102,6 +110,9 @@ button.heading:disabled {
 }
 
 .rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -117,7 +128,7 @@ button.heading:disabled {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--gap-xs);
+  gap: var(--gap-sm);
 }
 
 .rowTop {
@@ -135,7 +146,7 @@ button.heading:disabled {
   list-style: none;
   margin: 0;
   /* In line with the title: past the row's padding, its 14px status icon and the gap after it. */
-  padding: 0 var(--padding-sm) var(--padding-xs) calc(var(--padding-sm) + 14px + var(--gap-sm));
+  padding: 0 var(--padding-md) var(--padding-sm) calc(var(--padding-md) + 14px + var(--gap-lg));
 }
 
 .pr,
@@ -152,20 +163,20 @@ button.heading:disabled {
 }
 
 .pr {
-  padding: 0 var(--padding-xs);
+  padding: var(--gap-xs) var(--padding-xs);
 }
 
 .artifacts {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-sm);
+  gap: var(--gap-lg);
 }
 
 /* The artifacts as small cards, two to a row. */
 .cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gap-sm);
+  gap: var(--gap-lg);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -177,7 +188,8 @@ button.heading:disabled {
   box-sizing: border-box;
   flex-direction: column;
   align-items: flex-start;
-  padding: var(--padding-sm);
+  gap: var(--gap-sm);
+  padding: var(--padding-sm) var(--padding-md);
   color: var(--fg-primary);
   text-align: left;
 }
@@ -188,6 +200,7 @@ button.heading:disabled {
 
 .cardMeta {
   display: flex;
+  align-items: center;
   gap: var(--gap-sm);
 }
 
