@@ -460,7 +460,7 @@ describe('App', () => {
       ...sampleSeed(),
       settings: { ...SETTLED, 'composer.folder': JUNIPER },
       taskGroups: [{ id: 'tg-queue', name: 'Queue questions', folder: null, extraFolders: null, createdBy: 'chad', createdAt: '2026-11-30T10:00:00.000Z', boardGroupId: null }],
-      todos: [todo({ id: 'q1', text: 'Ask Jack about the queue', groupId: 'tg-queue' })],
+      todos: [todo({ id: 'q1', text: 'Ask Morgan about the queue', groupId: 'tg-queue' })],
     })
     render(<App bridge={bridge} />)
     fireEvent.click(await screen.findByRole('tab', { name: /Tasks/ }))
@@ -544,32 +544,30 @@ describe('App: Add to a shift from every box', () => {
   })
 })
 
-it('navigates to the exact session with its draft, clears a manual unread on return, and branches from Home', async () => {
+it('navigates to the exact session with its draft and branches from Home', async () => {
   await renderHome()
   const button = (name: string) => screen.getByRole('button', { name })
   expect(button('Navigate back')).toBeDisabled()
   await openCard()
   const box = await screen.findByRole('combobox', { name: 'Message' })
   fireEvent.change(box, { target: { value: 'unsent follow-up' } })
-  fireEvent.click(button('Mark as unread'))
+  const history = within(screen.getByRole('group', { name: 'Visit history' }))
+  expect(history.getAllByRole('button')).toEqual([button('Navigate back'), button('Navigate forward')])
   fireEvent.click(button('Navigate back'))
-  expect(await screen.findByText('Unread')).toBeInTheDocument()
   fireEvent.keyDown(window, { metaKey: true, altKey: true, code: 'BracketRight' })
   await waitFor(() => expect(screen.getByRole('combobox', { name: 'Message' })).toHaveValue('unsent follow-up'))
-  await screen.findByRole('button', { name: 'Mark as unread' })
   fireEvent.click(button('Navigate back'))
   await screen.findByRole('region', { name: 'Needs you' })
-  expect(screen.queryByText('Unread')).not.toBeInTheDocument()
   await viaTasks()
   expect(button('Navigate forward')).toBeDisabled()
 })
 
-it('finds a mark made before the run gained its native session key', async () => {
+it('clears a saved unread reminder made before the run gained its native session key', async () => {
   const bridge = createFixtureBridge({ ...sampleSeed(), settings: { ...SETTLED, 'ui.markedUnread': '["run:l1"]' } })
   await renderHome(bridge)
   fireEvent.click(await screen.findByRole('button', { name: 'Unread' }))
   await leftHome()
-  await screen.findByRole('button', { name: 'Mark as unread' })
+  await waitFor(async () => expect(await bridge.settings.get('ui.markedUnread')).toBe('[]'))
   await backHome()
   expect(screen.queryByText('Unread')).not.toBeInTheDocument()
 })
