@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS } from '../../shared/claudeProjects'
 import { useDocumentVisible } from './attended'
 import { useCovered } from './covered'
@@ -7,23 +7,25 @@ import { useCovered } from './covered'
  * Runs `read` while the view can be seen (not covered by Settings, the window not hidden): at once, then
  * CLAUDE_PROJECTS_POLL_MS after each read settles, or CLAUDE_PROJECTS_RETRY_MS after one that rejected. Measured from
  * when a read settles, so a read that hangs until it times out is not followed straight away by another; and seen
- * again, a view reads only when a read is due, so hiding and showing it sends nothing extra. One read runs at a time.
- * Returns a read now (a Try again), which moves the next one on. `read` should be stable: a new one starts over.
+ * again, a view reads only when a read is due, so hiding and showing it sends nothing extra. The poll waits for a read
+ * under way. Returns a read now (a Try again): it starts at once, even while one is under way, and only the last one
+ * started sets when the next is due. `read` should be stable: a new one starts over.
  */
 export function usePollWhileShown(read: () => Promise<void>): () => Promise<void> {
-  const settledAt = useRef(-Infinity)
-  const failed = useRef(false)
-  const pending = useRef<Promise<void> | null>(null)
+  // A new read starts over: nothing of the last one's timing or answer carries to it.
+  const state = useMemo(() => ({ settledAt: -Infinity, failed: false, pending: null as Promise<void> | null }), [read])
   const readNow = useCallback((): Promise<void> => {
-    pending.current ??= read().then(
-      () => void (failed.current = false),
-      () => void (failed.current = true),
+    const mine: Promise<void> = read().then(
+      () => void (state.pending === mine && (state.failed = false)),
+      () => void (state.pending === mine && (state.failed = true)),
     ).finally(() => {
-      settledAt.current = Date.now()
-      pending.current = null
+      if (state.pending !== mine) return
+      state.settledAt = Date.now()
+      state.pending = null
     })
-    return pending.current
-  }, [read])
+    state.pending = mine
+    return mine
+  }, [read, state])
 
   const visible = useDocumentVisible()
   const covered = useCovered()
@@ -34,8 +36,8 @@ export function usePollWhileShown(read: () => Promise<void>): () => Promise<void
     let timer: ReturnType<typeof setTimeout> | undefined
     const next = () => {
       if (!live) return
-      if (pending.current) return void pending.current.then(next)
-      const due = settledAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now()
+      if (state.pending) return void state.pending.then(next)
+      const due = state.settledAt + (state.failed ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now()
       if (due > 0) timer = setTimeout(next, due)
       else void readNow().then(next)
     }
@@ -44,6 +46,6 @@ export function usePollWhileShown(read: () => Promise<void>): () => Promise<void
       live = false
       clearTimeout(timer)
     }
-  }, [readNow, shown])
+  }, [readNow, shown, state])
   return readNow
 }

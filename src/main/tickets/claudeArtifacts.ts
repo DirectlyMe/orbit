@@ -44,7 +44,6 @@ export interface ArtifactFinds {
 
 export const noArtifactFinds = (): ArtifactFinds => ({ published: [], titles: [], deleted: [] })
 
-
 const title = (v: unknown): string | null => (typeof v === 'string' && oneLine(v, ARTIFACT_TITLE_MAX)) || null
 
 /** How much of a description a title keeps: a headline, not the description. */
