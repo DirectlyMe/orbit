@@ -1,6 +1,14 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS, type ClaudeProjectMessage } from '../../src/shared/claudeProjects'
+import {
+  CLAUDE_PROJECT_MESSAGE_MAX,
+  CLAUDE_PROJECTS_POLL_MS,
+  CLAUDE_PROJECTS_QUICK_FOR_MS,
+  CLAUDE_PROJECTS_QUICK_MS,
+  CLAUDE_PROJECTS_RETRY_MS,
+  type ClaudeProjectConversation,
+  type ClaudeProjectMessage,
+} from '../../src/shared/claudeProjects'
 import { Covered } from '../../src/renderer/state/covered'
 import { RemoteThreadView } from '../../src/renderer/thread/RemoteThreadView'
 import { resetOutgoing } from '../../src/renderer/state/projectOutgoing'
@@ -16,14 +24,14 @@ const msg = (id: string, minute: number, from: ClaudeProjectMessage['from'] = 'c
 })
 
 /** A bridge whose conversation answers pages from `pages` by cursor (null: the newest), each call recorded. */
-function bridge(pages: Record<string, { messages: ClaudeProjectMessage[]; earlier: string | null } | Error>) {
+function bridge(pages: Record<string, ClaudeProjectConversation | Error>) {
   const calls: (string | null)[] = []
   return {
     calls,
     pages,
     claudeProjects: {
       status: vi.fn(),
-      refresh: vi.fn(),
+      refresh: vi.fn(async () => ({ state: 'off' as const })),
       watch: vi.fn(),
       unwatch: vi.fn(),
       artifacts: vi.fn(),
@@ -39,7 +47,12 @@ function bridge(pages: Record<string, { messages: ClaudeProjectMessage[]; earlie
   }
 }
 
-const shown = () => within(screen.getByRole('list', { name: 'Thread' })).getAllByRole('listitem').map((li) => li.textContent)
+/** The messages shown, oldest first (not the line that says Claude is at work). */
+const shown = () =>
+  within(screen.getByRole('list', { name: 'Thread' }))
+    .getAllByRole('listitem')
+    .filter((li) => li.getAttribute('aria-label') !== 'Working now')
+    .map((li) => li.textContent)
 
 afterEach(() => {
   vi.useRealTimers()
@@ -234,6 +247,8 @@ describe('RemoteThreadView sending', () => {
     await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Look at the login bug' }, deduplicated: false })
     expect(screen.queryByRole('region', { name: 'Sending' })).toBeNull()
     expect(shown()).toEqual(['Message a', 'Look at the login bug'])
+    // Claude's answer is awaited: the conversation's end says it is at work.
+    expect(screen.getByRole('listitem', { name: 'Working now' })).toHaveTextContent('Working')
     await vi.waitFor(() => expect(b.calls.length).toBe(reads + 1))
     fireEvent.click(screen.getByRole('button', { name: 'Send' })) // Empty box: sends nothing.
     expect(b.claudeProjects.send).toHaveBeenCalledOnce()
@@ -348,5 +363,156 @@ describe('RemoteThreadView sending', () => {
     await vi.waitFor(() => expect(screen.queryByText(/May not have been sent/)).toBeNull())
     expect(shown()).toEqual(['Hello'])
     expect(b.claudeProjects.send).toHaveBeenCalledOnce()
+  })
+})
+
+describe('RemoteThreadView after a send', () => {
+  const sent = { ok: true as const, message: { ...msg('mine', 5, 'person'), text: 'Look at it' }, deduplicated: false }
+  const view = (b: ReturnType<typeof bridge>, threadId: string | null = null) =>
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+  const send = async (b: ReturnType<typeof bridge>, result: Awaited<ReturnType<OrbitBridge['claudeProjects']['send']>> = sent) => {
+    b.claudeProjects.send.mockResolvedValueOnce(result)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Look at it' } })
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Send' })))
+  }
+  const tick = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+  const working = () => screen.queryByRole('listitem', { name: 'Working now' })
+
+  it('reads every 2 seconds until the answer is in, then every minute again', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message a')
+    await send(b)
+    await vi.waitFor(() => expect(b.calls.length).toBe(2)) // The read right after the send.
+    expect(working()).toBeInTheDocument()
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(b.calls.length).toBe(4)
+    expect(b.claudeProjects.refresh).not.toHaveBeenCalled()
+    b.pages['newest'] = { messages: [msg('a', 1), { ...msg('mine', 5, 'person'), text: 'Look at it' }, msg('answer', 6)], earlier: null }
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(await screen.findByText('Message answer')).toBeInTheDocument()
+    expect(working()).toBeNull()
+    // The board reads the project again for the side panel, once the answer is in.
+    await vi.waitFor(() => expect(b.claudeProjects.refresh).toHaveBeenCalled())
+    const reads = b.calls.length
+    await tick(CLAUDE_PROJECTS_QUICK_MS * 5)
+    expect(b.calls.length).toBe(reads)
+    await tick(CLAUDE_PROJECTS_POLL_MS)
+    expect(b.calls.length).toBe(reads + 1)
+  })
+
+  it('waits on for the answer when earlier messages are read back, or a second message is sent', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p1' }, p1: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message b')
+    await send(b)
+    // Claude's older messages read back are not its answer.
+    fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+    expect(await screen.findByText('Message a')).toBeInTheDocument()
+    expect(working()).toBeInTheDocument()
+    // The answer to the first message is not the second's.
+    await send(b, { ...sent, message: { ...msg('mine2', 7, 'person'), text: 'And this' } })
+    b.pages['newest'] = { messages: [msg('b', 2), { ...msg('mine', 5, 'person'), text: 'Look at it' }, msg('answer', 6), { ...msg('mine2', 7, 'person'), text: 'And this' }], earlier: 'p1' }
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(await screen.findByText('Message answer')).toBeInTheDocument()
+    expect(working()).toBeInTheDocument()
+    const reads = b.calls.length
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(b.calls.length).toBe(reads + 1)
+  })
+
+  it('keeps a thread at work in sight when earlier messages are read back', async () => {
+    const b = bridge({ newest: { messages: [msg('root', 1, 'person'), msg('c', 3)], earlier: 'p1', working: true, step: 'Running the tests' }, p1: { messages: [msg('b', 2)], earlier: null } })
+    view(b, 'cmsg_t')
+    expect(await screen.findByText('Message c')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+    expect(await screen.findByText('Message b')).toBeInTheDocument()
+    expect(working()).toHaveTextContent('Running the tests')
+  })
+
+  it('reads quickly for two minutes at most when no answer comes', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message a')
+    await send(b)
+    for (let t = 0; t < CLAUDE_PROJECTS_QUICK_FOR_MS; t += CLAUDE_PROJECTS_QUICK_MS) await tick(CLAUDE_PROJECTS_QUICK_MS)
+    const reads = b.calls.length
+    // At most one read every 2 seconds over the two minutes, with the read on sending.
+    expect(reads).toBeLessThanOrEqual(2 + CLAUDE_PROJECTS_QUICK_FOR_MS / CLAUDE_PROJECTS_QUICK_MS)
+    expect(working()).toBeNull()
+    await tick(CLAUDE_PROJECTS_QUICK_MS * 5)
+    expect(b.calls.length).toBe(reads)
+  })
+
+  it("keeps reading quickly while a thread's session works on after answering, showing its step", async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('root', 1, 'person')], earlier: null, working: false, step: null } })
+    view(b, 'cmsg_t')
+    await screen.findByText('Message root')
+    await send(b, { ...sent, message: { ...sent.message } })
+    b.pages['newest'] = { messages: [msg('root', 1, 'person'), msg('answer', 6)], earlier: null, working: true, step: 'Running the tests' }
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(await screen.findByText('Message answer')).toBeInTheDocument()
+    expect(working()).toHaveTextContent('Running the tests')
+    const reads = b.calls.length
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(b.calls.length).toBe(reads + 1)
+    b.pages['newest'] = { messages: [msg('root', 1, 'person'), msg('answer', 6)], earlier: null, working: false, step: null }
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    await vi.waitFor(() => expect(working()).toBeNull())
+    const after = b.calls.length
+    await tick(CLAUDE_PROJECTS_QUICK_MS * 5)
+    expect(b.calls.length).toBe(after)
+  })
+
+  it('reads a working thread at the usual pace when nothing was sent', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('root', 1, 'person')], earlier: null, working: true, step: null } })
+    view(b, 'cmsg_t')
+    await screen.findByText('Message root')
+    expect(working()).toHaveTextContent('Working')
+    await tick(CLAUDE_PROJECTS_QUICK_MS * 10)
+    expect(b.calls.length).toBe(1)
+  })
+
+  it('pauses quick reads when claude.ai asks Orbit to slow down, without saying the message failed', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message a')
+    b.pages['newest'] = new Error('claude.ai asked Orbit to slow down. It will try again.')
+    await send(b)
+    await vi.waitFor(() => expect(b.calls.length).toBe(2))
+    await tick(CLAUDE_PROJECTS_QUICK_MS * 3)
+    expect(b.calls.length).toBe(2)
+    expect(screen.queryByText(/Not sent/)).toBeNull()
+    expect(screen.getByText('Look at it')).toBeInTheDocument()
+    b.pages['newest'] = { messages: [msg('a', 1), { ...msg('mine', 5, 'person'), text: 'Look at it' }, msg('answer', 6)], earlier: null }
+    await tick(CLAUDE_PROJECTS_RETRY_MS)
+    expect(await screen.findByText('Message answer')).toBeInTheDocument()
+  })
+
+  it('reads nothing quickly while covered', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    const { rerender } = render(
+      <Covered.Provider value={false}>
+        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />
+      </Covered.Provider>,
+    )
+    await screen.findByText('Message a')
+    await send(b)
+    await vi.waitFor(() => expect(b.calls.length).toBe(2))
+    rerender(
+      <Covered.Provider value>
+        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />
+      </Covered.Provider>,
+    )
+    await tick(CLAUDE_PROJECTS_QUICK_MS * 10)
+    expect(b.calls.length).toBe(2)
   })
 })

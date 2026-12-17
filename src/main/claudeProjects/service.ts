@@ -167,7 +167,7 @@ export class ClaudeProjectsService {
     const path = ref.threadId
       ? `/v1/code/channels/${project}/threads/${encodeURIComponent(ref.threadId)}?${page}&newest_first=true`
       : `/v1/code/channels/${project}/timeline?${page}`
-    return parseConversation(await reader.get(path))
+    return parseConversation(await reader.get(path), ref.threadId !== null)
   }
 
   /** Reads a project's artifacts now, newest first. Kept nowhere, as a conversation is. Rejects with a sentence while off. */
