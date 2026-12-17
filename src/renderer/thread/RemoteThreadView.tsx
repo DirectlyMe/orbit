@@ -296,6 +296,7 @@ export function RemoteThreadView({
                 {o.state === 'failed' && (
                   <DeliveryActions
                     canResend={!o.refusal}
+                    whyNot={null}
                     onResolve={async (action) => (action === 'resend' ? deliver(o) : updateOutgoing(conversation, (list) => list.filter((x) => x.id !== o.id)))}
                   />
                 )}

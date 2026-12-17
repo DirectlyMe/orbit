@@ -275,6 +275,7 @@ describe('RemoteThreadView sending', () => {
     expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
     // Sending a refused message again cannot help: only Dismiss.
     expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()
+    expect(screen.queryByText(/Start a new run/)).toBeNull()
     expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(2)
   })
 
