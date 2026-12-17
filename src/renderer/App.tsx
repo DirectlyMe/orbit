@@ -242,11 +242,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   useEffect(() => {
     if (claudeProjectsOff && view.kind === 'claude-project') void orbit.select(BOARD)
   }, [claudeProjectsOff, view.kind]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The board tracks outside sessions, the runs Orbit drives and Claude Projects side by side, one row per card.
-  const boardRows = useMemo(
-    () => oneRowPerCard([...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows]),
-    [orbit.outside, orbit.sessionRows, claudeProjects.rows],
-  )
+  // Every tracked session: outside sessions, the runs Orbit drives and Claude Projects side by side. The board shows
+  // them one row per card; what opens a row looks it up here, since a row the board folds away still opens.
+  const trackedRows = useMemo(() => [...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows], [orbit.outside, orbit.sessionRows, claudeProjects.rows])
+  const boardRows = useMemo(() => oneRowPerCard(trackedRows), [trackedRows])
   // A session's orbit:// link in a message shows the board's name for it, found by its card key (`provider:nativeRef`).
   const sessionName = useMemo(() => {
     // A local session shown as its Claude Project's row (remote.local) is named by that row.
@@ -282,11 +281,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
-  // Read from the Claude Projects rows themselves: the board drops this row for a run Orbit drives of it.
-  const viewedRemote = useMemo(() => (projectRowId ? claudeProjects.rows.find((r) => r.id === projectRowId) : undefined), [claudeProjects.rows, projectRowId])
-  // The session here that runs the conversation on screen, folded into its row on the board.
-  // A run Orbit drives of it over the Claude app's own session, as the board keeps them; looked for before the board
-  // folds them into the conversation's row.
+  const viewedRemote = useMemo(() => (projectRowId ? trackedRows.find((r) => r.id === projectRowId) : undefined), [trackedRows, projectRowId])
+  // The session here that runs the conversation on screen: a run Orbit drives of it over the Claude app's own session.
   const viewedLocalKey = viewedRemote?.remote?.local
   const viewedLocal = useMemo(
     () => (viewedLocalKey ? (orbit.sessionRows.find((r) => r.cardKey === viewedLocalKey) ?? orbit.outside.find((r) => r.cardKey === viewedLocalKey)) : undefined),
@@ -308,13 +304,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
   }, [families, viewedId, joining])
   // The open session's title for the top strip, as its tab names it: from every tracked session (one gone quiet off the
-  // board too), or the prompt of one just started that is not listed yet.
-  // A session the board folds into its Claude Project conversation's row (opened from that conversation) is found
-  // among the sessions before folding.
-  const viewedRow = useMemo(
-    () => (viewedId ? (boardRows.find((r) => r.id === viewedId) ?? orbit.sessionRows.find((r) => r.id === viewedId) ?? orbit.outside.find((r) => r.id === viewedId)) : undefined),
-    [boardRows, orbit.sessionRows, orbit.outside, viewedId],
-  )
+  // board, or folded into its Claude Project conversation's row, too), or the prompt of one just started not listed yet.
+  const viewedRow = useMemo(() => (viewedId ? trackedRows.find((r) => r.id === viewedId) : undefined), [trackedRows, viewedId])
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
   // What the open session's side sessions cost, which its composer adds to its own as its card does.
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
