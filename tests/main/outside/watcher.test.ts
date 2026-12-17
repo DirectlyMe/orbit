@@ -184,6 +184,16 @@ describe('SessionWatcher exclusions', () => {
     expect(changes).toHaveLength(1)
   })
 
+  it("never reads a session's subagents: only an open session view asks for them", async () => {
+    const deps = watcherDeps({ listClaude: async () => [claude({ startedIn: 'terminal' })], listCodex: async () => [], housekeeper: () => null, onChange: () => {}, now: () => NOW, log: () => {} })
+    const subagents = vi.fn(async () => [])
+    const subagentPage = vi.fn(async () => null)
+    deps.sources = deps.sources.map((s) => ({ ...s, subagents, subagentPage }))
+    expect(await new SessionWatcher(db, deps).scan()).toBe(1)
+    expect(subagents).not.toHaveBeenCalled()
+    expect(subagentPage).not.toHaveBeenCalled()
+  })
+
   it('a Tasks session ref is excluded from the board', async () => {
     const forYou = claude()
     db.prepare('INSERT INTO for_you_session (provider, model, native_ref, started_at) VALUES (?, ?, ?, ?)').run(
