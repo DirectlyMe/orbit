@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CLAUDE_PROJECT_MESSAGE_MAX,
@@ -36,6 +37,7 @@ function bridge(pages: Record<string, ClaudeProjectConversation | Error>) {
       unwatch: vi.fn(),
       artifacts: vi.fn(),
       send: vi.fn<OrbitBridge['claudeProjects']['send']>(),
+      resolve: vi.fn<OrbitBridge['claudeProjects']['resolve']>(),
       conversation: vi.fn(async (_ref: unknown, cursor: string | null) => {
         calls.push(cursor)
         const page = pages[cursor ?? 'newest']
@@ -514,5 +516,29 @@ describe('RemoteThreadView after a send', () => {
     )
     await tick(CLAUDE_PROJECTS_QUICK_MS * 10)
     expect(b.calls.length).toBe(2)
+  })
+})
+
+describe("RemoteThreadView's Resolve", () => {
+  const view = (props: Partial<ComponentProps<typeof RemoteThreadView>>) =>
+    render(<RemoteThreadView bridge={bridge({ newest: { messages: [], earlier: null } })} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} {...props} />)
+
+  it('offers Resolve on a live thread, Reopen on a resolved one, each on a click', () => {
+    const onResolve = vi.fn()
+    view({ resolved: false, onResolve })
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve' }))
+    cleanup()
+    view({ resolved: true, onResolve })
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+    expect(onResolve.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('offers neither on the project chat, an archived thread, or one not read yet', () => {
+    const onResolve = vi.fn()
+    for (const props of [{ resolved: false, conversation: { projectId: 'chan_a', threadId: null } }, { resolved: false, archived: true }, { resolved: null }]) {
+      view({ ...props, onResolve })
+      expect(screen.queryByRole('button', { name: /^(Resolve|Reopen)$/ })).toBeNull()
+      cleanup()
+    }
   })
 })

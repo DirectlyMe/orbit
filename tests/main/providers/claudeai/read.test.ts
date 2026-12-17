@@ -215,6 +215,9 @@ const NO_WRITE = {
   post: async (): Promise<unknown> => {
     throw new Error('a read must not write')
   },
+  patch: async (): Promise<unknown> => {
+    throw new Error('a read must not write')
+  },
 }
 
 /** A reader answering from the fixtures, failing while `fail` says so. */

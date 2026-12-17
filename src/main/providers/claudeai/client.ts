@@ -1,6 +1,7 @@
 /**
  * claude.ai's Claude Projects API on api.anthropic.com, with Claude Code's borrowed sign-in (auth.ts): GETs for the
- * reads, and the few writes a person's own action makes (post; the service's send is its only caller).
+ * reads, and the few writes a person's own action makes: post (the service's send its only caller) and patch (its
+ * resolve its only caller).
  * The API is unpublished and may change, so every answer is untrusted (parse.ts reads it) and every failure is a
  * ClaudeAiError with one sentence a person can read, never a token or what was sent.
  */
@@ -35,11 +36,11 @@ export class ClaudeAiError extends Error {
 /** The fetch the client calls: the global one by default, a stand-in in tests. */
 export type Fetch = (
   url: string,
-  init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string; signal: AbortSignal },
+  init: { method: 'GET' | 'POST' | 'PATCH'; headers: Record<string, string>; body?: string; signal: AbortSignal },
 ) => Promise<{ status: number; json(): Promise<unknown> }>
 
 /** A write's method and JSON body. */
-type Write = { method: 'POST'; body: unknown }
+type Write = { method: 'POST' | 'PATCH'; body: unknown }
 
 export class ClaudeAiClient {
   constructor(
@@ -61,6 +62,11 @@ export class ClaudeAiClient {
    */
   post(path: string, body: unknown): Promise<unknown> {
     return this.request(path, { method: 'POST', body })
+  }
+
+  /** PATCHes `body` as JSON to `path`, as post() does. */
+  patch(path: string, body: unknown): Promise<unknown> {
+    return this.request(path, { method: 'PATCH', body })
   }
 
   private async request(path: string, write: Write | null): Promise<unknown> {

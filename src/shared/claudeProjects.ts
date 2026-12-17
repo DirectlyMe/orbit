@@ -108,6 +108,9 @@ export interface ClaudeProjectConversationRef {
   threadId: string | null
 }
 
+/** One of a Claude Project's threads. */
+export type ClaudeProjectThreadRef = ClaudeProjectConversationRef & { threadId: string }
+
 /**
  * One message of a conversation as claude.ai shows it: a person's (`person`) or Claude's. `links` are what Claude
  * attached (a pull request, a doc); `files` are the names of attached files. Claude.ai's own notices (status checklists,
@@ -144,6 +147,19 @@ export type ClaudeProjectRefusal = 'archived' | 'plan' | 'unavailable'
 export type ClaudeProjectSendResult =
   | { ok: true; message: ClaudeProjectMessage; deduplicated: boolean }
   | { ok: false; error: string; refusal?: ClaudeProjectRefusal; unsure?: boolean; strayed?: ClaudeProjectConversationRef }
+
+/**
+ * claude.ai's notice after a thread is resolved or reopened, in its own words (`undo_notice`: "Thread resolved", "Undo",
+ * "Thread reopened"): what to say, the label of the action that undoes it, and what to say once that is done.
+ */
+export interface ClaudeProjectUndoNotice {
+  text: string
+  undoLabel: string
+  undoneText: string | null
+}
+
+/** How resolving or reopening a thread went: done (with claude.ai's notice, when it sent one), or not, with why. */
+export type ClaudeProjectResolveResult = { ok: true; notice: ClaudeProjectUndoNotice | null } | { ok: false; error: string }
 
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
 export interface ClaudeProjectConversation {

@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
-import { CLAUDE_PROJECT_MESSAGE_MAX, type ClaudeProjectArtifact, type ClaudeProjectConversation, type ClaudeProjectConversationRef, type ClaudeProjectSendResult, type ClaudeProjectsStatus } from '../shared/claudeProjects'
+import { CLAUDE_PROJECT_MESSAGE_MAX, type ClaudeProjectArtifact, type ClaudeProjectConversation, type ClaudeProjectConversationRef, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectsStatus } from '../shared/claudeProjects'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
@@ -359,7 +359,7 @@ export interface IpcOptions {
    */
   remoteControl?: RemoteControlService
   /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
-  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts' | 'sendAsPerson'>
+  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts' | 'sendAsPerson' | 'resolveAsPerson'>
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
@@ -687,6 +687,14 @@ export function registerIpc(
     // The cap is checked again by the service on the trimmed text; this bounds what crosses the bridge.
     if (!isUuid(clientMessageId)) throw new Error('Invalid message id')
     return claudeProjects.sendAsPerson(conversationRef(ref), clientMessageId, id(text, 'message', CLAUDE_PROJECT_MESSAGE_MAX * 2))
+  })
+  // A person's own click on Resolve, Reopen or Undo for a thread: the only route to resolveAsPerson.
+  handle('orbit:claudeProjects:resolve', (_e, ref: unknown, resolved: unknown): Promise<ClaudeProjectResolveResult> => {
+    if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
+    const { projectId, threadId } = conversationRef(ref)
+    if (threadId === null) throw new Error('Only a thread is resolved')
+    if (typeof resolved !== 'boolean') throw new Error('Invalid resolved')
+    return claudeProjects.resolveAsPerson({ projectId, threadId }, resolved)
   })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))

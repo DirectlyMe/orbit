@@ -65,6 +65,7 @@ const orbit: OrbitBridge = {
     conversation: (ref, cursor) => ipcRenderer.invoke('orbit:claudeProjects:conversation', ref, cursor),
     artifacts: (projectId) => ipcRenderer.invoke('orbit:claudeProjects:artifacts', projectId),
     send: (ref, clientMessageId, text) => ipcRenderer.invoke('orbit:claudeProjects:send', ref, clientMessageId, text),
+    resolve: (ref, resolved) => ipcRenderer.invoke('orbit:claudeProjects:resolve', ref, resolved),
   },
   dot: {
     status: () => ipcRenderer.invoke('orbit:dot:status'),

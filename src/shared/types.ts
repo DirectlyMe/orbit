@@ -7,7 +7,7 @@ import type { LinearTicket } from './tickets'
 import type { Attachment, StoredAttachment } from './attachments'
 import type { ApprovalHookInfo, HookProvider } from './approvalHook'
 import type { StorageKind, StorageLocation } from './storage'
-import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectSendResult, ClaudeProjectsStatus } from './claudeProjects'
+import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectResolveResult, ClaudeProjectSendResult, ClaudeProjectsStatus, ClaudeProjectThreadRef } from './claudeProjects'
 import type { DotStatus } from './dot'
 import type { ModelRoute, OpenRouterStatus } from './openrouter'
 import type { NewShiftItem, ShiftGroup, ShiftItem, ShiftItemPatch, ShiftLink, ShiftRun, ShiftsState } from './shifts'
@@ -665,6 +665,11 @@ export interface OrbitBridge {
      * Retry, so claude.ai keeps one message. Answers how it went.
      */
     send(ref: ClaudeProjectConversationRef, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult>
+    /**
+     * Resolves a thread (`resolved`) or reopens it, under the person's own claude.ai account. Call it only from their own
+     * click on Resolve, Reopen or Undo: nothing automated may change a thread. Answers how it went, with claude.ai's notice.
+     */
+    resolve(ref: ClaudeProjectThreadRef, resolved: boolean): Promise<ClaudeProjectResolveResult>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

@@ -139,3 +139,12 @@ export const REPLY = {
   deduplicated: false,
   attestation_feedback: null,
 }
+
+/**
+ * `PATCH /v1/code/channels/{id}/threads/{id}` answered `{resolved: true}`, as claude.ai answered it on 2026-12-17: the
+ * thread's root row, now with `resolved_at`, and the notice its own app shows with Undo.
+ */
+export const RESOLVED = {
+  message: { ...thread('cmsg_c', 'resolved'), resolved_at: '2026-12-17T21:02:11.000000Z' },
+  undo_notice: { text: 'Thread resolved', undo_label: 'Undo', undone_text: 'Thread reopened' },
+}

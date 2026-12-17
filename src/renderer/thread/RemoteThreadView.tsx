@@ -1,5 +1,5 @@
 import { Button, HoverTooltip, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowUpRight, ChevronRight, Laptop } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Laptop, RotateCcw } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
@@ -53,6 +53,12 @@ export interface RemoteThreadViewProps {
   onOpenExternal(url: string): void
   /** A read of its newest messages showed: what happened before `upTo`, when that read was sent, has been seen. */
   onRead?(upTo: string): void
+  /** A thread's: whether it is resolved, as the board read it (null while not read). */
+  resolved?: boolean | null
+  /** Resolves the thread, or reopens it, on the person's click on its header's action; absent: no action. */
+  onResolve?(resolved: boolean): void
+  /** A change of a thread is under way: the action waits for it. */
+  resolveBusy?: boolean
 }
 
 /**
@@ -102,6 +108,9 @@ export function RemoteThreadView({
   onBack,
   onOpenExternal,
   onRead,
+  resolved = null,
+  onResolve,
+  resolveBusy = false,
 }: RemoteThreadViewProps) {
   /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
   const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
@@ -302,6 +311,12 @@ export function RemoteThreadView({
               <Text variant="heading-h3" as="h1" className={styles.title}>
                 {name}
               </Text>
+              {/* A live thread read by the board can be resolved, or reopened once resolved. */}
+              {threadId && onResolve && resolved !== null && archived === false && (
+                <Button hierarchy="secondary" size="sm" startIcon={resolved ? <RotateCcw /> : <Check />} disabled={resolveBusy} onClick={() => onResolve(!resolved)}>
+                  {resolved ? 'Reopen' : 'Resolve'}
+                </Button>
+              )}
               <HoverTooltip content="Open on claude.ai" focusable={false}>
                 <Button hierarchy="ghost" size="sm" iconOnly startIcon={<ArrowUpRight />} aria-label="Open on claude.ai" onClick={() => onOpenExternal(url)} />
               </HoverTooltip>

@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
 import { ClaudeAiToken, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, ClaudeAiError, type Fetch } from '../../../../src/main/providers/claudeai/client'
-import { parseSent } from '../../../../src/main/providers/claudeai/parse'
+import { parseSent, parseUndoNotice } from '../../../../src/main/providers/claudeai/parse'
 import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECTS_OFF } from '../../../../src/shared/claudeProjects'
-import { REPLY, refusal, SENT } from './fixtures'
+import { PROJECTS, REPLY, RESOLVED, refusal, SENT, THREADS } from './fixtures'
 
 const ID = '7d3f2c1a-4b5e-4f60-8a9b-0c1d2e3f4a5b'
 const CHAT = { projectId: 'chan_live1', threadId: null }
@@ -182,6 +182,96 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
   })
 })
 
+describe('ClaudeProjectsService.resolveAsPerson', () => {
+  const THREAD = { projectId: 'chan_live1', threadId: 'cmsg_c' }
+  /** A service over claude.ai's read projects and threads, each PATCH answered by `answer` and recorded. */
+  async function resolving(answer: () => Promise<unknown>) {
+    const patches: { path: string; body: unknown }[] = []
+    const reads: string[] = []
+    const s = new ClaudeProjectsService({
+      makeReader: () => ({
+        get: async (path: string) => (reads.push(path), path.includes('/threads') ? THREADS : PROJECTS),
+        post: async () => {
+          throw new Error('resolving posts nothing')
+        },
+        patch: async (path: string, body: unknown) => (patches.push({ path, body }), answer()),
+      }),
+    })
+    s.setEnabled(true)
+    await s.refresh()
+    reads.length = 0
+    const status = () => {
+      const st = s.status()
+      return st.state === 'ready' ? st.threads.find((t) => t.id === 'cmsg_c')?.status : undefined
+    }
+    return { s, patches, reads, status }
+  }
+
+  it("resolves a thread, showing it resolved at once, and answers claude.ai's notice", async () => {
+    let land: (v: unknown) => void = () => {}
+    const { s, patches, reads, status } = await resolving(() => new Promise((r) => (land = r)))
+    expect(status()).toBe('idle')
+    const done = s.resolveAsPerson(THREAD, true)
+    expect(status()).toBe('resolved')
+    land(RESOLVED)
+    expect(await done).toEqual({ ok: true, notice: { text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' } })
+    expect(patches).toEqual([{ path: '/v1/code/channels/chan_live1/threads/cmsg_c', body: { resolved: true } }])
+    // claude.ai's own status is read again.
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0))
+  })
+
+  it('keeps a thread as resolved when a read that began before the change lands while it is under way', async () => {
+    let land: (v: unknown) => void = () => {}
+    const { s, status } = await resolving(() => new Promise((r) => (land = r)))
+    const done = s.resolveAsPerson(THREAD, true)
+    await s.refresh() // claude.ai still says idle: the change has not reached it.
+    expect(status()).toBe('resolved')
+    land(RESOLVED)
+    await done
+  })
+
+  it('reads again when claude.ai may have taken the change, so a read says where the thread is', async () => {
+    const { s, reads } = await resolving(async () => {
+      throw new ClaudeAiError('Orbit could not reach claude.ai, so it cannot tell whether that went through.', undefined, undefined, true)
+    })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'Orbit could not reach claude.ai, so it cannot tell whether that went through.' })
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0))
+  })
+
+  it('reopens a thread with resolved false', async () => {
+    const { s, patches } = await resolving(async () => ({ message: {}, undo_notice: null }))
+    expect(await s.resolveAsPerson(THREAD, false)).toEqual({ ok: true, notice: null })
+    expect(patches).toEqual([{ path: '/v1/code/channels/chan_live1/threads/cmsg_c', body: { resolved: false } }])
+  })
+
+  it('puts a thread back where it was when claude.ai refuses, saying why, and tries nothing again', async () => {
+    const { s, patches, status } = await resolving(async () => {
+      throw new ClaudeAiError('claude.ai did not allow it.')
+    })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'claude.ai did not allow it.' })
+    expect(status()).toBe('idle')
+    expect(patches).toHaveLength(1)
+  })
+
+  it('says a refusal claude.ai names in a sentence of its own', async () => {
+    const { s } = await resolving(async () => {
+      throw new ClaudeAiError('claude.ai did not allow it.', 409, 'channel_archived')
+    })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'This thread or its project is archived on claude.ai, so it cannot change.' })
+  })
+
+  it('changes nothing while off', async () => {
+    const s = new ClaudeProjectsService({ makeReader: () => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }) })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })
+  })
+
+  it("reads claude.ai's notice, or none", () => {
+    expect(parseUndoNotice(RESOLVED)).toEqual({ text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' })
+    expect(parseUndoNotice({ message: {}, undo_notice: null })).toBeNull()
+    expect(parseUndoNotice({ undo_notice: { text: '  ' } })).toBeNull()
+  })
+})
+
 describe('who can send', () => {
   /** Every source file under src/, by its path from the repo root. */
   function sources(dir = 'src'): string[] {
@@ -201,5 +291,13 @@ describe('who can send', () => {
     // The client's writes have the service as their only caller (housekeeping, agents and side sessions hold no client).
     expect(using(/\.post\(\s*`\/v1\/code/)).toEqual(['src/main/claudeProjects/service.ts'])
     expect(using(/new ClaudeAiClient\b/)).toEqual(['src/main/claudeProjects/service.ts'])
+  })
+
+  it("reaches resolveAsPerson only from the window's resolve channel, and that only from a person's Resolve, Reopen or Undo", () => {
+    expect(using(/\bresolveAsPerson\b/)).toEqual(['src/main/claudeProjects/service.ts', 'src/main/ipc.ts'])
+    expect(using(/orbit:claudeProjects:resolve\b/)).toEqual(['src/main/claudeProjects/service.ts', 'src/main/ipc.ts', 'src/preload/index.ts'])
+    // In the window, only the resolve hook calls the bridge's resolve, from the click handlers it hands out.
+    expect(using(/claudeProjects\.resolve\(/)).toEqual(['src/renderer/state/useThreadResolve.ts'])
+    expect(using(/\.patch\(\s*`\/v1\/code/)).toEqual(['src/main/claudeProjects/service.ts'])
   })
 })

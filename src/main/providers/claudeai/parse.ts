@@ -17,6 +17,7 @@ import {
   type ClaudeProject,
   type ClaudeProjectThread,
   type ClaudeProjectThreadStatus,
+  type ClaudeProjectUndoNotice,
 } from '../../../shared/claudeProjects'
 import { ClaudeAiError } from './client'
 
@@ -188,6 +189,17 @@ export function parseConversation(body: unknown, thread = false): ClaudeProjectC
   const sessions = [...rows.flatMap((r) => (Array.isArray(r['bound_sessions']) ? r['bound_sessions'] : [])), ...(isRecord(body) && Array.isArray(body['linked_sessions']) ? body['linked_sessions'] : [])]
   const step = working ? (sessions.map(sessionStep).find((l) => l !== null) ?? null) : null
   return { ...page, working, step }
+}
+
+/**
+ * The notice in claude.ai's answer to `PATCH /v1/code/channels/{id}/threads/{id}` (`{message, undo_notice}`, checked
+ * live 2026-12-17), or null when it sends none or one without its text.
+ */
+export function parseUndoNotice(body: unknown): ClaudeProjectUndoNotice | null {
+  const notice = isRecord(body) ? body['undo_notice'] : undefined
+  if (!isRecord(notice)) return null
+  const text = titleLine(str(notice['text']))
+  return text === null ? null : { text, undoLabel: titleLine(str(notice['undo_label'])) ?? 'Undo', undoneText: titleLine(str(notice['undone_text'])) }
 }
 
 /** claude.ai's answer to a sent message (`{message_id, thread_root_id, created_at, seq, deduplicated}`), as Orbit uses it. */

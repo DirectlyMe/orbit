@@ -1,5 +1,5 @@
-import { HoverTooltip, Search, Tag, Text, VisuallyHidden } from '@orbit/design-system'
-import { ChevronRight, GitPullRequest, Laptop, MessageSquare } from 'lucide-react'
+import { Button, HoverTooltip, Search, Tag, Text, VisuallyHidden } from '@orbit/design-system'
+import { Check, ChevronRight, GitPullRequest, Laptop, MessageSquare, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   claudeProjectThreadGroups,
@@ -13,6 +13,7 @@ import { msFromIso } from '../../shared/dates'
 import { formatAgo } from '../../shared/status'
 import { StatusIcon } from '../board/status'
 import { useProjectArtifacts } from '../state/useProjectArtifacts'
+import type { ResolveNotice } from '../state/useThreadResolve'
 import sideStyles from '../board/sideSessions.module.css'
 import styles from './ProjectPanel.module.css'
 
@@ -32,6 +33,13 @@ export interface ProjectPanelProps {
   readArtifacts(projectId: string): Promise<ClaudeProjectArtifact[]>
   /** Opens a page outside Orbit: a pull request on GitHub, an artifact on claude.ai. */
   onOpenExternal(url: string): void
+  /** Resolves a thread, or reopens a resolved one, on a person's click on its row's action; absent: rows have none. */
+  onResolve?(threadId: string, resolved: boolean): void
+  /** A change of a thread is under way: the actions wait for it. */
+  resolveBusy?: boolean
+  /** What the last change said (claude.ai's notice, with its Undo), shown at the panel's top until it goes. */
+  notice?: ResolveNotice | null
+  onDismissNotice?(): void
 }
 
 /** How many artifacts the strip shows before View all. */
@@ -44,7 +52,21 @@ const NEW_MS = 24 * 60 * 60_000
  * titles, then its threads grouped as claude.ai groups them (claudeProjectThreadGroups), the ones that are over folded.
  * Opening a row changes only the conversation beside it: the panel stays where it is.
  */
-export function ProjectPanel({ projectId, threads, chatRunsHere = false, openThreadId, unseen, now, onOpen, readArtifacts, onOpenExternal }: ProjectPanelProps) {
+export function ProjectPanel({
+  projectId,
+  threads,
+  chatRunsHere = false,
+  openThreadId,
+  unseen,
+  now,
+  onOpen,
+  readArtifacts,
+  onOpenExternal,
+  onResolve,
+  resolveBusy = false,
+  notice = null,
+  onDismissNotice,
+}: ProjectPanelProps) {
   const [query, setQuery] = useState('')
   const artifacts = useProjectArtifacts(readArtifacts, projectId)
   const groups = useMemo(() => claudeProjectThreadGroups(threads ?? [], projectId, query), [threads, projectId, query])
@@ -61,6 +83,19 @@ export function ProjectPanel({ projectId, threads, chatRunsHere = false, openThr
         {chatRunsHere && <RunsHere />}
         {unseen(null) && <Unseen />}
       </button>
+      {notice && (
+        <div className={styles.notice} role={notice.failed ? 'alert' : 'status'}>
+          <Text variant="body-sm" as="span" tone={notice.failed ? 'system-destructive' : 'secondary'} className={styles.grow}>
+            {notice.text}
+          </Text>
+          {notice.undo && (
+            <Button hierarchy="link" size="xs" disabled={resolveBusy} onClick={notice.undo.run}>
+              {notice.undo.label}
+            </Button>
+          )}
+          {onDismissNotice && <Button hierarchy="ghost" size="xs" iconOnly startIcon={<X />} aria-label="Dismiss" onClick={onDismissNotice} />}
+        </div>
+      )}
       {artifacts && artifacts.length > 0 && (
         <Artifacts artifacts={artifacts} now={now} onOpenExternal={onOpenExternal} viewAll={claudeProjectUrl({ projectId, threadId: null })} />
       )}
@@ -75,6 +110,8 @@ export function ProjectPanel({ projectId, threads, chatRunsHere = false, openThr
             now={now}
             onOpen={onOpen}
             onOpenExternal={onOpenExternal}
+            onResolve={onResolve}
+            resolveBusy={resolveBusy}
             searching={query.trim() !== ''}
           />
         ))}
@@ -115,8 +152,10 @@ function Group({
   now,
   onOpen,
   onOpenExternal,
+  onResolve,
+  resolveBusy,
   searching,
-}: Pick<ProjectPanelProps, 'openThreadId' | 'unseen' | 'now' | 'onOpen' | 'onOpenExternal'> & { group: ClaudeProjectThreadGroup; searching: boolean }) {
+}: Pick<ProjectPanelProps, 'openThreadId' | 'unseen' | 'now' | 'onOpen' | 'onOpenExternal' | 'onResolve' | 'resolveBusy'> & { group: ClaudeProjectThreadGroup; searching: boolean }) {
   // A folded group shows while it holds the open thread, so the open row is always in view.
   const [opened, setOpened] = useState(!group.folded)
   const holdsOpen = group.threads.some((t) => t.id === openThreadId)
@@ -153,6 +192,8 @@ function Group({
               now={now}
               onOpen={onOpen}
               onOpenExternal={onOpenExternal}
+              onResolve={onResolve}
+              resolveBusy={resolveBusy}
             />
           ))}
         </ul>
@@ -174,9 +215,27 @@ function ThreadRow({
   now,
   onOpen,
   onOpenExternal,
-}: { thread: ClaudeProjectThread; look: StatusKind; open: boolean; unseen: boolean } & Pick<ProjectPanelProps, 'now' | 'onOpen' | 'onOpenExternal'>) {
+  onResolve,
+  resolveBusy,
+}: { thread: ClaudeProjectThread; look: StatusKind; open: boolean; unseen: boolean } & Pick<ProjectPanelProps, 'now' | 'onOpen' | 'onOpenExternal' | 'onResolve' | 'resolveBusy'>) {
+  // An archived thread takes no change.
+  const resolved = thread.status === 'resolved'
+  const action = onResolve && thread.status !== 'archived' ? `${resolved ? 'Reopen' : 'Resolve'} ${thread.title}` : null
   return (
     <li className={styles.thread}>
+      {action && (
+        <HoverTooltip content={resolved ? 'Reopen' : 'Resolve'} focusable={false} className={styles.rowAction}>
+          <Button
+            hierarchy="ghost"
+            size="xs"
+            iconOnly
+            startIcon={resolved ? <RotateCcw /> : <Check />}
+            aria-label={action}
+            disabled={resolveBusy}
+            onClick={() => onResolve?.(thread.id, !resolved)}
+          />
+        </HoverTooltip>
+      )}
       <button type="button" className={styles.row} aria-current={open || undefined} onClick={() => onOpen(thread.id)}>
         <span className={styles.rowIcon}>
           <StatusIcon status={look} />
