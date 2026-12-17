@@ -36,7 +36,7 @@ const CLI: ProviderTraits = {
 
 export const PROVIDER_TRAITS: Record<Provider, ProviderTraits> = {
   claude: { ...CLI, subagents: true },
-  codex: CLI,
+  codex: { ...CLI, subagents: true },
   // The Antigravity CLI takes no rename over ACP.
   gemini: { ...CLI, renameStaysInOrbit: 'Gemini takes no renames from Orbit' },
   // ChatGPT has Pause for its turn; a shell command's output would post into its conversation; its name is ChatGPT's;

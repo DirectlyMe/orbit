@@ -26,10 +26,10 @@ const ROLLOUT_WIDE_BYTES = 8 * 1024 * 1024
 const LIFECYCLE: Record<string, 'start' | 'end'> = { task_started: 'start', task_complete: 'end', turn_aborted: 'end' }
 
 /**
- * A Codex rollout's last turn while it is still open, with its latest step; null once it ended, or when the file is
- * gone. A turn is open when it started (`task_started`) and has no end since (`task_complete`, or `turn_aborted` when
- * stopped or interrupted). Codex writes one or the other for every turn that ends, so an open turn is one another
- * process (the Codex app, a terminal) is running. Its step is what the thread view (parseCodexThread) shows last for
+ * A Codex rollout's last turn, with its latest step while it is open; null when the file is gone. A turn is open when it
+ * started (`task_started`) and has no end since (`task_complete`, or `turn_aborted` when stopped or interrupted, which
+ * is `aborted`). Codex writes one or the other for every turn that ends, so an open turn is one another process (the
+ * Codex app, a terminal) is running, or one cut off. Its step is what the thread view (parseCodexThread) shows last for
  * it: its newest tool call, else its newest assistant text on one line; null when its newest item is a message of
  * Chad's, or it has none yet. With it, what its newest reasoning summary is about (SessionStep.thought) when nothing
  * was written after it; a step with only that thought while the turn shows nothing else. Reads the file's last
@@ -37,7 +37,7 @@ const LIFECYCLE: Record<string, 'start' | 'end'> = { task_started: 'start', task
  * lifecycle event nor a step; a tail with no lifecycle event at all is a turn still writing its output, so open. Read
  * only.
  */
-export async function rolloutOpenTurn(path: string): Promise<{ step: SessionStep | null } | null> {
+export async function rolloutLastTurn(path: string): Promise<{ open: boolean; aborted: boolean; step: SessionStep | null } | null> {
   const tail = await readTailLines(path, ROLLOUT_TAIL_BYTES)
   if (!tail) return null
   let turn = lastTurn(tail.lines)
@@ -48,7 +48,13 @@ export async function rolloutOpenTurn(path: string): Promise<{ step: SessionStep
   }
   // With no lifecycle event, open or not is the first tail's to say: a wider read only looks further back for a step.
   const open = turn.lifecycle ? turn.lifecycle === 'start' : tail.truncated
-  return open ? { step: thoughtStep(turn.step, turn.thought) } : null
+  return { open, aborted: !open && turn.aborted, step: open ? thoughtStep(turn.step, turn.thought) : null }
+}
+
+/** A Codex rollout's last turn while it is still open, with its latest step (rolloutLastTurn); null once it ended. */
+export async function rolloutOpenTurn(path: string): Promise<{ step: SessionStep | null } | null> {
+  const turn = await rolloutLastTurn(path)
+  return turn?.open ? { step: turn.step } : null
 }
 
 /**
@@ -56,18 +62,18 @@ export async function rolloutOpenTurn(path: string): Promise<{ step: SessionStep
  * after it yields a thread item), and what the turn's newest reasoning is about when nothing was written since
  * (newestThought).
  */
-function lastTurn(lines: readonly RecordLine[]): { lifecycle: 'start' | 'end' | null; step: SessionStep | null | undefined; thought: string | null } {
+function lastTurn(lines: readonly RecordLine[]): { lifecycle: 'start' | 'end' | null; aborted: boolean; step: SessionStep | null | undefined; thought: string | null } {
   const thought = newestThought(lines)
   let step: SessionStep | null | undefined
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!
     const event = lifecycle(line.text)
-    if (event) return { lifecycle: event.kind, step, thought }
+    if (event) return { lifecycle: event.kind, aborted: event.aborted, step, thought }
     if (step !== undefined) continue
     const item = parseCodexThread([line]).items[0]
     if (item) step = item.kind === 'tools' ? sessionStep(item.calls.at(-1), null) : item.kind === 'assistant' ? sessionStep(null, item.text) : null
   }
-  return { lifecycle: null, step, thought }
+  return { lifecycle: null, aborted: false, step, thought }
 }
 
 /**

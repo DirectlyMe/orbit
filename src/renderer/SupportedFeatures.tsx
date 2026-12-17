@@ -82,7 +82,7 @@ export const supportedFeatures = (claudeVersion: string | null = null): Feature[
   { name: 'Shifts: work run while you are away, on a schedule or by hand', support: all },
   { name: 'Recovery after a restart', support: all },
   { name: 'Worktree cleanup when marked done', support: all },
-  { name: "Read a session's subagents beside it", support: { claude: 'Yes', codex: 'No', gemini: 'No' } },
+  { name: "Read a session's subagents beside it", support: { claude: 'Yes', codex: 'Yes, spawned sub-agents', gemini: 'No' } },
   { name: 'Voice', support: { claude: 'Turn by turn', codex: 'Live in Orbit sessions, else turn by turn', gemini: 'Turn by turn, not yet tried' } },
 ]
 

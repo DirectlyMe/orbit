@@ -7,7 +7,7 @@ import { codexHome } from '../../providers/codex/lockdown'
 import { CODEX_CLIENT_NAME } from '../../providers/codex/adapter'
 import { findRollout, rolloutFinder, rolloutThreadSource, rolloutTurnSpans, type RolloutTurnsRead } from '../../providers/codex/rollout'
 import { isCompressedRecord } from '../thread/tail'
-import { codexSubagentJobs, SUBAGENT_QUIET_MS } from '../../providers/codex/subagents'
+import { codexSubagentJobs, readCodexSubagentPage, readCodexSubagents, SUBAGENT_QUIET_MS } from '../../providers/codex/subagents'
 import type { BackgroundSpan, ProviderHistory } from '../../providers/types'
 import type { Thread } from '../../providers/codex/protocol/v2/Thread'
 import type { ThreadListParams } from '../../providers/codex/protocol/v2/ThreadListParams'
@@ -355,6 +355,9 @@ export function codexSource(deps: {
     refreshJobs: async (ref, jobs) => (await codexSubagentJobs(deps.codex, ref)) ?? [...jobs],
     recordPath: (ref) => findRollout(ref, env),
     subRecords: (own, ref) => listCodexSubRecords(deps.codex, own, ref),
+    // One open session's sub-agents, asked of the app-server's index as the jobs list asks it: never by the board's scan.
+    subagents: (ref, now) => readCodexSubagents(deps.codex, ref, now),
+    subagentPage: (ref, id, cursor) => readCodexSubagentPage(deps.codex, ref, id, cursor),
     parseThread: parseCodexThread,
     open: (s) => ({
       url: codexThreadLink(s.nativeRef),
