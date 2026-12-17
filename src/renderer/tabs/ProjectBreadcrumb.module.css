@@ -1,0 +1,35 @@
+/* Home > project > thread, in the pinned row beside back and forward. It gives up room before the pins do: the trail is
+   capped at a share of the row, each name is capped too, and a name that does not fit is cut short. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  color: var(--fg-tertiary);
+}
+
+.separator {
+  flex: none;
+}
+
+/* Doubled up: the design system's own button class holds flex-shrink at 0, whichever stylesheet loads last. */
+.crumbs .link,
+.current {
+  min-width: 0;
+  max-width: 240px;
+  flex-shrink: 1;
+}
+
+/* The button wraps its label in a span: that is what is cut short. */
+.link > span,
+.current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current {
+  display: block;
+}

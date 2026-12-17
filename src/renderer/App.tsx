@@ -48,6 +48,7 @@ import { HistoryButtons } from './tabs/HistoryButtons'
 import { useSignals, Signals } from './state/signals'
 import { NavTabs } from './tabs/NavTabs'
 import { PinnedRow } from './tabs/PinnedRow'
+import { ProjectBreadcrumb } from './tabs/ProjectBreadcrumb'
 import { pinnedTabs } from './tabs/pinnedTabs'
 import { readHomeFolder, readPermission, SessionComposer } from './composer/SessionComposer'
 import type { ComposerMode, ShiftTarget } from './composer/SessionComposer'
@@ -536,13 +537,24 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
             <div className={styles.strip} {...inertWhen(asking)}>
               <PinnedRow
                 start={
-                  <HistoryButtons
-                    back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
-                    forward={settingsOpen ? null : orbit.navigate(1)}
-                    blocked={asking}
-                    toggle={covered ? null : signals.toggle}
-                    unread={signals.unread}
-                  />
+                  <>
+                    <HistoryButtons
+                      back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
+                      forward={settingsOpen ? null : orbit.navigate(1)}
+                      blocked={asking}
+                      toggle={covered ? null : signals.toggle}
+                      unread={signals.unread}
+                    />
+                    {/* A Claude Project conversation's place: Home > project > thread, each level above it a way there. */}
+                    {projectRef && !covered && (
+                      <ProjectBreadcrumb
+                        projectName={viewedProjectName}
+                        threadTitle={projectRef.threadId ? (viewedThread?.title ?? viewedRemote?.title ?? 'Thread') : null}
+                        onHome={() => void orbit.select(BOARD)}
+                        onOpenProjectChat={() => openProjectConversation(null)}
+                      />
+                    )}
+                  </>
                 }
                 pins={pins}
                 labels={orbit.topLabels}
@@ -684,11 +696,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           needsYou={viewedRemote?.needsYou ?? false}
                           // Archived (the project, or the thread on its own) takes no messages; unknown until the projects are read.
                           archived={viewedProject ? viewedProject.archivedAt !== null || viewedThread?.status === 'archived' : null}
-                          projectName={viewedProjectName}
                           onOpenConversation={openProjectConversation}
                           runsHere={viewedLocalKey !== undefined}
                           onOpenLocal={viewedLocal && (() => viewRow(viewedLocal))}
-                          onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
                           onRead={(upTo) => projectRowId && claudeProjects.markSeen(projectRowId, upTo)}
                           resolved={viewedThread ? viewedThread.status === 'resolved' : null}

@@ -71,7 +71,7 @@ describe('RemoteThreadView', () => {
     const b = bridge({ newest: { messages: [msg('c', 3), msg('d', 4, 'person')], earlier: 'p1' }, p1: { messages: [msg('a', 1), msg('b', 2)], earlier: null } })
     const onOpenExternal = vi.fn()
     const onRead = vi.fn()
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou onBack={vi.fn()} onOpenExternal={onOpenExternal} onRead={onRead} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou onOpenExternal={onOpenExternal} onRead={onRead} />)
     expect(await screen.findByText('Message d')).toBeInTheDocument()
     expect(onRead).toHaveBeenCalledTimes(1)
     expect(shown()).toEqual(['Message c', 'Message d'])
@@ -90,7 +90,7 @@ describe('RemoteThreadView', () => {
   it('reads the newest again every poll, adding what is new to what was read back', async () => {
     fakeTimers()
     const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p1' }, p1: { messages: [msg('a', 1)], earlier: null } })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onOpenExternal={vi.fn()} />)
     expect(await screen.findByText('Message b')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Project chat' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
@@ -107,7 +107,7 @@ describe('RemoteThreadView', () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
     const view = (covered: boolean) => (
       <Covered.Provider value={covered}>
-        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />
+        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onOpenExternal={vi.fn()} />
       </Covered.Provider>
     )
     const { rerender } = render(view(false))
@@ -124,7 +124,7 @@ describe('RemoteThreadView', () => {
   it('tries a failed read again after the retry wait, not a whole poll', async () => {
     fakeTimers()
     const b = bridge({ newest: new Error('claude.ai could not be reached.') })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onOpenExternal={vi.fn()} />)
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     b.pages['newest'] = { messages: [msg('a', 1)], earlier: null }
     await act(async () => void vi.advanceTimersByTime(CLAUDE_PROJECTS_RETRY_MS))
@@ -135,7 +135,7 @@ describe('RemoteThreadView', () => {
   it('sets aside what it showed when more came in than a page holds, reading back from the new page', async () => {
     fakeTimers()
     const b = bridge({ newest: { messages: [msg('a', 1), msg('b', 2)], earlier: null } })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onOpenExternal={vi.fn()} />)
     expect(await screen.findByText('Message b')).toBeInTheDocument()
     b.pages['newest'] = { messages: [msg('y', 8), msg('z', 9)], earlier: 'p2' }
     b.pages['p2'] = { messages: [msg('c', 3)], earlier: 'p1' }
@@ -150,7 +150,7 @@ describe('RemoteThreadView', () => {
     fakeTimers()
     const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p0' } })
     let land: (page: { messages: ClaudeProjectMessage[]; earlier: string | null }) => void = () => {}
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onOpenExternal={vi.fn()} />)
     expect(await screen.findByText('Message b')).toBeInTheDocument()
     b.claudeProjects.conversation.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
     fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
@@ -166,7 +166,7 @@ describe('RemoteThreadView', () => {
     const b = bridge({ newest: new Error('claude.ai no longer has what Orbit asked for; its interface may have changed.') })
     const onOpenExternal = vi.fn()
     const onRead = vi.fn()
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship" url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={onOpenExternal} onRead={onRead} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship" url="https://claude.ai/code/project/chan_a" needsYou={false} onOpenExternal={onOpenExternal} onRead={onRead} />)
     const alert = await screen.findByRole('alert')
     // Nothing was shown, so nothing reads as seen.
     expect(onRead).not.toHaveBeenCalled()
@@ -181,40 +181,28 @@ describe('RemoteThreadView', () => {
 })
 
 describe("RemoteThreadView's way back", () => {
-  it("leads a thread back to its project chat by the project's name, shown as written", async () => {
+  it("has no way back of its own: the pinned row's breadcrumb leads to Home and the project chat", async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    const onOpenConversation = vi.fn()
-    render(
-      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} projectName="ship billing" onOpenConversation={onOpenConversation} onBack={vi.fn()} onOpenExternal={vi.fn()} />,
-    )
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} onOpenConversation={vi.fn()} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message a')
-    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
-    expect(crumbs).toHaveTextContent('ship billing')
-    fireEvent.click(within(crumbs).getByRole('button', { name: 'ship billing' }))
-    expect(onOpenConversation).toHaveBeenCalledWith(null)
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull()
   })
 
   it('leads to the session on this Mac that runs the conversation, and says nothing of it when none does', async () => {
     const onOpenLocal = vi.fn()
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    const { rerender } = render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} runsHere onOpenLocal={onOpenLocal} />)
+    const { rerender } = render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onOpenExternal={vi.fn()} runsHere onOpenLocal={onOpenLocal} />)
     expect(await screen.findByText('Message a')).toBeInTheDocument()
     expect(screen.getByText(/Runs on this Mac/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Open the session' }))
     expect(onOpenLocal).toHaveBeenCalledOnce()
     // Not listed in Orbit yet: it says so, with nothing to open.
-    rerender(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} runsHere />)
+    rerender(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onOpenExternal={vi.fn()} runsHere />)
     expect(screen.getByText(/Runs on this Mac/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open the session' })).toBeNull()
-    rerender(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    rerender(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onOpenExternal={vi.fn()} />)
     expect(screen.queryByText(/Runs on this Mac/)).toBeNull()
-  })
-
-  it('shows no breadcrumb on the project chat itself', async () => {
-    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} projectName="Ship billing" onOpenConversation={vi.fn()} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
-    await screen.findByText('Message a')
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
   })
 })
 
@@ -222,7 +210,7 @@ describe('RemoteThreadView sending', () => {
   const CHAT = { projectId: 'chan_a', threadId: null }
   const view = (b: ReturnType<typeof bridge>, props: { archived?: boolean; threadId?: string | null } = {}) =>
     render(
-      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: props.threadId ?? null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={props.archived ?? false} onBack={vi.fn()} onOpenExternal={vi.fn()} />,
+      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: props.threadId ?? null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={props.archived ?? false} onOpenExternal={vi.fn()} />,
     )
   const type = (text: string) => fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: text } })
   /** A send that stays out until `answer` is called with how it went. */
@@ -301,7 +289,7 @@ describe('RemoteThreadView sending', () => {
 
   it('has no message box on an archived project, where waiting on you points to claude.ai', async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou archived onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou archived onOpenExternal={vi.fn()} />)
     await screen.findByText('Message a')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(within(screen.getByRole('note')).getByRole('button', { name: 'Open it on claude.ai' })).toBeInTheDocument()
@@ -310,7 +298,7 @@ describe('RemoteThreadView sending', () => {
 
   it('has no message box, and says nothing of archived, until the projects are read', async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou={false} archived={null} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou={false} archived={null} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message a')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByText(/archived/)).toBeNull()
@@ -319,7 +307,7 @@ describe('RemoteThreadView sending', () => {
   it('replies in a thread, and shows a reply claude.ai put elsewhere as gone astray, with where it went and no Send again', async () => {
     const b = bridge({ newest: { messages: [msg('root', 1, 'person')], earlier: null } })
     const onOpenConversation = vi.fn()
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou={false} archived={false} onOpenConversation={onOpenConversation} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou={false} archived={false} onOpenConversation={onOpenConversation} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message root')
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute('placeholder', 'Reply in this thread')
     b.claudeProjects.send.mockResolvedValueOnce({ ok: true, message: { ...msg('r1', 5, 'person'), text: 'On it?' }, deduplicated: false })
@@ -373,7 +361,7 @@ describe('RemoteThreadView sending', () => {
 describe('RemoteThreadView after a send', () => {
   const sent = { ok: true as const, message: { ...msg('mine', 5, 'person'), text: 'Look at it' }, deduplicated: false }
   const view = (b: ReturnType<typeof bridge>, threadId: string | null = null) =>
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onOpenExternal={vi.fn()} />)
   const send = async (b: ReturnType<typeof bridge>, result: Awaited<ReturnType<OrbitBridge['claudeProjects']['send']>> = sent) => {
     b.claudeProjects.send.mockResolvedValueOnce(result)
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'Look at it' } })
@@ -505,7 +493,7 @@ describe('RemoteThreadView after a send', () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
     const { rerender } = render(
       <Covered.Provider value={false}>
-        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />
+        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onOpenExternal={vi.fn()} />
       </Covered.Provider>,
     )
     await screen.findByText('Message a')
@@ -513,7 +501,7 @@ describe('RemoteThreadView after a send', () => {
     await vi.waitFor(() => expect(b.calls.length).toBe(2))
     rerender(
       <Covered.Provider value>
-        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />
+        <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={false} onOpenExternal={vi.fn()} />
       </Covered.Provider>,
     )
     await tick(CLAUDE_PROJECTS_QUICK_MS * 10)
@@ -523,7 +511,7 @@ describe('RemoteThreadView after a send', () => {
 
 describe("RemoteThreadView's Resolve", () => {
   const view = (props: Partial<ComponentProps<typeof RemoteThreadView>>) =>
-    render(<RemoteThreadView bridge={bridge({ newest: { messages: [], earlier: null } })} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} archived={false} onBack={vi.fn()} onOpenExternal={vi.fn()} {...props} />)
+    render(<RemoteThreadView bridge={bridge({ newest: { messages: [], earlier: null } })} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} archived={false} onOpenExternal={vi.fn()} {...props} />)
 
   it('offers Resolve on a live thread, Reopen on a resolved one, each on a click', () => {
     const onResolve = vi.fn()
@@ -547,7 +535,7 @@ describe("RemoteThreadView's Resolve", () => {
 
 describe("RemoteThreadView's model and effort", () => {
   const open = (b: ReturnType<typeof bridge>, archived = false) =>
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} archived={archived} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} archived={archived} onOpenExternal={vi.fn()} />)
   const pick = async (menu: RegExp, option: string) => {
     fireEvent.click(await screen.findByRole('button', { name: menu }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^${option}`) }))

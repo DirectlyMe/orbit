@@ -1,5 +1,5 @@
 import { Button, HoverTooltip, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Laptop, RotateCcw } from 'lucide-react'
+import { ArrowUpRight, Check, Laptop, RotateCcw } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
@@ -43,18 +43,12 @@ export interface RemoteThreadViewProps {
    * while not known (the projects not read yet): no box either, and nothing said.
    */
   archived?: boolean | null
-  /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
-  projectName?: string | null
-  /**
-   * Opens another conversation of the same project: its chat (`null`; a thread's header leads back to it) or a thread
-   * (where a stray reply went).
-   */
+  /** Opens another conversation of the same project, where a stray reply went: its chat (`null`) or a thread. */
   onOpenConversation?(threadId: string | null): void
   /** Whether a session on this Mac runs this conversation, as the side panel marks it. */
   runsHere?: boolean
   /** Opens that session in Orbit's own session view; absent while Orbit does not list it. */
   onOpenLocal?(): void
-  onBack(): void
   onOpenExternal(url: string): void
   /** A read of its newest messages showed: what happened before `upTo`, when that read was sent, has been seen. */
   onRead?(upTo: string): void
@@ -106,11 +100,9 @@ export function RemoteThreadView({
   url,
   needsYou,
   archived = false,
-  projectName = null,
   onOpenConversation,
   runsHere = false,
   onOpenLocal,
-  onBack,
   onOpenExternal,
   onRead,
   resolved = null,
@@ -290,30 +282,9 @@ export function RemoteThreadView({
 
   return (
     <div className={styles.view}>
-      <div className={styles.bar}>
-        <div className={styles.measure}>
-          <div className={styles.topRow}>
-            <Button hierarchy="ghost" size="xs" startIcon={<ArrowLeft />} onClick={onBack}>
-              Home
-            </Button>
-          </div>
-        </div>
-      </div>
-      <div ref={scrollRef} className={styles.scroll} onScroll={(e) => (atBottom.current = nearEnd(e.currentTarget))}>
+      <div ref={scrollRef} className={`${styles.scroll} ${styles.unbarred}`} onScroll={(e) => (atBottom.current = nearEnd(e.currentTarget))}>
         <div ref={contentRef} className={styles.measure}>
           <header className={styles.header}>
-            {threadId && onOpenConversation && (
-              <nav aria-label="Breadcrumb" className={styles.crumbs}>
-                {/* A project's name shows as written, not title-cased. */}
-                <Button hierarchy="link" size="xs" className={`${shared.verbatimControl} ${styles.crumbLink}`} onClick={() => onOpenConversation(null)}>
-                  {projectName ?? 'Project chat'}
-                </Button>
-                <ChevronRight size={12} aria-hidden />
-                <Text variant="body-sm" tone="tertiary" as="span" aria-current="page" className={styles.crumb}>
-                  Thread
-                </Text>
-              </nav>
-            )}
             <div className={styles.titleRow}>
               <Text variant="heading-h3" as="h1" className={styles.title}>
                 {name}

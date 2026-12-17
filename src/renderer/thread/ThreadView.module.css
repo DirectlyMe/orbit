@@ -62,6 +62,12 @@
   padding-bottom: var(--padding-3xl);
 }
 
+/* A thread with no bar above it (a Claude Project's: its way back is the pinned row's breadcrumb): the bar's room is
+   the scroller's own. */
+.scroll.unbarred > .measure {
+  padding-top: var(--padding-2xl);
+}
+
 .header {
   display: flex;
   flex-direction: column;
@@ -372,23 +378,6 @@
 /* A control that is not available yet keeps its place (its neighbours never move) without showing. */
 .hiddenInPlace {
   visibility: hidden;
-}
-
-/* A Claude Project thread's way back to its project chat, above its title: "Project › Thread". */
-.crumbs {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-sm);
-  min-width: 0;
-  color: var(--fg-tertiary);
-}
-
-.crumb {
-  white-space: nowrap;
-}
-
-.crumbLink {
-  min-width: 0;
 }
 
 /* "Runs on this Mac · Open the session": the way to the session here that runs a Claude Project conversation. */
