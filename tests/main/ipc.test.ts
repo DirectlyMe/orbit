@@ -621,7 +621,7 @@ describe('outside session channels', () => {
     const release = vi.spyOn(sup, 'releaseWhenIdle')
     registerIpc(db, sup, NO_JOBS, { agents: AGENTS, outside: { scan: async () => 0, sources: Object.values(REAL_SOURCES), replies: {}, readUsage: NO_USAGE_READ } })
     const call = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!({}, ...args))
-    const ref = '00000009-0000-4000-8000-c821a37051f0'
+    const ref = '00000000-0000-4000-8000-000000000203'
     const run = boardRun(db, { provider: 'claude' })
     setNativeRef(db, run.id, ref)
     setRunStatus(db, run.id, 'idle')
@@ -1059,7 +1059,7 @@ describe('outside session channels', () => {
       const call = setup(claude)
       const g = (await call('orbit:tasks:createGroup', 'Send these')) as { id: string }
       await call('orbit:tasks:setGroupFolder', g.id, root)
-      const [a, b] = ['Ask Jack about the queue', 'Check the harbor dashboard'].map((text) => createTodo(db, { text, by: 'chad', origin: 'manual' }).id)
+      const [a, b] = ['Ask Morgan about the queue', 'Check the harbor dashboard'].map((text) => createTodo(db, { text, by: 'chad', origin: 'manual' }).id)
       await call('orbit:tasks:move', a, g.id)
       await call('orbit:tasks:move', b, g.id)
       const choice = { provider: 'claude', model: DEFAULT_MODEL.claude.model, effort: DEFAULT_MODEL.claude.effort ?? null, fast: false }
@@ -1100,7 +1100,7 @@ describe('outside session channels', () => {
       const { createTodo } = await import('../../src/main/store/todos')
       const call = setup()
       const g = (await call('orbit:tasks:createGroup', 'Preview')) as { id: string }
-      const t = createTodo(db, { text: 'Ask Jack', by: 'chad', origin: 'manual' }).id
+      const t = createTodo(db, { text: 'Ask Morgan', by: 'chad', origin: 'manual' }).id
       await call('orbit:tasks:move', t, g.id)
       expect(await call('orbit:tasks:sendPreview', g.id)).toEqual({ rows: [{ todoId: t, folder: null, folderState: 'none', sourceGone: false, error: null }], groupFolderGone: false })
       await call('orbit:tasks:setGroupFolder', g.id, root)
@@ -2413,8 +2413,8 @@ describe('the outside approval channel', () => {
 })
 
 describe('orbit:sessions:rename', () => {
-  const REF = '00000009-0000-4000-8000-b6d656abb757'
-  const CODEX_REF = '00000009-0000-7000-8000-d8603bf69b74'
+  const REF = '00000003-0000-4000-8000-000000000001'
+  const CODEX_REF = '00000000-0000-7000-8000-000000000107'
 
   /** Registers with `push` (the default one when omitted) and records what the windows are told. */
   async function setup(push?: IpcOptions['pushRename']) {
@@ -2901,6 +2901,25 @@ describe('site collection channel', () => {
 describe('remote control channels', () => {
   const sup = () => new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
   const call = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!({}, ...args))
+
+  it('accepts only Orbit’s top frame and known actions for Mobile', async () => {
+    const url = 'file:///renderer/index.html'
+    const act = vi.fn(async () => {})
+    const controller = () => ({ status: () => ({ state: 'off' as const, revision: 3 }), act })
+    registerIpc(db, sup(), NO_JOBS, { agents: AGENTS, mobile: { url, controller } })
+    const mainFrame = { url }
+    const event = { senderFrame: mainFrame, sender: { mainFrame } }
+    const status = handlers.get('orbit:mobile:status')!
+    const action = handlers.get('orbit:mobile:act')!
+    expect(await status(event)).toEqual({ state: 'off', revision: 3 })
+    await expect(action({ ...event, senderFrame: { url } }, 'pair', 3)).rejects.toThrow('Open Mobile')
+    await expect(action(event, 'approve', 3)).rejects.toThrow('Invalid mobile action')
+    await expect(action(event, 'revoke', '3')).rejects.toThrow('Invalid mobile action')
+    await action(event, 'pair', 3)
+    mainFrame.url = 'https://example.com/'
+    await expect(status(event)).rejects.toThrow('Open Mobile')
+    expect(act.mock.calls).toEqual([['pair', 3]])
+  })
 
   it('answers each provider from the service, and refuses a provider without a phone connection', async () => {
     const status = vi.fn((p: string) => (p === 'claude' ? { state: 'on' as const } : { state: 'in-use' as const }))
