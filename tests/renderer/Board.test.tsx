@@ -1,14 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { Board, usePreviousFold } from '../../src/renderer/board/Board'
 import type { BoardOrder, BoardProps } from '../../src/renderer/board/Board'
 import { matchesHost } from '../../src/renderer/board/HostFilter'
+import * as startComposer from '../../src/renderer/composer/StartComposer'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { EMPTY_LAYOUT, pinnedOnBoard } from '../../src/shared/board'
 import { sessionFamilies } from '../../src/shared/outside'
-import type { BoardGroup, BoardLayout, OutsideRow, SessionStep } from '../../src/shared/types'
+import type { BoardGroup, BoardLayout, ChangeEvent, OutsideRow, SessionStep } from '../../src/shared/types'
 import * as cost from '../../src/shared/cost'
 import { dt, memorySettings, outsideRow } from './helpers'
 import { fakeJobs } from '../fakeJobs'
@@ -52,7 +53,7 @@ describe('Board tracks outside sessions', () => {
     session({ id: 'q', firstMessage: 'Quiet ask', lastTurn: 'in_progress', recordActivityAt: at(45) }),
     // Silent as long, but its Claude process runs: a long command, still working.
     session({ id: 'lc', firstMessage: 'Long command', lastTurn: 'in_progress', recordActivityAt: at(45), processRunning: true }),
-    session({ id: 'r', provider: 'codex', firstMessage: 'Finished ask', folder: '~/Documents/research/legal' }),
+    session({ id: 'r', provider: 'codex', firstMessage: 'Finished ask', folder: '~/work/contracts' }),
     session({ id: 'o', firstMessage: 'Old ask', lastActivityAt: at(60 * 30), recordActivityAt: at(60 * 30) }),
     session({ id: 'x', firstMessage: 'Ancient ask', lastActivityAt: at(60 * 24 * 31), recordActivityAt: at(60 * 24 * 31) }),
     session({ id: 's', firstMessage: 'Seen ask', seenAt: at(1) }),
@@ -96,14 +97,14 @@ describe('Board tracks outside sessions', () => {
     const codex = render(<BoardOf outside={[session({ id: 'cx', provider: 'codex', title: 'Codex work' })]} now={NOW} />)
     const openAiMark = codex.container.querySelector('[data-host="codex"] path')!.getAttribute('d')
     cleanup()
-    const kora = (over: Partial<OutsideRow> = {}) =>
-      session({ id: 'room', provider: 'dot', title: 'Kora', folder: null, opensIn: null, lastActivityAt: at(60 * 24 * 40), recordActivityAt: at(60 * 24 * 40), ...over })
+    const mira = (over: Partial<OutsideRow> = {}) =>
+      session({ id: 'room', provider: 'dot', title: 'Mira', folder: null, opensIn: null, lastActivityAt: at(60 * 24 * 40), recordActivityAt: at(60 * 24 * 40), ...over })
     const onRenameRow = vi.fn(async () => {})
     const layout = { ...EMPTY_LAYOUT, pinned: [outside[5]!.cardKey, outside[3]!.cardKey] }
-    const { col } = setup({ outside: [...outside, kora()], layout, onRenameRow })
+    const { col } = setup({ outside: [...outside, mira()], layout, onRenameRow })
     const cards = col('Recent · Idle').getAllByRole('listitem').filter((li) => li.parentElement?.getAttribute('aria-label') !== 'Side sessions')
     // Forty days quiet and Pinned cards beside it, it is still on the board, first in Recent.
-    expect(cards[0]).toHaveAccessibleName('Kora')
+    expect(cards[0]).toHaveAccessibleName('Mira')
     const card = cards[0]!
     expect(card.className).toMatch(/assistant/)
     expect(card).not.toHaveAttribute('draggable', 'true')
@@ -111,18 +112,18 @@ describe('Board tracks outside sessions', () => {
     // "New" sits at the right, just before the host mark, outside the title's button.
     const tag = within(card).getByText('New').closest<HTMLElement>('[data-color]')!
     expect(tag.nextElementSibling).toBe(card.querySelector('[data-host="dot"]'))
-    expect(within(card).getByRole('button', { name: 'Open Kora' })).not.toContainElement(tag)
-    expect(within(card).queryByRole('button', { name: /^(Pin|Unpin) Kora/ })).not.toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: 'Mark Kora done' })).not.toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'Rename Kora' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Open Mira' })).not.toContainElement(tag)
+    expect(within(card).queryByRole('button', { name: /^(Pin|Unpin) Mira/ })).not.toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Mark Mira done' })).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Rename Mira' })).toBeInTheDocument()
     cleanup()
     // Its answers seen, no New; working, it leaves Recent for Working.
-    const seen = setup({ outside: [...outside, kora({ seenAt: at(0) })] })
-    expect(within(seen.col('Recent · Idle').getByRole('listitem', { name: 'Kora' })).queryByText('New')).not.toBeInTheDocument()
+    const seen = setup({ outside: [...outside, mira({ seenAt: at(0) })] })
+    expect(within(seen.col('Recent · Idle').getByRole('listitem', { name: 'Mira' })).queryByText('New')).not.toBeInTheDocument()
     cleanup()
-    const working = setup({ outside: [...outside, kora({ lastTurn: 'in_progress', processRunning: true, lastActivityAt: at(1), recordActivityAt: at(1) })] })
-    expect(working.col('Working').getAllByRole('listitem')[0]).toHaveAccessibleName('Kora')
-    expect(working.col('Recent · Idle').queryByRole('listitem', { name: 'Kora' })).not.toBeInTheDocument()
+    const working = setup({ outside: [...outside, mira({ lastTurn: 'in_progress', processRunning: true, lastActivityAt: at(1), recordActivityAt: at(1) })] })
+    expect(working.col('Working').getAllByRole('listitem')[0]).toHaveAccessibleName('Mira')
+    expect(working.col('Recent · Idle').queryByRole('listitem', { name: 'Mira' })).not.toBeInTheDocument()
   })
 
   it('places each session in its live column with where and when, no filing needed', () => {
@@ -137,7 +138,7 @@ describe('Board tracks outside sessions', () => {
     expect(col('Working').getByRole('listitem', { name: 'Long command' })).toBeInTheDocument()
     const finished = col('Recent · Idle').getByRole('listitem', { name: 'Finished ask' })
     expect(within(finished).getByText('Codex')).toBeInTheDocument()
-    expect(finished).toHaveTextContent('legal · 2m ago')
+    expect(finished).toHaveTextContent('contracts · 2m ago')
     expect(col('Previous work').getByRole('listitem', { name: 'Old ask' })).toBeInTheDocument()
     // Quiet past 30 days: off the board.
     expect(screen.queryByRole('listitem', { name: 'Ancient ask' })).not.toBeInTheDocument()
@@ -222,10 +223,10 @@ describe('Board tracks outside sessions', () => {
   })
 
   it('a card with extra folders shows +N after the folder name, every folder in the hover title', () => {
-    const { col } = setup({ outside: [...outside, session({ id: 'x', firstMessage: 'Many folders', extraFolders: ['~/work/orbit', '~/work/sample'] })] })
+    const { col } = setup({ outside: [...outside, session({ id: 'x', firstMessage: 'Many folders', extraFolders: ['~/work/orbit', '~/work/cypress'] })] })
     const card = col('Recent · Idle').getByRole('listitem', { name: 'Many folders' })
     const label = within(card).getByText('harbor +2')
-    expect(label).toHaveAttribute('title', '~/work/harbor\n~/work/orbit\n~/work/sample')
+    expect(label).toHaveAttribute('title', '~/work/harbor\n~/work/orbit\n~/work/cypress')
     // A card without extras keeps the plain name.
     expect(within(col('Working').getByRole('listitem', { name: 'Harbor development' })).getByText('harbor')).toHaveAttribute('title', '~/work/harbor')
   })
@@ -716,6 +717,62 @@ describe('Board tracks outside sessions', () => {
 })
 
 describe('Board on the fixture bridge', () => {
+  it('updates two streaming cards between Home edits without rerendering the start controls', async () => {
+    const now = Date.now()
+    const active = new Date(now).toISOString()
+    const quiet = Array.from({ length: 238 }, (_, i) => outsideRow({ id: `quiet-${i}`, lastActivityAt: active }))
+    let live = ['a', 'b'].map((id) => outsideRow({
+      id, kind: 'run', title: `Streaming ${id}`, lastActivityAt: active, lastTurn: 'in_progress', processRunning: true,
+    }))
+    const bridge = createFixtureBridge({
+      settings: { 'ui.selected': 'board', 'composer.openStarted': 'stay' },
+      outside: quiet,
+    })
+    const listeners = new Set<(event: ChangeEvent) => void>()
+    const onChange = bridge.onChange
+    bridge.onChange = (listener) => {
+      const off = onChange(listener)
+      listeners.add(listener)
+      return () => {
+        off()
+        listeners.delete(listener)
+      }
+    }
+    bridge.sessions.list = async (ids) => ids ? live.filter((row) => ids.includes(row.id)) : live
+    const renderStart = vi.spyOn(startComposer, 'StartComposer')
+    onTestFinished(() => renderStart.mockRestore())
+    const start = vi.spyOn(bridge.sessions, 'start')
+    render(<App bridge={bridge} />)
+    const box = await screen.findByRole<HTMLTextAreaElement>('combobox', { name: 'Message' })
+    const working = within(screen.getByRole('region', { name: 'Working' }))
+    await working.findByRole('listitem', { name: 'Streaming a' })
+    act(() => box.focus())
+    expect(renderStart).toHaveBeenCalled()
+    renderStart.mockClear()
+    for (const [index, typed] of ['Draft', 'Draft to', 'Draft to send'].entries()) {
+      fireEvent.change(box, { target: { value: typed } })
+      box.setSelectionRange(1, 3)
+      fireEvent.select(box)
+      const written = new Date(now + (index + 1) * 75).toISOString()
+      live = live.map((row) => ({
+        ...row, lastActivityAt: written, recordActivityAt: written,
+        step: { tool: null, text: `Update ${index + 1} for ${row.id}.` },
+      }))
+      await act(async () => listeners.forEach((listener) => listener({ kind: 'sessions', runIds: ['a', 'b'] })))
+      for (const id of ['a', 'b']) {
+        expect(working.getByRole('listitem', { name: `Streaming ${id}` })).toHaveTextContent(`Update ${index + 1} for ${id}.`)
+      }
+      expect(box).toHaveFocus()
+      expect(box).toHaveValue(typed)
+      expect([box.selectionStart, box.selectionEnd]).toEqual([1, 3])
+    }
+    expect(renderStart).not.toHaveBeenCalled()
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    expect(start).not.toHaveBeenCalled()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'Draft to send' })))
+  })
+
   it('shows tracked sessions in their columns, with no way to hide them', async () => {
     const bridge = createFixtureBridge({
       settings: { 'ui.selected': 'board' },

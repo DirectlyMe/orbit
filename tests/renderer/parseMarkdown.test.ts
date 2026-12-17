@@ -11,6 +11,22 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown(markdown)).toMatchObject([{ t: 'quote', c: [{ t: 'quote' }] }])
   })
 
+  it('preserves inner whitespace and literal hashes while trimming a closing heading marker', () => {
+    const title = 'Start' + ' '.repeat(12_000) + 'end#'
+    expect(parseMarkdown('## ' + title + '    ###  \n# ###')).toEqual([
+      { t: 'h', level: 2, c: [{ t: 'text', v: title }] },
+      { t: 'h', level: 1, c: [{ t: 'text', v: '###' }] },
+    ])
+  })
+
+  it('recognizes a Unicode space before closing hashes without accepting a multiline title', () => {
+    expect(parseMarkdown('intro\n# Title\u2028 ##\n# Other\u2029text')).toEqual([
+      { t: 'p', c: [{ t: 'text', v: 'intro' }] },
+      { t: 'h', level: 1, c: [{ t: 'text', v: 'Title' }] },
+      { t: 'p', c: [{ t: 'text', v: '# Other\u2029text' }] },
+    ])
+  })
+
   it('reads headings, paragraphs, rules and fenced code (an unclosed fence runs to the end)', () => {
     expect(parseMarkdown('# Title\n\nOne line\nnext line\n\n---\n\n```ts\nconst a = 1\n\n**not bold**\n```\n\n```\nopen')).toEqual([
       { t: 'h', level: 1, c: [{ t: 'text', v: 'Title' }] },
@@ -127,7 +143,7 @@ describe('parseInline', () => {
   })
 
   it("links a session's orbit:// link bare, bracketed or in code, and leaves other orbit:// text alone", () => {
-    const url = 'orbit://session/claude/00000009-0000-4000-8000-834d806b3360'
+    const url = 'orbit://session/claude/00000002-0000-4000-8000-000000000001'
     const link = { t: 'link', href: url, c: [{ t: 'text', v: url }] }
     expect(parseInline(`It's running now: ${url}. It will:`)).toEqual([{ t: 'text', v: "It's running now: " }, link, { t: 'text', v: '. It will:' }])
     expect(parseInline(`<${url}>`)).toEqual([link])
