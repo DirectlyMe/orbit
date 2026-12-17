@@ -32,6 +32,7 @@
 
 .chat,
 .row {
+  align-items: flex-start;
   border-radius: var(--border-radius-sm);
   padding: var(--padding-sm);
 }
@@ -41,7 +42,9 @@
 }
 
 .chat:hover,
-.row:hover {
+.row:hover,
+.pr:hover,
+.card:hover {
   background: var(--bg-interactive-ghost-hover);
 }
 
@@ -52,7 +55,9 @@
 
 .chat:focus-visible,
 .row:focus-visible,
-.heading:focus-visible {
+.heading:focus-visible,
+.pr:focus-visible,
+.card:focus-visible {
   outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
   outline-offset: -2px;
 }
@@ -103,10 +108,6 @@ button.heading:disabled {
   flex-direction: column;
 }
 
-.row {
-  align-items: flex-start;
-}
-
 .rowText {
   flex: 1;
   min-width: 0;
@@ -122,12 +123,6 @@ button.heading:disabled {
   min-width: 0;
 }
 
-/* What the thread's session is doing, cut to one line. */
-.latest {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* A thread's pull requests, under its row and in line with its title. */
 .prs {
@@ -136,6 +131,7 @@ button.heading:disabled {
   gap: var(--gap-sm);
   list-style: none;
   margin: 0;
+  /* In line with the title: past the row's padding, its 14px status icon and the gap after it. */
   padding: 0 var(--padding-sm) var(--padding-xs) calc(var(--padding-sm) + 14px + var(--gap-sm));
 }
 
@@ -154,17 +150,6 @@ button.heading:disabled {
 
 .pr {
   padding: 0 var(--padding-xs);
-}
-
-.pr:hover,
-.card:hover {
-  background: var(--bg-interactive-ghost-hover);
-}
-
-.pr:focus-visible,
-.card:focus-visible {
-  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
-  outline-offset: -2px;
 }
 
 .artifacts {
@@ -196,18 +181,11 @@ button.heading:disabled {
 
 .cardTitle {
   width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .cardMeta {
   display: flex;
   gap: var(--gap-sm);
-}
-
-.new {
-  color: var(--fg-accent-blue);
 }
 
 .viewAll {
@@ -217,6 +195,12 @@ button.heading:disabled {
 .title {
   flex: 1;
   min-width: 0;
+}
+
+/* A title, a thread's latest line (what its session is doing) or an artifact's title: cut to one line. */
+.title,
+.latest,
+.cardTitle {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

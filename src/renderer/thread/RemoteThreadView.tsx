@@ -11,8 +11,7 @@ import {
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
-import { useDocumentVisible } from '../state/attended'
-import { useCovered } from '../state/covered'
+import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useAction } from '../state/useAction'
 import { Item, nearEnd } from './ThreadView'
 import shared from '../shared.module.css'
@@ -107,28 +106,10 @@ export function RemoteThreadView({
     }
   }, [bridge, projectId, threadId])
 
-  // Read at once, then every poll while the view can be seen (not covered by Settings, the window not hidden); seen
-  // again, it reads at once only when a poll is due.
-  const visible = useDocumentVisible()
-  const covered = useCovered()
-  const shown = visible && !covered
-  useEffect(() => {
-    if (!shown) return
-    const poll = () => void readNewest()
-    let timer: ReturnType<typeof setInterval> | undefined
-    const start = () => {
-      poll()
-      timer = setInterval(poll, CLAUDE_PROJECTS_POLL_MS)
-    }
-    const due = readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now()
-    let wait: ReturnType<typeof setTimeout> | undefined
-    if (due > 0) wait = setTimeout(start, due)
-    else start()
-    return () => {
-      clearTimeout(wait)
-      clearInterval(timer)
-    }
-  }, [readNewest, shown])
+  // Read at once, then every poll while the view can be seen; seen again, it reads at once only when a poll (or after a
+  // failure, a retry) is due.
+  const poll = useCallback(() => void readNewest(), [readNewest])
+  usePollWhileShown(poll, () => readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now())
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {

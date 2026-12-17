@@ -1,4 +1,4 @@
-import { Search, Text, VisuallyHidden } from '@orbit/design-system'
+import { Search, Tag, Text, VisuallyHidden } from '@orbit/design-system'
 import { ChevronRight, GitPullRequest, MessageSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
@@ -9,6 +9,7 @@ import {
   type ClaudeProjectThreadGroup,
 } from '../../shared/claudeProjects'
 import type { StatusKind } from '../../shared/types'
+import { msFromIso } from '../../shared/dates'
 import { formatAgo } from '../../shared/status'
 import { StatusIcon } from '../board/status'
 import { useProjectArtifacts } from '../state/useProjectArtifacts'
@@ -221,25 +222,21 @@ function Artifacts({ artifacts, now, viewAll, onOpenExternal }: { artifacts: rea
       </div>
       <ul className={styles.cards}>
         {artifacts.slice(0, ARTIFACTS_SHOWN).map((a) => {
-          const fresh = a.updatedAt !== null && now - Date.parse(a.updatedAt) < NEW_MS
+          const at = msFromIso(a.updatedAt)
           return (
             <li key={a.url}>
               <button type="button" className={styles.card} title={a.title} onClick={() => onOpenExternal(a.url)}>
                 <Text variant="body-sm" as="span" tone="inherit" className={styles.cardTitle}>
                   {a.title}
                 </Text>
-                <span className={styles.cardMeta}>
-                  {fresh && (
-                    <Text variant="body-xs" as="span" tone="inherit" className={styles.new}>
-                      New
-                    </Text>
-                  )}
-                  {a.updatedAt && (
+                {a.updatedAt !== null && at !== null && (
+                  <span className={styles.cardMeta}>
+                    {now - at < NEW_MS && <Tag color="lilac">New</Tag>}
                     <Text variant="body-xs" as="span" tone="tertiary">
                       {formatAgo(a.updatedAt, now)}
                     </Text>
-                  )}
-                </span>
+                  </span>
+                )}
               </button>
             </li>
           )

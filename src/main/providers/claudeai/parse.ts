@@ -18,6 +18,7 @@ import {
   type ClaudeProjectThread,
   type ClaudeProjectThreadStatus,
 } from '../../../shared/claudeProjects'
+import { artifactUrl } from '../../tickets/claudeArtifacts'
 import { ClaudeAiError } from './client'
 
 const UNEXPECTED = (what: string) => new ClaudeAiError(`claude.ai sent ${what} in a form Orbit does not know; its interface may have changed.`)
@@ -123,7 +124,7 @@ function pullRequests(outputs: unknown): ClaudeProjectPullRequest[] {
 
 /**
  * The artifacts in a `GET /v1/code/channels/{id}/artifacts` answer (`{data: [{title, url, updated_at}], total,
- * truncated}`), newest first. One without a title or an https page on claude.ai is skipped.
+ * truncated}`), newest first. One without a title or an artifact page on claude.ai is skipped.
  */
 export function parseArtifacts(body: unknown): ClaudeProjectArtifact[] {
   const data = isRecord(body) ? body['data'] : undefined
@@ -131,9 +132,8 @@ export function parseArtifacts(body: unknown): ClaudeProjectArtifact[] {
   const artifacts = data.flatMap((raw): ClaudeProjectArtifact[] => {
     if (!isRecord(raw)) return []
     const title = titleLine(str(raw['title']))
-    const url = httpUrl(raw['url'])
-    if (!title || !url || url.protocol !== 'https:' || url.hostname !== 'claude.ai') return []
-    return [{ title, url: url.href, updatedAt: str(raw['updated_at']) }]
+    const url = artifactUrl(raw['url'])
+    return title && url ? [{ title, url, updatedAt: str(raw['updated_at']) }] : []
   })
   const at = (a: ClaudeProjectArtifact) => msFromIso(a.updatedAt) ?? -Infinity
   return artifacts.sort((a, b) => at(b) - at(a))

@@ -6,6 +6,7 @@
  */
 import {
   CLAUDE_PROJECTS_ENABLED_KEY,
+  CLAUDE_PROJECTS_OFF,
   CLAUDE_PROJECTS_POLL_MS,
   CLAUDE_PROJECTS_RETRY_MS,
   claudeProjectsOn,
@@ -154,8 +155,7 @@ export class ClaudeProjectsService {
    * written anywhere: the window that shows it holds it while it is open. Rejects with a sentence while off.
    */
   async conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation> {
-    const reader = this.reader
-    if (!reader) throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+    const reader = this.onReader()
     const project = encodeURIComponent(ref.projectId)
     const page = `limit=${CONVERSATION_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
     const path = ref.threadId
@@ -166,9 +166,14 @@ export class ClaudeProjectsService {
 
   /** Reads a project's artifacts now, newest first. Kept nowhere, as a conversation is. Rejects with a sentence while off. */
   async artifacts(projectId: string): Promise<ClaudeProjectArtifact[]> {
-    const reader = this.reader
-    if (!reader) throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+    const reader = this.onReader()
     return parseArtifacts(await reader.get(`/v1/code/channels/${encodeURIComponent(projectId)}/artifacts`))
+  }
+
+  /** The reader, or a rejection with a sentence while off. */
+  private onReader(): ClaudeProjectsReader {
+    if (!this.reader) throw new Error(CLAUDE_PROJECTS_OFF)
+    return this.reader
   }
 
   private async read(reader: ClaudeProjectsReader): Promise<void> {

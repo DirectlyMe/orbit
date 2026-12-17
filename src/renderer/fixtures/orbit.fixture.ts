@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -1461,14 +1461,14 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       // Watching changes nothing here: nothing is read again on a timer.
       // A conversation pages back 3 messages at a time, its cursor the index the page before it ends at.
       const conversation = async (ref: { projectId: string; threadId: string | null }, cursor: string | null) => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
         const all = seed.claudeProjectConversations?.[ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId] ?? []
         const end = cursor === null ? all.length : Number(cursor)
         const start = Math.max(0, end - 3)
         return { messages: clone(all.slice(start, end)), earlier: start > 0 ? String(start) : null }
       }
       const artifacts = async (projectId: string) => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
         return clone(seed.claudeProjectArtifacts?.[projectId] ?? [])
       }
       return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts }
@@ -2317,17 +2317,18 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
   const project = (id: string, name: string, min: number, hasUnread: boolean): ClaudeProject => ({
     id, name, topic: null, archivedAt: null, lastActivityAt: ago(min), hasUnread, coordinatorSessionId: `cse_${id}`,
   })
-  const thread = (id: string, title: string, status: ClaudeProjectThread['status'], min: number, hasUnread = false, latestLine: string | null = null, prs: number[] = []): ClaudeProjectThread => ({
-    id, projectId: 'chan_fixture_app', title, status, replyCount: 4, lastActivityAt: ago(min), hasUnread, working: status === 'working', sessionId: `cse_${id}`,
-    latestLine, pullRequests: prs.map((n) => ({ number: n, url: `https://github.com/fixture/billing/pull/${n}` })),
+  const prs = (...ns: number[]) => ns.map((n) => ({ number: n, url: `https://github.com/fixture/billing/pull/${n}` }))
+  const thread = (id: string, title: string, status: ClaudeProjectThread['status'], min: number, over: Partial<ClaudeProjectThread> = {}): ClaudeProjectThread => ({
+    id, projectId: 'chan_fixture_app', title, status, replyCount: 4, lastActivityAt: ago(min), hasUnread: false, working: status === 'working', sessionId: `cse_${id}`,
+    latestLine: null, pullRequests: [], ...over,
   })
   const projects = [project('chan_fixture_app', 'Ship the billing page', 3, true), project('chan_fixture_docs', 'Refresh the help center', 60 * 30, false)]
   const threads = [
-    thread('cmsg_fixture_1', 'Pick the invoice PDF layout', 'needs_input', 6, true),
-    thread('cmsg_fixture_2', 'Migrate the tax table', 'failed', 20, true),
-    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2, false, 'Running the webhook tests against the Stripe test account', [412]),
-    thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90, false, 'Drafted three versions of the pricing page copy'),
-    thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5, false, null, [398, 401]),
+    thread('cmsg_fixture_1', 'Pick the invoice PDF layout', 'needs_input', 6, { hasUnread: true }),
+    thread('cmsg_fixture_2', 'Migrate the tax table', 'failed', 20, { hasUnread: true }),
+    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2, { latestLine: 'Running the webhook tests against the Stripe test account', pullRequests: prs(412) }),
+    thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90, { latestLine: 'Drafted three versions of the pricing page copy' }),
+    thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5, { pullRequests: prs(398, 401) }),
   ]
   const claudeProjects: ClaudeProjectsStatus =
     name === 'ready'

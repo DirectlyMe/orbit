@@ -18,6 +18,9 @@ export const CLAUDE_PROJECTS_RETRY_MS = 10_000
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
 
+/** What a read of claude.ai answers while Claude Projects is off. */
+export const CLAUDE_PROJECTS_OFF = 'Claude Projects is off. Turn it on in Settings › Experimental.'
+
 /** Whether the stored setting turns Claude Projects on. */
 export const claudeProjectsOn = offUnlessOn
 

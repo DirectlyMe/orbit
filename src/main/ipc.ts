@@ -167,11 +167,16 @@ function id(v: unknown, what: string, max = Infinity): string {
 const optionalText = (v: unknown, what: string, max: number): string | null => (v === null ? null : id(v, what, max))
 
 /** A Claude Project's conversation as the renderer names it: claude.ai's `chan_…` id, and a thread's `cmsg_…` or null. */
+/** A Claude Project's id from the renderer: claude.ai's own `chan_` form, nothing else. */
+function claudeProjectId(v: unknown): string {
+  if (typeof v !== 'string' || !/^chan_[A-Za-z0-9]{1,100}$/.test(v)) throw new Error('Invalid Claude Project id')
+  return v
+}
+
 function conversationRef(v: unknown): ClaudeProjectConversationRef {
   const r = v as { projectId?: unknown; threadId?: unknown } | null
-  const projectId = r?.projectId
+  const projectId = claudeProjectId(r?.projectId)
   const threadId = r?.threadId ?? null
-  if (typeof projectId !== 'string' || !/^chan_[A-Za-z0-9]{1,100}$/.test(projectId)) throw new Error('Invalid Claude Project id')
   if (threadId !== null && (typeof threadId !== 'string' || !/^cmsg_[A-Za-z0-9]{1,200}$/.test(threadId))) throw new Error('Invalid Claude Project thread id')
   return { projectId, threadId }
 }
@@ -673,7 +678,7 @@ export function registerIpc(
   // A project's artifacts, read now and kept nowhere.
   handle('orbit:claudeProjects:artifacts', (_e, projectId: unknown): Promise<ClaudeProjectArtifact[]> => {
     if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
-    return claudeProjects.artifacts(conversationRef({ projectId, threadId: null }).projectId)
+    return claudeProjects.artifacts(claudeProjectId(projectId))
   })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))
