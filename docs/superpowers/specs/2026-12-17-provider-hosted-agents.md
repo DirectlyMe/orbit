@@ -1,6 +1,6 @@
 # Portable agents in Orbit
 
-Design proposal · 17 December 2026 · DEMO-663
+Design proposal · 17 December 2026
 
 **Keep the editable definition on the Mac. Run the approved revision at the provider.** A developer can give an
 agent a standing responsibility in conversation, close Orbit, and have the provider act when something changes.
@@ -23,8 +23,15 @@ The authoring model distills the investigation into a short rule and examples th
 write a definition for a different host. Orbit shows the proposed text before anything goes to that host.
 Only ask about choices that change behavior, exposure or cost. A time of day is irrelevant.
 
-The engineer can also start with **Agents → Orbit Managed → New agent**, describe the responsibility, or import a definition.
-All three paths open the same editable draft. A draft works offline once saved.
+**Agents → Orbit Managed → New agent** focuses the bottom composer and asks “What would you like your agent
+to do?” The first answer opens an interview in the selected model’s conversation. Orbit starts in Scratch
+and leaves Home’s draft alone. The interviewer asks about missing decisions one at a time, shows the
+proposed instructions and asks before saving. It does not run the described work.
+
+General interviews save a local plan with a name and instructions (schema version 2). The instructions
+describe the intended trigger, inputs, decisions, audience and limits in plain language. A compatible PR
+reviewer can use the structured version 1 definition below. Only reviewers have example tests and host
+comparison. Both formats support offline edits, history, export and import. Neither activates an agent.
 
 ```text
 Expired login links                                      Draft · revision 1
@@ -238,7 +245,7 @@ hosting only. It does not qualify a host for one-click deployment.
 handoff, and is that handoff useful enough to offer? If neither host clears the checks, keep the definition
 portable and report the gaps. Adding Orbit infrastructure would be a separate product decision.
 
-## First proof results · 17 December 2026 · DEMO-666
+## First proof results · 17 December 2026
 
 **Local authoring and transfer passed. Neither host qualified for deployment from Orbit.** The first version
 saves personal PR reviewer drafts. A user can ask an Orbit session to save one, choose **Agents → Orbit Managed → New agent**,
