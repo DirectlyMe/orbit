@@ -178,7 +178,9 @@ function ThreadRow({
   return (
     <li className={styles.thread}>
       <button type="button" className={styles.row} aria-current={open || undefined} onClick={() => onOpen(thread.id)}>
-        <StatusIcon status={look} />
+        <span className={styles.rowIcon}>
+          <StatusIcon status={look} />
+        </span>
         <span className={styles.rowText}>
           <span className={styles.rowTop}>
             <Text variant="body-sm" as="span" tone="inherit" className={styles.title} data-unseen={unseen || undefined}>
