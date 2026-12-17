@@ -373,3 +373,39 @@
 .hiddenInPlace {
   visibility: hidden;
 }
+
+/* A Claude Project thread's way back to its project chat, above its title: "Project › Thread". */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+  color: var(--fg-tertiary);
+}
+
+.crumb {
+  white-space: nowrap;
+}
+
+.crumbLink {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text-link);
+  cursor: pointer;
+}
+
+.crumbLink:hover {
+  text-decoration: underline;
+}
+
+.crumbLink:focus-visible {
+  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
+  outline-offset: 2px;
+  border-radius: var(--border-radius-2xs);
+}

@@ -59,6 +59,7 @@ import { familyPanelProps } from './thread/FamilyTabs'
 import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
 import { RemoteThreadView } from './thread/RemoteThreadView'
+import { ProjectPanel } from './thread/ProjectPanel'
 import { claudeProjectRowId, claudeProjectUrl } from '../shared/claudeProjects'
 import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
@@ -273,7 +274,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const agentsCount = running.length + liveRunningAgents(orbit.standing, running)
   // The session on screen.
   const viewedId = view.kind === 'session' ? view.ref.id : null
-  // The card a viewed session or Claude Project conversation sits on, for its tabs: a project's chat and threads are one card.
+  // The board row of a viewed session or Claude Project conversation.
   const cardId = viewedId ?? (view.kind === 'claude-project' ? claudeProjectRowId(view.ref) : null)
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
   // A Claude Project's coordinator or thread (remote) opens its conversation, read only.
@@ -281,13 +282,30 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
   const viewedRemote = useMemo(() => (cardId && !viewedId ? boardRows.find((r) => r.id === cardId) : undefined), [boardRows, cardId, viewedId])
+  // The Claude Project on screen, for its side panel: its name and every read thread.
+  const viewedProjectId = view.kind === 'claude-project' ? view.ref.projectId : null
+  const projectsRead = claudeProjects.status?.state === 'ready' || claudeProjects.status?.state === 'error' ? claudeProjects.status : null
+  const viewedProject = useMemo(
+    () => ({ name: projectsRead?.projects.find((p) => p.id === viewedProjectId)?.name ?? null, threads: projectsRead?.threads ?? [] }),
+    [projectsRead, viewedProjectId],
+  )
+  const openProjectConversation = useCallback(
+    (threadId: string | null) => viewedProjectId && void orbit.select(claudeProjectView({ projectId: viewedProjectId, threadId })),
+    [orbit, viewedProjectId],
+  )
+  // Whether the project chat or a thread has something unseen, as its board row says (read in Orbit counts: markSeen).
+  const projectUnseen = useCallback(
+    (threadId: string | null) =>
+      viewedProjectId !== null && claudeProjects.rows.some((r) => r.id === claudeProjectRowId({ projectId: viewedProjectId, threadId }) && r.seenAt === null),
+    [claudeProjects.rows, viewedProjectId],
+  )
   // A session just started from a card's thread view, until the board lists it: the card's tabs show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const { family, pending } = useMemo(() => {
-    const own = cardId ? familyOf(families, cardId) : null
+    const own = viewedId ? familyOf(families, viewedId) : null
     if (own || !joining || joining.id !== viewedId) return { family: own, pending: null }
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
-  }, [families, cardId, viewedId, joining])
+  }, [families, viewedId, joining])
   // The open session's title for the top strip, as its tab names it: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
@@ -530,10 +548,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 // The top strip holds search in the top layout; the rail has no room for it, so it stays here.
                 end={layout === 'left' && searchBar}
                 card={
-                  cardId && tabbed && !settingsOpen
+                  // A Claude Project lists its threads in its own side panel, so its card shows no tabs.
+                  viewedId && tabbed && !settingsOpen
                     ? {
                         family,
-                        activeId: cardId,
+                        activeId: viewedId,
                         onSelect: viewRow,
                         pending,
                       }
@@ -650,8 +669,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       onOpenSettings={() => setSettingsSection('shifts')}
                     />
                   ) : view.kind === 'claude-project' ? (
-                    <div className={styles.threadView}>
-                      <div className={styles.threadBody} {...(tabbed && cardId ? familyPanelProps(cardId) : {})}>
+                    <div className={styles.projectView}>
+                      <div className={styles.projectConversation}>
                         <RemoteThreadView
                           key={viewKey(view)}
                           bridge={bridge}
@@ -659,11 +678,21 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           title={viewedRemote?.title ?? null}
                           url={claudeProjectUrl(view.ref)}
                           needsYou={viewedRemote?.needsYou ?? false}
+                          projectName={viewedProject.name}
+                          onOpenProjectChat={() => openProjectConversation(null)}
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
                           onRead={(upTo) => cardId && claudeProjects.markSeen(cardId, upTo)}
                         />
                       </div>
+                      <ProjectPanel
+                        projectId={view.ref.projectId}
+                        threads={viewedProject.threads}
+                        openThreadId={view.ref.threadId}
+                        unseen={projectUnseen}
+                        now={now}
+                        onOpen={openProjectConversation}
+                      />
                     </div>
                   ) : view.kind === 'session' ? (
                     <div className={styles.threadView}>

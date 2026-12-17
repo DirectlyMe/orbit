@@ -140,3 +140,25 @@ describe('RemoteThreadView', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe("RemoteThreadView's way back", () => {
+  it("leads a thread back to its project chat by the project's name, shown as written", async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    const onOpenProjectChat = vi.fn()
+    render(
+      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} projectName="ship billing" onOpenProjectChat={onOpenProjectChat} onBack={vi.fn()} onOpenExternal={vi.fn()} />,
+    )
+    await screen.findByText('Message a')
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(crumbs).toHaveTextContent('ship billing')
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'ship billing' }))
+    expect(onOpenProjectChat).toHaveBeenCalled()
+  })
+
+  it('shows no breadcrumb on the project chat itself', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} projectName="Ship billing" onOpenProjectChat={vi.fn()} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    await screen.findByText('Message a')
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+  })
+})

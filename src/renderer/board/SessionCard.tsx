@@ -307,7 +307,8 @@ export function SessionCard({
       {waitingOn && <WaitingLine row={waitingOn} onOpen={onView} />}
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>
-        <ReasonTag reason={reason} row={opens} column={column} onApprove={onApprove} />
+        {/* Why the card waits is the waiting session's, even where the card opens another (a Claude Project's chat). */}
+        <ReasonTag reason={reason} row={waitingOn ?? row} column={column} onApprove={onApprove} />
         {/* One run of text that wraps at spaces: the folder (its full path on hover), the git chip inline, the status. */}
         <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
           <VisuallyHidden>{PROVIDER_LABEL[row.provider]}</VisuallyHidden>

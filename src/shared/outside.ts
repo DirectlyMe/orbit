@@ -222,8 +222,11 @@ export const familyMembers = (family: Pick<SessionFamily, 'row' | 'ownPlacement'
   ...family.children,
 ]
 
-/** The session a family's card opens: the side session waiting on Chad when one is, else its own. */
-export const familyOpens = (family: Pick<SessionFamily, 'row' | 'waitingOn'>): OutsideRow => family.waitingOn ?? family.row
+/**
+ * The session a family's card opens: the side session waiting on Chad when one is, else its own. A Claude Project's card
+ * always opens its project chat: its side panel lists the threads that wait, and the card's waiting line opens that one.
+ */
+export const familyOpens = (family: Pick<SessionFamily, 'row' | 'waitingOn'>): OutsideRow => (family.row.remote ? family.row : (family.waitingOn ?? family.row))
 
 /**
  * The one member a card in Needs you names, opens and takes its reason from: of the members in Needs you, the one with

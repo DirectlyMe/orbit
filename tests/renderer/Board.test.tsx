@@ -362,9 +362,10 @@ describe('Board tracks outside sessions', () => {
     expect(within(card).queryByText('Anthropic')).not.toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing on claude.ai' }))
     expect(openExternal).toHaveBeenCalledWith('https://claude.ai/code/project/chan')
-    // The card body opens the waiting thread, as any card's does.
-    fireEvent.click(within(card).getByRole('button', { name: 'Open Migrate the tax table' }))
-    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['claudeai:t1'])
+    // The card body opens the project chat, where its side panel lists the threads; the waiting line opens the thread.
+    fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing' }))
+    fireEvent.click(within(card).getByRole('button', { name: /Waiting on you in Migrate the tax table/ }))
+    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['claudeai:chan', 'claudeai:t1'])
     fireEvent.click(within(card).getByRole('button', { name: '1 thread' }))
     const side = within(within(card).getByRole('list', { name: 'Threads' })).getByRole('listitem')
     expect(within(side).queryByRole('button', { name: /^Mark .* done$/ })).not.toBeInTheDocument()

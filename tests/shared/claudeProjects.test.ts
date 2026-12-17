@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { boardFamilies, oneRowPerCard } from '../../src/shared/board'
 import type { OutsideRow } from '../../src/shared/types'
-import { claudeProjectRows, claudeProjectUrl, conversationItems, mergeMessages, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
+import { claudeProjectRows, claudeProjectThreadGroups, claudeProjectUrl, conversationItems, mergeMessages, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../src/shared/claudeProjects'
 
 const NOW = Date.parse('2026-12-16T12:00:00Z')
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString()
@@ -165,5 +165,34 @@ describe('a Claude Project conversation', () => {
     // A run Orbit drives of it keeps its own row, with its controls, in the thread's place.
     const driven = oneRowPerCard([local('r1', 'claude:ref-1', null, 'run'), ...rows]).map((r) => r.id)
     expect(driven).toEqual(['r1', 'claudeai:chan_a', 'claudeai:cmsg_2'])
+  })
+})
+
+describe("a Claude Project's side panel groups", () => {
+  const threads = [
+    thread('t1', 'idle'),
+    thread('t2', 'failed', { title: 'Migrate the tax table' }),
+    thread('t3', 'working'),
+    thread('t4', 'resolved'),
+    thread('t5', 'needs_input', { title: 'Pick the TAX layout' }),
+    thread('t6', 'archived'),
+    thread('t7', 'unknown'),
+    thread('x1', 'working', { projectId: 'chan_b' }),
+  ]
+  const shape = (groups: ReturnType<typeof claudeProjectThreadGroups>) => groups.map((g) => [g.label, g.look, g.folded, g.threads.map((t) => t.id)])
+
+  it("groups one project's threads in claude.ai's order, failed with needs input, resolved and archived folded", () => {
+    expect(shape(claudeProjectThreadGroups(threads, 'chan_a'))).toEqual([
+      ['Needs you', 'needs_you', false, ['t2', 't5']],
+      ['Working', 'working', false, ['t3']],
+      ['Idle', 'ready', false, ['t1', 't7']],
+      ['Resolved', 'done', true, ['t4']],
+      ['Archived', 'done', true, ['t6']],
+    ])
+  })
+
+  it('keeps only titles that hold the search, ignoring case and spaces around it, and drops empty groups', () => {
+    expect(shape(claudeProjectThreadGroups(threads, 'chan_a', '  tax '))).toEqual([['Needs you', 'needs_you', false, ['t2', 't5']]])
+    expect(claudeProjectThreadGroups(threads, 'chan_a', 'nothing')).toEqual([])
   })
 })

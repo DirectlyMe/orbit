@@ -8,7 +8,7 @@ import { msFromIso } from './dates'
 import { offUnlessOn } from './onOff'
 import { joinParagraphs } from './text'
 import { withFiles, type ThreadItem } from './thread'
-import type { OutsideRow } from './types'
+import type { OutsideRow, StatusKind } from './types'
 
 /** How often what Orbit shows of Claude Projects is read again while it shows: a minute, well under claude.ai's own app. */
 export const CLAUDE_PROJECTS_POLL_MS = 60_000
@@ -222,4 +222,40 @@ export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
         }),
       ]
     })
+}
+
+/** A group of a project's threads in its side panel, as claude.ai groups them by status. */
+export interface ClaudeProjectThreadGroup {
+  label: string
+  /** The board status whose icon and color its threads show. */
+  look: StatusKind
+  /** Shown folded until opened: threads that are over. */
+  folded: boolean
+  threads: ClaudeProjectThread[]
+}
+
+/**
+ * claude.ai's thread sections in the order its own panel shows them, under Orbit's words. Failed shares Needs you with
+ * needs input, as the board places both; a status Orbit does not know sits with Idle. claude.ai's API has no section for
+ * Claude Desktop's Ready for review (checked 2026-12-17: needs_input, failed, working, idle, resolved, archived), so
+ * there is none here.
+ */
+const THREAD_GROUPS: { label: string; look: StatusKind; folded: boolean; statuses: ClaudeProjectThreadStatus[] }[] = [
+  { label: 'Needs you', look: 'needs_you', folded: false, statuses: ['needs_input', 'failed'] },
+  { label: 'Working', look: 'working', folded: false, statuses: ['working'] },
+  { label: 'Idle', look: 'ready', folded: false, statuses: ['idle', 'unknown'] },
+  { label: 'Resolved', look: 'done', folded: true, statuses: ['resolved'] },
+  { label: 'Archived', look: 'done', folded: true, statuses: ['archived'] },
+]
+
+/**
+ * One project's threads grouped for its side panel, each group in claude.ai's own order, empty groups left out. With a
+ * `query`, only threads whose title holds it (ignoring case and the spaces around it).
+ */
+export function claudeProjectThreadGroups(threads: readonly ClaudeProjectThread[], projectId: string, query = ''): ClaudeProjectThreadGroup[] {
+  const q = query.trim().toLowerCase()
+  const mine = threads.filter((t) => t.projectId === projectId && (!q || t.title.toLowerCase().includes(q)))
+  return THREAD_GROUPS.map(({ statuses, ...group }) => ({ ...group, threads: mine.filter((t) => statuses.includes(t.status)) })).filter(
+    (g) => g.threads.length > 0,
+  )
 }

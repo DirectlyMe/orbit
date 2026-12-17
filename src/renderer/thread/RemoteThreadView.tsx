@@ -1,5 +1,5 @@
 import { Button, HoverTooltip, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowUpRight } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
@@ -26,6 +26,9 @@ export interface RemoteThreadViewProps {
   url: string
   /** Whether it waits on the person: the view says where to answer. */
   needsYou: boolean
+  /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
+  projectName?: string | null
+  onOpenProjectChat?(): void
   onBack(): void
   onOpenExternal(url: string): void
   /** A read of its newest messages showed: what happened before `upTo`, when that read was sent, has been seen. */
@@ -50,7 +53,18 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
  * while it is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page
  * at a time. What it reads lives only in this view: nothing is kept when it closes. Nothing here acts on the conversation: answering, and everything else, happens on claude.ai.
  */
-export function RemoteThreadView({ bridge, conversation, title, url, needsYou, onBack, onOpenExternal, onRead }: RemoteThreadViewProps) {
+export function RemoteThreadView({
+  bridge,
+  conversation,
+  title,
+  url,
+  needsYou,
+  projectName = null,
+  onOpenProjectChat,
+  onBack,
+  onOpenExternal,
+  onRead,
+}: RemoteThreadViewProps) {
   /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
   const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
   const readDone = useRef(onRead)
@@ -172,6 +186,20 @@ export function RemoteThreadView({ bridge, conversation, title, url, needsYou, o
       <div ref={scrollRef} className={styles.scroll} onScroll={(e) => (atBottom.current = nearEnd(e.currentTarget))}>
         <div ref={contentRef} className={styles.measure}>
           <header className={styles.header}>
+            {threadId && onOpenProjectChat && (
+              <nav aria-label="Breadcrumb" className={styles.crumbs}>
+                {/* A plain button: the design system's capitalizes its label, and a project's name is shown as written. */}
+                <button type="button" className={styles.crumbLink} onClick={onOpenProjectChat}>
+                  <Text variant="body-sm" tone="inherit" as="span">
+                    {projectName ?? 'Project chat'}
+                  </Text>
+                </button>
+                <ChevronRight size={12} aria-hidden />
+                <Text variant="body-sm" tone="tertiary" as="span" aria-current="page" className={styles.crumb}>
+                  Thread
+                </Text>
+              </nav>
+            )}
             <div className={styles.titleRow}>
               <Text variant="heading-h3" as="h1" className={styles.title}>
                 {name}
