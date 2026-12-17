@@ -680,7 +680,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           // Not yet read as live (the projects not read, or it is archived): no message box.
                           archived={viewedProject?.archivedAt !== null}
                           projectName={viewedProjectName}
-                          onOpenProjectChat={() => openProjectConversation(null)}
                           onOpenConversation={openProjectConversation}
                           runsHere={viewedLocalKey !== undefined}
                           onOpenLocal={viewedLocal && (() => viewRow(viewedLocal))}

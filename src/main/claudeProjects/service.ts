@@ -208,9 +208,9 @@ export class ClaudeProjectsService {
       // claude.ai accepted the request (a 2xx) but its answer is not one Orbit knows: the message most likely landed.
       return { ok: false, error: errorMessage(err), unsure: true }
     }
-    // A message lands in the thread its answer names (a top-level one is its own root): a reply that landed elsewhere
-    // already exists there, so it is reported, never sent again.
-    const landedIn = sent.threadRootId === sent.messageId ? null : sent.threadRootId
+    // A reply that landed outside its thread (or a chat message put in one) already exists there: it is reported, never
+    // sent again.
+    const landedIn = sent.threadId
     if (landedIn !== ref.threadId) {
       const where = landedIn === null ? 'the project chat' : 'another thread'
       return { ok: false, error: `claude.ai put this ${ref.threadId ? 'reply' : 'message'} in ${where}, not here.`, strayed: { projectId: ref.projectId, threadId: landedIn } }
@@ -218,7 +218,6 @@ export class ClaudeProjectsService {
     return {
       ok: true,
       message: { id: sent.messageId, from: 'person', text: body, at: sent.at, links: [], files: [] },
-      threadRootId: sent.threadRootId,
       deduplicated: sent.deduplicated,
     }
   }

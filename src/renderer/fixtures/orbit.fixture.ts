@@ -1483,7 +1483,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
           sentIds.set(clientMessageId, message.id)
           all.push(message)
         }
-        return { ok: true, message: clone(message), threadRootId: ref.threadId ?? message.id, deduplicated: !!had }
+        return { ok: true, message: clone(message), deduplicated: !!had }
       }
       return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send }
     })(),

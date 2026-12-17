@@ -34,8 +34,10 @@ export interface RemoteThreadViewProps {
   archived?: boolean
   /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
   projectName?: string | null
-  onOpenProjectChat?(): void
-  /** Opens another conversation of the same project (its chat, `null`, or a thread): where a stray reply went. */
+  /**
+   * Opens another conversation of the same project: its chat (`null`; a thread's header leads back to it) or a thread
+   * (where a stray reply went).
+   */
   onOpenConversation?(threadId: string | null): void
   /** Whether a session on this Mac runs this conversation, as the side panel marks it. */
   runsHere?: boolean
@@ -59,6 +61,14 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
   return replies.length > 0 && !replies.some((m) => known.has(m.id))
 }
 
+/** Where an outgoing message that is not shown yet stands, in a line under it. */
+function outgoingNote(o: Exclude<Outgoing, { state: 'sent' }>): string {
+  if (o.state === 'sending') return 'Sending'
+  if (o.unsure) return `May not have been sent: ${o.error}`
+  if (o.strayed) return `Went astray: ${o.error}`
+  return `Not sent: ${o.error}`
+}
+
 /**
  * A Claude Project's conversation: its project chat (the coordinator's) or a thread's, as claude.ai shows it, in the
  * thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS while it
@@ -76,7 +86,6 @@ export function RemoteThreadView({
   needsYou,
   archived = false,
   projectName = null,
-  onOpenProjectChat,
   onOpenConversation,
   runsHere = false,
   onOpenLocal,
@@ -154,7 +163,8 @@ export function RemoteThreadView({
         result = { ok: false, error: errorMessage(err) }
       }
       if (!result.ok) {
-        update({ id, text, state: 'failed', error: result.error, unsure: result.unsure === true, ...(result.refusal ? { refusal: result.refusal } : {}), ...(result.strayed ? { strayed: result.strayed } : {}) })
+        const { ok: _, unsure, ...why } = result
+        update({ id, text, state: 'failed', ...why, unsure: unsure === true })
         // One that may have landed shows once a read brings it (the effect above).
         if (result.unsure) void readNow().catch(() => {})
         return
@@ -223,10 +233,10 @@ export function RemoteThreadView({
       <div ref={scrollRef} className={styles.scroll} onScroll={(e) => (atBottom.current = nearEnd(e.currentTarget))}>
         <div ref={contentRef} className={styles.measure}>
           <header className={styles.header}>
-            {threadId && onOpenProjectChat && (
+            {threadId && onOpenConversation && (
               <nav aria-label="Breadcrumb" className={styles.crumbs}>
                 {/* A project's name shows as written, not title-cased. */}
-                <Button hierarchy="link" size="xs" className={`${shared.verbatimControl} ${styles.crumbLink}`} onClick={onOpenProjectChat}>
+                <Button hierarchy="link" size="xs" className={`${shared.verbatimControl} ${styles.crumbLink}`} onClick={() => onOpenConversation(null)}>
                   {projectName ?? 'Project chat'}
                 </Button>
                 <ChevronRight size={12} aria-hidden />
@@ -287,18 +297,20 @@ export function RemoteThreadView({
               ))}
             </ol>
           )}
-          {outgoing.map((o) =>
-            o.state === 'sent' ? null : (
+          {outgoing.map((o) => {
+            if (o.state === 'sent') return null
+            const strayed = o.state === 'failed' ? o.strayed : undefined
+            return (
               <PendingUserMessage
                 key={o.id}
                 label={o.state === 'sending' ? 'Sending' : 'Not sent'}
                 text={o.text}
                 tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
-                note={o.state === 'sending' ? 'Sending' : o.unsure ? `May not have been sent: ${o.error}` : o.strayed ? `Went astray: ${o.error}` : `Not sent: ${o.error}`}
+                note={outgoingNote(o)}
               >
-                {o.state === 'failed' && o.strayed && onOpenConversation && (
-                  <Button hierarchy="link" size="xs" onClick={() => onOpenConversation(o.strayed!.threadId)}>
-                    {o.strayed.threadId ? 'Open the thread it went to' : 'Open the project chat'}
+                {strayed && onOpenConversation && (
+                  <Button hierarchy="link" size="xs" onClick={() => onOpenConversation(strayed.threadId)}>
+                    {strayed.threadId ? 'Open the thread it went to' : 'Open the project chat'}
                   </Button>
                 )}
                 {o.state === 'failed' && (
@@ -310,8 +322,8 @@ export function RemoteThreadView({
                   />
                 )}
               </PendingUserMessage>
-            ),
-          )}
+            )
+          })}
           {messages?.length === 0 && outgoing.length === 0 && !earlier && !loadError && (
             <Text variant="body-sm" tone="tertiary">
               No messages yet

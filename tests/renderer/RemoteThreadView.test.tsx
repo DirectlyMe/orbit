@@ -166,15 +166,15 @@ describe('RemoteThreadView', () => {
 describe("RemoteThreadView's way back", () => {
   it("leads a thread back to its project chat by the project's name, shown as written", async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    const onOpenProjectChat = vi.fn()
+    const onOpenConversation = vi.fn()
     render(
-      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} projectName="ship billing" onOpenProjectChat={onOpenProjectChat} onBack={vi.fn()} onOpenExternal={vi.fn()} />,
+      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai" needsYou={false} projectName="ship billing" onOpenConversation={onOpenConversation} onBack={vi.fn()} onOpenExternal={vi.fn()} />,
     )
     await screen.findByText('Message a')
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(crumbs).toHaveTextContent('ship billing')
     fireEvent.click(within(crumbs).getByRole('button', { name: 'ship billing' }))
-    expect(onOpenProjectChat).toHaveBeenCalled()
+    expect(onOpenConversation).toHaveBeenCalledWith(null)
   })
 
   it('leads to the session on this Mac that runs the conversation, and says nothing of it when none does', async () => {
@@ -195,7 +195,7 @@ describe("RemoteThreadView's way back", () => {
 
   it('shows no breadcrumb on the project chat itself', async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} projectName="Ship billing" onOpenProjectChat={vi.fn()} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} projectName="Ship billing" onOpenConversation={vi.fn()} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message a')
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
   })
@@ -231,7 +231,7 @@ describe('RemoteThreadView sending', () => {
     expect(id).toMatch(/^[0-9a-f-]{36}$/)
     expect(text).toBe('Look at the login bug')
     const reads = b.calls.length
-    await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Look at the login bug' }, threadRootId: 'sent', deduplicated: false })
+    await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Look at the login bug' }, deduplicated: false })
     expect(screen.queryByRole('region', { name: 'Sending' })).toBeNull()
     expect(shown()).toEqual(['Message a', 'Look at the login bug'])
     await vi.waitFor(() => expect(b.calls.length).toBe(reads + 1))
@@ -256,7 +256,7 @@ describe('RemoteThreadView sending', () => {
     expect(screen.getByRole('region', { name: 'Sending' })).toBeInTheDocument()
     expect(b.claudeProjects.send.mock.calls[1]![1]).toBe(b.claudeProjects.send.mock.calls[0]![1])
     // It had in fact landed the first time: claude.ai answers the same message, deduplicated, and it shows once.
-    await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Hello' }, threadRootId: 'sent', deduplicated: true })
+    await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Hello' }, deduplicated: true })
     expect(shown()).toEqual(['Hello'])
   })
 
@@ -294,7 +294,7 @@ describe('RemoteThreadView sending', () => {
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou={false} onOpenConversation={onOpenConversation} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message root')
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute('placeholder', 'Reply in this thread')
-    b.claudeProjects.send.mockResolvedValueOnce({ ok: true, message: { ...msg('r1', 5, 'person'), text: 'On it?' }, threadRootId: 'cmsg_t', deduplicated: false })
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: true, message: { ...msg('r1', 5, 'person'), text: 'On it?' }, deduplicated: false })
     type('On it?')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await vi.waitFor(() => expect(shown()).toEqual(['Message root', 'On it?']))

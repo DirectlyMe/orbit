@@ -131,7 +131,7 @@ export type ClaudeProjectRefusal = 'archived' | 'plan' | 'unavailable'
  * again.
  */
 export type ClaudeProjectSendResult =
-  | { ok: true; message: ClaudeProjectMessage; threadRootId: string; deduplicated: boolean }
+  | { ok: true; message: ClaudeProjectMessage; deduplicated: boolean }
   | { ok: false; error: string; refusal?: ClaudeProjectRefusal; unsure?: boolean; strayed?: ClaudeProjectConversationRef }
 
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */

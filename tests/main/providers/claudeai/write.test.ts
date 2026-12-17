@@ -87,7 +87,7 @@ describe('ClaudeAiClient writes', () => {
 
 describe('parseSent', () => {
   it("reads the recorded answer, and refuses one without its ids", () => {
-    expect(parseSent(SENT)).toEqual({ messageId: 'cmsg_sent1', threadRootId: 'cmsg_sent1', at: '2026-12-17T19:20:01.482913Z', deduplicated: false })
+    expect(parseSent(SENT)).toEqual({ messageId: 'cmsg_sent1', threadId: null, at: '2026-12-17T19:20:01.482913Z', deduplicated: false })
     expect(parseSent({ ...SENT, deduplicated: true }).deduplicated).toBe(true)
     expect(() => parseSent({ seq: '1' })).toThrow(/form Orbit does not know/)
   })
@@ -105,7 +105,6 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(result).toEqual({
       ok: true,
       message: { id: 'cmsg_sent1', from: 'person', text: 'Please look at the login bug', at: '2026-12-17T19:20:01.482913Z', links: [], files: [] },
-      threadRootId: 'cmsg_sent1',
       deduplicated: false,
     })
   })
@@ -123,7 +122,7 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     const THREAD = { projectId: 'chan_live1', threadId: 'cmsg_root' }
     const reply = { ...SENT, message_id: 'cmsg_reply', thread_root_id: 'cmsg_root' }
     const f = fetcher({ status: 200, body: reply })
-    expect(await service(f).sendAsPerson(THREAD, ID, 'On it?')).toMatchObject({ ok: true, threadRootId: 'cmsg_root', message: { id: 'cmsg_reply' } })
+    expect(await service(f).sendAsPerson(THREAD, ID, 'On it?')).toMatchObject({ ok: true, message: { id: 'cmsg_reply' } })
     expect(f.calls[0]!.body).toEqual({ client_message_id: ID, body: 'On it?', reply_to_message_id: 'cmsg_root' })
     // claude.ai posted it top-level (its own root): it went to the project chat.
     const top = fetcher({ status: 200, body: SENT })

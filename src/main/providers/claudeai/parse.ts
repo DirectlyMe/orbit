@@ -181,7 +181,8 @@ export function parseConversation(body: unknown): ClaudeProjectConversation {
 /** claude.ai's answer to a sent message (`{message_id, thread_root_id, created_at, seq, deduplicated}`), as Orbit uses it. */
 export interface SentMessage {
   messageId: string
-  threadRootId: string
+  /** The thread it landed in, by its root message; null for the project chat (a top-level message is its own root). */
+  threadId: string | null
   at: string | null
   deduplicated: boolean
 }
@@ -191,5 +192,5 @@ export function parseSent(body: unknown): SentMessage {
   const messageId = isRecord(body) ? str(body['message_id']) : null
   const threadRootId = isRecord(body) ? str(body['thread_root_id']) : null
   if (!isRecord(body) || !messageId || !threadRootId) throw UNEXPECTED('its answer to your message')
-  return { messageId, threadRootId, at: str(body['created_at']), deduplicated: bool(body['deduplicated']) }
+  return { messageId, threadId: threadRootId === messageId ? null : threadRootId, at: str(body['created_at']), deduplicated: bool(body['deduplicated']) }
 }
