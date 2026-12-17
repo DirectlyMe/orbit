@@ -124,7 +124,7 @@ function pullRequests(outputs: unknown): ClaudeProjectPullRequest[] {
 
 /**
  * The artifacts in a `GET /v1/code/channels/{id}/artifacts` answer (`{data: [{title, url, updated_at}], total,
- * truncated}`), newest first. One without a title or an artifact page on claude.ai is skipped.
+ * truncated}`), newest first, each page once. One without a title or an artifact page on claude.ai is skipped.
  */
 export function parseArtifacts(body: unknown): ClaudeProjectArtifact[] {
   const data = isRecord(body) ? body['data'] : undefined
@@ -136,7 +136,9 @@ export function parseArtifacts(body: unknown): ClaudeProjectArtifact[] {
     return title && url ? [{ title, url, updatedAt: str(raw['updated_at']) }] : []
   })
   const at = (a: ClaudeProjectArtifact) => msFromIso(a.updatedAt) ?? -Infinity
-  return artifacts.sort((a, b) => at(b) - at(a))
+  // Newest first, then each page once: the newest of an artifact listed twice.
+  const seen = new Set<string>()
+  return artifacts.sort((a, b) => at(b) - at(a)).filter((a) => !seen.has(a.url) && seen.add(a.url))
 }
 
 /** The name of each file entry (`{filename}` or `{path}`) in a list, skipping the rest. */

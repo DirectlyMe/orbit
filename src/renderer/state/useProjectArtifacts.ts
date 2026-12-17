@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { CLAUDE_PROJECTS_POLL_MS, type ClaudeProjectArtifact } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS, type ClaudeProjectArtifact } from '../../shared/claudeProjects'
 import { usePollWhileShown } from './usePollWhileShown'
 
 /**
@@ -12,14 +12,21 @@ export function useProjectArtifacts(read: (projectId: string) => Promise<ClaudeP
   const [artifacts, setArtifacts] = useState<ClaudeProjectArtifact[] | null>(null)
   const seq = useRef(0)
   const readAt = useRef(-Infinity)
+  const failed = useRef(false)
   const poll = useCallback(() => {
     const mine = ++seq.current
     readAt.current = Date.now()
-    read(projectId).then(
-      (next) => mine === seq.current && setArtifacts(next),
-      () => {},
+    return read(projectId).then(
+      (next) => {
+        if (mine !== seq.current) return
+        failed.current = false
+        setArtifacts(next)
+      },
+      () => {
+        if (mine === seq.current) failed.current = true
+      },
     )
   }, [read, projectId])
-  usePollWhileShown(poll, () => readAt.current + CLAUDE_PROJECTS_POLL_MS - Date.now())
+  usePollWhileShown(poll, () => readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now())
   return artifacts
 }

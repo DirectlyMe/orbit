@@ -108,8 +108,7 @@ export function RemoteThreadView({
 
   // Read at once, then every poll while the view can be seen; seen again, it reads at once only when a poll (or after a
   // failure, a retry) is due.
-  const poll = useCallback(() => void readNewest(), [readNewest])
-  usePollWhileShown(poll, () => readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now())
+  usePollWhileShown(readNewest, () => readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now())
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {

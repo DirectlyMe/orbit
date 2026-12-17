@@ -32,9 +32,13 @@
 
 .chat,
 .row {
-  align-items: flex-start;
   border-radius: var(--border-radius-sm);
   padding: var(--padding-sm);
+}
+
+/* A thread's row holds two lines (title, latest line): its icon sits by the first. */
+.row {
+  align-items: flex-start;
 }
 
 .chat {

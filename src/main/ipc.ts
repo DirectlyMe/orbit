@@ -166,13 +166,13 @@ function id(v: unknown, what: string, max = Infinity): string {
 /** id(), or null for null. */
 const optionalText = (v: unknown, what: string, max: number): string | null => (v === null ? null : id(v, what, max))
 
-/** A Claude Project's conversation as the renderer names it: claude.ai's `chan_…` id, and a thread's `cmsg_…` or null. */
 /** A Claude Project's id from the renderer: claude.ai's own `chan_` form, nothing else. */
 function claudeProjectId(v: unknown): string {
   if (typeof v !== 'string' || !/^chan_[A-Za-z0-9]{1,100}$/.test(v)) throw new Error('Invalid Claude Project id')
   return v
 }
 
+/** A Claude Project's conversation as the renderer names it: claude.ai's `chan_…` id, and a thread's `cmsg_…` or null. */
 function conversationRef(v: unknown): ClaudeProjectConversationRef {
   const r = v as { projectId?: unknown; threadId?: unknown } | null
   const projectId = claudeProjectId(r?.projectId)

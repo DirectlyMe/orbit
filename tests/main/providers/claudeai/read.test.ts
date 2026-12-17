@@ -436,6 +436,7 @@ describe('parseArtifacts', () => {
         { slug: 'c', title: 'Elsewhere', url: 'https://evil.example/artifact/c' },
         { slug: 'd', title: '', url: 'https://claude.ai/artifact/d' },
         { slug: 'e', title: 'Plain', url: 'http://claude.ai/artifact/e' },
+        { slug: 'b', title: 'Newer, listed again', url: 'https://claude.ai/artifact/b', updated_at: '2026-12-15T10:00:00.000000Z' },
       ],
       total: 5,
       truncated: false,

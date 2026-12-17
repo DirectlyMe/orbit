@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CLAUDE_PROJECTS_POLL_MS, type ClaudeProjectMessage } from '../../src/shared/claudeProjects'
+import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS, type ClaudeProjectMessage } from '../../src/shared/claudeProjects'
 import { Covered } from '../../src/renderer/state/covered'
 import { RemoteThreadView } from '../../src/renderer/thread/RemoteThreadView'
 
@@ -61,7 +61,7 @@ describe('RemoteThreadView', () => {
   })
 
   it('reads the newest again every poll, adding what is new to what was read back', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
     const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p1' }, p1: { messages: [msg('a', 1)], earlier: null } })
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
     expect(await screen.findByText('Message b')).toBeInTheDocument()
@@ -76,7 +76,7 @@ describe('RemoteThreadView', () => {
   })
 
   it('reads again on coming back into view only when a poll is due', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
     const view = (covered: boolean) => (
       <Covered.Provider value={covered}>
@@ -94,8 +94,19 @@ describe('RemoteThreadView', () => {
     expect(b.calls).toEqual([null, null])
   })
 
+  it('tries a failed read again after the retry wait, not a whole poll', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+    const b = bridge({ newest: new Error('claude.ai could not be reached.') })
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    b.pages['newest'] = { messages: [msg('a', 1)], earlier: null }
+    await act(async () => void vi.advanceTimersByTime(CLAUDE_PROJECTS_RETRY_MS))
+    expect(await screen.findByText('Message a')).toBeInTheDocument()
+    expect(b.calls).toEqual([null, null])
+  })
+
   it('sets aside what it showed when more came in than a page holds, reading back from the new page', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
     const b = bridge({ newest: { messages: [msg('a', 1), msg('b', 2)], earlier: null } })
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
     expect(await screen.findByText('Message b')).toBeInTheDocument()
@@ -109,7 +120,7 @@ describe('RemoteThreadView', () => {
   })
 
   it('drops a page read back from before what a newer page set aside', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
     const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p0' } })
     let land: (page: { messages: ClaudeProjectMessage[]; earlier: string | null }) => void = () => {}
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title={null} url="https://claude.ai/code/project/chan_a" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)

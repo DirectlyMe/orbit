@@ -61,7 +61,7 @@ export interface ClaudeProjectThread {
   sessionId: string | null
   /** What its session is doing or last did, as one line (claude.ai's current step); null when it says nothing. */
   latestLine: string | null
-  /** The pull requests the thread opened, oldest first, by number. */
+  /** The GitHub pull requests the thread linked, each once, in the order claude.ai lists them. */
   pullRequests: ClaudeProjectPullRequest[]
   /**
    * The native ref of the Claude Code session on this Mac that runs it (one the Claude app started for the thread);
