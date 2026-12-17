@@ -178,11 +178,10 @@ export class ClaudeProjectsService {
 
   /**
    * Sends a message a person typed and sent, to a project's chat or as a reply in one of its threads, under their own
-   * claude.ai account: the one way Orbit
-   * posts a message, reached only from the window's send action (orbit:claudeProjects:send; a test holds every other
-   * caller out). It sends once: a failure is answered, never retried here, and a person's Retry passes the same
-   * `clientMessageId`, so claude.ai keeps one message however many tries reached it. Neither the text nor the sign-in
-   * is logged or kept. Answers how it went, never rejecting.
+   * claude.ai account: the one way Orbit posts a message, reached only from the window's send action
+   * (orbit:claudeProjects:send; a test holds every other caller out). It sends once: a failure is answered, never
+   * retried here, and a person's Send again passes the same `clientMessageId`, so claude.ai keeps one message however
+   * many tries reached it. Neither the text nor the sign-in is logged or kept. Answers how it went, never rejecting.
    */
   async sendAsPerson(ref: ClaudeProjectConversationRef, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult> {
     const body = text.trim()
@@ -192,8 +191,9 @@ export class ClaudeProjectsService {
     if (body.length > CLAUDE_PROJECT_MESSAGE_MAX) return { ok: false, error: CLAUDE_PROJECT_MESSAGE_TOO_LONG }
     let answer: unknown
     try {
-      // A reply names its thread's root message; claude.ai reads no other name for it, and posts a message whose field it
-      // does not know to the project chat, so where it landed is checked below.
+      // A reply names its thread's root message as reply_to_message_id (checked live 2026-12-17: the reply landed in its
+      // thread, and its answer's thread_root_id was that root; tests/main/providers/claudeai/fixtures.ts REPLY). claude.ai
+      // ignores a field it does not know and posts the message to the project chat, so where it landed is checked below.
       const reply = ref.threadId ? { reply_to_message_id: ref.threadId } : {}
       answer = await this.reader.post(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/messages`, { client_message_id: clientMessageId, body, ...reply })
     } catch (err) {
@@ -279,7 +279,7 @@ const REFUSALS = new Map<string, ClaudeProjectRefusal>([
 
 /** Each refusal in one sentence. */
 const REFUSED: Record<ClaudeProjectRefusal, string> = {
-  archived: 'This project is archived, so it takes no new messages.',
+  archived: 'This is archived on claude.ai, so it takes no new messages.',
   plan: 'Your plan does not let Claude work in Projects, so the message was not sent.',
   unavailable: 'Your organization has turned the Project coordinator off, so the message was not sent.',
 }

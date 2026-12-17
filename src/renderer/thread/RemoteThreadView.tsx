@@ -30,8 +30,11 @@ export interface RemoteThreadViewProps {
   url: string
   /** Whether it waits on the person: the view says where to answer. */
   needsYou: boolean
-  /** Whether its project is archived: it takes no messages, so it has no message box. */
-  archived?: boolean
+  /**
+   * Whether it is archived (its project, or a thread on its own): it takes no messages, so it has no message box. Null
+   * while not known (the projects not read yet): no box either, and nothing said.
+   */
+  archived?: boolean | null
   /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
   projectName?: string | null
   /**
@@ -65,7 +68,7 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
 function outgoingNote(o: Exclude<Outgoing, { state: 'sent' }>): string {
   if (o.state === 'sending') return 'Sending'
   if (o.unsure) return `May not have been sent: ${o.error}`
-  if (o.strayed) return `Went astray: ${o.error}`
+  if (o.strayed) return `Sent elsewhere: ${o.error}`
   return `Not sent: ${o.error}`
 }
 
@@ -74,9 +77,10 @@ function outgoingNote(o: Exclude<Outgoing, { state: 'sent' }>): string {
  * thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS while it
  * is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page at a
  * time. What it reads lives only in this view: nothing is kept when it closes. The chat and each thread of a live
- * project have a message box (a thread's sends a reply into that thread): what the person sends shows at once as sending, then as their message once claude.ai accepts it
- * (and the conversation is read again once), or stays as not sent with why, Send again (its Retry) and Dismiss. Nothing is resent unless the
- * person asks. Everything else is done on claude.ai.
+ * project have a message box (a thread's sends a reply into that thread): what the person sends shows at once as
+ * sending, then as their message once claude.ai accepts it (and the conversation is read again once), or stays as not
+ * sent with why, Send again (its Retry) and Dismiss. Nothing is resent unless the person asks. Everything else is done
+ * on claude.ai.
  */
 export function RemoteThreadView({
   bridge,
@@ -174,7 +178,8 @@ export function RemoteThreadView({
     },
     [bridge, projectId, threadId, readNow],
   )
-  const canSend = !archived && !refusedArchived
+  const shownArchived = archived === true || refusedArchived
+  const canSend = archived === false && !refusedArchived
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {
@@ -254,7 +259,7 @@ export function RemoteThreadView({
               </HoverTooltip>
             </div>
             <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
-              {`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${canSend ? '' : ' · archived, read only'}`}
+              {`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${shownArchived ? ' · archived, read only' : ''}`}
             </Text>
             {runsHere && (
               <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
@@ -303,7 +308,7 @@ export function RemoteThreadView({
             return (
               <PendingUserMessage
                 key={o.id}
-                label={o.state === 'sending' ? 'Sending' : 'Not sent'}
+                label={o.state === 'sending' ? 'Sending' : strayed ? 'Sent elsewhere' : 'Not sent'}
                 text={o.text}
                 tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
                 note={outgoingNote(o)}
