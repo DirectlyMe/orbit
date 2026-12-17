@@ -37,10 +37,11 @@ const nameMisses = new Map<string, number>()
 /** Shells' names from their launching calls, by transcript and call id; null when the call was not found. */
 const launches = new Map<string, string | null>()
 
-const remember = <T>(cache: Map<string, T>, key: string, value: T): void => {
+/** Keeps `value` as the newest entry of `cache`, dropping the oldest past `max`. */
+export const remember = <K, V>(cache: Map<K, V>, key: K, value: V, max = CACHE_MAX): void => {
   cache.delete(key)
   cache.set(key, value)
-  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!)
+  if (cache.size > max) cache.delete(cache.keys().next().value!)
 }
 
 /** The folder a session keeps its subagents' records in: `<transcript without .jsonl>/subagents`. */
@@ -186,7 +187,7 @@ async function lineHolding(path: string, needle: Buffer): Promise<string | null>
  * later reads read only the whole lines written since, keeping the step before when they hold none. Null when it has
  * no transcript (not written yet, or unreadable); one with no step yet has both null.
  */
-async function latestStep(path: string): Promise<BackgroundJob['activity']> {
+export async function latestStep(path: string): Promise<BackgroundJob['activity']> {
   let size: number
   let mtimeMs: number
   try {

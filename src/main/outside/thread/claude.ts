@@ -168,7 +168,7 @@ function parseLines(lines: RecordLine[], sidechain: boolean): ParsedThread {
    * A subagent's prompt is its first user line, so only a parse that starts at its record's start can find it: a record
    * is parsed in pieces (a fold chunk, the live window, one line), and a later piece's first user line is not it.
    */
-  const fromStart = sidechain && lines[0]?.offset === 0
+  let promptTaken = !(sidechain && lines[0]?.offset === 0)
   for (const line of lines) {
     const read = parseJsonObject<Entry>(line.text)
     if (!read || Boolean(read.isSidechain) !== sidechain) continue
@@ -203,7 +203,8 @@ function parseLines(lines: RecordLine[], sidechain: boolean): ParsedThread {
         continue
       }
       // A subagent's prompt is its first user line; a subagent's transcript holds nothing of its session's before it.
-      const prompt = fromStart && !items.some((i) => i.kind === 'user') && !toolResult
+      const prompt = !promptTaken && !toolResult
+      if (prompt) promptTaken = true
       if (!prompt && !isPromptEntry(e)) continue
       // Files Orbit sent by path ride ahead of the words (typedParts); they show as files, not as text.
       const { text: raw, files: byPath } = typedParts(textOf(e.message?.content))

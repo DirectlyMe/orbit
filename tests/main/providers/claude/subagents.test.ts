@@ -1,9 +1,10 @@
-import { appendFile, cp, mkdtemp, rm, utimes, writeFile, mkdir } from 'node:fs/promises'
+import { appendFile, cp, mkdtemp, readdir, readFile, rm, utimes, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseClaudeSubagentThread } from '../../../../src/main/outside/thread/claude'
-import { pageOf, readClaudeSubagentPage, readClaudeSubagents } from '../../../../src/main/providers/claude/subagents'
+import { readClaudeSubagentPage, readClaudeSubagents } from '../../../../src/main/providers/claude/subagents'
+import { pageOf } from '../../../../src/shared/pages'
 import type { ThreadItem } from '../../../../src/shared/thread'
 
 const FIXTURE = join(__dirname, '../../../fixtures/claude/subagents')
@@ -17,9 +18,14 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'orbit-subagents-'))
   await cp(FIXTURE, dir, { recursive: true })
   transcript = join(dir, `${SESSION}.jsonl`)
-  // The checkout's own file times would make every subagent look recently written.
-  const at = new Date('2026-12-17T10:30:00Z')
-  await utimes(transcript, at, at)
+  // The checkout's own file times would make every subagent look recently written: each is dated by its last line.
+  for (const name of await readdir(dir, { recursive: true })) {
+    if (!name.endsWith('.jsonl')) continue
+    const path = join(dir, name)
+    const last = (await readFile(path, 'utf8')).trim().split('\n').at(-1)!
+    const at = new Date(path === transcript ? '2026-12-17T10:30:00Z' : (JSON.parse(last) as { timestamp: string }).timestamp)
+    await utimes(path, at, at)
+  }
 })
 afterEach(async () => {
   vi.restoreAllMocks()
