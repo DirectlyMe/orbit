@@ -8,13 +8,13 @@ import { isMissing } from '../../fsErrors'
 import { recordOnDisk } from '../../outside/sources/records'
 import { parseCodexThread } from '../../outside/thread/codex'
 import { isCompressedRecord, readThreadRecord } from '../../outside/thread/tail'
-import { mapLimited } from '../../skills/common'
+import { mapLimited, warnOnce } from '../../skills/common'
 import { remember } from '../claude/jobs'
 import { CODEX_PAGE_SIZE, codexThreadPages, type CodexCaller } from './pages'
 import type { SubAgentSource } from './protocol/SubAgentSource'
 import type { Thread } from './protocol/v2/Thread'
 import type { ThreadListParams } from './protocol/v2/ThreadListParams'
-import { rolloutLastTurn, rolloutOpenTurn } from './rollout'
+import { rolloutLastTurn, rolloutOpenTurn, type RolloutTurn } from './rollout'
 
 /**
  * A sub-agent whose rollout has not been written for this long is not running, and its rollout is not read: a child
@@ -22,14 +22,8 @@ import { rolloutLastTurn, rolloutOpenTurn } from './rollout'
  */
 export const SUBAGENT_QUIET_MS = OUTSIDE_STALE_AFTER_MS
 
-/** Failures already logged, so an app-server Orbit cannot ask, or a rollout it cannot read, logs once, not on every scan. */
-const logged = new Set<string>()
-
-function logOnce(message: string): void {
-  if (logged.has(message)) return
-  logged.add(message)
-  console.warn(`[orbit] ${message}`)
-}
+/** A failure logged once, so an app-server Orbit cannot ask, or a rollout it cannot read, logs once, not on every scan. */
+const logOnce = (message: string): void => warnOnce(message, message)
 
 /**
  * Read only: the `thread_spawn` sub-agents of a Codex thread that are running now, as `agent` jobs for its card. The
@@ -144,8 +138,8 @@ const READ_AT_ONCE = 16
 /** Each listed sub-agent's rollout path, by `<session>/<sub-agent>`, so a page of it is read without listing again. */
 const childPaths = new Map<string, string>()
 
-/** Where a sub-agent whose turn ended stands, by its rollout's path on disk, as of that rollout's mtime: read once. */
-const ended = new Map<string, { mtimeMs: number; status: SubagentStatus }>()
+/** Each sub-agent rollout's last turn as last read, by its path on disk, with the mtime it was read at: read again only once written. */
+const turns = new Map<string, { mtimeMs: number; turn: RolloutTurn }>()
 
 /**
  * Read only, for one open session (never the board's scan): every `thread_spawn` sub-agent of Codex thread
@@ -172,18 +166,16 @@ async function subagentOf(child: Thread, sessionActiveAt: string | null, now: nu
     const lastActiveAt = new Date(mtimeMs).toISOString()
     let status: SubagentStatus = 'finished'
     let step: Subagent['step'] = null
-    const known = ended.get(path)
-    if (known?.mtimeMs === mtimeMs) status = known.status
-    else if (!isCompressedRecord(path)) {
-      const turn = await rolloutLastTurn(path)
+    if (!isCompressedRecord(path)) {
+      const known = turns.get(path)
+      const turn = known?.mtimeMs === mtimeMs ? known.turn : await rolloutLastTurn(path)
       if (!turn) return null
-      if (turn.open || !turn.started) {
+      remember(turns, path, { mtimeMs, turn })
+      // Whether one not ended is at work depends on the time, so it is decided on every read, never kept.
+      if (turn.state === 'open' || turn.state === 'unstarted') {
         status = subagentAtWork(lastActiveAt, sessionActiveAt, now) ? 'working' : 'unfinished'
         if (status === 'working') step = turn.step
-      } else {
-        status = turn.aborted ? 'stopped' : 'finished'
-        remember(ended, path, { mtimeMs, status })
-      }
+      } else status = turn.state === 'aborted' ? 'stopped' : 'finished'
     }
     return {
       id: child.id,

@@ -8,6 +8,7 @@ import { checkMessageFiles, parseFileLines, fileNames, mentioned, withCommand, t
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
 import type { Subagent, SubagentPage } from '../shared/subagents'
+import { warnOnce } from './skills/common'
 import { folderList, FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { TERMINAL_HOLDS } from '../shared/terminal'
 import { guardedPath } from '../shared/folderAccess'
@@ -637,9 +638,6 @@ export const sessionSubagents = (deps: SessionsDeps, ref: SessionRef): Promise<S
 export const sessionSubagentPage = (deps: SessionsDeps, ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null> =>
   readSubagents(deps, ref, null, null, 'subagent', (source, nativeRef) => source.subagentPage?.(nativeRef, id, cursor))
 
-/** Subagent read failures already logged: the view polls, so one that keeps failing logs once, not on every read. */
-const subagentFailures = new Set<string>()
-
 /**
  * A subagent read through the session's source; `none` when the session has no record or the source reads none,
  * `failed` when the read failed (logged once per session and error).
@@ -651,12 +649,9 @@ async function readSubagents<T, F>(deps: SessionsDeps, ref: SessionRef, none: T,
   try {
     return (await read(source, at.nativeRef)) ?? none
   } catch (err) {
-    const message = `[orbit] ${what} read failed for ${at.provider} session ${at.nativeRef}: ${errorMessage(err)}`
-    if (!subagentFailures.has(message)) {
-      if (subagentFailures.size >= 200) subagentFailures.clear()
-      subagentFailures.add(message)
-      ;(deps.log ?? console.warn)(message)
-    }
+    // The view polls: one that keeps failing logs once, not on every read.
+    const message = `${what} read failed for ${at.provider} session ${at.nativeRef}: ${errorMessage(err)}`
+    warnOnce(message, message, deps.log ?? console.warn)
     return failed
   }
 }
