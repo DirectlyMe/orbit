@@ -1,5 +1,5 @@
 import { Button, HoverTooltip, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowUpRight, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronRight, Laptop } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
@@ -28,6 +28,8 @@ export interface RemoteThreadViewProps {
   /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
   projectName?: string | null
   onOpenProjectChat?(): void
+  /** Opens the session on this Mac that runs this conversation, in Orbit's own session view; absent when none does. */
+  onOpenLocal?(): void
   onBack(): void
   onOpenExternal(url: string): void
   /** A read of its newest messages showed: what happened before `upTo`, when that read was sent, has been seen. */
@@ -60,6 +62,7 @@ export function RemoteThreadView({
   needsYou,
   projectName = null,
   onOpenProjectChat,
+  onOpenLocal,
   onBack,
   onOpenExternal,
   onRead,
@@ -183,6 +186,15 @@ export function RemoteThreadView({
             <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
               {threadId ? 'A Claude Project thread' : 'Claude Project chat'} · read only, answered on claude.ai
             </Text>
+            {onOpenLocal && (
+              <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
+                <Laptop size={14} aria-hidden />
+                {'Runs on this Mac · '}
+                <Button hierarchy="link" size="xs" className={shared.verbatimControl} onClick={onOpenLocal}>
+                  Open the session
+                </Button>
+              </Text>
+            )}
           </header>
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">

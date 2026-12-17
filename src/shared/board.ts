@@ -164,6 +164,15 @@ export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKe
 }
 
 /**
+ * The session here that runs a Claude Project conversation, by its key (`remote.local`), among rows before oneRowPerCard
+ * folds it into that conversation's row: a run Orbit drives of it over the Claude app's own session, as the board keeps it.
+ */
+export function sessionRunningHere<T extends Pick<OutsideRow, 'kind' | 'cardKey' | 'remote'>>(rows: readonly T[], local: string | undefined): T | undefined {
+  const here = local ? rows.filter((r) => !r.remote && r.cardKey === local) : []
+  return here.find((r) => r.kind === 'run') ?? here[0]
+}
+
+/**
  * The board's cards, sorted for their columns (byBandThenNewest): every session family (sessionFamilies'
  * output over oneRowPerCard's rows, already filtered as the board shows it) on a card of its own unless its top session
  * is in one of Chad's groups; and a card for each group with a member here, lifted to its most pressing member

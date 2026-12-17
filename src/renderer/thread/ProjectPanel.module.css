@@ -230,3 +230,10 @@ button.heading:disabled {
   margin: 0;
   padding: 0 var(--padding-sm);
 }
+
+/* The laptop by a conversation that runs on this Mac. */
+.runsHere {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--fg-secondary);
+}

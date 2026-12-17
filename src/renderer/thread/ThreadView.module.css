@@ -390,3 +390,11 @@
 .crumbLink {
   min-width: 0;
 }
+
+/* "Runs on this Mac · Open the session": the way to the session here that runs a Claude Project conversation. */
+.runsHere {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin: 0;
+}

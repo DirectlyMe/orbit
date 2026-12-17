@@ -19,7 +19,7 @@ import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey } from '../shared/board'
+import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey, sessionRunningHere } from '../shared/board'
 import { familyMembers, familyOf, rowTitle, sideSessionsUnder } from '../shared/outside'
 import { sectionTodos } from '../shared/todos'
 import { ForYou } from './foryou/ForYou'
@@ -283,9 +283,16 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
   const viewedRemote = useMemo(() => (projectRowId ? boardRows.find((r) => r.id === projectRowId) : undefined), [boardRows, projectRowId])
+  // The session here that runs the conversation on screen, folded into its row on the board.
+  // Looked for among the sessions before the board folds them, since the board keeps only the conversation's row.
+  const viewedLocal = useMemo(
+    () => sessionRunningHere([...orbit.outside, ...orbit.sessionRows], viewedRemote?.remote?.local),
+    [orbit.outside, orbit.sessionRows, viewedRemote],
+  )
   // The Claude Project on screen, for its side panel: its name and every read thread.
   const projectsRead = claudeProjects.status?.state === 'ready' || claudeProjects.status?.state === 'error' ? claudeProjects.status : null
-  const viewedProjectName = projectsRead?.projects.find((p) => p.id === projectRef?.projectId)?.name ?? null
+  const viewedProject = projectsRead?.projects.find((p) => p.id === projectRef?.projectId)
+  const viewedProjectName = viewedProject?.name ?? null
   const openProjectConversation = (threadId: string | null) => projectRef && void orbit.select(claudeProjectView({ projectId: projectRef.projectId, threadId }))
   // The board rows with something unseen, as their cards say (read in Orbit counts: markSeen).
   const unseenRows = useMemo(() => new Set(claudeProjects.rows.filter((r) => r.seenAt === null).map((r) => r.id)), [claudeProjects.rows])
@@ -670,6 +677,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           needsYou={viewedRemote?.needsYou ?? false}
                           projectName={viewedProjectName}
                           onOpenProjectChat={() => openProjectConversation(null)}
+                          onOpenLocal={viewedLocal && (() => viewRow(viewedLocal))}
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
                           onRead={(upTo) => projectRowId && claudeProjects.markSeen(projectRowId, upTo)}
@@ -680,6 +688,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         key={view.ref.projectId}
                         projectId={view.ref.projectId}
                         threads={projectsRead?.threads ?? null}
+                        chatRunsHere={viewedProject?.localRef !== undefined}
                         openThreadId={view.ref.threadId}
                         unseen={projectUnseen}
                         now={now}
