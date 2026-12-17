@@ -235,6 +235,13 @@ describe('ClaudeProjectsService.resolveAsPerson', () => {
     expect(patches).toHaveLength(1)
   })
 
+  it('says a refusal claude.ai names in a sentence of its own', async () => {
+    const { s } = await resolving(async () => {
+      throw new ClaudeAiError('claude.ai did not allow it.', 409, 'channel_archived')
+    })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'This is archived on claude.ai, so its threads cannot change.' })
+  })
+
   it('changes nothing while off', async () => {
     const s = new ClaudeProjectsService({ makeReader: () => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }) })
     expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })

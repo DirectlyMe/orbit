@@ -20,6 +20,7 @@ import {
   type ClaudeProjectResolveResult,
   type ClaudeProjectSendResult,
   type ClaudeProjectThread,
+  type ClaudeProjectThreadRef,
   type ClaudeProjectThreadStatus,
   type ClaudeProjectsStatus,
 } from '../../shared/claudeProjects'
@@ -200,7 +201,7 @@ export class ClaudeProjectsService {
       const reply = ref.threadId ? { reply_to_message_id: ref.threadId } : {}
       answer = await this.reader.post(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/messages`, { client_message_id: clientMessageId, body, ...reply })
     } catch (err) {
-      const refusal = err instanceof ClaudeAiError && err.reason ? REFUSALS.get(err.reason) : undefined
+      const refusal = refusalOf(err)
       if (refusal) return { ok: false, error: REFUSED[refusal], refusal }
       return { ok: false, error: errorMessage(err), ...(err instanceof ClaudeAiError && err.unsure ? { unsure: true } : {}) }
     }
@@ -232,7 +233,7 @@ export class ClaudeProjectsService {
    * where it was, with why in one sentence, and is never tried again here. Once claude.ai has it, the projects are read
    * again for its status as claude.ai has it. Answers claude.ai's notice, with the words of its Undo; never rejects.
    */
-  async resolveAsPerson(ref: { projectId: string; threadId: string }, resolved: boolean): Promise<ClaudeProjectResolveResult> {
+  async resolveAsPerson(ref: ClaudeProjectThreadRef, resolved: boolean): Promise<ClaudeProjectResolveResult> {
     if (!this.reader) return { ok: false, error: CLAUDE_PROJECTS_OFF }
     const reader = this.reader
     const was = this.threadStatus(ref.threadId)
@@ -246,7 +247,8 @@ export class ClaudeProjectsService {
       if (was !== undefined && this.threadStatus(ref.threadId) === shown) this.setThreadStatus(ref.threadId, was)
       // Not answered, it may have gone through: a read says which.
       if (err instanceof ClaudeAiError && err.unsure) this.readAfterWrite()
-      return { ok: false, error: errorMessage(err) }
+      const refusal = refusalOf(err)
+      return { ok: false, error: refusal ? NOT_CHANGED[refusal] : errorMessage(err) }
     }
     this.readAfterWrite()
     return { ok: true, notice: parseUndoNotice(answer) }
@@ -257,16 +259,20 @@ export class ClaudeProjectsService {
     void (this.reading?.promise ?? Promise.resolve()).then(() => this.refresh())
   }
 
+  /** What was last read, while anything was. */
+  private lastRead(): Extract<ClaudeProjectsStatus, { threads: unknown }> | null {
+    const c = this.current
+    return c.state === 'ready' || c.state === 'error' ? c : null
+  }
+
   /** A read thread's status, or undefined when none by that id was read. */
   private threadStatus(threadId: string): ClaudeProjectThreadStatus | undefined {
-    const c = this.current
-    return c.state === 'ready' || c.state === 'error' ? c.threads.find((t) => t.id === threadId)?.status : undefined
+    return this.lastRead()?.threads.find((t) => t.id === threadId)?.status
   }
 
   private setThreadStatus(threadId: string, status: ClaudeProjectThreadStatus): void {
-    const c = this.current
-    if (c.state !== 'ready' && c.state !== 'error') return
-    this.set({ ...c, threads: c.threads.map((t) => (t.id === threadId ? { ...t, status } : t)) })
+    const read = this.lastRead()
+    if (read) this.set({ ...read, threads: read.threads.map((t) => (t.id === threadId ? { ...t, status } : t)) })
   }
 
   /** The reader, or a rejection with a sentence while off. */
@@ -324,7 +330,17 @@ const REFUSALS = new Map<string, ClaudeProjectRefusal>([
   ['projects_unavailable', 'unavailable'],
 ])
 
-/** Each refusal in one sentence. */
+/** The refusal claude.ai named in a failed write, when it is one a person can act on. */
+const refusalOf = (err: unknown): ClaudeProjectRefusal | undefined => (err instanceof ClaudeAiError && err.reason ? REFUSALS.get(err.reason) : undefined)
+
+/** Each refusal of a thread's change, in one sentence. */
+const NOT_CHANGED: Record<ClaudeProjectRefusal, string> = {
+  archived: 'This is archived on claude.ai, so its threads cannot change.',
+  plan: 'Your plan does not let Claude work in Projects, so nothing was changed.',
+  unavailable: 'Your organization has turned the Project coordinator off, so nothing was changed.',
+}
+
+/** Each refusal of a message in one sentence. */
 const REFUSED: Record<ClaudeProjectRefusal, string> = {
   archived: 'This is archived on claude.ai, so it takes no new messages.',
   plan: 'Your plan does not let Claude work in Projects, so the message was not sent.',

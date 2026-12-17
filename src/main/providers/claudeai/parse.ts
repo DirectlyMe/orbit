@@ -197,9 +197,9 @@ export function parseConversation(body: unknown, thread = false): ClaudeProjectC
  */
 export function parseUndoNotice(body: unknown): ClaudeProjectUndoNotice | null {
   const notice = isRecord(body) ? body['undo_notice'] : undefined
-  const text = isRecord(notice) ? titleLine(str(notice['text'])) : null
-  if (!isRecord(notice) || !text) return null
-  return { text, undoLabel: titleLine(str(notice['undo_label'])) ?? 'Undo', undoneText: titleLine(str(notice['undone_text'])) }
+  if (!isRecord(notice)) return null
+  const text = titleLine(str(notice['text']))
+  return text === null ? null : { text, undoLabel: titleLine(str(notice['undo_label'])) ?? 'Undo', undoneText: titleLine(str(notice['undone_text'])) }
 }
 
 /** claude.ai's answer to a sent message (`{message_id, thread_root_id, created_at, seq, deduplicated}`), as Orbit uses it. */

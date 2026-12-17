@@ -108,6 +108,9 @@ export interface ClaudeProjectConversationRef {
   threadId: string | null
 }
 
+/** One of a Claude Project's threads. */
+export type ClaudeProjectThreadRef = ClaudeProjectConversationRef & { threadId: string }
+
 /**
  * One message of a conversation as claude.ai shows it: a person's (`person`) or Claude's. `links` are what Claude
  * attached (a pull request, a doc); `files` are the names of attached files. Claude.ai's own notices (status checklists,
