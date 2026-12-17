@@ -46,7 +46,8 @@ function useSubagents(bridge: OrbitBridge, session: SessionRef, reads: boolean):
   // A new object for the same session is no new read; a read that finds nothing new changes nothing.
   const read = useCallback(async () => {
     const next = await bridge.sessions.subagents({ type, id } as SessionRef)
-    setAgents((last) => keep(last ?? undefined, next))
+    // A read that failed says nothing of them: what was shown stays.
+    if (next) setAgents((last) => keep(last ?? undefined, next))
   }, [bridge, type, id])
   const working = !!agents?.some((s) => s.status === 'working')
   usePollWhileShown(reads ? read : null, working ? SUBAGENTS_POLL_MS : SUBAGENTS_IDLE_POLL_MS)

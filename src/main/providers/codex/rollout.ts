@@ -34,10 +34,10 @@ const LIFECYCLE: Record<string, 'start' | 'end'> = { task_started: 'start', task
  * Chad's, or it has none yet. With it, what its newest reasoning summary is about (SessionStep.thought) when nothing
  * was written after it; a step with only that thought while the turn shows nothing else. Reads the file's last
  * ROLLOUT_TAIL_BYTES back from the end, and once more its last ROLLOUT_WIDE_BYTES when that tail holds neither a
- * lifecycle event nor a step; a tail with no lifecycle event at all is a turn still writing its output, so open. Read
- * only.
+ * lifecycle event nor a step; a tail with no lifecycle event at all is a turn still writing its output, so open, and a
+ * whole rollout with none has `started` no turn. Read only.
  */
-export async function rolloutLastTurn(path: string): Promise<{ open: boolean; aborted: boolean; step: SessionStep | null } | null> {
+export async function rolloutLastTurn(path: string): Promise<{ open: boolean; started: boolean; aborted: boolean; step: SessionStep | null } | null> {
   const tail = await readTailLines(path, ROLLOUT_TAIL_BYTES)
   if (!tail) return null
   let turn = lastTurn(tail.lines)
@@ -48,7 +48,9 @@ export async function rolloutLastTurn(path: string): Promise<{ open: boolean; ab
   }
   // With no lifecycle event, open or not is the first tail's to say: a wider read only looks further back for a step.
   const open = turn.lifecycle ? turn.lifecycle === 'start' : tail.truncated
-  return { open, aborted: !open && turn.aborted, step: open ? thoughtStep(turn.step, turn.thought) : null }
+  // A whole rollout with no lifecycle event has started no turn yet (a child just spawned, its first turn to come).
+  const started = turn.lifecycle !== null || tail.truncated
+  return { open, started, aborted: !open && turn.aborted, step: open ? thoughtStep(turn.step, turn.thought) : null }
 }
 
 /** A Codex rollout's last turn while it is still open, with its latest step (rolloutLastTurn); null once it ended. */

@@ -49,7 +49,12 @@ const codex: CodexCaller = {
     if (method !== 'thread/list') throw new Error(`unexpected ${method}`)
     const p = params as ThreadListParams
     asked.push(p)
-    const matching = children.filter((c) => c.parent === p.parentThreadId && c.archived === !!p.archived).map((c) => c.thread)
+    const under = (c: Child): boolean => {
+      if (p.parentThreadId) return c.parent === p.parentThreadId
+      const parent = children.find((o) => o.thread.id === c.parent)
+      return c.parent === p.ancestorThreadId || (parent !== undefined && under(parent))
+    }
+    const matching = children.filter((c) => under(c) && c.archived === !!p.archived).map((c) => c.thread)
     const start = p.cursor ? Number(p.cursor) : 0
     const end = start + pageSize
     const page: ThreadListResponse = { data: matching.slice(start, end), readStates: null, nextCursor: end < matching.length ? String(end) : null, backwardsCursor: null }
@@ -82,7 +87,7 @@ function spawn(
   parent: string,
   id: string,
   lines: string[] | null,
-  names: { nickname?: string | null; role?: string | null; name?: string | null; preview?: string; archived?: boolean; createdAt?: number } = {},
+  names: { nickname?: string | null; role?: string | null; name?: string | null; preview?: string; archived?: boolean; createdAt?: number; depth?: number } = {},
 ): string {
   const path = rolloutOf(id)
   if (lines) writeFileSync(path, lines.join('\n') + '\n')
@@ -92,7 +97,7 @@ function spawn(
     path: lines ? path : null,
     createdAt: names.createdAt ?? CREATED,
     updatedAt: CREATED + 60,
-    source: { subAgent: { thread_spawn: { parent_thread_id: parent, depth: 1, agent_path: null, agent_nickname: null, agent_role: null } } },
+    source: { subAgent: { thread_spawn: { parent_thread_id: parent, depth: names.depth ?? 1, agent_path: null, agent_nickname: null, agent_role: null } } },
     agentNickname: names.nickname === undefined ? 'Euler' : names.nickname,
     agentRole: names.role ?? null,
     name: names.name ?? null,
@@ -430,18 +435,19 @@ describe('sub-agent jobs of an outside Codex thread whose children cannot be lis
 })
 
 describe('readCodexSubagents', () => {
-  const longAgo = () => (Date.now() - SUBAGENT_QUIET_MS - 60_000) / 1000
   const ABORTED = [...RUNNING, event('turn_aborted')]
 
   it("reads every spawned child of the session, running or not, newest started first, and none of another thread's", async () => {
     spawn(PARENT, child(1), RUNNING, { createdAt: CREATED + 1 })
     spawn(PARENT, child(2), FINISHED, { createdAt: CREATED + 2 })
     spawn(PARENT, child(3), ABORTED, { createdAt: CREATED + 3 })
+    // Open but quiet past the rule the Claude reads share (subagentAtWork), with its session quiet too.
     const cut = spawn(PARENT, child(4), RUNNING, { createdAt: CREATED + 4 })
-    utimesSync(cut, longAgo(), longAgo())
+    const old = (Date.now() - 7 * 3_600_000) / 1000
+    utimesSync(cut, old, old)
     spawn(PARENT, child(5), FINISHED, { createdAt: CREATED + 5, archived: true })
     spawn(OTHER_PARENT, child(6), RUNNING)
-    const read = await readCodexSubagents(codex, PARENT)
+    const read = await readCodexSubagents(codex, PARENT, null)
     expect(read.map((s) => [s.id, s.status])).toEqual([
       [child(5), 'finished'],
       [child(4), 'unfinished'],
@@ -452,7 +458,7 @@ describe('readCodexSubagents', () => {
     expect(read.at(-1)).toMatchObject({ name: 'Euler', step: { tool: { name: 'exec_command', summary: 'pnpm test' } }, depth: 1, workflowRunId: null })
     expect(read[0]!.step).toBeNull()
     // Asked of the index for spawned children only, archived and not: never Codex's review, compaction or guardian threads.
-    for (const p of asked) expect(p).toMatchObject({ parentThreadId: PARENT, sourceKinds: ['subAgentThreadSpawn'], useStateDbOnly: true })
+    for (const p of asked) expect(p).toMatchObject({ ancestorThreadId: PARENT, sourceKinds: ['subAgentThreadSpawn'], useStateDbOnly: true })
     expect(asked.map((p) => !!p.archived).sort()).toEqual([false, true])
   })
 
@@ -461,11 +467,33 @@ describe('readCodexSubagents', () => {
     writeFileSync(path + '.zst', zstdCompressSync(Buffer.from(FINISHED.join('\n') + '\n')))
     rmSync(path)
     spawn(PARENT, child(2), null)
-    expect((await readCodexSubagents(codex, PARENT)).map((s) => [s.id, s.status])).toEqual([[child(1), 'finished']])
+    expect((await readCodexSubagents(codex, PARENT, null)).map((s) => [s.id, s.status])).toEqual([[child(1), 'finished']])
+  })
+
+  it("reads sub-agents spawned by its sub-agents too, with their depth", async () => {
+    spawn(PARENT, child(1), FINISHED, { createdAt: CREATED + 1 })
+    spawn(child(1), child(2), FINISHED, { createdAt: CREATED + 2, depth: 2 })
+    expect((await readCodexSubagents(codex, PARENT, null)).map((s) => [s.id, s.depth])).toEqual([[child(2), 2], [child(1), 1]])
+  })
+
+  it('reads a child that has started no turn yet as working while fresh, never as finished', async () => {
+    const meta = JSON.stringify({ timestamp: '2026-12-04T10:00:00.000Z', type: 'session_meta', payload: { id: child(1) } })
+    const path = spawn(PARENT, child(1), [meta])
+    expect((await readCodexSubagents(codex, PARENT, null)).map((s) => s.status)).toEqual(['working'])
+    const old = (Date.now() - 7 * 3_600_000) / 1000
+    utimesSync(path, old, old)
+    expect((await readCodexSubagents(codex, PARENT, null)).map((s) => s.status)).toEqual(['unfinished'])
+  })
+
+  it("keeps a quiet sub-agent at work while its session is active, as the Claude reads do", async () => {
+    const path = spawn(PARENT, child(1), RUNNING)
+    const hourAgo = (Date.now() - 3_600_000) / 1000
+    utimesSync(path, hourAgo, hourAgo)
+    expect((await readCodexSubagents(codex, PARENT, new Date().toISOString())).map((s) => s.status)).toEqual(['working'])
   })
 
   it('has none for a session that spawned none', async () => {
-    expect(await readCodexSubagents(codex, PARENT)).toEqual([])
+    expect(await readCodexSubagents(codex, PARENT, null)).toEqual([])
   })
 })
 

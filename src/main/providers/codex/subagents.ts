@@ -2,13 +2,14 @@ import { stat } from 'node:fs/promises'
 import { errorMessage } from '../../../shared/errors'
 import { pageOf } from '../../../shared/pages'
 import { OUTSIDE_STALE_AFTER_MS } from '../../../shared/status'
-import { SUBAGENT_PAGE_ITEMS, type Subagent, type SubagentPage, type SubagentStatus } from '../../../shared/subagents'
+import { SUBAGENT_PAGE_ITEMS, subagentAtWork, type Subagent, type SubagentPage, type SubagentStatus } from '../../../shared/subagents'
 import type { BackgroundJob } from '../../../shared/types'
 import { isMissing } from '../../fsErrors'
 import { recordOnDisk } from '../../outside/sources/records'
 import { parseCodexThread } from '../../outside/thread/codex'
 import { isCompressedRecord, readThreadRecord } from '../../outside/thread/tail'
 import { mapLimited } from '../../skills/common'
+import { remember } from '../claude/jobs'
 import { CODEX_PAGE_SIZE, codexThreadPages, type CodexCaller } from './pages'
 import type { SubAgentSource } from './protocol/SubAgentSource'
 import type { Thread } from './protocol/v2/Thread'
@@ -42,9 +43,11 @@ function logOnce(message: string): void {
  * failure is logged once.
  */
 export async function codexSubagentJobs(codex: CodexCaller, parentThreadId: string, now = Date.now()): Promise<BackgroundJob[] | null> {
-  let children: Thread[]
+  const children: Thread[] = []
   try {
-    children = await spawnedChildren(codex, parentThreadId, false)
+    // modelProviders []: every provider's, so a session on OpenRouter (its own model provider) has its sub-agents listed too.
+    const params = { parentThreadId, sourceKinds: ['subAgentThreadSpawn' as const], useStateDbOnly: true, limit: CODEX_PAGE_SIZE, modelProviders: [] }
+    for await (const page of codexThreadPages(codex, params)) children.push(...page)
   } catch (err) {
     logOnce(`could not list the codex sub-agents of thread ${parentThreadId}: ${errorMessage(err)}`)
     return null
@@ -80,23 +83,48 @@ async function runningJob(child: Thread, now: number): Promise<BackgroundJob | n
 }
 
 /**
- * The `thread_spawn` sub-agents the app-server lists for a thread, from its index alone (no rollout scan): the archived
- * ones when `archived`, else the rest (thread/list gives one or the other). Spawned ones only: Codex's own review,
- * compaction and guardian threads are not work the session handed out. Throws when the listing fails.
+ * Every thread thread/list gives for `params`, archived or not, each once: it gives one or the other per call, and Codex
+ * archives a session's sub-agents with the session. Throws when either listing fails.
  */
-async function spawnedChildren(codex: CodexCaller, parentThreadId: string, archived: boolean): Promise<Thread[]> {
-  const children: Thread[] = []
-  // modelProviders []: every provider's, so a session on OpenRouter (its own model provider) has its sub-agents listed too.
-  const params: Omit<ThreadListParams, 'cursor'> = {
-    parentThreadId,
-    sourceKinds: ['subAgentThreadSpawn'],
-    useStateDbOnly: true,
-    limit: CODEX_PAGE_SIZE,
-    modelProviders: [],
-    ...(archived ? { archived: true } : {}),
+export async function listArchivedAndNot(codex: CodexCaller, params: Omit<ThreadListParams, 'cursor' | 'archived'>): Promise<Thread[]> {
+  const listing = async (archived: boolean): Promise<Thread[]> => {
+    const threads: Thread[] = []
+    for await (const page of codexThreadPages(codex, { ...params, archived })) threads.push(...page)
+    return threads
   }
-  for await (const page of codexThreadPages(codex, params)) children.push(...page)
-  return children
+  return [...new Map((await Promise.all([listing(false), listing(true)])).flat().map((t) => [t.id, t])).values()]
+}
+
+/**
+ * Of threads listed under `nativeRef`, the ones in its own lineage, in the order they join: a thread joins once its
+ * parent has (or when it names none, as the server listed it under this session), grown until it takes in no more. A
+ * thread under a descendant outside the listing (an interactive thread with a parent, which has its own card) is that
+ * thread's, so it is left out.
+ */
+export function inLineage(threads: readonly Thread[], nativeRef: string): Thread[] {
+  const lineage = new Set([nativeRef])
+  const joinedAll: Thread[] = []
+  let left = threads
+  for (;;) {
+    const joined = left.filter((t) => t.parentThreadId === null || lineage.has(t.parentThreadId))
+    if (!joined.length) return joinedAll
+    for (const t of joined) lineage.add(t.id)
+    joinedAll.push(...joined)
+    left = left.filter((t) => !lineage.has(t.id))
+  }
+}
+
+/**
+ * The `thread_spawn` sub-agents of a thread at any depth (a sub-agent's own included), archived or not, from the
+ * app-server's index alone (no rollout scan). Spawned ones only: Codex's own review, compaction and guardian threads
+ * are not work the session handed out. Throws when the listing fails.
+ */
+async function spawnedDescendants(codex: CodexCaller, nativeRef: string): Promise<Thread[]> {
+  // modelProviders []: every provider's, so a session on OpenRouter (its own model provider) has its sub-agents listed too.
+  const listed = await listArchivedAndNot(codex, { ancestorThreadId: nativeRef, sourceKinds: ['subAgentThreadSpawn'], useStateDbOnly: true, limit: CODEX_PAGE_SIZE, modelProviders: [] })
+  const found = inLineage(listed, nativeRef)
+  for (const t of found) if (t.path) remember(childPaths, `${nativeRef}/${t.id}`, t.path)
+  return found
 }
 
 /** A child's name as Codex gives it: its nickname, role or name, else its task's first line; null when it has none. */
@@ -110,51 +138,59 @@ function spawnDepth(child: Thread): number {
   return sub !== null && typeof sub === 'object' && 'thread_spawn' in sub ? sub.thread_spawn.depth : 1
 }
 
-/** Every spawned sub-agent of a thread, archived or not (Codex archives a session's sub-agents with it), each once. */
-async function everyChild(codex: CodexCaller, parentThreadId: string): Promise<Thread[]> {
-  const [live, archived] = await Promise.all([spawnedChildren(codex, parentThreadId, false), spawnedChildren(codex, parentThreadId, true)])
-  return [...new Map([...live, ...archived].map((t) => [t.id, t])).values()]
-}
-
 /** How many sub-agents' rollouts are looked at at once. */
 const READ_AT_ONCE = 16
 
+/** Each listed sub-agent's rollout path, by `<session>/<sub-agent>`, so a page of it is read without listing again. */
+const childPaths = new Map<string, string>()
+
+/** Where a sub-agent whose turn ended stands, by its rollout's path on disk, as of that rollout's mtime: read once. */
+const ended = new Map<string, { mtimeMs: number; status: SubagentStatus }>()
+
 /**
  * Read only, for one open session (never the board's scan): every `thread_spawn` sub-agent of Codex thread
- * `parentThreadId`, newest started first. The app-server lists them from its index, as the background jobs list does;
- * then each rollout is stat'd and its tail read (rolloutLastTurn). A child is working while its last turn is open and
- * its rollout was written within SUBAGENT_QUIET_MS (the jobs list's rule), unfinished when its turn is open but quiet
- * past that, stopped when its turn was aborted, else finished. Codex compresses a rollout only once its thread is done,
- * so a compressed one is finished without being decompressed. A child with no rollout on disk (ephemeral, or gone) is
- * left out: there is nothing to open. A listing that fails throws (the caller reports it); a rollout Orbit cannot read
- * is left out alone, logged once.
+ * `nativeRef`, at any depth, newest started first. The app-server lists them from its index, as the background jobs
+ * list does; then each rollout is stat'd and, unless its last read found its turn ended and it has not been written
+ * since, its tail read (rolloutLastTurn). One whose turn is open, or that has started none yet, is working while it or
+ * its session (written at `sessionActiveAt`) was active lately (subagentAtWork, the rule the Claude reads and the
+ * background jobs list share), else unfinished; one whose turn was aborted is stopped; else finished. Codex compresses a
+ * rollout only once its thread is done, so a compressed one is finished without being decompressed. A child with no
+ * rollout on disk (ephemeral, or gone) is left out: there is nothing to open. A listing that fails throws (the caller
+ * keeps what it showed); a rollout Orbit cannot read is left out alone, logged once.
  */
-export async function readCodexSubagents(codex: CodexCaller, parentThreadId: string, now = Date.now()): Promise<Subagent[]> {
-  const children = await everyChild(codex, parentThreadId)
-  const read = await mapLimited(children, READ_AT_ONCE, (c) => subagentOf(c, now))
+export async function readCodexSubagents(codex: CodexCaller, nativeRef: string, sessionActiveAt: string | null, now = Date.now()): Promise<Subagent[]> {
+  const children = await spawnedDescendants(codex, nativeRef)
+  const read = await mapLimited(children, READ_AT_ONCE, (c) => subagentOf(c, sessionActiveAt, now))
   return read.filter((s): s is Subagent => s !== null).sort((a, b) => Date.parse(b.startedAt!) - Date.parse(a.startedAt!))
 }
 
-async function subagentOf(child: Thread, now: number): Promise<Subagent | null> {
+async function subagentOf(child: Thread, sessionActiveAt: string | null, now: number): Promise<Subagent | null> {
   if (!child.path) return null
   try {
     const { path, mtimeMs } = await recordOnDisk(child.path)
     if (mtimeMs === null) return null
+    const lastActiveAt = new Date(mtimeMs).toISOString()
     let status: SubagentStatus = 'finished'
     let step: Subagent['step'] = null
-    if (!isCompressedRecord(path)) {
+    const known = ended.get(path)
+    if (known?.mtimeMs === mtimeMs) status = known.status
+    else if (!isCompressedRecord(path)) {
       const turn = await rolloutLastTurn(path)
       if (!turn) return null
-      const fresh = now - mtimeMs <= SUBAGENT_QUIET_MS
-      status = turn.open ? (fresh ? 'working' : 'unfinished') : turn.aborted ? 'stopped' : 'finished'
-      if (status === 'working') step = turn.step
+      if (turn.open || !turn.started) {
+        status = subagentAtWork(lastActiveAt, sessionActiveAt, now) ? 'working' : 'unfinished'
+        if (status === 'working') step = turn.step
+      } else {
+        status = turn.aborted ? 'stopped' : 'finished'
+        remember(ended, path, { mtimeMs, status })
+      }
     }
     return {
       id: child.id,
       name: childName(child) ?? 'Sub-agent',
       status,
       startedAt: new Date(child.createdAt * 1000).toISOString(),
-      lastActiveAt: new Date(mtimeMs).toISOString(),
+      lastActiveAt,
       step,
       workflowRunId: null,
       depth: spawnDepth(child),
@@ -167,13 +203,24 @@ async function subagentOf(child: Thread, now: number): Promise<Subagent | null> 
 
 /**
  * Read only: a page of one spawned sub-agent's conversation (SubagentPage), its rollout read as a session's is (plain
- * or compressed: readThreadRecord); null when `id` is not a sub-agent of `parentThreadId`, or has no rollout on disk.
+ * or compressed: readThreadRecord); null when `id` is not a sub-agent of `nativeRef`, or has no rollout on disk. Its
+ * path is the one the last listing gave, unless nothing is there now, when it is listed again.
  */
-export async function readCodexSubagentPage(codex: CodexCaller, parentThreadId: string, id: string, cursor: string | null): Promise<SubagentPage | null> {
-  const child = (await everyChild(codex, parentThreadId)).find((t) => t.id === id)
-  if (!child?.path) return null
-  const { path, mtimeMs } = await recordOnDisk(child.path)
-  if (mtimeMs === null) return null
+export async function readCodexSubagentPage(codex: CodexCaller, nativeRef: string, id: string, cursor: string | null): Promise<SubagentPage | null> {
+  const key = `${nativeRef}/${id}`
+  const found = async (): Promise<string | null> => {
+    const listed = childPaths.get(key)
+    if (!listed) return null
+    const { path, mtimeMs } = await recordOnDisk(listed)
+    return mtimeMs === null ? null : path
+  }
+  // A path the last listing gave can have moved since (Codex moves a rollout when it archives the thread): list again.
+  let path = await found()
+  if (!path) {
+    await spawnedDescendants(codex, nativeRef)
+    path = await found()
+  }
+  if (!path) return null
   const record = await readThreadRecord(path, parseCodexThread)
   return record && pageOf(record.thread.items, cursor, SUBAGENT_PAGE_ITEMS)
 }
