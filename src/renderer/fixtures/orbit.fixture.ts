@@ -2326,7 +2326,8 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
   const threads = [
     thread('cmsg_fixture_1', 'Pick the invoice PDF layout', 'needs_input', 6, { hasUnread: true }),
     thread('cmsg_fixture_2', 'Migrate the tax table', 'failed', 20, { hasUnread: true }),
-    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2, { latestLine: 'Running the webhook tests against the Stripe test account', pullRequests: prs(412) }),
+    // The Claude app runs this one on this Mac: its session (webhookHere) folds into it on the board.
+    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2, { localRef: 'fixture-webhook', latestLine: 'Running the webhook tests against the Stripe test account', pullRequests: prs(412) }),
     thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90, { latestLine: 'Drafted three versions of the pricing page copy' }),
     thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5, { pullRequests: prs(398, 401) }),
   ]
@@ -2361,7 +2362,20 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
       artifact('fixture-pricing', 'Pricing page draft', 60 * 30),
     ],
   }
-  return { ...seed, claudeProjects, claudeProjectConversations, claudeProjectArtifacts, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
+  const webhookHere: OutsideRow = {
+    id: 'fixture-webhook', kind: 'outside', provider: 'claude', title: 'Wire the Stripe webhook', sync: null, firstMessage: 'Wire the Stripe webhook',
+    folder: '~/work/billing', extraFolders: [], lastActivityAt: ago(2), lastTurn: 'in_progress', recordActivityAt: ago(2), processRunning: null,
+    opensIn: 'claude', resumeCommand: resumeCommand({ provider: 'claude' }, 'fixture-webhook'), needsYou: false, seenAt: null, markedDoneAt: null,
+    parentId: null, cardKey: sessionCardKey('claude', 'fixture-webhook'),
+  }
+  return {
+    ...seed,
+    outside: [...(seed.outside ?? []), webhookHere],
+    claudeProjects,
+    claudeProjectConversations,
+    claudeProjectArtifacts,
+    settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' },
+  }
 }
 
 /** The OpenRouter run `?openrouter=key` adds: a Codex session on Auto Code, billed by OpenRouter. */

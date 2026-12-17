@@ -170,6 +170,22 @@ describe("RemoteThreadView's way back", () => {
     expect(onOpenProjectChat).toHaveBeenCalled()
   })
 
+  it('leads to the session on this Mac that runs the conversation, and says nothing of it when none does', async () => {
+    const onOpenLocal = vi.fn()
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    const { rerender } = render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} runsHere onOpenLocal={onOpenLocal} />)
+    expect(await screen.findByText('Message a')).toBeInTheDocument()
+    expect(screen.getByText(/Runs on this Mac/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open the session' }))
+    expect(onOpenLocal).toHaveBeenCalledOnce()
+    // Not listed in Orbit yet: it says so, with nothing to open.
+    rerender(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} runsHere />)
+    expect(screen.getByText(/Runs on this Mac/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open the session' })).toBeNull()
+    rerender(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    expect(screen.queryByText(/Runs on this Mac/)).toBeNull()
+  })
+
   it('shows no breadcrumb on the project chat itself', async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} projectName="Ship billing" onOpenProjectChat={vi.fn()} onBack={vi.fn()} onOpenExternal={vi.fn()} />)

@@ -1,5 +1,5 @@
-import { Search, Tag, Text, VisuallyHidden } from '@orbit/design-system'
-import { ChevronRight, GitPullRequest, MessageSquare } from 'lucide-react'
+import { HoverTooltip, Search, Tag, Text, VisuallyHidden } from '@orbit/design-system'
+import { ChevronRight, GitPullRequest, Laptop, MessageSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   claudeProjectThreadGroups,
@@ -20,6 +20,8 @@ export interface ProjectPanelProps {
   projectId: string
   /** Every read thread (the panel keeps the project's own); null until Claude Projects are first read. */
   threads: readonly ClaudeProjectThread[] | null
+  /** Whether a session on this Mac runs the project chat (its coordinator). */
+  chatRunsHere?: boolean
   /** The thread open beside the panel, or null for the project chat. */
   openThreadId: string | null
   /** Whether the project chat, or a thread by id, has something not yet seen. */
@@ -42,7 +44,7 @@ const NEW_MS = 24 * 60 * 60_000
  * titles, then its threads grouped as claude.ai groups them (claudeProjectThreadGroups), the ones that are over folded.
  * Opening a row changes only the conversation beside it: the panel stays where it is.
  */
-export function ProjectPanel({ projectId, threads, openThreadId, unseen, now, onOpen, readArtifacts, onOpenExternal }: ProjectPanelProps) {
+export function ProjectPanel({ projectId, threads, chatRunsHere = false, openThreadId, unseen, now, onOpen, readArtifacts, onOpenExternal }: ProjectPanelProps) {
   const [query, setQuery] = useState('')
   const artifacts = useProjectArtifacts(readArtifacts, projectId)
   const groups = useMemo(() => claudeProjectThreadGroups(threads ?? [], projectId, query), [threads, projectId, query])
@@ -56,6 +58,7 @@ export function ProjectPanel({ projectId, threads, openThreadId, unseen, now, on
         <Text variant="body-emphasis-sm" as="span" tone="inherit" className={styles.grow}>
           Project chat
         </Text>
+        {chatRunsHere && <RunsHere />}
         {unseen(null) && <Unseen />}
       </button>
       {artifacts && artifacts.length > 0 && (
@@ -82,6 +85,15 @@ export function ProjectPanel({ projectId, threads, openThreadId, unseen, now, on
         )}
       </div>
     </aside>
+  )
+}
+
+/** A laptop for a conversation a session on this Mac runs, as Claude Desktop marks it. */
+function RunsHere() {
+  return (
+    <HoverTooltip content="Runs on this Mac" inline focusable={false} role="img" aria-label="Runs on this Mac" className={styles.runsHere}>
+      <Laptop size={12} aria-hidden />
+    </HoverTooltip>
   )
 }
 
@@ -174,6 +186,7 @@ function ThreadRow({
             <Text variant="body-sm" as="span" tone="inherit" className={styles.title} data-unseen={unseen || undefined}>
               {thread.title}
             </Text>
+            {thread.localRef && <RunsHere />}
             {unseen && <Unseen />}
             {thread.lastActivityAt && (
               <Text variant="body-xs" as="span" tone="tertiary" className={styles.age}>

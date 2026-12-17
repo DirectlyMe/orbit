@@ -112,6 +112,13 @@ describe('ProjectPanel', () => {
     expect(onOpenExternal).toHaveBeenLastCalledWith('https://claude.ai/code/project/chan_a')
   })
 
+  it('marks a thread, and the project chat, that a session on this Mac runs', () => {
+    const here = THREADS.map((t) => (t.id === 't1' ? { ...t, localRef: 'sess-1' } : t))
+    panel(null, undefined, { threads: here, chatRunsHere: true })
+    const marked = screen.getAllByRole('button').filter((b) => within(b).queryByRole('img', { name: 'Runs on this Mac' }))
+    expect(marked.map((b) => b.textContent)).toEqual(['Project chat', expect.stringContaining(THREADS.find((t) => t.id === 't1')!.title)])
+  })
+
   it('shows no artifacts strip, and nothing in place of a latest line or pull requests, when there are none', async () => {
     const readArtifacts = vi.fn(async () => [])
     panel(null, undefined, { readArtifacts })
