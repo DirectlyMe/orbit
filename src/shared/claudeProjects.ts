@@ -182,9 +182,6 @@ export type ClaudeProjectSessionChange = { model: string } | { effort: string }
  */
 export type ClaudeProjectSessionChangeResult = { ok: true; settings: ClaudeProjectSessionSettings | null } | { ok: false; error: string }
 
-/** A claude.ai model id without its context suffix (`claude-opus-5-5[1m]` → `claude-opus-5-5`): Orbit's catalog id. */
-export const baseModelId = (id: string): string => id.replace(/\[[^\]]*\]$/, '')
-
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
 export interface ClaudeProjectConversation {
   messages: ClaudeProjectMessage[]

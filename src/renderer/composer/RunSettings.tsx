@@ -42,29 +42,21 @@ export type RunSettingChanges = Pick<OrbitBridge['runs'], 'setFast' | 'setEffort
 export function runAgent(run: Run | null | undefined, changes: RunSettingChanges, shown: Record<string, boolean> = {}): RunAgent | undefined {
   if (!run || !controllable(run)) return undefined
   const { provider } = run
+  const own = findModel(run.model, provider)
+  const listed = (id: string) => {
+    const model = findModel(id, provider)
+    return model !== undefined && (model === own || modelShown(model, shown))
+  }
   return {
     provider,
     model: run.model,
     fast: run.fast,
     effort: run.effort,
-    models: pickableModels(run, shown),
+    models: switchableModels(run).filter(listed),
     onFast: (f) => changes.setFast(run.id, f),
     onEffort: (e) => changes.setEffort(run.id, e),
     onModel: (m) => changes.setModel(run.id, m),
   }
-}
-
-/**
- * The models a session on `run.model` may switch to (switchableModels) that Chad's checklist shows (`shown`, useModels:
- * modelShown), its own among them.
- */
-export function pickableModels(run: Parameters<typeof switchableModels>[0], shown: Record<string, boolean>): string[] {
-  const own = findModel(run.model, run.provider)
-  const listed = (id: string) => {
-    const model = findModel(id, run.provider)
-    return model !== undefined && (model === own || modelShown(model, shown))
-  }
-  return switchableModels(run).filter(listed)
 }
 
 /**

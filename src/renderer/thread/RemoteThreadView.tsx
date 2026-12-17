@@ -12,16 +12,15 @@ import {
   type ClaudeProjectMessage,
   type ClaudeProjectSendResult,
   type ClaudeProjectSessionSettings,
-  baseModelId,
 } from '../../shared/claudeProjects'
-import { findModel, modelLabel } from '../../shared/models'
+import { baseModelId, listedModels, modelLabel } from '../../shared/models'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useAction } from '../state/useAction'
 import { useModels } from '../state/useModels'
 import { useSessionSettings } from '../state/useSessionSettings'
-import { pickableModels, RunSettings, type RunAgent } from '../composer/RunSettings'
+import { RunSettings, type RunAgent } from '../composer/RunSettings'
 import { Item, nearEnd, PendingUserMessage } from './ThreadView'
 import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
 import { DeliveryActions } from './DeliveryActions'
@@ -453,7 +452,7 @@ function SessionSettings({
     model,
     fast: false,
     effort: settings.effort,
-    models: findModel(model, 'claude') ? pickableModels({ origin: 'orbit', model, provider: 'claude', outside: null }, shown) : [],
+    models: listedModels('claude', shown, model).map((m) => m.id),
     onModel: (m) => (m === model ? Promise.resolve() : onChange({ model: m })),
     onEffort: (e) => (e === settings.effort ? Promise.resolve() : onChange({ effort: e })),
   }

@@ -25,21 +25,21 @@ export function useSessionSettings(
 
   const change = useCallback(
     async (change: ClaudeProjectSessionChange) => {
-      const before = settings
+      let before: ClaudeProjectSessionSettings | null = null
+      setSettings((s) => ((before = s), s && { ...s, ...change }))
       picking.current++
-      setSettings((s) => s && { ...s, ...change })
       try {
-        const result = await bridge.claudeProjects.changeSession({ projectId, threadId }, change).catch((err: unknown) => ({ ok: false as const, error: errorMessage(err) }))
-        if (!result.ok) {
-          setSettings(before)
-          throw new Error(result.error)
-        }
+        const result = await bridge.claudeProjects.changeSession({ projectId, threadId }, change)
+        if (!result.ok) throw new Error(result.error)
         if (result.settings) setSettings(result.settings)
+      } catch (err) {
+        setSettings(before)
+        throw new Error(errorMessage(err))
       } finally {
         picking.current--
       }
     },
-    [bridge, projectId, threadId, settings],
+    [bridge, projectId, threadId],
   )
   return { settings, change }
 }

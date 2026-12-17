@@ -29,7 +29,7 @@ import {
   type ClaudeProjectsStatus,
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
-import { findModel, PROVIDER_EFFORTS } from '../../shared/models'
+import { PROVIDER_EFFORTS, providerCatalog } from '../../shared/models'
 import { isUuid } from '../../shared/guards'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient, ClaudeAiError } from '../providers/claudeai/client'
@@ -289,8 +289,7 @@ export class ClaudeProjectsService {
     const reader = this.reader
     let request: Record<string, unknown>
     if ('model' in change) {
-      const model = findModel(change.model, 'claude')
-      if (!model || model.provider !== 'claude' || model.retired || model.route || model.id !== change.model) return { ok: false, error: 'Orbit does not know that model, so nothing was changed.' }
+      if (!providerCatalog('claude').some((m) => m.id === change.model && !m.retired)) return { ok: false, error: 'Orbit does not know that model, so nothing was changed.' }
       request = { subtype: 'set_model', model: change.model }
     } else {
       if (!PROVIDER_EFFORTS.claude.includes(change.effort)) return { ok: false, error: 'Orbit does not know that effort, so nothing was changed.' }
