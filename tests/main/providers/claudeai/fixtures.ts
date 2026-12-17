@@ -109,3 +109,20 @@ export const TIMELINE_PAGE = {
   ],
   linked_sessions: [],
 }
+
+/** `POST /v1/code/channels/{id}/messages`'s answer, as recorded 2026-12-17 (ids replaced): a new top-level message. */
+export const SENT = {
+  message_id: 'cmsg_sent1',
+  thread_root_id: 'cmsg_sent1',
+  created_at: '2026-12-17T19:20:01.482913Z',
+  seq: '57',
+  deduplicated: false,
+  attestation_feedback: null,
+}
+
+/** claude.ai's error answer, as recorded 2026-12-17, with the refusal `reason` it names. */
+export const refusal = (reason: string) => ({
+  type: 'error',
+  error: { type: 'invalid_request_error', message: `Refused: ${reason}`, reason },
+  request_id: 'req_011CXample',
+})

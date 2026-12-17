@@ -277,7 +277,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const projectRef = view.kind === 'claude-project' ? view.ref : null
   const projectRowId = projectRef && claudeProjectRowId(projectRef)
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
-  // A Claude Project's coordinator or thread (remote) opens its conversation, read only.
+  // A Claude Project's coordinator or thread (remote) opens its conversation.
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
@@ -677,6 +677,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           title={viewedRemote?.title ?? null}
                           url={claudeProjectUrl(view.ref)}
                           needsYou={viewedRemote?.needsYou ?? false}
+                          // Not yet read as live (the projects not read, or it is archived): no message box.
+                          archived={viewedProject?.archivedAt !== null}
                           projectName={viewedProjectName}
                           onOpenProjectChat={() => openProjectConversation(null)}
                           runsHere={viewedLocalKey !== undefined}

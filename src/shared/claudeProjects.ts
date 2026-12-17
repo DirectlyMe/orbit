@@ -111,6 +111,27 @@ export interface ClaudeProjectMessage {
   files: string[]
 }
 
+/** The longest message Orbit sends to a Claude Project, in characters: claude.ai publishes no limit of its own. */
+export const CLAUDE_PROJECT_MESSAGE_MAX = 20_000
+/** What a message over CLAUDE_PROJECT_MESSAGE_MAX is told. */
+export const CLAUDE_PROJECT_MESSAGE_TOO_LONG = `A message can be at most ${CLAUDE_PROJECT_MESSAGE_MAX.toLocaleString('en-US')} characters.`
+
+/**
+ * A refusal the person can act on, as claude.ai names it: the project is archived (`channel_archived`), the plan lets
+ * Claude do no work in Projects (`channel_disabled_by_plan`), or the organization turned Projects off
+ * (`projects_unavailable`).
+ */
+export type ClaudeProjectRefusal = 'archived' | 'plan' | 'unavailable'
+
+/**
+ * How sending a person's message went: claude.ai accepted it (`message` is it as the conversation will show it;
+ * `deduplicated` when it already had it, from an earlier try of the same id), or it was not sent, with one sentence why
+ * (`unsure`: no answer could be read, so it may have landed; sending it again with the same id is safe).
+ */
+export type ClaudeProjectSendResult =
+  | { ok: true; message: ClaudeProjectMessage; threadRootId: string; deduplicated: boolean }
+  | { ok: false; error: string; refusal?: ClaudeProjectRefusal; unsure?: boolean }
+
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
 export interface ClaudeProjectConversation {
   messages: ClaudeProjectMessage[]

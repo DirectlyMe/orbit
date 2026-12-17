@@ -7,12 +7,17 @@ import {
   mergeMessages,
   type ClaudeProjectConversation,
   type ClaudeProjectConversationRef,
+  type ClaudeProjectMessage,
+  type ClaudeProjectSendResult,
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useAction } from '../state/useAction'
-import { Item, nearEnd } from './ThreadView'
+import { Item, nearEnd, PendingUserMessage } from './ThreadView'
+import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
+import { DeliveryActions } from './DeliveryActions'
+import { ProjectComposer } from './ProjectComposer'
 import shared from '../shared.module.css'
 import styles from './ThreadView.module.css'
 
@@ -25,6 +30,8 @@ export interface RemoteThreadViewProps {
   url: string
   /** Whether it waits on the person: the view says where to answer. */
   needsYou: boolean
+  /** Whether its project is archived: it takes no messages, so it has no message box. */
+  archived?: boolean
   /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
   projectName?: string | null
   onOpenProjectChat?(): void
@@ -51,10 +58,13 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
 }
 
 /**
- * A Claude Project's conversation, read only: its project chat (the coordinator's) or a thread's, as claude.ai shows it,
- * in the thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS
- * while it is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page
- * at a time. What it reads lives only in this view: nothing is kept when it closes. Nothing here acts on the conversation: answering, and everything else, happens on claude.ai.
+ * A Claude Project's conversation: its project chat (the coordinator's) or a thread's, as claude.ai shows it, in the
+ * thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS while it
+ * is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page at a
+ * time. What it reads lives only in this view: nothing is kept when it closes. The project chat of a live project has
+ * a message box: what the person sends shows at once as sending, then as their message once claude.ai accepts it
+ * (and the conversation is read again once), or stays as not sent with why, Send again (its Retry) and Dismiss. Nothing is resent unless the
+ * person asks. Everything else is done on claude.ai.
  */
 export function RemoteThreadView({
   bridge,
@@ -62,6 +72,7 @@ export function RemoteThreadView({
   title,
   url,
   needsYou,
+  archived = false,
   projectName = null,
   onOpenProjectChat,
   runsHere = false,
@@ -88,7 +99,25 @@ export function RemoteThreadView({
   /** The newest read started last: an older one that lands after it is dropped. */
   const seq = useRef(0)
   const { projectId, threadId } = conversation
-  const messages = read?.messages ?? null
+  const outgoing = useOutgoing(conversation)
+  /** claude.ai answered a send that the project is archived: the box goes, as it does for one read as archived. */
+  const refusedArchived = outgoing.some((o) => o.state === 'failed' && o.refusal === 'archived')
+  const readMessages = read?.messages ?? null
+  // What claude.ai accepted from this view joins what was read until a read brings claude.ai's own copy, which wins.
+  const messages = useMemo(() => {
+    const read = new Set(readMessages?.map((m) => m.id))
+    const sent = outgoing.flatMap((o) => (o.state === 'sent' && !read.has(o.message.id) ? [o.message] : []))
+    return sent.length === 0 ? readMessages : mergeMessages(sent, readMessages ?? [])
+  }, [outgoing, readMessages])
+  // Once a read shows a message, it is no longer outgoing: an accepted one by its id, and one whose send could not tell
+  // whether it landed by the person's same words.
+  useEffect(() => {
+    if (!readMessages || outgoing.length === 0) return
+    const ids = new Set(readMessages.map((m) => m.id))
+    const words = new Set(readMessages.flatMap((m) => (m.from === 'person' ? [m.text] : [])))
+    const shown = (o: Outgoing) => (o.state === 'sent' && ids.has(o.message.id)) || (o.state === 'failed' && o.unsure && words.has(o.text))
+    if (outgoing.some(shown)) updateOutgoing({ projectId, threadId }, (list) => list.filter((o) => !shown(o)))
+  }, [readMessages, outgoing, projectId, threadId])
 
   const readNewest = useCallback(async () => {
     const mine = ++seq.current
@@ -108,6 +137,31 @@ export function RemoteThreadView({
 
   // Read at once, then every poll while the view can be seen (sooner after a failure); Try again reads now.
   const readNow = usePollWhileShown(readNewest)
+
+  /** Sends one message (a new one, or a Retry of one not sent, with its own id), once; never again on its own. */
+  const deliver = useCallback(
+    async ({ id, text }: Pick<Outgoing, 'id' | 'text'>) => {
+      const ref = { projectId, threadId }
+      const update = (o: Outgoing) => putOutgoing(ref, o)
+      update({ id, text, state: 'sending' })
+      let result: ClaudeProjectSendResult
+      try {
+        result = await bridge.claudeProjects.send(ref, id, text)
+      } catch (err) {
+        result = { ok: false, error: errorMessage(err) }
+      }
+      if (!result.ok) {
+        update({ id, text, state: 'failed', error: result.error, unsure: result.unsure === true, ...(result.refusal ? { refusal: result.refusal } : {}) })
+        // One that may have landed shows once a read brings it (the effect above).
+        if (result.unsure) void readNow().catch(() => {})
+        return
+      }
+      update({ id, text, state: 'sent', message: result.message })
+      void readNow().catch(() => {})
+    },
+    [bridge, projectId, threadId, readNow],
+  )
+  const canSend = threadId === null && !archived && !refusedArchived
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {
@@ -187,7 +241,7 @@ export function RemoteThreadView({
               </HoverTooltip>
             </div>
             <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
-              {threadId ? 'A Claude Project thread' : 'Claude Project chat'} · read only, answered on claude.ai
+              {threadId ? 'A Claude Project thread · read only, answered on claude.ai' : canSend ? 'Claude Project chat' : 'Claude Project chat · archived, read only'}
             </Text>
             {runsHere && (
               <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
@@ -230,12 +284,30 @@ export function RemoteThreadView({
               ))}
             </ol>
           )}
-          {messages?.length === 0 && !earlier && !loadError && (
+          {outgoing.map((o) =>
+            o.state === 'sent' ? null : (
+              <PendingUserMessage
+                key={o.id}
+                label={o.state === 'sending' ? 'Sending' : 'Not sent'}
+                text={o.text}
+                tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
+                note={o.state === 'sending' ? 'Sending' : o.unsure ? `May not have been sent: ${o.error}` : `Not sent: ${o.error}`}
+              >
+                {o.state === 'failed' && (
+                  <DeliveryActions
+                    canResend={!o.refusal}
+                    onResolve={async (action) => (action === 'resend' ? deliver(o) : updateOutgoing(conversation, (list) => list.filter((x) => x.id !== o.id)))}
+                  />
+                )}
+              </PendingUserMessage>
+            ),
+          )}
+          {messages?.length === 0 && outgoing.length === 0 && !earlier && !loadError && (
             <Text variant="body-sm" tone="tertiary">
               No messages yet
             </Text>
           )}
-          {needsYou && (
+          {needsYou && !canSend && (
             <Text variant="body-sm" tone="system-warning" role="note">
               {'Waiting on you: answer on claude.ai. '}
               {openOnClaude}
@@ -243,6 +315,13 @@ export function RemoteThreadView({
           )}
         </div>
       </div>
+      {canSend && (
+        <div className={styles.dock}>
+          <div className={styles.measure}>
+            <ProjectComposer placeholder="Message the project" onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />
+          </div>
+        </div>
+      )}
     </div>
   )
 }

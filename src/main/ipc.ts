@@ -7,14 +7,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
-import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from '../shared/claudeProjects'
+import { CLAUDE_PROJECT_MESSAGE_MAX, type ClaudeProjectArtifact, type ClaudeProjectConversation, type ClaudeProjectConversationRef, type ClaudeProjectSendResult, type ClaudeProjectsStatus } from '../shared/claudeProjects'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
 import type { ClaudeProjectsService } from './claudeProjects/service'
 import { errorMessage } from '../shared/errors'
 import { folderList, folderListJson } from '../shared/extraFolders'
-import { isRecord, isStrings } from '../shared/guards'
+import { isRecord, isStrings, isUuid } from '../shared/guards'
 import { isRemoteControlProvider, type RemoteControlDevices, type RemoteControlPairing, type RemoteControlProvider, type RemoteControlStatus } from '../shared/remoteControl'
 import { checkGroupLabel, GROUP_KEYS_MAX, isPinnableKey, isSessionCardKey } from '../shared/board'
 import { isOutsideApprovalAnswer } from '../shared/outsideApproval'
@@ -359,7 +359,7 @@ export interface IpcOptions {
    */
   remoteControl?: RemoteControlService
   /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
-  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts'>
+  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts' | 'sendAsPerson'>
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
@@ -679,6 +679,14 @@ export function registerIpc(
   handle('orbit:claudeProjects:artifacts', (_e, projectId: unknown): Promise<ClaudeProjectArtifact[]> => {
     if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
     return claudeProjects.artifacts(claudeProjectId(projectId))
+  })
+  // A message the person typed and sent in a project's conversation: the only route to sendAsPerson. The window calls it
+  // from its send action alone, once per press of Send or Retry; the service checks the id and the text.
+  handle('orbit:claudeProjects:send', (_e, ref: unknown, clientMessageId: unknown, text: unknown): Promise<ClaudeProjectSendResult> => {
+    if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
+    // The cap is checked again by the service on the trimmed text; this bounds what crosses the bridge.
+    if (!isUuid(clientMessageId)) throw new Error('Invalid message id')
+    return claudeProjects.sendAsPerson(conversationRef(ref), clientMessageId, id(text, 'message', CLAUDE_PROJECT_MESSAGE_MAX * 2))
   })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))

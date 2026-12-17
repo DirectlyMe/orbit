@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS, type ClaudeProjectMessage } from '../../src/shared/claudeProjects'
+import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS, type ClaudeProjectMessage } from '../../src/shared/claudeProjects'
 import { Covered } from '../../src/renderer/state/covered'
 import { RemoteThreadView } from '../../src/renderer/thread/RemoteThreadView'
+import { resetOutgoing } from '../../src/renderer/state/projectOutgoing'
+import type { OrbitBridge } from '../../src/shared/types'
 
 const msg = (id: string, minute: number, from: ClaudeProjectMessage['from'] = 'claude'): ClaudeProjectMessage => ({
   id,
@@ -25,6 +27,7 @@ function bridge(pages: Record<string, { messages: ClaudeProjectMessage[]; earlie
       watch: vi.fn(),
       unwatch: vi.fn(),
       artifacts: vi.fn(),
+      send: vi.fn<OrbitBridge['claudeProjects']['send']>(),
       conversation: vi.fn(async (_ref: unknown, cursor: string | null) => {
         calls.push(cursor)
         const page = pages[cursor ?? 'newest']
@@ -38,7 +41,10 @@ function bridge(pages: Record<string, { messages: ClaudeProjectMessage[]; earlie
 
 const shown = () => within(screen.getByRole('list', { name: 'Thread' })).getAllByRole('listitem').map((li) => li.textContent)
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  resetOutgoing()
+})
 
 /** Fake timers the poll runs on, moving on with real time too so a find's own wait still ends. */
 const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
@@ -191,5 +197,126 @@ describe("RemoteThreadView's way back", () => {
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: null }} title="Ship billing" url="https://claude.ai" needsYou={false} projectName="Ship billing" onOpenProjectChat={vi.fn()} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message a')
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+  })
+})
+
+describe('RemoteThreadView sending', () => {
+  const CHAT = { projectId: 'chan_a', threadId: null }
+  const view = (b: ReturnType<typeof bridge>, props: { archived?: boolean; threadId?: string | null } = {}) =>
+    render(
+      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: props.threadId ?? null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={props.archived} onBack={vi.fn()} onOpenExternal={vi.fn()} />,
+    )
+  const type = (text: string) => fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: text } })
+  /** A send that stays out until `answer` is called with how it went. */
+  const held = (b: ReturnType<typeof bridge>) => {
+    let answer: (r: Awaited<ReturnType<OrbitBridge['claudeProjects']['send']>>) => void = () => {}
+    b.claudeProjects.send.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    return (r: Parameters<typeof answer>[0]) => act(async () => answer(r))
+  }
+
+  it('shows a message at once as sending, then as sent, and reads the conversation again once', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message a')
+    const answer = held(b)
+    type('  Look at the login bug  ')
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Enter' })
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+    const sending = screen.getByRole('region', { name: 'Sending' })
+    expect(sending).toHaveTextContent('Look at the login bug')
+    expect(b.claudeProjects.send).toHaveBeenCalledOnce()
+    const [ref, id, text] = b.claudeProjects.send.mock.calls[0]!
+    expect(ref).toEqual(CHAT)
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(text).toBe('Look at the login bug')
+    const reads = b.calls.length
+    await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Look at the login bug' }, threadRootId: 'sent', deduplicated: false })
+    expect(screen.queryByRole('region', { name: 'Sending' })).toBeNull()
+    expect(shown()).toEqual(['Message a', 'Look at the login bug'])
+    await vi.waitFor(() => expect(b.calls.length).toBe(reads + 1))
+    fireEvent.click(screen.getByRole('button', { name: 'Send' })) // Empty box: sends nothing.
+    expect(b.claudeProjects.send).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a failed message as not sent with why, and Retry sends it again with the same id', async () => {
+    const b = bridge({ newest: { messages: [], earlier: null } })
+    view(b)
+    await screen.findByText('No messages yet')
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, error: 'claude.ai had a problem (502).' })
+    type('Hello')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const failed = await screen.findByRole('region', { name: 'Not sent' })
+    expect(failed).toHaveTextContent('Not sent: claude.ai had a problem (502).')
+    // Nothing goes again on its own.
+    await act(async () => {})
+    expect(b.claudeProjects.send).toHaveBeenCalledOnce()
+    const answer = held(b)
+    fireEvent.click(within(failed).getByRole('button', { name: 'Send again' }))
+    expect(screen.getByRole('region', { name: 'Sending' })).toBeInTheDocument()
+    expect(b.claudeProjects.send.mock.calls[1]![1]).toBe(b.claudeProjects.send.mock.calls[0]![1])
+    // It had in fact landed the first time: claude.ai answers the same message, deduplicated, and it shows once.
+    await answer({ ok: true, message: { ...msg('sent', 5, 'person'), text: 'Hello' }, threadRootId: 'sent', deduplicated: true })
+    expect(shown()).toEqual(['Hello'])
+  })
+
+  it('says why claude.ai refused, and takes the box away once it says the project is archived', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message a')
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, refusal: 'plan', error: 'Your plan does not let Claude work in Projects, so the message was not sent.' })
+    type('one')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText(/Your plan does not let Claude work in Projects/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument()
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, refusal: 'archived', error: 'This project is archived, so it takes no new messages.' })
+    type('two')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText(/This project is archived/)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    // Sending a refused message again cannot help: only Dismiss.
+    expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(2)
+  })
+
+  it('has no message box on an archived project, nor in a thread yet', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    const { unmount } = view(b, { archived: true })
+    await screen.findByText('Message a')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    unmount()
+    view(b, { threadId: 'cmsg_t' })
+    await screen.findByText('Message a')
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('sends nothing too long, saying so', async () => {
+    const b = bridge({ newest: { messages: [], earlier: null } })
+    view(b)
+    await screen.findByText('No messages yet')
+    type('x'.repeat(CLAUDE_PROJECT_MESSAGE_MAX + 1))
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(screen.getByText(/at most 20,000 characters/)).toBeInTheDocument()
+  })
+
+  it('keeps a message that may have landed, until a read shows it, and keeps a failed one across leaving the chat', async () => {
+    const b = bridge({ newest: { messages: [], earlier: null } })
+    const first = view(b)
+    await screen.findByText('No messages yet')
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, unsure: true, error: 'Orbit could not reach claude.ai, so it cannot tell whether that went through.' })
+    type('Hello')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText(/May not have been sent: Orbit could not reach claude.ai/)).toBeInTheDocument()
+    expect(screen.queryByText('No messages yet')).toBeNull()
+    // Leaving and coming back keeps it.
+    first.unmount()
+    const second = view(b)
+    expect(await screen.findByText(/May not have been sent/)).toBeInTheDocument()
+    // It had landed: once a read brings it, the not-sent row goes, and it shows once.
+    b.pages['newest'] = { messages: [{ ...msg('landed', 5, 'person'), text: 'Hello' }], earlier: null }
+    second.unmount()
+    view(b)
+    await vi.waitFor(() => expect(screen.queryByText(/May not have been sent/)).toBeNull())
+    expect(shown()).toEqual(['Hello'])
+    expect(b.claudeProjects.send).toHaveBeenCalledOnce()
   })
 })

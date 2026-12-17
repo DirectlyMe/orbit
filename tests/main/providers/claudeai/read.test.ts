@@ -26,12 +26,12 @@ function tokens(first = 'tok-1', renewed = 'tok-2'): ClaudeAiTokens & { renewals
   return t
 }
 
-type Call = { url: string; method: string; headers: Record<string, string> }
+type Call = { url: string; method: string; headers: Record<string, string>; body?: unknown }
 function fetcher(answer: (call: Call) => { status: number; body?: unknown } | Error): Fetch & { calls: Call[] } {
   const calls: Call[] = []
-  const f = async (url: string, init: { method: 'GET'; headers: Record<string, string>; signal: AbortSignal }) => {
+  const f = async (url: string, init: Parameters<Fetch>[1]) => {
     expect(init.signal).toBeInstanceOf(AbortSignal)
-    const call = { url, method: init.method, headers: init.headers }
+    const call: Call = { url, method: init.method, headers: init.headers, ...(init.body === undefined ? {} : { body: JSON.parse(init.body) }) }
     calls.push(call)
     const a = answer(call)
     if (a instanceof Error) throw a
@@ -190,9 +190,17 @@ describe('ClaudeAiClient', () => {
   })
 })
 
+/** A reader's writes, for readers that must never write: a read posting anything fails its test. */
+const NO_WRITE = {
+  post: async (): Promise<unknown> => {
+    throw new Error('a read must not write')
+  },
+}
+
 /** A reader answering from the fixtures, failing while `fail` says so. */
 function reader() {
   const r = {
+    ...NO_WRITE,
     fail: null as Error | null,
     paths: [] as string[],
     async get(path: string) {
@@ -339,7 +347,7 @@ describe('ClaudeProjectsService', () => {
 
   it("reads a project chat's or a thread's newest page, or the page before a cursor, and refuses while off", async () => {
     const paths: string[] = []
-    const s = new ClaudeProjectsService({ makeReader: () => ({ get: async (path: string) => (paths.push(path), path.includes('/timeline') || path.includes('/threads/') ? TIMELINE_PAGE : PROJECTS) }) })
+    const s = new ClaudeProjectsService({ makeReader: () => ({ ...NO_WRITE, get: async (path: string) => (paths.push(path), path.includes('/timeline') || path.includes('/threads/') ? TIMELINE_PAGE : PROJECTS) }) })
     await expect(s.conversation({ projectId: 'chan_a', threadId: null }, null)).rejects.toThrow('Claude Projects is off')
     expect(paths).toEqual([])
     s.setEnabled(true)
@@ -353,7 +361,7 @@ describe('ClaudeProjectsService', () => {
   it("reads a project's artifacts, and refuses while off", async () => {
     const paths: string[] = []
     const ARTIFACTS = { data: [{ title: 'Plan', url: 'https://claude.ai/artifact/p', updated_at: '2026-12-17T10:00:00Z' }], total: 1, truncated: false }
-    const s = new ClaudeProjectsService({ makeReader: () => ({ get: async (path: string) => (paths.push(path), path.endsWith('/artifacts') ? ARTIFACTS : PROJECTS) }) })
+    const s = new ClaudeProjectsService({ makeReader: () => ({ ...NO_WRITE, get: async (path: string) => (paths.push(path), path.endsWith('/artifacts') ? ARTIFACTS : PROJECTS) }) })
     await expect(s.artifacts('chan_a')).rejects.toThrow('Claude Projects is off')
     expect(paths).toEqual([])
     s.setEnabled(true)
@@ -366,7 +374,7 @@ describe('ClaudeProjectsService', () => {
   it('reads again when turned back on while a read of before is still under way', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))
-    const slow = { get: async (path: string) => (await gate, path.includes('/threads') ? THREADS : PROJECTS) }
+    const slow = { ...NO_WRITE, get: async (path: string) => (await gate, path.includes('/threads') ? THREADS : PROJECTS) }
     const fresh = reader()
     let made = 0
     const s = new ClaudeProjectsService({ makeReader: () => (made++ === 0 ? slow : fresh) })
@@ -381,7 +389,7 @@ describe('ClaudeProjectsService', () => {
 
   it("leaves out only the threads of a project that cannot be read, and says so", async () => {
     const twoLive = { data: [PROJECTS.data[0], { ...PROJECTS.data[0], id: 'chan_gone', name: 'Gone project' }] }
-    const r = { get: async (path: string) => (path.includes('chan_gone') ? Promise.reject(new Error('claude.ai no longer has what Orbit asked for.')) : path.includes('/threads') ? THREADS : twoLive) }
+    const r = { ...NO_WRITE, get: async (path: string) => (path.includes('chan_gone') ? Promise.reject(new Error('claude.ai no longer has what Orbit asked for.')) : path.includes('/threads') ? THREADS : twoLive) }
     const s = new ClaudeProjectsService({ makeReader: () => r })
     s.setEnabled(true)
     await s.refresh()
@@ -393,7 +401,7 @@ describe('ClaudeProjectsService', () => {
   it('drops a read that finishes after it was turned off', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))
-    const slow = { get: async (path: string) => (await gate, path.includes('/threads') ? THREADS : PROJECTS) }
+    const slow = { ...NO_WRITE, get: async (path: string) => (await gate, path.includes('/threads') ? THREADS : PROJECTS) }
     const s = new ClaudeProjectsService({ makeReader: () => slow })
     s.setEnabled(true)
     const reading = s.refresh()

@@ -35,6 +35,7 @@ function bridge(first: ClaudeProjectsStatus) {
       unwatch: vi.fn(async () => {}),
       conversation: vi.fn(),
       artifacts: vi.fn(),
+      send: vi.fn(),
     },
   }
 }

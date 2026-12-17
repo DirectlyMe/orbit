@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectSendResult, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -1471,7 +1471,22 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
         return clone(seed.claudeProjectArtifacts?.[projectId] ?? [])
       }
-      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts }
+      // Like claude.ai: a sent message joins its conversation, and the same client id again changes nothing.
+      const sentIds = new Map<string, string>()
+      const send = async (ref: { projectId: string; threadId: string | null }, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
+        if (ref.threadId) return { ok: false, error: 'Replies in a thread are sent on claude.ai.' }
+        const key = ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId
+        const all = ((seed.claudeProjectConversations ??= {})[key] ??= [])
+        const had = sentIds.get(clientMessageId)
+        const message = all.find((m) => m.id === had) ?? { id: `cmsg_sent${sentIds.size + 1}`, from: 'person' as const, text: text.trim(), at: new Date().toISOString(), links: [], files: [] }
+        if (!had) {
+          sentIds.set(clientMessageId, message.id)
+          all.push(message)
+        }
+        return { ok: true, message: clone(message), threadRootId: ref.threadId ?? message.id, deduplicated: !!had }
+      }
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
