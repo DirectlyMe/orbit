@@ -61,6 +61,7 @@ import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
 import { RemoteThreadView } from './thread/RemoteThreadView'
 import { ProjectPanel } from './thread/ProjectPanel'
+import { SessionSubagents } from './thread/SubagentsPanel'
 import { useThreadResolve } from './state/useThreadResolve'
 import { claudeProjectRowId, claudeProjectUrl } from '../shared/claudeProjects'
 import { useAppliedThemes } from './theme/core/appearance'
@@ -739,8 +740,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           onStartedBy={orbit.consumeIntent}
                         >
                           {voiceBar && createPortal(<VoiceNotice />, voiceBar)}
+                          {/* Its subagents beside it, as a project shows its threads; a session with none shows its view alone. */}
+                          <SessionSubagents key={viewKey(view)} bridge={bridge} session={view.ref} sessionTitle={sessionTitle}>
+                            {(openJob) => (
                           <ThreadView
                             key={viewKey(view)}
+                            onOpenJob={openJob}
                             bridge={bridge}
                             sessionRef={view.ref}
                             visit={orbit.currentVisit}
@@ -789,6 +794,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                                 : null
                             }
                           />
+                            )}
+                          </SessionSubagents>
                         </VoiceProvider>
                       </div>
                     </div>

@@ -48,16 +48,22 @@ const JobActivity = ({ activity }: { activity: BackgroundJob['activity'] }) => (
  * The background jobs a session runs, one row each: what it is (an agent, a command or a loop), its name, how long it
  * has run, and under it a running agent's latest step. The list is named by its count for screen readers.
  */
-function JobList({ jobs }: { jobs: BackgroundJob[] }) {
+function JobList({ jobs, onOpen }: { jobs: BackgroundJob[]; onOpen?: ((job: BackgroundJob) => void) | undefined }) {
   const now = useNow(ELAPSED_TICK_MS)
   return (
     <ul className={styles.jobs} aria-label={jobsLine(jobs.length)}>
       {jobs.map((job) => {
         const elapsed = formatElapsed(job.startedAt, now)
         const name = jobLabel(job)
+        // An agent's or a workflow's row opens it in the session's subagents panel, when there is one.
+        const opens = onOpen && writesOwnRecords(job.kind)
+        const Head = opens ? 'button' : 'span'
         return (
           <li key={job.id} className={styles.job} data-kind={job.kind}>
-            <span className={styles.jobHead}>
+            <Head
+              className={opens ? `${styles.jobHead} ${styles.jobOpen}` : styles.jobHead}
+              {...(opens ? { type: 'button' as const, 'aria-label': `Open ${name}`, onClick: () => onOpen(job) } : {})}
+            >
               <JobKind kind={job.kind} />
               <Text variant="body-xs" tone="secondary" as="span" className={styles.line} title={name}>
                 {name}
@@ -67,7 +73,7 @@ function JobList({ jobs }: { jobs: BackgroundJob[] }) {
                   {elapsed}
                 </Text>
               )}
-            </span>
+            </Head>
             <JobActivity activity={job.activity} />
           </li>
         )
@@ -83,7 +89,7 @@ function JobList({ jobs }: { jobs: BackgroundJob[] }) {
  * opened it himself. A session that made no list but runs background jobs shows them alone, under "Running in
  * background".
  */
-export function TaskList({ tasks }: { tasks: SessionTasks }) {
+export function TaskList({ tasks, onOpenJob }: { tasks: SessionTasks; onOpenJob?: ((job: BackgroundJob) => void) | undefined }) {
   // null: follow the list (open, hidden once settled); true or false: what Chad chose with the toggle.
   const [chosen, setChosen] = useState<boolean | null>(null)
   const { steps, turnOpen, jobs } = tasks
@@ -94,7 +100,7 @@ export function TaskList({ tasks }: { tasks: SessionTasks }) {
         <Text variant="body-sm" tone="tertiary" as="p" className={styles.heading}>
           Running in background
         </Text>
-        <JobList jobs={jobs} />
+        <JobList jobs={jobs} onOpen={onOpenJob} />
       </section>
     )
   }
@@ -115,7 +121,7 @@ export function TaskList({ tasks }: { tasks: SessionTasks }) {
       </button>
       {jobsUnderHeader && (
         <div className={styles.headerJobs}>
-          <JobList jobs={jobs} />
+          <JobList jobs={jobs} onOpen={onOpenJob} />
         </div>
       )}
       {open && (
@@ -130,7 +136,7 @@ export function TaskList({ tasks }: { tasks: SessionTasks }) {
                   <Text variant="body-sm" tone={step.status === 'completed' ? 'tertiary' : 'primary'} as="span">
                     {step.text}
                   </Text>
-                  {i === jobsAt && <JobList jobs={jobs} />}
+                  {i === jobsAt && <JobList jobs={jobs} onOpen={onOpenJob} />}
                 </span>
               </li>
             )

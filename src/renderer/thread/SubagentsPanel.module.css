@@ -1,0 +1,41 @@
+/* A Claude session's view with its subagents beside it: the conversation fills, the panel keeps its width. */
+.layout {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+}
+
+.conversation {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.session {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.session[hidden] {
+  display: none;
+}
+
+.hide {
+  align-self: flex-start;
+}
+
+.reopen {
+  position: absolute;
+  top: var(--spacing-xs, 4px);
+  right: var(--spacing-xs, 4px);
+  z-index: 1;
+}
+
+.note {
+  margin-top: var(--spacing-md, 8px);
+}

@@ -13,7 +13,7 @@ import { AGENT_TERMINAL_TITLE, terminalKey } from '../../shared/terminal'
 import { TerminalPanel } from '../terminal/TerminalPanel'
 import type { ChildDefaults, SessionRef, SessionThread, ThreadItem, ThreadToolCall } from '../../shared/thread'
 import { isCliProvider } from '../../shared/types'
-import type { ChangeEvent, OrbitBridge, Provider } from '../../shared/types'
+import type { BackgroundJob, ChangeEvent, OrbitBridge, Provider } from '../../shared/types'
 import { HostBadge, WorktreeBadge } from '../board/brands'
 import { ACCENT_ICON, DoneCheck, PinButton } from '../board/status'
 import { folderSummary } from '../board/folders'
@@ -105,6 +105,8 @@ export interface ThreadViewProps {
   wideDefault?: boolean
   /** This session's shift; none: no strip, no Add to a shift. */
   shift?: ThreadShift | null
+  /** Opens a background job's subagent in the session's subagents panel (an agent's row in the task list); absent: rows do not open. */
+  onOpenJob?: ((job: BackgroundJob) => void) | undefined
 }
 
 export interface ThreadShift {
@@ -135,7 +137,7 @@ interface ThreadCard {
  * New Child Session turns the composer into one that starts a session under the card's top session (fresh or forked), and
  * the view moves to it once started.
  */
-export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
+export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null, onOpenJob }: ThreadViewProps) {
   const key = sessionKey(sessionRef)
   const draft = useMemo(() => drafts && draftFor(drafts, key), [drafts, key])
   const [data, setData] = useState<SessionThread | null>(null)
@@ -714,7 +716,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
                 )}
               </section>
             )}
-            {data?.tasks && !child && <TaskList key={`${key}:tasks`} tasks={data.tasks} />}
+            {data?.tasks && !child && <TaskList key={`${key}:tasks`} tasks={data.tasks} onOpenJob={onOpenJob} />}
             <SessionComposer key={child ? `${key}:new` : key} {...composerProps} voice={bridge} />
           </div>
         </div>

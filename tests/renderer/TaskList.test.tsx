@@ -91,6 +91,19 @@ describe('TaskList', () => {
     expect(within(rows()[0]!).getByRole('list', { name: '1 job running in background' })).toBeInTheDocument()
   })
 
+  it("opens an agent's row in the session's subagents panel when the view offers it; a shell's row never opens", () => {
+    const onOpenJob = vi.fn()
+    render(<TaskList tasks={tasks({ jobs: [AGENT, SHELL] })} onOpenJob={onOpenJob} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Build approval box' }))
+    expect(onOpenJob).toHaveBeenCalledWith(AGENT)
+    expect(screen.queryByRole('button', { name: 'Open codex review' })).toBeNull()
+  })
+
+  it('opens no row when the view has no subagents panel', () => {
+    render(<TaskList tasks={tasks({ jobs: [AGENT] })} />)
+    expect(screen.queryByRole('button', { name: 'Open Build approval box' })).toBeNull()
+  })
+
   it('shows a job nothing names as what it is', () => {
     render(<TaskList tasks={tasks({ jobs: [{ ...AGENT, name: null }, { ...SHELL, name: null }] })} />)
     expect(jobRows().map((r) => r.textContent)).toEqual([expect.stringContaining('Background agent'), expect.stringContaining('Background command')])
