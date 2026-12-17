@@ -10,8 +10,8 @@ import styles from './ProjectPanel.module.css'
 
 export interface ProjectPanelProps {
   projectId: string
-  /** Every read thread (the panel keeps the project's own). */
-  threads: readonly ClaudeProjectThread[]
+  /** Every read thread (the panel keeps the project's own); null until Claude Projects are first read. */
+  threads: readonly ClaudeProjectThread[] | null
   /** The thread open beside the panel, or null for the project chat. */
   openThreadId: string | null
   /** Whether the project chat, or a thread by id, has something not yet seen. */
@@ -27,7 +27,7 @@ export interface ProjectPanelProps {
  */
 export function ProjectPanel({ projectId, threads, openThreadId, unseen, now, onOpen }: ProjectPanelProps) {
   const [query, setQuery] = useState('')
-  const groups = useMemo(() => claudeProjectThreadGroups(threads, projectId, query), [threads, projectId, query])
+  const groups = useMemo(() => claudeProjectThreadGroups(threads ?? [], projectId, query), [threads, projectId, query])
   const chatOpen = openThreadId === null
   return (
     <aside className={styles.panel} aria-label="Project">
@@ -45,7 +45,7 @@ export function ProjectPanel({ projectId, threads, openThreadId, unseen, now, on
         {groups.map((group) => (
           <Group key={group.label} group={group} openThreadId={openThreadId} unseen={unseen} now={now} onOpen={onOpen} searching={query.trim() !== ''} />
         ))}
-        {groups.length === 0 && (
+        {threads && groups.length === 0 && (
           <Text variant="body-sm" tone="tertiary" as="p" className={styles.empty}>
             {query.trim() ? 'No threads match' : 'No threads yet'}
           </Text>
@@ -74,9 +74,10 @@ function Group({
   onOpen,
   searching,
 }: Pick<ProjectPanelProps, 'openThreadId' | 'unseen' | 'now' | 'onOpen'> & { group: ClaudeProjectThreadGroup; searching: boolean }) {
-  // A folded group holding the open thread starts open, so the open row is always in view.
-  const [opened, setOpened] = useState(() => !group.folded || group.threads.some((t) => t.id === openThreadId))
-  const open = opened || searching
+  // A folded group shows while it holds the open thread, so the open row is always in view.
+  const [opened, setOpened] = useState(!group.folded)
+  const holdsOpen = group.threads.some((t) => t.id === openThreadId)
+  const open = opened || searching || holdsOpen
   const heading = (
     <>
       <Text variant="body-emphasis-sm" as="span" tone="inherit">
@@ -90,7 +91,7 @@ function Group({
   return (
     <section className={styles.group} aria-label={group.label}>
       {group.folded ? (
-        <button type="button" className={styles.heading} aria-expanded={open} onClick={() => setOpened(!opened)} disabled={searching}>
+        <button type="button" className={styles.heading} aria-expanded={open} onClick={() => setOpened(!opened)} disabled={searching || holdsOpen}>
           <ChevronRight size={12} aria-hidden className={open ? sideStyles.chevronOpen : sideStyles.chevron} />
           {heading}
         </button>

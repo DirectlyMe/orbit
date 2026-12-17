@@ -248,6 +248,9 @@ const THREAD_GROUPS: { label: string; look: StatusKind; folded: boolean; statuse
   { label: 'Archived', look: 'done', folded: true, statuses: ['archived'] },
 ]
 
+/** The status a thread is grouped by: an idle one whose session is at work is Working, as the board places it (threadState). */
+const groupStatus = (t: ClaudeProjectThread): ClaudeProjectThreadStatus => ((t.status === 'idle' || t.status === 'unknown') && t.working ? 'working' : t.status)
+
 /**
  * One project's threads grouped for its side panel, each group in claude.ai's own order, empty groups left out. With a
  * `query`, only threads whose title holds it (ignoring case and the spaces around it).
@@ -255,7 +258,7 @@ const THREAD_GROUPS: { label: string; look: StatusKind; folded: boolean; statuse
 export function claudeProjectThreadGroups(threads: readonly ClaudeProjectThread[], projectId: string, query = ''): ClaudeProjectThreadGroup[] {
   const q = query.trim().toLowerCase()
   const mine = threads.filter((t) => t.projectId === projectId && (!q || t.title.toLowerCase().includes(q)))
-  return THREAD_GROUPS.map(({ statuses, ...group }) => ({ ...group, threads: mine.filter((t) => statuses.includes(t.status)) })).filter(
+  return THREAD_GROUPS.map(({ statuses, ...group }) => ({ ...group, threads: mine.filter((t) => statuses.includes(groupStatus(t))) })).filter(
     (g) => g.threads.length > 0,
   )
 }

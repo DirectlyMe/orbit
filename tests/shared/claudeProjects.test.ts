@@ -177,6 +177,7 @@ describe("a Claude Project's side panel groups", () => {
     thread('t5', 'needs_input', { title: 'Pick the TAX layout' }),
     thread('t6', 'archived'),
     thread('t7', 'unknown'),
+    thread('t8', 'idle', { working: true }),
     thread('x1', 'working', { projectId: 'chan_b' }),
   ]
   const shape = (groups: ReturnType<typeof claudeProjectThreadGroups>) => groups.map((g) => [g.label, g.look, g.folded, g.threads.map((t) => t.id)])
@@ -184,7 +185,7 @@ describe("a Claude Project's side panel groups", () => {
   it("groups one project's threads in claude.ai's order, failed with needs input, resolved and archived folded", () => {
     expect(shape(claudeProjectThreadGroups(threads, 'chan_a'))).toEqual([
       ['Needs you', 'needs_you', false, ['t2', 't5']],
-      ['Working', 'working', false, ['t3']],
+      ['Working', 'working', false, ['t3', 't8']],
       ['Idle', 'ready', false, ['t1', 't7']],
       ['Resolved', 'done', true, ['t4']],
       ['Archived', 'done', true, ['t6']],

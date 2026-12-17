@@ -373,6 +373,17 @@ describe('Board tracks outside sessions', () => {
     expect(openExternal).toHaveBeenLastCalledWith('https://claude.ai/code/project/chan?thread=t1')
   })
 
+  it("a Claude Project's card opens a local session waiting on it, which its project's side panel does not list", () => {
+    const onViewSession = vi.fn()
+    const remote = { conversation: { projectId: 'chan', threadId: null }, projectName: 'Ship billing' }
+    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote })
+    const local = session({ id: 'local', title: 'Local helper', parentId: 'claudeai:chan', needsYou: true })
+    render(<BoardOf now={NOW} outside={[coordinator, local]} onViewSession={onViewSession} onRenameRow={vi.fn(async () => {})} />)
+    const card = within(screen.getByRole('region', { name: 'Needs you' })).getByRole('listitem', { name: 'Ship billing' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Open Local helper' }))
+    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['local'])
+  })
+
   it('clicking a card opens its thread in Orbit; the out-arrow opens it in its app', async () => {
     const onOpenOutside = vi.fn(async () => {})
     const onViewSession = vi.fn()

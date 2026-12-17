@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ClaudeProjectThread } from '../../src/shared/claudeProjects'
 import { ProjectPanel } from '../../src/renderer/thread/ProjectPanel'
@@ -64,8 +64,18 @@ describe('ProjectPanel', () => {
     expect(rows()).toHaveLength(3)
   })
 
-  it('opens a folded group that holds the open thread', () => {
+  it('shows a folded group while it holds the open thread, also when the thread moves into it', () => {
     panel('t4')
     expect(screen.getByRole('button', { name: /Audit old invoices/ })).toHaveAttribute('aria-current', 'true')
+    cleanup()
+    const props = { projectId: 'chan_a', openThreadId: 't3', unseen: () => false, now: NOW, onOpen: vi.fn() }
+    const { rerender } = render(<ProjectPanel {...props} threads={THREADS} />)
+    rerender(<ProjectPanel {...props} threads={THREADS.map((t) => (t.id === 't3' ? { ...t, status: 'resolved' as const } : t))} />)
+    expect(screen.getByRole('button', { name: /Draft the copy/ })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('says nothing about threads before they are first read', () => {
+    render(<ProjectPanel projectId="chan_a" threads={null} openThreadId={null} unseen={() => false} now={NOW} onOpen={vi.fn()} />)
+    expect(screen.queryByText(/No threads/)).toBeNull()
   })
 })

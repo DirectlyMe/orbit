@@ -676,8 +676,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         />
                       </div>
                       <ProjectPanel
+                        // Its search and folds are the project's: another project starts afresh.
+                        key={view.ref.projectId}
                         projectId={view.ref.projectId}
-                        threads={projectsRead?.threads ?? []}
+                        threads={projectsRead?.threads ?? null}
                         openThreadId={view.ref.threadId}
                         unseen={projectUnseen}
                         now={now}
