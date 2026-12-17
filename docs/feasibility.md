@@ -608,3 +608,72 @@ that exists answers 405 with an `allow` header, one that does not answers a plai
 
 Next step for the two not found: watch claude.ai's own requests while a person presses a card button and opens an
 unread thread. For cards, that only helps if claude.ai's call accepts Orbit's sign-in.
+
+## Subagents: what a finished one leaves on disk (probed 2026-12-17)
+
+Read only, on Jack's Mac, for the subagent panel (TOOL-688). The CLI on PATH is claude 2.1.345; the newest transcripts
+were written by 2.1.347 (the desktop app's own CLI). 1,991 subagent transcripts in 95 sessions (107 `subagents`
+folders; 12 hold only `model-calls/`), from 2.1.283 to 2.1.347.
+
+### Files
+
+- `<parent transcript without .jsonl>/subagents/agent-<id>.jsonl`, the subagent's transcript, beside
+  `agent-<id>.meta.json`, and often `agent-<id>.prefix.json` and, for a skill that forks (`/code-review`),
+  `agent-<id>.forked-skill.json` (the skill's name and effort). `model-calls/calls.jsonl.record` is unrelated.
+- No `subagents/workflows/<runId>/` folder exists on this Mac, so the workflow layout Orbit's job reader assumes
+  (`src/main/providers/claude/jobs.ts`) is unchecked here; fixtures stand in.
+- Every transcript line a subagent writes for its conversation (user, assistant, attachment, system) carries
+  `isSidechain: true` and `agentId`. Newer CLIs also write `api-request`, `api-request-blob` and
+  `api-request-shape` lines with no `isSidechain`; they are not conversation. The first line is the prompt it was
+  given (a user line) in 1,990 of 1,991; the other is a fork whose first line is an assistant line. No line failed to
+  parse.
+
+### Metadata, against the 2026-11-30 notes
+
+The notes list `agentType`, `description`, `toolUseId`, `spawnDepth` and `finished`. All five are still written, with
+these differences:
+
+- `finished: true` is written only when it completes, and only by newer CLIs: 1,640 have it; 110 background agents
+  from 2.1.283 to 2.1.300 completed (their parent says so) without it.
+- New fields: `requestShape` (`background` 1,600, `foreground` 166), `isBuiltIn`, `isFork`, `model`,
+  `modelNotNamed`, `pickedEffortModel`, `launchedWithDefaults`, `launchedOnNamedModel`, `cwd`, `name` (once),
+  `skillDenies`, `runGuard` (`whole_run`, 12 agents) and, on 2 agents a person stopped, `stoppedByUser: true` with
+  `sweptByStop: true`.
+- 225 transcripts (2.1.309 to 2.1.335) have no metadata file at all.
+- `spawnDepth` is 1 on every one.
+
+### Answers
+
+1. **Finished, running, failed, stopped, cut off.** A finished agent has `finished: true` (newer CLIs), and its parent
+   has a `<task-notification>` naming it by `<task-id>` with `<status>completed</status>` (background) or the
+   `Agent` call's result (foreground). The parent's notification also says `killed` (4 here) and `stopped` (3), which
+   the metadata does not: 2 of the 4 killed have `stoppedByUser`, the other 2 have nothing. No notification said
+   `failed`, and no record marks a failure apart from a normal finish, so failure cannot be told apart. A running
+   agent and one cut off when its parent's process died look the same (no `finished`, no notification); only time
+   tells them apart, by when the transcript was last written. The transcript's last line does not help: finished ones
+   end on a user line (tool result) as often as running ones.
+2. **Name.** `description` is there for 1,760 of 1,766 with metadata. Missing for the 12 `runGuard` agents with no
+   description (6 of them) and for the 225 with no metadata. Fallback: the first line of the prompt it was given (the
+   transcript's first user line), which every transcript has; then `agentType`.
+3. **Times.** Start: the transcript's first line's `timestamp` (all 1,991 have one). End: the parent's notification
+   line's `timestamp` for a background agent, else the transcript's last line's `timestamp`; the two agree to within
+   about 50 ms here. File mtimes are not used: several transcripts' mtimes are weeks later than their last line.
+4. **Nested and workflow agents.** None nested on this Mac (`spawnDepth` 1 everywhere), and no workflow folders.
+   An agent ties to the call that started it by `toolUseId` (the parent's `Agent` call, or the `Skill` call for a
+   forked skill), and a background one also by the parent's launch result (`status: async_launched`, `agentId`). The
+   225 with no metadata tie back only that second way. The 12 `runGuard` agents have no `toolUseId`.
+5. **How many.** Among the 95 sessions with any: median 7, 90th percentile 54, most 180 (three sessions over 170).
+   11 sessions have 50 or more.
+6. **Deleted or compacted?** Not while the parent exists, as far as these records show: every `subagents` folder has
+   its parent transcript, subagent transcripts from 2026-09 sit beside parents written this week, and none holds a
+   compaction line. Whole sessions go with Claude Code's `cleanupPeriodDays` (30 by default, unset here): one parent
+   transcript here is older than 30 days.
+
+### What the panel can show
+
+- **Working**: no `finished`, no end notification, and the same rule as the background jobs list for whether it is
+  still going (`liveBackgroundJobs`: written within six hours).
+- **Finished**: `finished: true`, or a `completed` notification, or (foreground) the call's result.
+- **Stopped**: a `killed` or `stopped` notification, or `stoppedByUser`.
+- **Unfinished**: none of these and no longer being written (cut off, or the record ends without saying). No
+  "failed": nothing records it.
