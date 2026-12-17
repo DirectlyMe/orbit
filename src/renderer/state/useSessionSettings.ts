@@ -15,31 +15,43 @@ export function useSessionSettings(
   { projectId, threadId }: ClaudeProjectConversationRef,
 ): { settings: ClaudeProjectSessionSettings | null; change(change: ClaudeProjectSessionChange): Promise<void> } {
   const [settings, setSettings] = useState<ClaudeProjectSessionSettings | null>(null)
-  /** Picks under way: a read that lands meanwhile may predate them, so it waits for the pick's own answer. */
-  const picking = useRef(0)
+  /** What was last read or answered: what is shown, under the picks still under way. */
+  const known = useRef<ClaudeProjectSessionSettings | null>(null)
+  /** The picks under way, by when they were made: each shows over what is known until its own answer lands. */
+  const pending = useRef(new Map<number, ClaudeProjectSessionChange>())
+  /** Bumped by every pick: a read that started before the newest pick may predate it, so it is dropped. */
+  const generation = useRef(0)
+  const show = useCallback(() => {
+    setSettings(known.current && [...pending.current.values()].reduce((s, c) => ({ ...s, ...c }), known.current))
+  }, [])
   const read = useCallback(async () => {
+    const at = generation.current
     const read = await bridge.claudeProjects.sessionSettings({ projectId, threadId })
-    if (picking.current === 0) setSettings(read)
-  }, [bridge, projectId, threadId])
+    if (at !== generation.current) return
+    known.current = read
+    show()
+  }, [bridge, projectId, threadId, show])
   usePollWhileShown(read)
 
+  // Main runs a session's changes one at a time in the order they arrive.
   const change = useCallback(
-    async (change: ClaudeProjectSessionChange) => {
-      let before: ClaudeProjectSessionSettings | null = null
-      setSettings((s) => ((before = s), s && { ...s, ...change }))
-      picking.current++
+    async (change: ClaudeProjectSessionChange): Promise<void> => {
+      const gen = ++generation.current
+      pending.current.set(gen, change)
+      show()
       try {
         const result = await bridge.claudeProjects.changeSession({ projectId, threadId }, change)
         if (!result.ok) throw new Error(result.error)
-        if (result.settings) setSettings(result.settings)
+        // Taken, but not read back: the pick stands until the next read.
+        known.current = result.settings ?? (known.current && { ...known.current, ...change })
       } catch (err) {
-        setSettings(before)
         throw new Error(errorMessage(err))
       } finally {
-        picking.current--
+        pending.current.delete(gen)
+        show()
       }
     },
-    [bridge, projectId, threadId],
+    [bridge, projectId, threadId, show],
   )
   return { settings, change }
 }

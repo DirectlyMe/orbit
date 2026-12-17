@@ -13,7 +13,7 @@ import {
   type ClaudeProjectSendResult,
   type ClaudeProjectSessionSettings,
 } from '../../shared/claudeProjects'
-import { baseModelId, listedModels, modelLabel } from '../../shared/models'
+import { baseModelId, effortLabel, effortsFor, listedModels, modelLabel } from '../../shared/models'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
 import { usePollWhileShown } from '../state/usePollWhileShown'
@@ -446,7 +446,8 @@ function SessionSettings({
   if (!settings.model) return null
   const model = baseModelId(settings.model)
   const wide = settings.model !== model
-  const answeredBy = settings.answeredBy && baseModelId(settings.answeredBy)
+  const label = (id: string) => modelLabel(baseModelId(id), 'claude')
+  const answeredBy = settings.answeredBy && label(settings.answeredBy)
   const agent: RunAgent = {
     provider: 'claude',
     model,
@@ -457,9 +458,11 @@ function SessionSettings({
     onEffort: (e) => (e === settings.effort ? Promise.resolve() : onChange({ effort: e })),
   }
   const notes = [
-    // claude.ai's long-context variant (`[1m]`) has no entry of its own in Orbit's list.
+    // claude.ai's long-context variant (`[1m]`) has no entry of its own in Orbit's list, so picking another model ends it.
     wide && 'Long context',
-    answeredBy && answeredBy !== model && `Last answer: ${modelLabel(answeredBy, 'claude')}`,
+    // A model outside Orbit's list has no effort picker: its effort is said instead.
+    settings.effort && effortsFor(model, 'claude').length === 0 && `Effort: ${effortLabel(settings.effort)}`,
+    answeredBy && answeredBy !== label(model) && `Last answer: ${answeredBy}`,
     !disabled && 'Changes apply from the next message',
   ].filter(Boolean)
   return (

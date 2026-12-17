@@ -338,6 +338,55 @@ describe('ClaudeProjectsService session settings', () => {
     expect(posts).toHaveLength(1)
   })
 
+  it('reads the session again when claude.ai gave no answer, and says it may have changed when that read does not show it', async () => {
+    const unsure = async () => {
+      throw new ClaudeAiError('Orbit could not reach claude.ai.', undefined, undefined, true)
+    }
+    const { s, posts } = await sessions(unsure)
+    // The session read after it shows effort low: a change to low took, one to high may not have.
+    expect(await s.changeSessionAsPerson(CHAT, { effort: 'low' })).toEqual({ ok: true, settings: READ })
+    expect(await s.changeSessionAsPerson(CHAT, { effort: 'high' })).toEqual({ ok: false, error: 'Orbit could not reach claude.ai. It may have changed anyway.' })
+    expect(posts).toHaveLength(2)
+    const failing = new ClaudeProjectsService({
+      makeReader: () => ({
+        get: async (path: string) => {
+          if (path.startsWith('/v1/sessions/')) throw new Error('no answer')
+          return path.includes('/threads') ? THREADS : PROJECTS
+        },
+        post: unsure,
+        patch: vi.fn(),
+      }),
+    })
+    failing.setEnabled(true)
+    await failing.refresh()
+    expect(await failing.changeSessionAsPerson(CHAT, { effort: 'high' })).toEqual({ ok: false, error: 'Orbit could not reach claude.ai. It may have changed anyway.' })
+  })
+
+  it("sends one session's changes one at a time, in the order they were picked", async () => {
+    let release: () => void = () => {}
+    let first = true
+    const { s, posts } = await sessions(async () => {
+      if (first) {
+        first = false
+        await new Promise<void>((r) => (release = r))
+      }
+      return { events: [] }
+    })
+    const a = s.changeSessionAsPerson(CHAT, { model: 'claude-sonnet-5-5' })
+    const b = s.changeSessionAsPerson(CHAT, { effort: 'high' })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(posts).toHaveLength(1)
+    release()
+    await Promise.all([a, b])
+    expect(posts.map((p) => (p.body as { events: { request: { subtype: string } }[] }).events[0].request.subtype)).toEqual(['set_model', 'apply_flag_settings'])
+  })
+
+  it('changes nothing on a thread read as archived', async () => {
+    const { s, posts } = await sessions()
+    expect(await s.changeSessionAsPerson({ projectId: 'chan_live1', threadId: 'cmsg_d' }, { effort: 'high' })).toEqual({ ok: false, error: 'This thread or its project is archived on claude.ai, so it cannot change.' })
+    expect(posts).toEqual([])
+  })
+
   it('changes nothing while off, or for a conversation whose session was not read', async () => {
     const off = new ClaudeProjectsService({ makeReader: () => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }) })
     expect(await off.changeSessionAsPerson(CHAT, { effort: 'high' })).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })
