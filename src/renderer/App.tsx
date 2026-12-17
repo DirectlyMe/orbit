@@ -741,7 +741,13 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         >
                           {voiceBar && createPortal(<VoiceNotice />, voiceBar)}
                           {/* Its subagents beside it, as a project shows its threads; a session with none shows its view alone. */}
-                          <SessionSubagents key={viewKey(view)} bridge={bridge} session={view.ref} sessionTitle={sessionTitle}>
+                          <SessionSubagents
+                            key={viewKey(view)}
+                            bridge={bridge}
+                            session={view.ref}
+                            sessionTitle={sessionTitle}
+                            reads={viewedRow ? PROVIDER_TRAITS[viewedRow.provider].subagents : false}
+                          >
                             {(openJob) => (
                           <ThreadView
                             key={viewKey(view)}

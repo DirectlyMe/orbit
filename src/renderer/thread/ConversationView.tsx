@@ -270,6 +270,8 @@ export interface ReadOnlyConversationViewProps extends Pick<ConversationViewProp
   read(cursor: string | null): Promise<ConversationPage<ThreadItem>>
   /** How often its newest page is read again while it can be seen; the usual poll when absent. */
   everyMs?: number
+  /** Called as each read of its newest page lands, with when it was sent. */
+  onRead?(sentAt: string): void
   /** A line at its end saying it is at work; absent: none. */
   live?: ReactNode
 }
@@ -278,7 +280,7 @@ export interface ReadOnlyConversationViewProps extends Pick<ConversationViewProp
  * A conversation that cannot be answered from Orbit, read through the caller's reader: no message box, no controls
  * that act on it, and nothing said of any service the caller does not name.
  */
-export function ReadOnlyConversationView({ read, everyMs, ...view }: ReadOnlyConversationViewProps) {
-  const pages = useConversationPages(read, ITEM_RULES, { everyMs })
+export function ReadOnlyConversationView({ read, everyMs, onRead, ...view }: ReadOnlyConversationViewProps) {
+  const pages = useConversationPages(read, ITEM_RULES, { everyMs, onRead })
   return <ConversationView {...view} items={pages.pages?.messages ?? null} pages={pages} />
 }

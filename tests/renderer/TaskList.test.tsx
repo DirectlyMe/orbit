@@ -91,17 +91,17 @@ describe('TaskList', () => {
     expect(within(rows()[0]!).getByRole('list', { name: '1 job running in background' })).toBeInTheDocument()
   })
 
-  it("opens an agent's row in the session's subagents panel when the view offers it; a shell's row never opens", () => {
-    const onOpenJob = vi.fn()
-    render(<TaskList tasks={tasks({ jobs: [AGENT, SHELL] })} onOpenJob={onOpenJob} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open Build approval box' }))
-    expect(onOpenJob).toHaveBeenCalledWith(AGENT)
-    expect(screen.queryByRole('button', { name: 'Open codex review' })).toBeNull()
+  it("opens a job's row only when the view can open its subagent", () => {
+    const open = vi.fn()
+    render(<TaskList tasks={tasks({ jobs: [AGENT, SHELL] })} onOpenJob={(job) => (job === AGENT ? open : undefined)} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Open Build approval box/ }))
+    expect(open).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /^Open codex review/ })).toBeNull()
   })
 
   it('opens no row when the view has no subagents panel', () => {
     render(<TaskList tasks={tasks({ jobs: [AGENT] })} />)
-    expect(screen.queryByRole('button', { name: 'Open Build approval box' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Open Build approval box/ })).toBeNull()
   })
 
   it('shows a job nothing names as what it is', () => {

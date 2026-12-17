@@ -13,7 +13,7 @@ import { AGENT_TERMINAL_TITLE, terminalKey } from '../../shared/terminal'
 import { TerminalPanel } from '../terminal/TerminalPanel'
 import type { ChildDefaults, SessionRef, SessionThread, ThreadItem, ThreadToolCall } from '../../shared/thread'
 import { isCliProvider } from '../../shared/types'
-import type { BackgroundJob, ChangeEvent, OrbitBridge, Provider } from '../../shared/types'
+import type { ChangeEvent, OrbitBridge, Provider } from '../../shared/types'
 import { HostBadge, WorktreeBadge } from '../board/brands'
 import { ACCENT_ICON, DoneCheck, PinButton } from '../board/status'
 import { folderSummary } from '../board/folders'
@@ -45,7 +45,7 @@ import { RunBlock, ShellBlock } from './ShellBlock'
 import { FileChips, ImageRow, SentAttachments, type ImageUrl } from './SentAttachments'
 import { FolderAccessNotice } from './FolderAccessNotice'
 import { attachmentsTitle, type Attachment, type StoredAttachment } from '../../shared/attachments'
-import { TaskList } from './TaskList'
+import { TaskList, type JobOpener } from './TaskList'
 import styles from './ThreadView.module.css'
 import { ToolIcon } from './ToolIcon'
 import { filePath, toolsSummary, toolView } from './toolViews'
@@ -106,7 +106,7 @@ export interface ThreadViewProps {
   /** This session's shift; none: no strip, no Add to a shift. */
   shift?: ThreadShift | null
   /** Opens a background job's subagent in the session's subagents panel (an agent's row in the task list); absent: rows do not open. */
-  onOpenJob?: ((job: BackgroundJob) => void) | undefined
+  onOpenJob?: JobOpener | undefined
 }
 
 export interface ThreadShift {
