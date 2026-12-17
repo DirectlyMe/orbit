@@ -3099,7 +3099,7 @@ describe('Claude Projects channels', () => {
     const unwatch = vi.fn()
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
     const conversation = vi.fn(async () => ({ messages: [], earlier: null }))
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch, conversation } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch, conversation, artifacts: vi.fn() } })
     await handlers.get('orbit:claudeProjects:watch')!({ sender: { id: 7 } })
     await handlers.get('orbit:claudeProjects:unwatch')!({ sender: { id: 7 } })
     expect(watch).toHaveBeenCalledWith(7)
@@ -3109,7 +3109,7 @@ describe('Claude Projects channels', () => {
   it("reads a conversation only for claude.ai's own ids", async () => {
     const conversation = vi.fn(async () => ({ messages: [], earlier: null }))
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation, artifacts: vi.fn() } })
     const read = (ref: unknown, cursor: unknown) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:conversation')!({}, ref, cursor))
     await read({ projectId: 'chan_A1', threadId: 'cmsg_B2' }, 'c1')
     await read({ projectId: 'chan_A1', threadId: null }, null)
@@ -3121,5 +3121,15 @@ describe('Claude Projects channels', () => {
     await expect(read({ projectId: 'chan_A1', threadId: 'cmsg_x/../y' }, null)).rejects.toThrow('Invalid Claude Project thread id')
     await expect(read({ projectId: 'chan_A1', threadId: null }, 5)).rejects.toThrow('Invalid conversation cursor')
     expect(conversation).toHaveBeenCalledTimes(2)
+  })
+
+  it("reads a project's artifacts only for claude.ai's own project ids", async () => {
+    const artifacts = vi.fn(async () => [])
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts } })
+    const read = (id: unknown) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:artifacts')!({}, id))
+    await read('chan_A1')
+    await expect(read('../v1/other')).rejects.toThrow('Invalid Claude Project id')
+    expect(artifacts.mock.calls).toEqual([['chan_A1']])
   })
 })

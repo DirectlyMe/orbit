@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProject, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -218,6 +218,8 @@ export interface FixtureSeed {
   dot?: DotStatus
   /** Where Claude Projects stand once turned on. */
   claudeProjects?: ClaudeProjectsStatus
+  /** Each project's artifacts, newest first, by project id; none: no artifacts. */
+  claudeProjectArtifacts?: Record<string, ClaudeProjectArtifact[]>
   /** Each conversation's messages, oldest first, by `projectId` or `projectId:threadId`; none: empty. Read 3 at a time. */
   claudeProjectConversations?: Record<string, ClaudeProjectMessage[]>
   /** OpenRouter's key and spend; none seeded: no key. */
@@ -1465,7 +1467,11 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         const start = Math.max(0, end - 3)
         return { messages: clone(all.slice(start, end)), earlier: start > 0 ? String(start) : null }
       }
-      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation }
+      const artifacts = async (projectId: string) => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+        return clone(seed.claudeProjectArtifacts?.[projectId] ?? [])
+      }
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
@@ -2311,16 +2317,17 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
   const project = (id: string, name: string, min: number, hasUnread: boolean): ClaudeProject => ({
     id, name, topic: null, archivedAt: null, lastActivityAt: ago(min), hasUnread, coordinatorSessionId: `cse_${id}`,
   })
-  const thread = (id: string, title: string, status: ClaudeProjectThread['status'], min: number, hasUnread = false): ClaudeProjectThread => ({
+  const thread = (id: string, title: string, status: ClaudeProjectThread['status'], min: number, hasUnread = false, latestLine: string | null = null, prs: number[] = []): ClaudeProjectThread => ({
     id, projectId: 'chan_fixture_app', title, status, replyCount: 4, lastActivityAt: ago(min), hasUnread, working: status === 'working', sessionId: `cse_${id}`,
+    latestLine, pullRequests: prs.map((n) => ({ number: n, url: `https://github.com/fixture/billing/pull/${n}` })),
   })
   const projects = [project('chan_fixture_app', 'Ship the billing page', 3, true), project('chan_fixture_docs', 'Refresh the help center', 60 * 30, false)]
   const threads = [
     thread('cmsg_fixture_1', 'Pick the invoice PDF layout', 'needs_input', 6, true),
     thread('cmsg_fixture_2', 'Migrate the tax table', 'failed', 20, true),
-    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2),
-    thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90),
-    thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5),
+    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2, false, 'Running the webhook tests against the Stripe test account', [412]),
+    thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90, false, 'Drafted three versions of the pricing page copy'),
+    thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5, false, null, [398, 401]),
   ]
   const claudeProjects: ClaudeProjectsStatus =
     name === 'ready'
@@ -2345,7 +2352,15 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
       message('cmsg_fixture_1b', 'claude', 6, 'Which one should ship? Answer on claude.ai and I will finish the PDF.'),
     ],
   }
-  return { ...seed, claudeProjects, claudeProjectConversations, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
+  const artifact = (slug: string, title: string, min: number): ClaudeProjectArtifact => ({ title, url: `https://claude.ai/artifact/${slug}`, updatedAt: ago(min) })
+  const claudeProjectArtifacts = {
+    chan_fixture_app: [
+      artifact('fixture-invoice-layouts', 'Invoice layouts', 40),
+      artifact('fixture-tax-migration', 'Tax table migration plan', 60 * 3),
+      artifact('fixture-pricing', 'Pricing page draft', 60 * 30),
+    ],
+  }
+  return { ...seed, claudeProjects, claudeProjectConversations, claudeProjectArtifacts, settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
 }
 
 /** The OpenRouter run `?openrouter=key` adds: a Codex session on Auto Code, billed by OpenRouter. */

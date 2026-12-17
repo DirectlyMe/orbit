@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
-import type { ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from '../shared/claudeProjects'
+import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from '../shared/claudeProjects'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
@@ -354,7 +354,7 @@ export interface IpcOptions {
    */
   remoteControl?: RemoteControlService
   /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
-  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation'>
+  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts'>
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
@@ -669,6 +669,11 @@ export function registerIpc(
   handle('orbit:claudeProjects:conversation', (_e, ref: unknown, cursor: unknown): Promise<ClaudeProjectConversation> => {
     if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
     return claudeProjects.conversation(conversationRef(ref), optionalText(cursor, 'conversation cursor', 500))
+  })
+  // A project's artifacts, read now and kept nowhere.
+  handle('orbit:claudeProjects:artifacts', (_e, projectId: unknown): Promise<ClaudeProjectArtifact[]> => {
+    if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
+    return claudeProjects.artifacts(conversationRef({ projectId, threadId: null }).projectId)
   })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))

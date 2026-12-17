@@ -28,6 +28,8 @@ const thread = (id: string, status: ClaudeProjectThread['status'], over: Partial
   hasUnread: false,
   working: status === 'working',
   sessionId: `cse_${id}`,
+  latestLine: null,
+  pullRequests: [],
   ...over,
 })
 

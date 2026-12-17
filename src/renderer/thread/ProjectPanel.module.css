@@ -98,6 +98,122 @@ button.heading:disabled {
   padding: 0;
 }
 
+.thread {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  align-items: flex-start;
+}
+
+.rowText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+
+.rowTop {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+
+/* What the thread's session is doing, cut to one line. */
+.latest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A thread's pull requests, under its row and in line with its title. */
+.prs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--padding-sm) var(--padding-xs) calc(var(--padding-sm) + 14px + var(--gap-sm));
+}
+
+.pr,
+.card {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  border: var(--border-width-thin) solid var(--border-primary);
+  border-radius: var(--border-radius-sm);
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pr {
+  padding: 0 var(--padding-xs);
+}
+
+.pr:hover,
+.card:hover {
+  background: var(--bg-interactive-ghost-hover);
+}
+
+.pr:focus-visible,
+.card:focus-visible {
+  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
+  outline-offset: -2px;
+}
+
+.artifacts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+
+/* The artifacts as small cards, two to a row. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--padding-sm);
+  color: var(--fg-primary);
+  text-align: left;
+}
+
+.cardTitle {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardMeta {
+  display: flex;
+  gap: var(--gap-sm);
+}
+
+.new {
+  color: var(--fg-accent-blue);
+}
+
+.viewAll {
+  justify-content: center;
+}
+
 .title {
   flex: 1;
   min-width: 0;

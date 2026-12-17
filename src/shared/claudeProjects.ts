@@ -56,11 +56,29 @@ export interface ClaudeProjectThread {
   working: boolean
   /** The thread's session (`cse_…`), or null when none is bound. */
   sessionId: string | null
+  /** What its session is doing or last did, as one line (claude.ai's current step); null when it says nothing. */
+  latestLine: string | null
+  /** The pull requests the thread opened, oldest first, by number. */
+  pullRequests: ClaudeProjectPullRequest[]
   /**
    * The native ref of the Claude Code session on this Mac that runs it (one the Claude app started for the thread);
    * absent when none does.
    */
   localRef?: string
+}
+
+/** A pull request a thread opened: its GitHub page and number. claude.ai's thread list gives no state for it. */
+export interface ClaudeProjectPullRequest {
+  url: string
+  number: number
+}
+
+/** An artifact of a Claude Project, as its artifacts list gives it; times are ISO strings or null. */
+export interface ClaudeProjectArtifact {
+  title: string
+  /** Its page on claude.ai. */
+  url: string
+  updatedAt: string | null
 }
 
 /** Where Claude Projects stand: off, being read for the first time, read, or failed (with a sentence why). */

@@ -24,6 +24,7 @@ function bridge(pages: Record<string, { messages: ClaudeProjectMessage[]; earlie
       refresh: vi.fn(),
       watch: vi.fn(),
       unwatch: vi.fn(),
+      artifacts: vi.fn(),
       conversation: vi.fn(async (_ref: unknown, cursor: string | null) => {
         calls.push(cursor)
         const page = pages[cursor ?? 'newest']

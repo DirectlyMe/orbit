@@ -10,6 +10,7 @@ import {
   CLAUDE_PROJECTS_RETRY_MS,
   claudeProjectsOn,
   type ClaudeProject,
+  type ClaudeProjectArtifact,
   type ClaudeProjectConversation,
   type ClaudeProjectConversationRef,
   type ClaudeProjectThread,
@@ -18,7 +19,7 @@ import {
 import { errorMessage } from '../../shared/errors'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient } from '../providers/claudeai/client'
-import { parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
+import { parseArtifacts, parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
 
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
 const CONVERSATION_PAGE = 50
@@ -161,6 +162,13 @@ export class ClaudeProjectsService {
       ? `/v1/code/channels/${project}/threads/${encodeURIComponent(ref.threadId)}?${page}&newest_first=true`
       : `/v1/code/channels/${project}/timeline?${page}`
     return parseConversation(await reader.get(path))
+  }
+
+  /** Reads a project's artifacts now, newest first. Kept nowhere, as a conversation is. Rejects with a sentence while off. */
+  async artifacts(projectId: string): Promise<ClaudeProjectArtifact[]> {
+    const reader = this.reader
+    if (!reader) throw new Error('Claude Projects is off. Turn it on in Settings › Experimental.')
+    return parseArtifacts(await reader.get(`/v1/code/channels/${encodeURIComponent(projectId)}/artifacts`))
   }
 
   private async read(reader: ClaudeProjectsReader): Promise<void> {
