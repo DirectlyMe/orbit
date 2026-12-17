@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectSendResult, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -1485,7 +1485,17 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         }
         return { ok: true, message: clone(message), deduplicated: !!had }
       }
-      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send }
+      // Like claude.ai: the thread moves at once, with its notice and Undo.
+      const resolve = async (ref: { projectId: string; threadId: string }, resolved: boolean): Promise<ClaudeProjectResolveResult> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
+        const read = seed.claudeProjects
+        const thread = read && read.state !== 'off' && read.state !== 'loading' ? read.threads.find((t) => t.id === ref.threadId) : undefined
+        if (!thread) return { ok: false, error: 'claude.ai no longer has this thread.' }
+        thread.status = resolved ? 'resolved' : 'idle'
+        emit({ kind: 'claudeProjects' })
+        return { ok: true, notice: resolved ? { text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' } : { text: 'Thread reopened', undoLabel: 'Undo', undoneText: 'Thread resolved' } }
+      }
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send, resolve }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {

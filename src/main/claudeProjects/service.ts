@@ -17,23 +17,26 @@ import {
   CLAUDE_PROJECT_MESSAGE_MAX,
   CLAUDE_PROJECT_MESSAGE_TOO_LONG,
   type ClaudeProjectRefusal,
+  type ClaudeProjectResolveResult,
   type ClaudeProjectSendResult,
   type ClaudeProjectThread,
+  type ClaudeProjectThreadStatus,
   type ClaudeProjectsStatus,
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import { isUuid } from '../../shared/guards'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient, ClaudeAiError } from '../providers/claudeai/client'
-import { parseArtifacts, parseConversation, parseProjects, parseSent, parseThreads, type SentMessage } from '../providers/claudeai/parse'
+import { parseArtifacts, parseConversation, parseProjects, parseSent, parseThreads, parseUndoNotice, type SentMessage } from '../providers/claudeai/parse'
 
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
 const CONVERSATION_PAGE = 50
 
-/** The few calls the service makes, so tests can stand in for claude.ai. post is sendAsPerson's alone. */
+/** The few calls the service makes, so tests can stand in for claude.ai. post is sendAsPerson's alone, patch resolveAsPerson's. */
 interface ClaudeProjectsReader {
   get(path: string): Promise<unknown>
   post(path: string, body: unknown): Promise<unknown>
+  patch(path: string, body: unknown): Promise<unknown>
 }
 
 interface ClaudeProjectsServiceDeps {
@@ -220,6 +223,50 @@ export class ClaudeProjectsService {
       message: { id: sent.messageId, from: 'person', text: body, at: sent.at, links: [], files: [] },
       deduplicated: sent.deduplicated,
     }
+  }
+
+  /**
+   * Resolves a thread (`resolved`), or reopens it, as a person chose with their own click: the one way Orbit changes a
+   * thread, reached only from the window's resolve action (orbit:claudeProjects:resolve; a test holds every other
+   * caller out). The thread shows the change at once (on the board and in its project's panel); a failure puts it back
+   * where it was, with why in one sentence, and is never tried again here. Once claude.ai has it, the projects are read
+   * again for its status as claude.ai has it. Answers claude.ai's notice, with the words of its Undo; never rejects.
+   */
+  async resolveAsPerson(ref: { projectId: string; threadId: string }, resolved: boolean): Promise<ClaudeProjectResolveResult> {
+    if (!this.reader) return { ok: false, error: CLAUDE_PROJECTS_OFF }
+    const reader = this.reader
+    const was = this.threadStatus(ref.threadId)
+    // Reopened, a thread's own status is claude.ai's to say: idle until the read after it says otherwise.
+    const shown: ClaudeProjectThreadStatus = resolved ? 'resolved' : 'idle'
+    if (was !== undefined) this.setThreadStatus(ref.threadId, shown)
+    let answer: unknown
+    try {
+      answer = await reader.patch(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/threads/${encodeURIComponent(ref.threadId)}`, { resolved })
+    } catch (err) {
+      if (was !== undefined && this.threadStatus(ref.threadId) === shown) this.setThreadStatus(ref.threadId, was)
+      // Not answered, it may have gone through: a read says which.
+      if (err instanceof ClaudeAiError && err.unsure) this.readAfterWrite()
+      return { ok: false, error: errorMessage(err) }
+    }
+    this.readAfterWrite()
+    return { ok: true, notice: parseUndoNotice(answer) }
+  }
+
+  /** Reads again once a read under way ends: that one may have started before the change and would show it undone. */
+  private readAfterWrite(): void {
+    void (this.reading?.promise ?? Promise.resolve()).then(() => this.refresh())
+  }
+
+  /** A read thread's status, or undefined when none by that id was read. */
+  private threadStatus(threadId: string): ClaudeProjectThreadStatus | undefined {
+    const c = this.current
+    return c.state === 'ready' || c.state === 'error' ? c.threads.find((t) => t.id === threadId)?.status : undefined
+  }
+
+  private setThreadStatus(threadId: string, status: ClaudeProjectThreadStatus): void {
+    const c = this.current
+    if (c.state !== 'ready' && c.state !== 'error') return
+    this.set({ ...c, threads: c.threads.map((t) => (t.id === threadId ? { ...t, status } : t)) })
   }
 
   /** The reader, or a rejection with a sentence while off. */

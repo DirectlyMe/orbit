@@ -257,3 +257,32 @@ button.heading:disabled {
   flex-shrink: 0;
   color: var(--fg-secondary);
 }
+
+/* What the last Resolve, Reopen or Undo said, with claude.ai's Undo: a line at the panel's top. */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-md);
+  padding: var(--padding-sm) var(--padding-md);
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-interactive-ghost-hover);
+}
+
+/* A thread's Resolve or Reopen: over the row's right end, shown while the row is hovered or the action has focus. */
+.thread {
+  position: relative;
+}
+
+.rowAction {
+  position: absolute;
+  top: var(--padding-xs);
+  right: var(--padding-xs);
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-base);
+  opacity: 0;
+}
+
+.thread:hover .rowAction,
+.rowAction:focus-within {
+  opacity: 1;
+}

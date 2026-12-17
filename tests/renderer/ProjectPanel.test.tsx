@@ -128,3 +128,42 @@ describe('ProjectPanel', () => {
     expect(screen.queryByRole('list', { name: /Pull requests/ })).toBeNull()
   })
 })
+
+describe("ProjectPanel's Resolve and Reopen", () => {
+  it("offers Resolve on a live thread's row and Reopen on a resolved one, and changes nothing but on a click", () => {
+    const onResolve = vi.fn()
+    const onOpen = panel(null, () => false, { onResolve })
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve Draft the copy' }))
+    expect(onResolve).toHaveBeenCalledWith('t3', true)
+    // The row itself still opens the thread, and the action did not.
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /^Resolved/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen Audit old invoices' }))
+    expect(onResolve.mock.calls).toEqual([
+      ['t3', true],
+      ['t4', false],
+    ])
+  })
+
+  it('has no action without onResolve, and none while a change is under way', () => {
+    panel()
+    expect(screen.queryByRole('button', { name: /^Resolve / })).toBeNull()
+    cleanup()
+    panel(null, () => false, { onResolve: vi.fn(), resolveBusy: true })
+    expect(screen.getByRole('button', { name: 'Resolve Draft the copy' })).toBeDisabled()
+  })
+
+  it("shows claude.ai's notice with its Undo, and a failure as an alert", () => {
+    const run = vi.fn()
+    const onDismissNotice = vi.fn()
+    panel(null, () => false, { notice: { text: 'Thread resolved', failed: false, undo: { label: 'Undo', run } }, onDismissNotice })
+    expect(screen.getByRole('status')).toHaveTextContent('Thread resolved')
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(run).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(onDismissNotice).toHaveBeenCalledOnce()
+    cleanup()
+    panel(null, () => false, { notice: { text: 'claude.ai did not allow it.', failed: true } })
+    expect(screen.getByRole('alert')).toHaveTextContent('claude.ai did not allow it.')
+  })
+})

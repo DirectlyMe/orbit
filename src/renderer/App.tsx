@@ -60,6 +60,7 @@ import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
 import { RemoteThreadView } from './thread/RemoteThreadView'
 import { ProjectPanel } from './thread/ProjectPanel'
+import { useThreadResolve } from './state/useThreadResolve'
 import { claudeProjectRowId, claudeProjectUrl } from '../shared/claudeProjects'
 import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
@@ -294,6 +295,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewedProjectName = viewedProject?.name ?? null
   const viewedThread = projectRef?.threadId ? projectsRead?.threads.find((t) => t.id === projectRef.threadId) : undefined
   const openProjectConversation = (threadId: string | null) => projectRef && void orbit.select(claudeProjectView({ projectId: projectRef.projectId, threadId }))
+  // Resolve and Reopen, from the open thread's header or a row of its project's panel; what claude.ai said shows in the panel.
+  const threadResolve = useThreadResolve(bridge)
+  const resolveThread = (threadId: string, resolved: boolean) => projectRef && threadResolve.change({ projectId: projectRef.projectId, threadId }, resolved)
   // The board rows with something unseen, as their cards say (read in Orbit counts: markSeen).
   const unseenRows = useMemo(() => new Set(claudeProjects.rows.filter((r) => r.seenAt === null).map((r) => r.id)), [claudeProjects.rows])
   const projectUnseen = (threadId: string | null) => projectRef !== null && unseenRows.has(claudeProjectRowId({ projectId: projectRef.projectId, threadId }))
@@ -687,6 +691,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
                           onRead={(upTo) => projectRowId && claudeProjects.markSeen(projectRowId, upTo)}
+                          resolved={viewedThread ? viewedThread.status === 'resolved' : null}
+                          onResolve={(resolved) => view.ref.threadId && resolveThread(view.ref.threadId, resolved)}
+                          resolveBusy={threadResolve.busy}
                         />
                       </div>
                       <ProjectPanel
@@ -701,6 +708,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         onOpen={openProjectConversation}
                         readArtifacts={bridge.claudeProjects.artifacts}
                         onOpenExternal={orbit.openExternal}
+                        onResolve={resolveThread}
+                        resolveBusy={threadResolve.busy}
+                        notice={threadResolve.notice}
+                        onDismissNotice={threadResolve.dismiss}
                       />
                     </div>
                   ) : view.kind === 'session' ? (
