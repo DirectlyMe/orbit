@@ -571,3 +571,40 @@ Settings turns Claude Projects on (off by default).
 - **`/v1/code/sessions/{id}`** → `{response_shape: {...}}`: `title`, `status`, `status_bucket`, `worker_status`, and
   for a thread's session `hearth_binding {channel_id, thread_id}` and the checklist in `external_metadata.status
   {text, completed, total}`.
+
+## Claude Projects: stop, decision cards and per-thread read (probed 2026-12-17)
+
+Probed against a throwaway project made for the test and archived after it; no other project was written to. About 60
+requests in all. Ids and message text are replaced below. Unknown routes were checked with `OPTIONS` first: a route
+that exists answers 405 with an `allow` header, one that does not answers a plain-text 404.
+
+- **Stop a working thread: found.** `POST /v1/sessions/{cse}/events` (the `/v1/code/sessions/...` path answers the
+  same) takes `{events: [{type: "control_request", request_id: "<uuid>", request: {subtype: "interrupt"}}]}` and
+  answers 200, echoing the events. The thread's session went from `running` / `working` to `idle` / `review_ready`
+  within 4 s, and its command stopped. An unknown `type` answers 400 `events[0]: event_type is not a recognized event
+  type`. `/interrupt` and `/stop` are 404 under both prefixes. `{cse}` is the thread's bound session.
+- **Decision cards: shape recorded, answer not reachable.** A card arrives in the thread as a `server_notice` row whose
+  `body` is JSON: `{kind: "widget", family: "blocks", widget: "card", input: {blocks: [header, section {label, text}…,
+  context…, actions {elements: [button {id, label, done_label, style?}…]}], updated_at}, text, by_channel_session: true,
+  answers_decision: {channel, card, thread_root, stack, decision: {question, options: [{label, consequence}],
+  recommended}}}`. Button ids are `decide_<option index>` (label = the option, `done_label` "Sent"; the recommended one
+  has `style: "primary"`) and `skip_decision` ("Skip" / "Skipped"). The row itself carries `card_answer {answered}`,
+  `card_state {answers_decision_id, answers_decision_thread_root_id, open, status}`, `decision_state {type: "open"}`,
+  `viewer_card_press {pressed}` and `remind_later_offered`. The thread's own `open_decisions` and `cards` stayed `[]`
+  while the card was open, so a card is found from its notice row, not from those fields.
+  The only route on a card message is `/v1/code/channels/{chan}/messages/{cmsg}` (allow `DELETE, PATCH`). Every
+  `PATCH` there answers 403 `credential_not_allowed`: "a message in your private chat can't be edited with this kind
+  of sign-in; edit it from the Claude app or claude.ai". Guessed press routes (`…/messages/{cmsg}/press`, `/presses`,
+  `/card_press`, `/card_presses`, `/answer`, `/decide`, `/widget`, `/card_answer`, `/actions`, `…/cards/{cmsg}/press`,
+  `…/channels/{chan}/press`, `/card_press`, `/card_presses`, `…/decisions/{cmsg}`) are all 404. So a press needs
+  claude.ai's own sign-in, which Orbit does not have.
+- **Mark one thread read: not found.** `POST /v1/code/channels/{chan}/mark_read` answers 200 `{read_state:
+  {acked_at, last_read_at, last_read_message_id}}` whatever the body (`{thread_root_id}` included) and moves only the
+  project chat's read state; a thread's `has_unread` stays `true`. `POST /v1/sessions/{cse}/mark_read` (both prefixes)
+  answers 200 `{}` and also leaves the thread's `has_unread` unchanged. Reading the thread
+  (`GET …/threads/{cmsg}?newest_first=true`) does not clear it either. `PATCH …/threads/{cmsg}` takes only
+  `resolved`, `display_name` or `remind_in_days` (400 `nothing_to_update` otherwise). `…/threads/{cmsg}/mark_read`,
+  `/read`, `…/channels/{chan}/read_state` and `/v1/sessions/{cse}/read` are 404.
+
+Next step for the two not found: watch claude.ai's own requests while a person presses a card button and opens an
+unread thread. For cards, that only helps if claude.ai's call accepts Orbit's sign-in.
