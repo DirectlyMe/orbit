@@ -28,7 +28,9 @@ export interface RemoteThreadViewProps {
   /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
   projectName?: string | null
   onOpenProjectChat?(): void
-  /** Opens the session on this Mac that runs this conversation, in Orbit's own session view; absent when none does. */
+  /** Whether a session on this Mac runs this conversation, as the side panel marks it. */
+  runsHere?: boolean
+  /** Opens that session in Orbit's own session view; absent while Orbit does not list it. */
   onOpenLocal?(): void
   onBack(): void
   onOpenExternal(url: string): void
@@ -62,6 +64,7 @@ export function RemoteThreadView({
   needsYou,
   projectName = null,
   onOpenProjectChat,
+  runsHere = false,
   onOpenLocal,
   onBack,
   onOpenExternal,
@@ -186,13 +189,18 @@ export function RemoteThreadView({
             <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
               {threadId ? 'A Claude Project thread' : 'Claude Project chat'} · read only, answered on claude.ai
             </Text>
-            {onOpenLocal && (
+            {runsHere && (
               <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
                 <Laptop size={14} aria-hidden />
-                {'Runs on this Mac · '}
-                <Button hierarchy="link" size="xs" className={shared.verbatimControl} onClick={onOpenLocal}>
-                  Open the session
-                </Button>
+                Runs on this Mac
+                {onOpenLocal && (
+                  <>
+                    {' · '}
+                    <Button hierarchy="link" size="xs" className={shared.verbatimControl} onClick={onOpenLocal}>
+                      Open the session
+                    </Button>
+                  </>
+                )}
               </Text>
             )}
           </header>

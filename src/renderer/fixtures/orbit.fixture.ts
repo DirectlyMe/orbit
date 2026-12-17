@@ -2374,7 +2374,8 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
     claudeProjects,
     claudeProjectConversations,
     claudeProjectArtifacts,
-    settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' } }
+    settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' },
+  }
 }
 
 /** The OpenRouter run `?openrouter=key` adds: a Codex session on Auto Code, billed by OpenRouter. */

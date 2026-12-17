@@ -309,7 +309,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   }, [families, viewedId, joining])
   // The open session's title for the top strip, as its tab names it: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
-  const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
+  // A session the board folds into its Claude Project conversation's row (opened from that conversation) is found
+  // among the sessions before folding.
+  const viewedRow = useMemo(
+    () => (viewedId ? (boardRows.find((r) => r.id === viewedId) ?? orbit.sessionRows.find((r) => r.id === viewedId) ?? orbit.outside.find((r) => r.id === viewedId)) : undefined),
+    [boardRows, orbit.sessionRows, orbit.outside, viewedId],
+  )
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
   // What the open session's side sessions cost, which its composer adds to its own as its card does.
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
@@ -680,6 +685,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           needsYou={viewedRemote?.needsYou ?? false}
                           projectName={viewedProjectName}
                           onOpenProjectChat={() => openProjectConversation(null)}
+                          runsHere={viewedLocalKey !== undefined}
                           onOpenLocal={viewedLocal && (() => viewRow(viewedLocal))}
                           onBack={() => void orbit.select(BOARD)}
                           onOpenExternal={orbit.openExternal}
