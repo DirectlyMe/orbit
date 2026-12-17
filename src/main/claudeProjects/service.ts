@@ -14,20 +14,26 @@ import {
   type ClaudeProjectArtifact,
   type ClaudeProjectConversation,
   type ClaudeProjectConversationRef,
+  CLAUDE_PROJECT_MESSAGE_MAX,
+  CLAUDE_PROJECT_MESSAGE_TOO_LONG,
+  type ClaudeProjectRefusal,
+  type ClaudeProjectSendResult,
   type ClaudeProjectThread,
   type ClaudeProjectsStatus,
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
+import { isUuid } from '../../shared/guards'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
-import { ClaudeAiClient } from '../providers/claudeai/client'
-import { parseArtifacts, parseConversation, parseProjects, parseThreads } from '../providers/claudeai/parse'
+import { ClaudeAiClient, ClaudeAiError } from '../providers/claudeai/client'
+import { parseArtifacts, parseConversation, parseProjects, parseSent, parseThreads } from '../providers/claudeai/parse'
 
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
 const CONVERSATION_PAGE = 50
 
-/** The few calls the service makes, so tests can stand in for claude.ai. */
+/** The few calls the service makes, so tests can stand in for claude.ai. post is sendAsPerson's alone. */
 interface ClaudeProjectsReader {
   get(path: string): Promise<unknown>
+  post(path: string, body: unknown): Promise<unknown>
 }
 
 interface ClaudeProjectsServiceDeps {
@@ -170,6 +176,42 @@ export class ClaudeProjectsService {
     return parseArtifacts(await reader.get(`/v1/code/channels/${encodeURIComponent(projectId)}/artifacts`))
   }
 
+  /**
+   * Sends a message a person typed and sent, to a project's chat, under their own claude.ai account: the one way Orbit
+   * posts a message, reached only from the window's send action (orbit:claudeProjects:send; a test holds every other
+   * caller out). It sends once: a failure is answered, never retried here, and a person's Retry passes the same
+   * `clientMessageId`, so claude.ai keeps one message however many tries reached it. Neither the text nor the sign-in
+   * is logged or kept. Answers how it went, never rejecting.
+   */
+  async sendAsPerson(ref: ClaudeProjectConversationRef, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult> {
+    const body = text.trim()
+    if (!this.reader) return { ok: false, error: CLAUDE_PROJECTS_OFF }
+    if (ref.threadId) return { ok: false, error: 'Replies in a thread are sent on claude.ai.' }
+    if (!isUuid(clientMessageId)) return { ok: false, error: 'Orbit could not send that message.' }
+    if (!body) return { ok: false, error: 'There is nothing to send.' }
+    if (body.length > CLAUDE_PROJECT_MESSAGE_MAX) return { ok: false, error: CLAUDE_PROJECT_MESSAGE_TOO_LONG }
+    let answer: unknown
+    try {
+      answer = await this.reader.post(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/messages`, { client_message_id: clientMessageId, body })
+    } catch (err) {
+      const refusal = err instanceof ClaudeAiError && err.reason ? REFUSALS.get(err.reason) : undefined
+      if (refusal) return { ok: false, error: REFUSED[refusal], refusal }
+      return { ok: false, error: errorMessage(err), ...(err instanceof ClaudeAiError && err.unsure ? { unsure: true } : {}) }
+    }
+    try {
+      const sent = parseSent(answer)
+      return {
+        ok: true,
+        message: { id: sent.messageId, from: 'person', text: body, at: sent.at, links: [], files: [] },
+        threadRootId: sent.threadRootId,
+        deduplicated: sent.deduplicated,
+      }
+    } catch (err) {
+      // claude.ai accepted the request (a 2xx) but its answer is not one Orbit knows: the message most likely landed.
+      return { ok: false, error: errorMessage(err), unsure: true }
+    }
+  }
+
   /** The reader, or a rejection with a sentence while off. */
   private onReader(): ClaudeProjectsReader {
     if (!this.reader) throw new Error(CLAUDE_PROJECTS_OFF)
@@ -216,6 +258,20 @@ export class ClaudeProjectsService {
     this.current = next
     this.deps.onChange?.(this.status())
   }
+}
+
+/** claude.ai's refusals a person can act on, by the `reason` its error answer names. */
+const REFUSALS = new Map<string, ClaudeProjectRefusal>([
+  ['channel_archived', 'archived'],
+  ['channel_disabled_by_plan', 'plan'],
+  ['projects_unavailable', 'unavailable'],
+])
+
+/** Each refusal in one sentence. */
+const REFUSED: Record<ClaudeProjectRefusal, string> = {
+  archived: 'This project is archived, so it takes no new messages.',
+  plan: 'Your plan does not let Claude work in Projects, so the message was not sent.',
+  unavailable: 'Your organization has turned the Project coordinator off, so the message was not sent.',
 }
 
 const names = (projects: ClaudeProject[]): string => projects.map((p) => p.name).join(', ')

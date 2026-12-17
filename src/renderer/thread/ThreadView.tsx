@@ -961,7 +961,7 @@ export const Item = memo(function Item({
  * A message of Chad's the thread does not hold yet (queued, held, or not sent), after it, under `label`: what goes ahead
  * of it (`before`: the commands he ran), its files and words, a `note` on where it stands, then what he can do about it.
  */
-function PendingUserMessage({
+export function PendingUserMessage({
   label,
   before,
   images,

@@ -177,3 +177,19 @@ export function parseConversation(body: unknown): ClaudeProjectConversation {
   })
   return { messages: mergeMessages([], messages), earlier: isRecord(body) ? str(body['next_cursor']) : null }
 }
+
+/** claude.ai's answer to a sent message (`{message_id, thread_root_id, created_at, seq, deduplicated}`), as Orbit uses it. */
+export interface SentMessage {
+  messageId: string
+  threadRootId: string
+  at: string | null
+  deduplicated: boolean
+}
+
+/** Reads the answer to `POST /v1/code/channels/{id}/messages`; one without its ids throws a sentence. */
+export function parseSent(body: unknown): SentMessage {
+  const messageId = isRecord(body) ? str(body['message_id']) : null
+  const threadRootId = isRecord(body) ? str(body['thread_root_id']) : null
+  if (!isRecord(body) || !messageId || !threadRootId) throw UNEXPECTED('its answer to your message')
+  return { messageId, threadRootId, at: str(body['created_at']), deduplicated: bool(body['deduplicated']) }
+}

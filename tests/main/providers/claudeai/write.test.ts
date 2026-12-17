@@ -1,0 +1,184 @@
+// @vitest-environment node
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
+import { ClaudeAiToken, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
+import { ClaudeAiClient, ClaudeAiError, type Fetch } from '../../../../src/main/providers/claudeai/client'
+import { parseSent } from '../../../../src/main/providers/claudeai/parse'
+import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECTS_OFF } from '../../../../src/shared/claudeProjects'
+import { refusal, SENT } from './fixtures'
+
+const ID = '7d3f2c1a-4b5e-4f60-8a9b-0c1d2e3f4a5b'
+const CHAT = { projectId: 'chan_live1', threadId: null }
+
+/** Tokens handing out `tok-1`, then `tok-2` once asked to renew. */
+function tokens(): ClaudeAiTokens & { renewals: number } {
+  let value = 'tok-1'
+  const t = {
+    renewals: 0,
+    async get(force = false) {
+      if (force) {
+        t.renewals++
+        value = 'tok-2'
+      }
+      return { token: new ClaudeAiToken(value), organizationUuid: 'org-1', expiresAt: Number.MAX_SAFE_INTEGER }
+    },
+  }
+  return t
+}
+
+type Call = { url: string; method: string; headers: Record<string, string>; body: unknown }
+/**
+ * claude.ai's stand-in: each write answered by the next of `answers` (the last one again once they run out), and
+ * recorded with its parsed body. The reads turning the service on makes find no projects.
+ */
+function fetcher(...answers: ({ status: number; body?: unknown } | Error)[]): Fetch & { calls: Call[] } {
+  const calls: Call[] = []
+  const f: Fetch = async (url, init) => {
+    if (init.method === 'GET') return { status: 200, json: async () => ({ data: [] }) }
+    calls.push({ url, method: init.method, headers: init.headers, body: init.body === undefined ? undefined : JSON.parse(init.body) })
+    const a = answers[Math.min(calls.length, answers.length) - 1]!
+    if (a instanceof Error) throw a
+    return { status: a.status, json: async () => (a.body === undefined ? JSON.parse('not json') : a.body) }
+  }
+  return Object.assign(f, { calls })
+}
+
+/** A service on the real client over `f`, turned on. */
+function service(f: Fetch) {
+  const s = new ClaudeProjectsService({ makeReader: () => new ClaudeAiClient(tokens(), f) })
+  s.setEnabled(true)
+  return s
+}
+
+describe('ClaudeAiClient writes', () => {
+  it('posts JSON with the reads’ sign-in and headers, and gives the answer', async () => {
+    const f = fetcher({ status: 200, body: SENT })
+    expect(await new ClaudeAiClient(tokens(), f).post('/v1/code/channels/chan_live1/messages', { body: 'hi' })).toEqual(SENT)
+    expect(f.calls).toEqual([
+      {
+        url: 'https://api.anthropic.com/v1/code/channels/chan_live1/messages',
+        method: 'POST',
+        headers: expect.objectContaining({ authorization: 'Bearer tok-1', 'x-organization-uuid': 'org-1', 'content-type': 'application/json' }),
+        body: { body: 'hi' },
+      },
+    ])
+  })
+
+  it('sends again after a 401, which claude.ai did not accept, and never after anything else', async () => {
+    const t = tokens()
+    const refused = fetcher({ status: 401 }, { status: 200, body: SENT })
+    await new ClaudeAiClient(t, refused).post('/p', {})
+    expect(refused.calls.map((c) => c.headers['authorization'])).toEqual(['Bearer tok-1', 'Bearer tok-2'])
+    for (const answer of [{ status: 500 }, { status: 429 }, new TypeError('socket hang up')]) {
+      const f = fetcher(answer, { status: 200, body: SENT })
+      await expect(new ClaudeAiClient(tokens(), f).post('/p', {})).rejects.toThrow(ClaudeAiError)
+      expect(f.calls).toHaveLength(1)
+    }
+  })
+
+  it("keeps the reason of claude.ai's error answer, and says a lost answer may have landed", async () => {
+    const err = await new ClaudeAiClient(tokens(), fetcher({ status: 400, body: refusal('channel_archived') })).post('/p', {}).catch((e: unknown) => e)
+    expect(err).toMatchObject({ status: 400, reason: 'channel_archived' })
+    await expect(new ClaudeAiClient(tokens(), fetcher(new TypeError('x'))).post('/p', {})).rejects.toThrow('cannot tell whether that went through')
+  })
+})
+
+describe('parseSent', () => {
+  it("reads the recorded answer, and refuses one without its ids", () => {
+    expect(parseSent(SENT)).toEqual({ messageId: 'cmsg_sent1', threadRootId: 'cmsg_sent1', at: '2026-12-17T19:20:01.482913Z', deduplicated: false })
+    expect(parseSent({ ...SENT, deduplicated: true }).deduplicated).toBe(true)
+    expect(() => parseSent({ seq: '1' })).toThrow(/form Orbit does not know/)
+  })
+})
+
+describe('ClaudeProjectsService.sendAsPerson', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it("posts the person's words once, with their message's id, and answers claude.ai's copy", async () => {
+    const f = fetcher({ status: 200, body: SENT })
+    const result = await service(f).sendAsPerson(CHAT, ID, '  Please look at the login bug  ')
+    expect(f.calls).toEqual([
+      expect.objectContaining({ url: 'https://api.anthropic.com/v1/code/channels/chan_live1/messages', method: 'POST', body: { client_message_id: ID, body: 'Please look at the login bug' } }),
+    ])
+    expect(result).toEqual({
+      ok: true,
+      message: { id: 'cmsg_sent1', from: 'person', text: 'Please look at the login bug', at: '2026-12-17T19:20:01.482913Z', links: [], files: [] },
+      threadRootId: 'cmsg_sent1',
+      deduplicated: false,
+    })
+  })
+
+  it('a Retry of a message that had in fact landed sends the same id, and claude.ai keeps one message', async () => {
+    // claude.ai answers the same id again with the original message, deduplicated.
+    const f = fetcher(new TypeError('socket hang up'), { status: 200, body: { ...SENT, deduplicated: true } })
+    const s = service(f)
+    expect(await s.sendAsPerson(CHAT, ID, 'hello')).toEqual({ ok: false, unsure: true, error: 'Orbit could not reach claude.ai, so it cannot tell whether that went through.' })
+    expect(await s.sendAsPerson(CHAT, ID, 'hello')).toMatchObject({ ok: true, deduplicated: true, message: { id: 'cmsg_sent1' } })
+    expect(f.calls.map((c) => (c.body as { client_message_id: string }).client_message_id)).toEqual([ID, ID])
+  })
+
+  it('names each refusal a person can act on in its own sentence', async () => {
+    const said = async (reason: string) => service(fetcher({ status: 400, body: refusal(reason) })).sendAsPerson(CHAT, ID, 'hi')
+    expect(await said('channel_archived')).toEqual({ ok: false, refusal: 'archived', error: 'This project is archived, so it takes no new messages.' })
+    expect(await said('channel_disabled_by_plan')).toEqual({ ok: false, refusal: 'plan', error: 'Your plan does not let Claude work in Projects, so the message was not sent.' })
+    expect(await said('projects_unavailable')).toEqual({ ok: false, refusal: 'unavailable', error: 'Your organization has turned the Project coordinator off, so the message was not sent.' })
+    expect(await said('constructor')).toEqual({ ok: false, error: "claude.ai turned down Orbit's request (400); its interface may have changed." })
+    expect(await said('something_new')).toEqual({ ok: false, error: "claude.ai turned down Orbit's request (400); its interface may have changed." })
+  })
+
+  it('says a message whose answer could not be read may have landed', async () => {
+    expect(await service(fetcher({ status: 200 })).sendAsPerson(CHAT, ID, 'hi')).toMatchObject({ ok: false, unsure: true })
+    expect(await service(fetcher({ status: 200, body: { seq: '1' } })).sendAsPerson(CHAT, ID, 'hi')).toMatchObject({ ok: false, unsure: true })
+    expect(await service(fetcher({ status: 500 })).sendAsPerson(CHAT, ID, 'hi')).toEqual({ ok: false, error: 'claude.ai had a problem (500).' })
+  })
+
+  it('sends nothing while off, nothing empty or too long, and nothing to a thread yet', async () => {
+    const f = fetcher({ status: 200, body: SENT })
+    const off = new ClaudeProjectsService({ makeReader: () => new ClaudeAiClient(tokens(), f) })
+    expect(await off.sendAsPerson(CHAT, ID, 'hi')).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })
+    const on = service(f)
+    const posted = vi.spyOn(ClaudeAiClient.prototype, 'post')
+    expect(await on.sendAsPerson(CHAT, ID, '   ')).toMatchObject({ ok: false })
+    expect(await on.sendAsPerson(CHAT, ID, 'x'.repeat(CLAUDE_PROJECT_MESSAGE_MAX + 1))).toMatchObject({ ok: false, error: expect.stringContaining('at most') })
+    expect(await on.sendAsPerson(CHAT, 'not-a-uuid', 'hi')).toMatchObject({ ok: false })
+    expect(await on.sendAsPerson({ projectId: 'chan_live1', threadId: 'cmsg_t' }, ID, 'hi')).toMatchObject({ ok: false })
+    expect(posted).not.toHaveBeenCalled()
+    expect(f.calls).toEqual([])
+  })
+
+  it('never writes the message or the sign-in to a log', async () => {
+    const logged: unknown[][] = []
+    for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) vi.spyOn(console, level).mockImplementation((...args) => void logged.push(args))
+    const secret = 'my secret words'
+    for (const answer of [{ status: 200, body: SENT }, { status: 400, body: refusal('channel_archived') }, { status: 500 }, new TypeError('down'), { status: 200 }]) {
+      await service(fetcher(answer)).sendAsPerson(CHAT, ID, secret)
+    }
+    const text = JSON.stringify(logged)
+    expect(text).not.toContain(secret)
+    expect(text).not.toContain('tok-1')
+  })
+})
+
+describe('who can send', () => {
+  /** Every source file under src/, by its path from the repo root. */
+  function sources(dir = 'src'): string[] {
+    return readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name)
+      return statSync(path).isDirectory() ? sources(path) : /\.(ts|tsx|mts|cts)$/.test(name) ? [relative('.', path)] : []
+    })
+  }
+  const using = (pattern: RegExp) => sources().filter((path) => pattern.test(readFileSync(path, 'utf8'))).sort()
+
+  it("reaches sendAsPerson only from the window's send channel, and that channel only from the message box's own send", () => {
+    // The service defines it; IPC's send channel is the one caller.
+    expect(using(/\bsendAsPerson\b/)).toEqual(['src/main/claudeProjects/service.ts', 'src/main/ipc.ts'])
+    expect(using(/orbit:claudeProjects:send\b/)).toEqual(['src/main/claudeProjects/service.ts', 'src/main/ipc.ts', 'src/preload/index.ts'])
+    // In the window, only the conversation view calls the bridge's send, from its message box's Send and a message's Retry.
+    expect(using(/claudeProjects\.send\(/)).toEqual(['src/renderer/thread/RemoteThreadView.tsx'])
+    // The client's writes have the service as their only caller (housekeeping, agents and side sessions hold no client).
+    expect(using(/\.post\(\s*`\/v1\/code/)).toEqual(['src/main/claudeProjects/service.ts'])
+    expect(using(/new ClaudeAiClient\b/)).toEqual(['src/main/claudeProjects/service.ts'])
+  })
+})
