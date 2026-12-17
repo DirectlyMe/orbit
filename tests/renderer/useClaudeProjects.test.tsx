@@ -37,6 +37,8 @@ function bridge(first: ClaudeProjectsStatus) {
       artifacts: vi.fn(),
       send: vi.fn(),
       resolve: vi.fn(),
+      sessionSettings: vi.fn(),
+      changeSession: vi.fn(),
     },
   }
 }

@@ -15,6 +15,7 @@ import {
   type ClaudeProjectPullRequest,
   type ClaudeProjectMessage,
   type ClaudeProject,
+  type ClaudeProjectSessionSettings,
   type ClaudeProjectThread,
   type ClaudeProjectThreadStatus,
   type ClaudeProjectUndoNotice,
@@ -217,4 +218,21 @@ export function parseSent(body: unknown): SentMessage {
   const threadRootId = isRecord(body) ? str(body['thread_root_id']) : null
   if (!isRecord(body) || !messageId || !threadRootId) throw UNEXPECTED('its answer to your message')
   return { messageId, threadId: threadRootId === messageId ? null : threadRootId, at: str(body['created_at']), deduplicated: bool(body['deduplicated']) }
+}
+
+/**
+ * The model and effort in a `GET /v1/sessions/{id}` answer (checked live 2026-12-17): `session_context.model` and
+ * `.effort_level` (what the next turn runs on; a change takes effect there at once), else `configured_model` (what the
+ * session started on), and `external_metadata.last_served_model` (what answered last). An answer that is not a record
+ * throws a sentence.
+ */
+export function parseSessionSettings(body: unknown): ClaudeProjectSessionSettings {
+  if (!isRecord(body)) throw UNEXPECTED('a session')
+  const context = isRecord(body['session_context']) ? body['session_context'] : {}
+  const meta = isRecord(body['external_metadata']) ? body['external_metadata'] : {}
+  return {
+    model: str(context['model']) ?? str(body['configured_model']),
+    effort: str(context['effort_level']),
+    answeredBy: str(meta['last_served_model']),
+  }
 }

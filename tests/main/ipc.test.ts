@@ -3099,7 +3099,7 @@ describe('Claude Projects channels', () => {
     const unwatch = vi.fn()
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
     const conversation = vi.fn(async () => ({ messages: [], earlier: null }))
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch, conversation, artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson: vi.fn() } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch, unwatch, conversation, artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson: vi.fn(), sessionSettings: vi.fn(), changeSessionAsPerson: vi.fn() } })
     await handlers.get('orbit:claudeProjects:watch')!({ sender: { id: 7 } })
     await handlers.get('orbit:claudeProjects:unwatch')!({ sender: { id: 7 } })
     expect(watch).toHaveBeenCalledWith(7)
@@ -3109,7 +3109,7 @@ describe('Claude Projects channels', () => {
   it("reads a conversation only for claude.ai's own ids", async () => {
     const conversation = vi.fn(async () => ({ messages: [], earlier: null }))
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation, artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson: vi.fn() } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation, artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson: vi.fn(), sessionSettings: vi.fn(), changeSessionAsPerson: vi.fn() } })
     const read = (ref: unknown, cursor: unknown) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:conversation')!({}, ref, cursor))
     await read({ projectId: 'chan_A1', threadId: 'cmsg_B2' }, 'c1')
     await read({ projectId: 'chan_A1', threadId: null }, null)
@@ -3126,7 +3126,7 @@ describe('Claude Projects channels', () => {
   it("reads a project's artifacts only for claude.ai's own project ids", async () => {
     const artifacts = vi.fn(async () => [])
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts, sendAsPerson: vi.fn(), resolveAsPerson: vi.fn() } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts, sendAsPerson: vi.fn(), resolveAsPerson: vi.fn(), sessionSettings: vi.fn(), changeSessionAsPerson: vi.fn() } })
     const read = (id: unknown) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:artifacts')!({}, id))
     await read('chan_A1')
     await expect(read('../v1/other')).rejects.toThrow('Invalid Claude Project id')
@@ -3136,7 +3136,7 @@ describe('Claude Projects channels', () => {
   it("hands a person's message to sendAsPerson with its checked ids, and refuses anything malformed", async () => {
     const sendAsPerson = vi.fn(async () => ({ ok: false as const, error: 'x' }))
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts: vi.fn(), sendAsPerson, resolveAsPerson: vi.fn() } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts: vi.fn(), sendAsPerson, resolveAsPerson: vi.fn(), sessionSettings: vi.fn(), changeSessionAsPerson: vi.fn() } })
     const send = (...args: unknown[]) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:send')!({}, ...args))
     const id = '7d3f2c1a-4b5e-4f60-8a9b-0c1d2e3f4a5b'
     await send({ projectId: 'chan_A1', threadId: null }, id, 'hello')
@@ -3149,7 +3149,7 @@ describe('Claude Projects channels', () => {
   it("hands a person's resolve or reopen of a thread to resolveAsPerson, and refuses the project chat or anything malformed", async () => {
     const resolveAsPerson = vi.fn(async () => ({ ok: true as const, notice: null }))
     const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
-    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson } })
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson, sessionSettings: vi.fn(), changeSessionAsPerson: vi.fn() } })
     const resolve = (...args: unknown[]) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:resolve')!({}, ...args))
     await resolve({ projectId: 'chan_A1', threadId: 'cmsg_T1' }, true)
     await resolve({ projectId: 'chan_A1', threadId: 'cmsg_T1' }, false)
@@ -3160,5 +3160,29 @@ describe('Claude Projects channels', () => {
       [{ projectId: 'chan_A1', threadId: 'cmsg_T1' }, true],
       [{ projectId: 'chan_A1', threadId: 'cmsg_T1' }, false],
     ])
+  })
+
+  it("hands a person's pick of a model or an effort to changeSessionAsPerson, and refuses anything malformed", async () => {
+    const changeSessionAsPerson = vi.fn(async () => ({ ok: true as const, settings: null }))
+    const sessionSettings = vi.fn(async () => ({ model: null, effort: null, answeredBy: null }))
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, claudeProjects: { status: () => ({ state: 'off' }), refresh: async () => {}, watch: vi.fn(), unwatch: vi.fn(), conversation: vi.fn(), artifacts: vi.fn(), sendAsPerson: vi.fn(), resolveAsPerson: vi.fn(), sessionSettings, changeSessionAsPerson } })
+    const change = (...args: unknown[]) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:changeSession')!({}, ...args))
+    const read = (ref: unknown) => Promise.resolve().then(() => handlers.get('orbit:claudeProjects:sessionSettings')!({}, ref))
+    const chat = { projectId: 'chan_A1', threadId: null }
+    await change(chat, { model: 'claude-sonnet-5-5' })
+    await change({ projectId: 'chan_A1', threadId: 'cmsg_T1' }, { effort: 'high' })
+    await expect(change(chat, { model: 'claude-sonnet-5-5', effort: 'high' })).rejects.toThrow('Invalid session change')
+    await expect(change(chat, { model: 5 })).rejects.toThrow('Invalid model')
+    await expect(change(chat, { speed: 'fast' })).rejects.toThrow('Invalid session change')
+    await expect(change(chat, null)).rejects.toThrow('Invalid session change')
+    await expect(change({ projectId: '../x', threadId: null }, { effort: 'high' })).rejects.toThrow('Invalid Claude Project id')
+    expect(changeSessionAsPerson.mock.calls).toEqual([
+      [chat, { model: 'claude-sonnet-5-5' }],
+      [{ projectId: 'chan_A1', threadId: 'cmsg_T1' }, { effort: 'high' }],
+    ])
+    await read(chat)
+    await expect(read({ projectId: 'chan_A1', threadId: '../x' })).rejects.toThrow('Invalid Claude Project thread id')
+    expect(sessionSettings.mock.calls).toEqual([[chat]])
   })
 })

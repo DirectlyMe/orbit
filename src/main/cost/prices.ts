@@ -17,7 +17,7 @@
  * unpriced, never guessed (`codex-auto-review` has no published price, so it stays out).
  */
 import type { SessionCost } from '../../shared/cost'
-import { modelRoute } from '../../shared/models'
+import { baseModelId, modelRoute } from '../../shared/models'
 import { OPENROUTER_NAME } from '../../shared/openrouter'
 import type { CliProvider } from '../../shared/types'
 import { hasTokens, type Tokens, type UsageBucket, type Variant } from './types'
@@ -125,7 +125,7 @@ const PRICES: Record<CliProvider, Record<string, ModelPrice>> = {
 export function normalizeModel(model: string): string {
   let id = model.trim().toLowerCase()
   id = id.slice(id.lastIndexOf('/') + 1)
-  id = id.replace(/\[[^\]]*\]$/, '').replace(/[-@]\d{8}$/, '')
+  id = baseModelId(id).replace(/[-@]\d{8}$/, '')
   return id.startsWith('claude-') ? id.replace(/\./g, '-') : id
 }
 

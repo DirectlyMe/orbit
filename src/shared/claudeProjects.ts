@@ -161,6 +161,27 @@ export interface ClaudeProjectUndoNotice {
 /** How resolving or reopening a thread went: done (with claude.ai's notice, when it sent one), or not, with why. */
 export type ClaudeProjectResolveResult = { ok: true; notice: ClaudeProjectUndoNotice | null } | { ok: false; error: string }
 
+/**
+ * The model and effort of the claude.ai session behind a conversation (the project chat's coordinator, or a thread's own
+ * session), as `GET /v1/sessions/{id}` names them: what its next turn runs on (`model`, `effort`), and the model that
+ * answered last (`answeredBy`, null before any turn). Model ids are claude.ai's, which may carry a context suffix
+ * (`claude-opus-5-5[1m]`); null where it names none.
+ */
+export interface ClaudeProjectSessionSettings {
+  model: string | null
+  effort: string | null
+  answeredBy: string | null
+}
+
+/** A change of a conversation's session: its model, or its effort. One at a time, as a person picks it. */
+export type ClaudeProjectSessionChange = { model: string } | { effort: string }
+
+/**
+ * How changing a session's model or effort went: claude.ai took it (`settings` as read just after, null when that read
+ * failed), or not, with one sentence why.
+ */
+export type ClaudeProjectSessionChangeResult = { ok: true; settings: ClaudeProjectSessionSettings | null } | { ok: false; error: string }
+
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
 export interface ClaudeProjectConversation {
   messages: ClaudeProjectMessage[]
