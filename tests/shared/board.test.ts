@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arrangeBoard, boardCardKey, byBandThenNewest, checkGroupLabel, EMPTY_LAYOUT, fitGroupLabel, GROUP_LABEL_MAX, groupCardKey, pinnedOnBoard, oneRowPerCard, parseCardKey, sessionRunningHere, sessionToOpen, steadyOrder } from '../../src/shared/board'
+import { arrangeBoard, boardCardKey, byBandThenNewest, checkGroupLabel, EMPTY_LAYOUT, fitGroupLabel, GROUP_LABEL_MAX, groupCardKey, pinnedOnBoard, oneRowPerCard, parseCardKey, sessionToOpen, steadyOrder } from '../../src/shared/board'
 import type { BoardCard } from '../../src/shared/board'
 import { PREVIOUS_MS, RECENT_MS, sessionFamilies, sessionPlacement } from '../../src/shared/outside'
 import type { BoardLayout, OutsideRow } from '../../src/shared/types'
@@ -285,20 +285,6 @@ describe('arrangeBoard', () => {
     )
     expect(cards.map((c) => c.key)).toEqual(['claude:pinNew', 'claude:pinOld', 'claude:new', 'claude:old'])
     expect(byBandThenNewest({ pinned: false, at: 2 }, { pinned: true, at: 1 })).toBeGreaterThan(0)
-  })
-})
-
-describe('sessionRunningHere', () => {
-  it("finds the session here that runs a Claude Project conversation, a run Orbit drives of it first, and none for one that runs only on claude.ai", () => {
-    const remote = { conversation: { projectId: 'chan_a', threadId: 'cmsg_t' }, projectName: 'Ship', local: 'claude:here' }
-    const thread = row('claudeai:t', { cardKey: 'claudeai:t', remote })
-    const app = row('here')
-    const run = row('run1', { kind: 'run', cardKey: 'claude:here' })
-    expect(sessionRunningHere([thread, app], 'claude:here')).toBe(app)
-    expect(sessionRunningHere([thread, app, run], 'claude:here')).toBe(run)
-    // Its own row shares the key, but is not the session here.
-    expect(sessionRunningHere([thread], 'claude:here')).toBeUndefined()
-    expect(sessionRunningHere([thread, app], undefined)).toBeUndefined()
   })
 })
 

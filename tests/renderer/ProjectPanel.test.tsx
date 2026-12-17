@@ -26,7 +26,7 @@ const THREADS = [
 ]
 
 /** What every panel needs and these tests leave alone: no artifacts, nothing opened outside. */
-const OUTSIDE = { chatRunsHere: false, readArtifacts: async () => [], onOpenExternal: () => {} }
+const OUTSIDE = { readArtifacts: async () => [], onOpenExternal: () => {} }
 
 function panel(openThreadId: string | null = null, unseen: (id: string | null) => boolean = () => false, over: Partial<ComponentProps<typeof ProjectPanel>> = {}) {
   const onOpen = vi.fn()

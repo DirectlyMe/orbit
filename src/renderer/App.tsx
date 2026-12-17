@@ -19,7 +19,7 @@ import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey, sessionRunningHere } from '../shared/board'
+import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey } from '../shared/board'
 import { familyMembers, familyOf, rowTitle, sideSessionsUnder } from '../shared/outside'
 import { sectionTodos } from '../shared/todos'
 import { ForYou } from './foryou/ForYou'
@@ -282,12 +282,15 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
     void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
-  const viewedRemote = useMemo(() => (projectRowId ? boardRows.find((r) => r.id === projectRowId) : undefined), [boardRows, projectRowId])
+  // Read from the Claude Projects rows themselves: the board drops this row for a run Orbit drives of it.
+  const viewedRemote = useMemo(() => (projectRowId ? claudeProjects.rows.find((r) => r.id === projectRowId) : undefined), [claudeProjects.rows, projectRowId])
   // The session here that runs the conversation on screen, folded into its row on the board.
-  // Looked for among the sessions before the board folds them, since the board keeps only the conversation's row.
+  // A run Orbit drives of it over the Claude app's own session, as the board keeps them; looked for before the board
+  // folds them into the conversation's row.
+  const viewedLocalKey = viewedRemote?.remote?.local
   const viewedLocal = useMemo(
-    () => sessionRunningHere([...orbit.outside, ...orbit.sessionRows], viewedRemote?.remote?.local),
-    [orbit.outside, orbit.sessionRows, viewedRemote],
+    () => (viewedLocalKey ? (orbit.sessionRows.find((r) => r.cardKey === viewedLocalKey) ?? orbit.outside.find((r) => r.cardKey === viewedLocalKey)) : undefined),
+    [viewedLocalKey, orbit.sessionRows, orbit.outside],
   )
   // The Claude Project on screen, for its side panel: its name and every read thread.
   const projectsRead = claudeProjects.status?.state === 'ready' || claudeProjects.status?.state === 'error' ? claudeProjects.status : null

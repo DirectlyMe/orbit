@@ -21,7 +21,7 @@ export interface ProjectPanelProps {
   /** Every read thread (the panel keeps the project's own); null until Claude Projects are first read. */
   threads: readonly ClaudeProjectThread[] | null
   /** Whether a session on this Mac runs the project chat (its coordinator). */
-  chatRunsHere: boolean
+  chatRunsHere?: boolean
   /** The thread open beside the panel, or null for the project chat. */
   openThreadId: string | null
   /** Whether the project chat, or a thread by id, has something not yet seen. */
@@ -44,7 +44,7 @@ const NEW_MS = 24 * 60 * 60_000
  * titles, then its threads grouped as claude.ai groups them (claudeProjectThreadGroups), the ones that are over folded.
  * Opening a row changes only the conversation beside it: the panel stays where it is.
  */
-export function ProjectPanel({ projectId, threads, chatRunsHere, openThreadId, unseen, now, onOpen, readArtifacts, onOpenExternal }: ProjectPanelProps) {
+export function ProjectPanel({ projectId, threads, chatRunsHere = false, openThreadId, unseen, now, onOpen, readArtifacts, onOpenExternal }: ProjectPanelProps) {
   const [query, setQuery] = useState('')
   const artifacts = useProjectArtifacts(readArtifacts, projectId)
   const groups = useMemo(() => claudeProjectThreadGroups(threads ?? [], projectId, query), [threads, projectId, query])
