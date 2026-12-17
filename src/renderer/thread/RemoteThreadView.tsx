@@ -148,7 +148,7 @@ export function RemoteThreadView({
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
       if (mine !== seq.current) return
       setRead((prev) =>
-        prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages), working: page.working, step: page.step } : page,
+        prev && !gapBetween(prev, page, threadId !== null) ? { ...page, messages: mergeMessages(prev.messages, page.messages), earlier: prev.earlier } : page,
       )
       setLoadError(null)
       readDone.current?.(new Date(sent).toISOString())

@@ -64,6 +64,9 @@ const titleLine = (text: string | null): string | null => {
   return line === null ? null : oneLine(line)
 }
 
+/** What a session (one of a thread's bound or linked sessions) is on, as one line: claude.ai's current step, or null. */
+const sessionStep = (session: unknown): string | null => (isRecord(session) ? titleLine(str(session['current_step'])) : null)
+
 /**
  * The threads in a `GET /v1/code/channels/{id}/threads` answer (`{sections: [{status, data}], truncated}`), with whether
  * it was cut short. A thread's status is its own `thread_status`, else its section's. Its title is its session's,
@@ -85,7 +88,7 @@ export function parseThreads(projectId: string, body: unknown): { threads: Claud
           id,
           projectId,
           title,
-          latestLine: titleLine(str(session?.['current_step'])),
+          latestLine: sessionStep(session),
           pullRequests: pullRequests(raw['attached_outputs']),
           status: threadStatus(raw['thread_status'] ?? section['status']),
           replyCount: count(raw['reply_count']),
@@ -181,9 +184,9 @@ export function parseConversation(body: unknown, thread = false): ClaudeProjectC
   // the thread list does); its bound sessions, or the read's linked sessions, carry the step it is on. In the project
   // chat's timeline each message carries its own thread's, not the coordinator's, so the chat's say nothing.
   const rows = data.filter(isRecord)
-  const working = rows.some((r) => r['thread_any_session_working'] === true)
+  const working = rows.some((r) => bool(r['thread_any_session_working']))
   const sessions = [...rows.flatMap((r) => (Array.isArray(r['bound_sessions']) ? r['bound_sessions'] : [])), ...(isRecord(body) && Array.isArray(body['linked_sessions']) ? body['linked_sessions'] : [])]
-  const step = working ? (sessions.map((s) => (isRecord(s) ? titleLine(str(s['current_step'])) : null)).find((l) => l !== null) ?? null) : null
+  const step = working ? (sessions.map(sessionStep).find((l) => l !== null) ?? null) : null
   return { ...page, working, step }
 }
 
