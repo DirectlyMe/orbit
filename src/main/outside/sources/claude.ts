@@ -8,7 +8,7 @@ import { startedIn } from '../../../shared/outside'
 import { isPlainRef, resumeCommand } from '../../../shared/runs'
 import { isMissing, isUnreadable } from '../../fsErrors'
 import { claudeProjectsDir, readClaudeHead, SESSION_ID_RE } from '../../providers/claude/history'
-import { AGENT_RECORD_RE, describeJobs, subagentRecords, subagentsDir } from '../../providers/claude/jobs'
+import { describeJobs, subagentRecords } from '../../providers/claude/jobs'
 import { readClaudeSubagentPage, readClaudeSubagents } from '../../providers/claude/subagents'
 import type { ClaudeHead } from '../../providers/claude/history'
 import type { ProviderHistory } from '../../providers/types'
@@ -18,8 +18,6 @@ import type { AppState, OutsideSession, SessionSource } from './types'
 import { nonEmpty } from './util'
 
 const TRANSCRIPT_RE = /\.jsonl$/
-
-export { subagentRecords }
 
 /** The link that opens a desktop session (`local_...`) in the Claude desktop app. */
 export const claudeDesktopLink = (desktopSessionId: string): string => `claude://code/continue?session=${encodeURIComponent(desktopSessionId)}`

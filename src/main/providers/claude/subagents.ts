@@ -7,7 +7,7 @@ import type { ThreadItem } from '../../../shared/thread'
 import type { SessionStep } from '../../../shared/types'
 import { parseJsonObject } from '../../jsonl'
 import { parseClaudeSubagentThread } from '../../outside/thread/claude'
-import { readLinesFrom, readTailLines, readThreadRecord, type RecordLine } from '../../outside/thread/tail'
+import { FOLD_CHUNK_BYTES, readLinesFrom, readTailLines, readThreadRecord, type RecordLine } from '../../outside/thread/tail'
 import { blocks, NEWLINE, textOf, type Entry } from './history'
 import { stepOf, subagentRecords, subagentsDir } from './jobs'
 
@@ -24,15 +24,17 @@ const HEAD_BYTES = 256 * 1024
 const TAIL_BYTES = 64 * 1024
 /** How many entries each cache keeps; the oldest read is dropped first. */
 const CACHE_MAX = 1000
-/** A part of a subagent's id as the CLI writes it: a file name part, never a path. */
-const ID_PART_RE = /^[\w-]+$/
+/** A part of a subagent's id as the CLI writes it: a file name part, never a path (nor `.` or `..`). */
+const ID_PART_RE = /^(?!\.\.?$)[\w.:-]+$/
 /** A task notification names a job and how it ended. */
 const NOTE_RE = /<task-notification>([\s\S]*?)<\/task-notification>/g
 const TASK_ID_RE = /<task-id>([\w-]+)<\/task-id>/
 const STATUS_RE = /<status>([\w-]+)<\/status>/
 /** Only lines holding one of these are parsed when the session's transcript is scanned for how its subagents ended. */
-const NOTE_MARK = Buffer.from('<task-notification>')
-const RESULT_MARK = Buffer.from('"status":"completed"')
+const NOTE_MARK = '<task-notification>'
+const MARKS = [NOTE_MARK, '"status":"completed"', '"resumedAgentId"', '"revivedAgentId"']
+/** How a subagent the session resumed (SendMessage) stands until it ends again: at work, whatever ended it before. */
+const RESUMED = 'resumed'
 
 /** What a subagent's metadata file says, as far as the list uses it. */
 interface Meta {
@@ -44,18 +46,15 @@ interface Meta {
   spawnDepth?: unknown
 }
 
-/** How a subagent ended, as its session's transcript says: its notification's status, or its call's completed result. */
-interface Ending {
-  status: string
-  at: string | null
-}
-
-/** Per session transcript: where its scan stopped, and the endings it found, by agent (task) id and by call id. */
+/**
+ * Per session transcript: where its scan stopped, and how each subagent last ended as it says (a notification's status,
+ * `completed` for a call's completed result, RESUMED once resumed since), by agent (task) id and by call id.
+ */
 interface EndScan {
   next: number
   size: number
-  byTask: Map<string, Ending>
-  byCall: Map<string, Ending>
+  byTask: Map<string, string>
+  byCall: Map<string, string>
 }
 
 const remember = <K, V>(cache: Map<K, V>, key: K, value: V): void => {
@@ -68,6 +67,8 @@ const heads = new Map<string, { startedAt: string | null; prompt: string | null 
 const tails = new Map<string, { size: number; mtimeMs: number; lastActiveAt: string | null; step: SessionStep | null }>()
 const metas = new Map<string, { mtimeMs: number; meta: Meta | null }>()
 const ends = new Map<string, EndScan>()
+/** A scan of a session's transcript under way, so reads asked for meanwhile wait on it rather than scan too. */
+const scanning = new Map<string, Promise<EndScan | null>>()
 
 /**
  * Every subagent the session whose transcript is at `transcriptPath` started, running or finished, newest started
@@ -112,11 +113,16 @@ async function readOne(path: string, root: string, ending: EndScan | null, sessi
   }
 }
 
-function statusOf(meta: Meta | null, ended: Ending | null, lastActiveAt: string | null, sessionActiveAt: string | null, now: number): SubagentStatus {
+function statusOf(meta: Meta | null, ended: string | null, lastActiveAt: string | null, sessionActiveAt: string | null, now: number): SubagentStatus {
+  const atWork = () => (subagentAtWork(lastActiveAt, sessionActiveAt, now) ? 'working' : 'unfinished')
+  // Resumed since it last ended: its metadata may still say how that run ended.
+  if (ended === RESUMED) return atWork()
   if (meta?.finished === true) return 'finished'
   if (meta?.stoppedByUser === true) return 'stopped'
-  if (ended) return ended.status === 'completed' ? 'finished' : ended.status === 'killed' || ended.status === 'stopped' ? 'stopped' : 'unfinished'
-  return subagentAtWork(lastActiveAt, sessionActiveAt, now) ? 'working' : 'unfinished'
+  if (ended === 'completed') return 'finished'
+  // Ended without finishing: stopped by a person or its session, or failed.
+  if (ended === 'killed' || ended === 'stopped' || ended === 'failed') return 'stopped'
+  return ended ? 'unfinished' : atWork()
 }
 
 /** A file's last write, ISO; null when it cannot be read. */
@@ -157,22 +163,20 @@ async function readHead(path: string): Promise<{ startedAt: string | null; promp
   if (known) return known
   const handle = await open(path, 'r')
   let buf: Buffer
+  let full: boolean
   try {
     buf = Buffer.allocUnsafe(HEAD_BYTES)
     const { bytesRead } = await handle.read(buf, 0, HEAD_BYTES, 0)
     buf = buf.subarray(0, bytesRead)
+    full = bytesRead === HEAD_BYTES
   } finally {
     await handle.close()
   }
   let startedAt: string | null = null
   let prompt: string | null = null
-  let whole = true
   for (let from = 0; from < buf.length && prompt === null; ) {
     const nl = buf.indexOf(NEWLINE, from)
-    if (nl === -1) {
-      whole = false
-      break
-    }
+    if (nl === -1) break
     const e = parseJsonObject<Entry>(buf.subarray(from, nl).toString('utf8'))
     from = nl + 1
     if (!e) continue
@@ -180,8 +184,9 @@ async function readHead(path: string): Promise<{ startedAt: string | null; promp
     if (e.type === 'user' && !blocks(e.message?.content).some((b) => b.type === 'tool_result')) prompt = textLine(firstLine(textOf(e.message?.content)))
   }
   const head = { startedAt, prompt }
-  // A head cut before its prompt (a prompt longer than the window, or one not written yet) is read again next time.
-  if (prompt !== null || !whole) remember(heads, path, head)
+  // Kept once its prompt is found, or when the window is full without one (a prompt longer than the window never will
+  // be); a head whose prompt is not written yet is read again next time.
+  if (prompt !== null || full) remember(heads, path, head)
   return head
 }
 
@@ -211,56 +216,72 @@ async function readTail(path: string): Promise<{ lastActiveAt: string | null; st
     if (lastActiveAt === null && typeof e.timestamp === 'string' && !Number.isNaN(Date.parse(e.timestamp))) lastActiveAt = e.timestamp
     step ??= stepOf(e)
   }
-  const tail = { size, mtimeMs, lastActiveAt, step }
+  // A newest line longer than the window leaves no whole line to read: the file's own last write stands in.
+  const tail = { size, mtimeMs, lastActiveAt: lastActiveAt ?? new Date(mtimeMs).toISOString(), step }
   remember(tails, path, tail)
   return tail
 }
 
 /**
  * How the session's subagents ended, as its transcript says: each `<task-notification>` by task id (a background
- * agent's id) with its status, and each completed Agent call result by call id (a foreground agent's `toolUseId`).
- * Scanned once, then only what was written since; a transcript that shrank is scanned again. Lines that hold neither
- * mark are not parsed. Null when it cannot be read.
+ * agent's id) with its status, each completed Agent call result by its agent's id and its call id (a foreground agent's
+ * `toolUseId`), and each resume by the resumed agent's id. Scanned once, FOLD_CHUNK_BYTES at a time, then only what was
+ * written since; a transcript that shrank is scanned again. Lines that hold none of MARKS are not parsed. Null when it
+ * cannot be read.
  */
-async function sessionEndings(path: string): Promise<EndScan | null> {
+function sessionEndings(path: string): Promise<EndScan | null> {
+  const pending = scanning.get(path)
+  if (pending) return pending
+  const scan = scanEndings(path).finally(() => scanning.delete(path))
+  scanning.set(path, scan)
+  return scan
+}
+
+async function scanEndings(path: string): Promise<EndScan | null> {
   const known = ends.get(path)
-  let scan: EndScan = known ?? { next: 0, size: 0, byTask: new Map(), byCall: new Map() }
-  let read: Awaited<ReturnType<typeof readLinesFrom>>
+  const fresh = (): EndScan => ({ next: 0, size: 0, byTask: new Map(), byCall: new Map() })
+  let scan = known ?? fresh()
   try {
-    read = await readLinesFrom(path, scan.next)
-    if (read && read.size < scan.size) {
-      scan = { next: 0, size: 0, byTask: new Map(), byCall: new Map() }
-      read = await readLinesFrom(path, 0)
+    for (let budget = FOLD_CHUNK_BYTES; ; ) {
+      const read = await readLinesFrom(path, scan.next, budget)
+      if (!read) return null
+      if (read.size < scan.size) {
+        scan = fresh()
+        continue
+      }
+      for (const line of read.lines) noteEnding(line, scan)
+      scan.next = read.next
+      scan.size = read.size
+      if (read.next >= read.size || (read.lines.length === 0 && read.size <= scan.next + budget)) break
+      // A line longer than the budget is read whole on a later pass.
+      budget = read.lines.length === 0 ? budget * 2 : FOLD_CHUNK_BYTES
     }
   } catch {
     return known ?? null
   }
-  if (!read) return null
-  for (const line of read.lines) noteEnding(line, scan)
-  scan.next = read.next
-  scan.size = read.size
   remember(ends, path, scan)
   return scan
 }
 
 function noteEnding(line: RecordLine, scan: EndScan): void {
-  const raw = Buffer.from(line.text)
-  const notes = raw.includes(NOTE_MARK)
-  if (!notes && !raw.includes(RESULT_MARK)) return
+  if (!MARKS.some((m) => line.text.includes(m))) return
   const e = parseJsonObject<Entry & { toolUseResult?: unknown }>(line.text)
   if (!e || e.isSidechain) return
-  const at = typeof e.timestamp === 'string' ? e.timestamp : null
-  if (notes) {
+  if (line.text.includes(NOTE_MARK)) {
     const text = e.type === 'queue-operation' && typeof e.content === 'string' ? e.content : textOf(e.message?.content)
     for (const [, body] of text.matchAll(NOTE_RE)) {
       const id = TASK_ID_RE.exec(body!)?.[1]
       const status = STATUS_RE.exec(body!)?.[1]
-      if (id && status && !scan.byTask.has(id)) scan.byTask.set(id, { status, at })
+      if (id && status) scan.byTask.set(id, status)
     }
   }
-  if (e.type === 'user' && isRecord(e.toolUseResult) && e.toolUseResult['status'] === 'completed') {
-    for (const b of blocks(e.message?.content)) if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') scan.byCall.set(b.tool_use_id, { status: 'completed', at })
-  }
+  if (e.type !== 'user' || !isRecord(e.toolUseResult)) return
+  const r = e.toolUseResult
+  const resumed = [r['resumedAgentId'], r['revivedAgentId']].find((v): v is string => typeof v === 'string')
+  if (resumed) scan.byTask.set(resumed, RESUMED)
+  if (r['status'] !== 'completed') return
+  if (typeof r['agentId'] === 'string') scan.byTask.set(r['agentId'], 'completed')
+  for (const b of blocks(e.message?.content)) if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') scan.byCall.set(b.tool_use_id, 'completed')
 }
 
 /** The transcript of subagent `id` (Subagent.id) of the session at `transcriptPath`; null when the id is not one. */

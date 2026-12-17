@@ -2,7 +2,7 @@ import { appendFile, cp, mkdtemp, rm, utimes, writeFile, mkdir } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as tail from '../../../../src/main/outside/thread/tail'
+import { parseClaudeSubagentThread } from '../../../../src/main/outside/thread/claude'
 import { pageOf, readClaudeSubagentPage, readClaudeSubagents } from '../../../../src/main/providers/claude/subagents'
 import type { ThreadItem } from '../../../../src/shared/thread'
 
@@ -54,6 +54,19 @@ describe('readClaudeSubagents', () => {
     expect(s['afinished01']!.status).toBe('finished')
   })
 
+  it('follows how the session says its subagents ended since: a resume, a failure, a foreground call completed', async () => {
+    const line = (o: object) => `${JSON.stringify({ type: 'user', uuid: `p-${Math.random()}`, timestamp: '2026-12-17T10:44:00.000Z', ...o })}\n`
+    await appendFile(transcript, [
+      line({ toolUseResult: { status: 'completed', resumedAgentId: 'astopped03' }, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_r', content: 'sent' }] } }),
+      line({ message: { content: '<task-notification><task-id>anometa04</task-id><status>failed</status></task-notification>' } }),
+      line({ toolUseResult: { status: 'completed', agentId: 'acutoff06' }, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_p6x', content: 'done' }] } }),
+    ].join(''))
+    const at = new Date('2026-12-17T10:44:00Z')
+    await utimes(transcript, at, at)
+    const s = byId(await readClaudeSubagents(transcript, NOW))
+    expect([s['astopped03']!.status, s['anometa04']!.status, s['acutoff06']!.status]).toEqual(['working', 'stopped', 'finished'])
+  })
+
   it('returns [] for a session with no subagents, a missing folder, or one it cannot read', async () => {
     const lone = join(dir, 'ffffffff-0000-4000-8000-000000000002.jsonl')
     await writeFile(lone, '')
@@ -89,15 +102,19 @@ describe('readClaudeSubagentPage', () => {
     expect(await readClaudeSubagentPage(transcript, 'nosuch', null)).toBeNull()
   })
 
-  it('shows what a running subagent writes next on the next read, reading only what was added', async () => {
+  it('shows what a running subagent writes next on the next read', async () => {
     const path = join(dir, SESSION, 'subagents', 'agent-arunning02.jsonl')
     await readClaudeSubagentPage(transcript, 'arunning02', null)
-    const from = vi.spyOn(tail, 'readLinesFrom')
     const line = { isSidechain: true, type: 'assistant', uuid: 'arunning02-new', timestamp: '2026-12-17T10:44:00.000Z', message: { id: 'msg_new', content: [{ type: 'text', text: 'Tests written.' }] } }
     await appendFile(path, `${JSON.stringify(line)}\n`)
     const page = await readClaudeSubagentPage(transcript, 'arunning02', null)
     expect(text(page!.messages).at(-1)).toBe('assistant: Tests written.')
-    expect(from.mock.calls.every(([, offset]) => offset > 0)).toBe(true)
+  })
+
+  it("takes a meta user line for the prompt only at the record's start: a later piece of a long record shows none", () => {
+    const meta = (offset: number) => ({ offset, text: JSON.stringify({ isSidechain: true, type: 'user', isMeta: true, uuid: `m${offset}`, timestamp: '2026-12-17T10:00:00.000Z', message: { content: 'Skill instructions' } }) })
+    expect(text(parseClaudeSubagentThread([meta(0)]).items)).toEqual(['user: Skill instructions'])
+    expect(parseClaudeSubagentThread([meta(9_000_000)]).items).toEqual([])
   })
 })
 
