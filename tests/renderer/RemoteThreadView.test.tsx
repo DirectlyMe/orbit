@@ -50,7 +50,7 @@ afterEach(() => {
 const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
 
 describe('RemoteThreadView', () => {
-  it('shows the newest messages, reads back a page at a time, and offers nothing that acts on the conversation', async () => {
+  it('shows the newest messages, and reads back a page at a time', async () => {
     const b = bridge({ newest: { messages: [msg('c', 3), msg('d', 4, 'person')], earlier: 'p1' }, p1: { messages: [msg('a', 1), msg('b', 2)], earlier: null } })
     const onOpenExternal = vi.fn()
     const onRead = vi.fn()
@@ -59,13 +59,14 @@ describe('RemoteThreadView', () => {
     expect(onRead).toHaveBeenCalledTimes(1)
     expect(shown()).toEqual(['Message c', 'Message d'])
     expect(screen.getByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
     expect(await screen.findByText('Message a')).toBeInTheDocument()
     expect(shown()).toEqual(['Message a', 'Message b', 'Message c', 'Message d'])
     expect(screen.queryByRole('button', { name: 'Show earlier messages' })).not.toBeInTheDocument()
     expect(b.calls).toEqual([null, 'p1'])
-    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: 'Open it on claude.ai' }))
+    // It can be answered here: the note points at the box.
+    expect(screen.getByRole('note')).toHaveTextContent('Waiting on you: reply below.')
+    fireEvent.click(screen.getByRole('button', { name: 'Open on claude.ai' }))
     expect(onOpenExternal).toHaveBeenCalledWith('https://claude.ai/code/project/chan_a?thread=cmsg_t')
   })
 
@@ -279,15 +280,34 @@ describe('RemoteThreadView sending', () => {
     expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(2)
   })
 
-  it('has no message box on an archived project, nor in a thread yet', async () => {
+  it('has no message box on an archived project, where waiting on you points to claude.ai', async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
-    const { unmount } = view(b, { archived: true })
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou archived onBack={vi.fn()} onOpenExternal={vi.fn()} />)
     await screen.findByText('Message a')
     expect(screen.queryByRole('textbox')).toBeNull()
-    unmount()
-    view(b, { threadId: 'cmsg_t' })
-    await screen.findByText('Message a')
-    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(within(screen.getByRole('note')).getByRole('button', { name: 'Open it on claude.ai' })).toBeInTheDocument()
+  })
+
+  it('replies in a thread, and shows a reply claude.ai put elsewhere as gone astray, with where it went and no Send again', async () => {
+    const b = bridge({ newest: { messages: [msg('root', 1, 'person')], earlier: null } })
+    const onOpenConversation = vi.fn()
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="T" url="https://claude.ai/x" needsYou={false} onOpenConversation={onOpenConversation} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+    await screen.findByText('Message root')
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute('placeholder', 'Reply in this thread')
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: true, message: { ...msg('r1', 5, 'person'), text: 'On it?' }, threadRootId: 'cmsg_t', deduplicated: false })
+    type('On it?')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await vi.waitFor(() => expect(shown()).toEqual(['Message root', 'On it?']))
+    expect(b.claudeProjects.send.mock.calls[0]![0]).toEqual({ projectId: 'chan_a', threadId: 'cmsg_t' })
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, error: 'claude.ai put this reply in the project chat, not here.', strayed: { projectId: 'chan_a', threadId: null } })
+    type('Second')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const astray = await screen.findByRole('region', { name: 'Not sent' })
+    expect(astray).toHaveTextContent('Went astray: claude.ai put this reply in the project chat, not here.')
+    expect(within(astray).queryByRole('button', { name: 'Send again' })).toBeNull()
+    fireEvent.click(within(astray).getByRole('button', { name: 'Open the project chat' }))
+    expect(onOpenConversation).toHaveBeenCalledWith(null)
+    expect(b.claudeProjects.send).toHaveBeenCalledTimes(2)
   })
 
   it('sends nothing too long, saying so', async () => {

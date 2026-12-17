@@ -35,6 +35,8 @@ export interface RemoteThreadViewProps {
   /** A thread's project, by name (null until read): its header leads back to the project chat with it. */
   projectName?: string | null
   onOpenProjectChat?(): void
+  /** Opens another conversation of the same project (its chat, `null`, or a thread): where a stray reply went. */
+  onOpenConversation?(threadId: string | null): void
   /** Whether a session on this Mac runs this conversation, as the side panel marks it. */
   runsHere?: boolean
   /** Opens that session in Orbit's own session view; absent while Orbit does not list it. */
@@ -61,8 +63,8 @@ function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConvers
  * A Claude Project's conversation: its project chat (the coordinator's) or a thread's, as claude.ai shows it, in the
  * thread view's own items. Its newest messages are read when it opens and again every CLAUDE_PROJECTS_POLL_MS while it
  * is in view (at once on coming back into view when that much time has passed); Show earlier reads back a page at a
- * time. What it reads lives only in this view: nothing is kept when it closes. The project chat of a live project has
- * a message box: what the person sends shows at once as sending, then as their message once claude.ai accepts it
+ * time. What it reads lives only in this view: nothing is kept when it closes. The chat and each thread of a live
+ * project have a message box (a thread's sends a reply into that thread): what the person sends shows at once as sending, then as their message once claude.ai accepts it
  * (and the conversation is read again once), or stays as not sent with why, Send again (its Retry) and Dismiss. Nothing is resent unless the
  * person asks. Everything else is done on claude.ai.
  */
@@ -75,6 +77,7 @@ export function RemoteThreadView({
   archived = false,
   projectName = null,
   onOpenProjectChat,
+  onOpenConversation,
   runsHere = false,
   onOpenLocal,
   onBack,
@@ -151,7 +154,7 @@ export function RemoteThreadView({
         result = { ok: false, error: errorMessage(err) }
       }
       if (!result.ok) {
-        update({ id, text, state: 'failed', error: result.error, unsure: result.unsure === true, ...(result.refusal ? { refusal: result.refusal } : {}) })
+        update({ id, text, state: 'failed', error: result.error, unsure: result.unsure === true, ...(result.refusal ? { refusal: result.refusal } : {}), ...(result.strayed ? { strayed: result.strayed } : {}) })
         // One that may have landed shows once a read brings it (the effect above).
         if (result.unsure) void readNow().catch(() => {})
         return
@@ -161,7 +164,7 @@ export function RemoteThreadView({
     },
     [bridge, projectId, threadId, readNow],
   )
-  const canSend = threadId === null && !archived && !refusedArchived
+  const canSend = !archived && !refusedArchived
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {
@@ -241,7 +244,7 @@ export function RemoteThreadView({
               </HoverTooltip>
             </div>
             <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
-              {threadId ? 'A Claude Project thread · read only, answered on claude.ai' : canSend ? 'Claude Project chat' : 'Claude Project chat · archived, read only'}
+              {`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${canSend ? '' : ' · archived, read only'}`}
             </Text>
             {runsHere && (
               <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
@@ -291,11 +294,17 @@ export function RemoteThreadView({
                 label={o.state === 'sending' ? 'Sending' : 'Not sent'}
                 text={o.text}
                 tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
-                note={o.state === 'sending' ? 'Sending' : o.unsure ? `May not have been sent: ${o.error}` : `Not sent: ${o.error}`}
+                note={o.state === 'sending' ? 'Sending' : o.unsure ? `May not have been sent: ${o.error}` : o.strayed ? `Went astray: ${o.error}` : `Not sent: ${o.error}`}
               >
+                {o.state === 'failed' && o.strayed && onOpenConversation && (
+                  <Button hierarchy="link" size="xs" onClick={() => onOpenConversation(o.strayed!.threadId)}>
+                    {o.strayed.threadId ? 'Open the thread it went to' : 'Open the project chat'}
+                  </Button>
+                )}
                 {o.state === 'failed' && (
                   <DeliveryActions
-                    canResend={!o.refusal}
+                    // A refused message cannot go, and a stray one already exists where it went.
+                    canResend={!o.refusal && !o.strayed}
                     whyNot={null}
                     onResolve={async (action) => (action === 'resend' ? deliver(o) : updateOutgoing(conversation, (list) => list.filter((x) => x.id !== o.id)))}
                   />
@@ -308,10 +317,9 @@ export function RemoteThreadView({
               No messages yet
             </Text>
           )}
-          {needsYou && !canSend && (
+          {needsYou && (
             <Text variant="body-sm" tone="system-warning" role="note">
-              {'Waiting on you: answer on claude.ai. '}
-              {openOnClaude}
+              {canSend ? 'Waiting on you: reply below.' : <>{'Waiting on you: answer on claude.ai. '}{openOnClaude}</>}
             </Text>
           )}
         </div>
@@ -319,7 +327,7 @@ export function RemoteThreadView({
       {canSend && (
         <div className={styles.dock}>
           <div className={styles.measure}>
-            <ProjectComposer placeholder="Message the project" onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />
+            <ProjectComposer placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />
           </div>
         </div>
       )}

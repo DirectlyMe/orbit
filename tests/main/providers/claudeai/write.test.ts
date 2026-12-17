@@ -119,6 +119,28 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(f.calls.map((c) => (c.body as { client_message_id: string }).client_message_id)).toEqual([ID, ID])
   })
 
+  it('replies in a thread by its root message, and reports a reply that landed elsewhere without sending it again', async () => {
+    const THREAD = { projectId: 'chan_live1', threadId: 'cmsg_root' }
+    const reply = { ...SENT, message_id: 'cmsg_reply', thread_root_id: 'cmsg_root' }
+    const f = fetcher({ status: 200, body: reply })
+    expect(await service(f).sendAsPerson(THREAD, ID, 'On it?')).toMatchObject({ ok: true, threadRootId: 'cmsg_root', message: { id: 'cmsg_reply' } })
+    expect(f.calls[0]!.body).toEqual({ client_message_id: ID, body: 'On it?', reply_to_message_id: 'cmsg_root' })
+    // claude.ai posted it top-level (its own root): it went to the project chat.
+    const top = fetcher({ status: 200, body: SENT })
+    expect(await service(top).sendAsPerson(THREAD, ID, 'On it?')).toEqual({
+      ok: false,
+      error: 'claude.ai put this reply in the project chat, not here.',
+      strayed: { projectId: 'chan_live1', threadId: null },
+    })
+    expect(top.calls).toHaveLength(1)
+    expect(await service(fetcher({ status: 200, body: { ...reply, thread_root_id: 'cmsg_other' } })).sendAsPerson(THREAD, ID, 'x')).toMatchObject({
+      ok: false,
+      strayed: { projectId: 'chan_live1', threadId: 'cmsg_other' },
+    })
+    // A project chat message is its own root; one claude.ai put in a thread went astray too.
+    expect(await service(fetcher({ status: 200, body: reply })).sendAsPerson(CHAT, ID, 'x')).toMatchObject({ ok: false, error: 'claude.ai put this message in another thread, not here.' })
+  })
+
   it('names each refusal a person can act on in its own sentence', async () => {
     const said = async (reason: string) => service(fetcher({ status: 400, body: refusal(reason) })).sendAsPerson(CHAT, ID, 'hi')
     expect(await said('channel_archived')).toEqual({ ok: false, refusal: 'archived', error: 'This project is archived, so it takes no new messages.' })
@@ -134,7 +156,7 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(await service(fetcher({ status: 500 })).sendAsPerson(CHAT, ID, 'hi')).toEqual({ ok: false, error: 'claude.ai had a problem (500).' })
   })
 
-  it('sends nothing while off, nothing empty or too long, and nothing to a thread yet', async () => {
+  it('sends nothing while off, nothing empty or too long, and nothing with a malformed id', async () => {
     const f = fetcher({ status: 200, body: SENT })
     const off = new ClaudeProjectsService({ makeReader: () => new ClaudeAiClient(tokens(), f) })
     expect(await off.sendAsPerson(CHAT, ID, 'hi')).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })
@@ -143,7 +165,6 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(await on.sendAsPerson(CHAT, ID, '   ')).toMatchObject({ ok: false })
     expect(await on.sendAsPerson(CHAT, ID, 'x'.repeat(CLAUDE_PROJECT_MESSAGE_MAX + 1))).toMatchObject({ ok: false, error: expect.stringContaining('at most') })
     expect(await on.sendAsPerson(CHAT, 'not-a-uuid', 'hi')).toMatchObject({ ok: false })
-    expect(await on.sendAsPerson({ projectId: 'chan_live1', threadId: 'cmsg_t' }, ID, 'hi')).toMatchObject({ ok: false })
     expect(posted).not.toHaveBeenCalled()
     expect(f.calls).toEqual([])
   })

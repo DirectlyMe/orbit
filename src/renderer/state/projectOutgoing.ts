@@ -3,13 +3,14 @@ import type { ClaudeProjectConversationRef, ClaudeProjectMessage, ClaudeProjectR
 
 /**
  * A message the person sent in a Claude Project conversation that the conversation does not show yet: going out, not
- * sent (with why; `unsure` when it may have landed all the same, `refusal` when claude.ai refused it so sending it again cannot help), or
+ * sent (with why; `unsure` when it may have landed all the same, `refusal` when claude.ai refused it so sending it again cannot help, `strayed` naming where a reply went when it
+ * landed outside its thread, so it exists there and is never sent again), or
  * accepted (`message`, claude.ai's copy, shown among the rest until a read brings it). `id` is its client_message_id,
  * made once when it is sent and reused by Send again, so claude.ai keeps one message however many tries reach it.
  */
 export type Outgoing = { id: string; text: string } & (
   | { state: 'sending' }
-  | { state: 'failed'; error: string; unsure: boolean; refusal?: ClaudeProjectRefusal }
+  | { state: 'failed'; error: string; unsure: boolean; refusal?: ClaudeProjectRefusal; strayed?: ClaudeProjectConversationRef }
   | { state: 'sent'; message: ClaudeProjectMessage }
 )
 

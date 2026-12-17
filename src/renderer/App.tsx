@@ -681,6 +681,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           archived={viewedProject?.archivedAt !== null}
                           projectName={viewedProjectName}
                           onOpenProjectChat={() => openProjectConversation(null)}
+                          onOpenConversation={openProjectConversation}
                           runsHere={viewedLocalKey !== undefined}
                           onOpenLocal={viewedLocal && (() => viewRow(viewedLocal))}
                           onBack={() => void orbit.select(BOARD)}

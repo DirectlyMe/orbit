@@ -126,11 +126,13 @@ export type ClaudeProjectRefusal = 'archived' | 'plan' | 'unavailable'
 /**
  * How sending a person's message went: claude.ai accepted it (`message` is it as the conversation will show it;
  * `deduplicated` when it already had it, from an earlier try of the same id), or it was not sent, with one sentence why
- * (`unsure`: no answer could be read, so it may have landed; sending it again with the same id is safe).
+ * (`unsure`: no answer could be read, so it may have landed; sending it again with the same id is safe). A reply that
+ * claude.ai put somewhere other than its thread is `strayed`, naming where it went: it exists there, so it is never sent
+ * again.
  */
 export type ClaudeProjectSendResult =
   | { ok: true; message: ClaudeProjectMessage; threadRootId: string; deduplicated: boolean }
-  | { ok: false; error: string; refusal?: ClaudeProjectRefusal; unsure?: boolean }
+  | { ok: false; error: string; refusal?: ClaudeProjectRefusal; unsure?: boolean; strayed?: ClaudeProjectConversationRef }
 
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
 export interface ClaudeProjectConversation {
