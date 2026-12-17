@@ -268,21 +268,24 @@ button.heading:disabled {
   background: var(--bg-interactive-ghost-hover);
 }
 
-/* A thread's Resolve or Reopen: over the row's right end, shown while the row is hovered or the action has focus. */
+/* A thread's Resolve or Reopen: in place of the row's age, shown while the row is hovered or the action has focus. */
 .thread {
   position: relative;
 }
 
 .rowAction {
   position: absolute;
-  top: var(--padding-xs);
+  top: 2px;
   right: var(--padding-xs);
-  border-radius: var(--border-radius-sm);
-  background: var(--bg-base);
   opacity: 0;
 }
 
 .thread:hover .rowAction,
 .rowAction:focus-within {
   opacity: 1;
+}
+
+.thread:hover .age,
+.thread:has(.rowAction:focus-within) .age {
+  visibility: hidden;
 }
