@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS } from '../../shared/claudeProjects'
 import { useDocumentVisible } from './attended'
 import { useCovered } from './covered'
+
+type PollState = { read: () => Promise<void>; settledAt: number; failed: boolean; pending: Promise<void> | null }
+const fresh = (read: () => Promise<void>): PollState => ({ read, settledAt: -Infinity, failed: false, pending: null })
 
 /**
  * Runs `read` while the view can be seen (not covered by Settings, the window not hidden): at once, then
@@ -12,17 +15,17 @@ import { useCovered } from './covered'
  * started sets when the next is due. `read` should be stable: a new one starts over.
  */
 export function usePollWhileShown(read: () => Promise<void>): () => Promise<void> {
-  // A new read starts over: nothing of the last one's timing or answer carries to it.
-  const state = useMemo(() => ({ settledAt: -Infinity, failed: false, pending: null as Promise<void> | null }), [read])
+  // A new read starts over: nothing of the last one's timing or answer carries to it. Kept in a ref (a memo may be
+  // dropped), made again when `read` changes.
+  const held = useRef<PollState>(fresh(read))
+  if (held.current.read !== read) held.current = fresh(read)
+  const state = held.current
   const readNow = useCallback((): Promise<void> => {
-    const mine: Promise<void> = read().then(
-      () => void (state.pending === mine && (state.failed = false)),
-      () => void (state.pending === mine && (state.failed = true)),
-    ).finally(() => {
-      if (state.pending !== mine) return
-      state.settledAt = Date.now()
-      state.pending = null
-    })
+    // Only the last read started sets when the next is due.
+    const settle = (failed: boolean) => () => {
+      if (state.pending === mine) Object.assign(state, { failed, settledAt: Date.now(), pending: null })
+    }
+    const mine: Promise<void> = read().then(settle(false), settle(true))
     state.pending = mine
     return mine
   }, [read, state])
