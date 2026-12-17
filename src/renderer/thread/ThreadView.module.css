@@ -373,3 +373,20 @@
 .hiddenInPlace {
   visibility: hidden;
 }
+
+/* A Claude Project thread's way back to its project chat, above its title: "Project › Thread". */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+  color: var(--fg-tertiary);
+}
+
+.crumb {
+  white-space: nowrap;
+}
+
+.crumbLink {
+  min-width: 0;
+}

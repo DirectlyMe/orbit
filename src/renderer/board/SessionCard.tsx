@@ -212,7 +212,10 @@ export function SessionCard({
   // A Claude Project's side sessions are its threads, unless a local session's own side session joined them.
   const threads = row.remote && sideSessions.every((s) => s.row.remote)
   const edit = useInlineEdit(line, (title) => void run(() => onRename!(row, title)))
-  const opens = familyOpens({ row, waitingOn })
+  const waits = familyOpens({ row, waitingOn })
+  // A Claude Project's card opens its project chat, whose side panel lists the threads that wait (the waiting line opens
+  // one). A local session waiting on its card is not in that panel, so the card opens it, as any card would.
+  const opens = row.remote && waitingOn?.remote ? row : waits
   const at = activeAt ?? activityAt(row)
   // A card Chad is done with is never highlighted as fresh, however recent (as GroupCard); one a side session still holds
   // in Recent is, though its top session is done.
@@ -307,7 +310,7 @@ export function SessionCard({
       {waitingOn && <WaitingLine row={waitingOn} onOpen={onView} />}
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>
-        <ReasonTag reason={reason} row={opens} column={column} onApprove={onApprove} />
+        <ReasonTag reason={reason} row={waits} column={column} onApprove={onApprove} />
         {/* One run of text that wraps at spaces: the folder (its full path on hover), the git chip inline, the status. */}
         <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
           <VisuallyHidden>{PROVIDER_LABEL[row.provider]}</VisuallyHidden>

@@ -362,14 +362,26 @@ describe('Board tracks outside sessions', () => {
     expect(within(card).queryByText('Anthropic')).not.toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing on claude.ai' }))
     expect(openExternal).toHaveBeenCalledWith('https://claude.ai/code/project/chan')
-    // The card body opens the waiting thread, as any card's does.
-    fireEvent.click(within(card).getByRole('button', { name: 'Open Migrate the tax table' }))
-    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['claudeai:t1'])
+    // The card body opens the project chat, where its side panel lists the threads; the waiting line opens the thread.
+    fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing' }))
+    fireEvent.click(within(card).getByRole('button', { name: /Waiting on you in Migrate the tax table/ }))
+    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['claudeai:chan', 'claudeai:t1'])
     fireEvent.click(within(card).getByRole('button', { name: '1 thread' }))
     const side = within(within(card).getByRole('list', { name: 'Threads' })).getByRole('listitem')
     expect(within(side).queryByRole('button', { name: /^Mark .* done$/ })).not.toBeInTheDocument()
     fireEvent.click(within(side).getByRole('button', { name: 'Open Migrate the tax table on claude.ai' }))
     expect(openExternal).toHaveBeenLastCalledWith('https://claude.ai/code/project/chan?thread=t1')
+  })
+
+  it("a Claude Project's card opens a local session waiting on it, which its project's side panel does not list", () => {
+    const onViewSession = vi.fn()
+    const remote = { conversation: { projectId: 'chan', threadId: null }, projectName: 'Ship billing' }
+    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote })
+    const local = session({ id: 'local', title: 'Local helper', parentId: 'claudeai:chan', needsYou: true })
+    render(<BoardOf now={NOW} outside={[coordinator, local]} onViewSession={onViewSession} onRenameRow={vi.fn(async () => {})} />)
+    const card = within(screen.getByRole('region', { name: 'Needs you' })).getByRole('listitem', { name: 'Ship billing' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Open Local helper' }))
+    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['local'])
   })
 
   it('clicking a card opens its thread in Orbit; the out-arrow opens it in its app', async () => {

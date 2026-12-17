@@ -1,0 +1,129 @@
+/* A Claude Project's side panel: beside its conversation, scrolling on its own so the conversation's place is kept. */
+.panel {
+  /* The containing block of its hidden "Unread" labels, which would otherwise escape its scroll (scrollerContainment). */
+  position: relative;
+  flex: none;
+  /* Wide enough for a thread title on one line, narrow enough to leave the conversation its measure. */
+  width: clamp(260px, 30%, 360px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-lg);
+  /* The bottom keeps the last rows clear of the usage corner, which sits over the content area's lower right. */
+  padding: var(--padding-xl) var(--padding-lg) 64px;
+  border-left: var(--border-width-thin) solid var(--border-primary);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.chat,
+.row,
+.heading {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  width: 100%;
+  border: none;
+  background: none;
+  color: var(--fg-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat,
+.row {
+  border-radius: var(--border-radius-sm);
+  padding: var(--padding-sm);
+}
+
+.chat {
+  border: var(--border-width-thin) solid var(--border-primary);
+}
+
+.chat:hover,
+.row:hover {
+  background: var(--bg-interactive-ghost-hover);
+}
+
+.chat[aria-current],
+.row[aria-current] {
+  background: var(--bg-interactive-ghost-focus);
+}
+
+.chat:focus-visible,
+.row:focus-visible,
+.heading:focus-visible {
+  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
+  outline-offset: -2px;
+}
+
+.chatIcon {
+  display: inline-flex;
+  color: var(--fg-secondary);
+}
+
+.grow {
+  flex: 1;
+}
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-lg);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+
+.heading {
+  padding: 0 var(--padding-sm);
+  color: var(--fg-secondary);
+  cursor: default;
+}
+
+button.heading {
+  cursor: pointer;
+}
+
+button.heading:disabled {
+  cursor: default;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title[data-unseen] {
+  font-weight: 600;
+}
+
+/* Unread, as the bell's dot marks it. */
+.dot {
+  flex: none;
+  width: var(--gap-md);
+  height: var(--gap-md);
+  border-radius: var(--border-radius-rounded);
+  background: var(--fg-accent-blue);
+}
+
+.age {
+  flex: none;
+}
+
+.empty {
+  margin: 0;
+  padding: 0 var(--padding-sm);
+}
