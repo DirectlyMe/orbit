@@ -9,7 +9,7 @@ import { dbPath } from '../../../src/main/paths'
 import { openDb } from '../../../src/main/store/db'
 import {
   getExternalSession, listExternalSessions, markDismissed, markDriven, markFiled, setAppStates, setMarkedDone, setObservedRecord, setTrackedRecord,
-  setWaitingJudgment, upsertExternalSession, waitingDue,
+  listedSignature, setTrackedSignature, trackedSessions, setWaitingJudgment, upsertExternalSession, waitingDue,
 } from '../../../src/main/store/external'
 import { createRun, getRun } from '../../../src/main/store/runs'
 
@@ -29,7 +29,7 @@ afterEach(() => {
 
 const session = (over: Partial<OutsideSession> = {}): OutsideSession => ({
   provider: 'claude',
-  nativeRef: '00000009-0000-4000-8000-b6d656abb757',
+  nativeRef: '00000003-0000-4000-8000-000000000001',
   folder: '/Users/placeholder/fixture/project',
   title: null,
   firstMessage: 'Placeholder first ask',
@@ -38,6 +38,21 @@ const session = (over: Partial<OutsideSession> = {}): OutsideSession => ({
 })
 
 describe('external sessions store', () => {
+  it('prioritizes changed records, then latest activity, with stable ties as signatures move', () => {
+    const add = (nativeRef: string, lastActivityAt: number) => upsertExternalSession(db, session({ nativeRef, lastActivityAt })).id
+    const newest = add('fresh', 3000)
+    const a = add('a', 2000)
+    const b = add('b', 2000)
+    const first = () => trackedSessions(db, 2).map((s) => s.id)
+    setTrackedSignature(db, newest, listedSignature(3000))
+    setTrackedSignature(db, a, listedSignature(1000))
+    expect(first()).toEqual([a, b].sort())
+    setTrackedSignature(db, b, listedSignature(2000))
+    expect(first()).toEqual([a, newest])
+    markDismissed(db, a)
+    expect(first()).toEqual([newest, b])
+  })
+
   it('stores a listed session once as new, and a later listing refreshes it', () => {
     const first = upsertExternalSession(db, session())
     expect(first.created).toBe(true)
@@ -49,7 +64,7 @@ describe('external sessions store', () => {
       expect.objectContaining({
         id: first.id,
         provider: 'claude',
-        nativeRef: '00000009-0000-4000-8000-b6d656abb757',
+        nativeRef: '00000003-0000-4000-8000-000000000001',
         folder: '/Users/placeholder/fixture/project',
         title: 'Placeholder title',
         firstMessage: 'Placeholder first ask',
