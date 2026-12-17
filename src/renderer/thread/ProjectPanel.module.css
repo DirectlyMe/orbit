@@ -53,16 +53,22 @@
   border: var(--border-width-thin) solid var(--border-primary);
 }
 
+/* A thread's row and its pull requests read as one block: the whole item takes the hover and the open highlight. */
 .chat:hover,
-.row:hover,
-.pr:hover,
+.thread:hover,
 .card:hover {
   background: var(--bg-interactive-ghost-hover);
 }
 
 .chat[aria-current],
-.row[aria-current] {
+.thread:has(> .row[aria-current]) {
   background: var(--bg-interactive-ghost-focus);
+}
+
+/* On a row already lit, a pull request shows its hover by its own words and edge. */
+.pr:hover {
+  border-color: var(--fg-tertiary);
+  color: var(--fg-primary);
 }
 
 .chat:focus-visible,
@@ -121,6 +127,7 @@ button.heading:disabled {
 .thread {
   display: flex;
   flex-direction: column;
+  border-radius: var(--border-radius-sm);
 }
 
 .rowText {
