@@ -1,0 +1,3 @@
+{"parentUuid": null, "isSidechain": true, "agentId": "awork05", "type": "user", "uuid": "awork05-u0", "timestamp": "2026-12-17T10:20:00.000Z", "message": {"role": "user", "content": "Plan step one of the workflow."}}
+{"isSidechain": true, "agentId": "awork05", "type": "assistant", "uuid": "awork05-t0", "timestamp": "2026-12-17T10:21:00.000Z", "message": {"id": "msg_awork05_t0", "role": "assistant", "content": [{"type": "text", "text": "Planned."}]}}
+{"type": "api-request", "timestamp": "2026-12-17T10:22:00.000Z"}

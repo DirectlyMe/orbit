@@ -58,7 +58,7 @@ import { type FolderChecks, macOSBlocks } from './folderGrant'
 import { cleanUpWorktree } from './outside/worktreeCleanup'
 import { checkFolder } from './folderMatch'
 import { listSessionFiles } from './files'
-import { childDefaults, claudeHandoffRefusal, ownOutsideSession, parseSessionRef, pickedCommand, RecordedReplyError, recentFolders, refuseReplyEarly, replyToSession, resolveCommandTarget, resolveSession, sessionFolder, sessionThread, setSessionExtraFolders, shellKey, startSession, type TypedMessage } from './sessions'
+import { childDefaults, claudeHandoffRefusal, ownOutsideSession, parseSessionRef, pickedCommand, RecordedReplyError, recentFolders, refuseReplyEarly, replyToSession, resolveCommandTarget, resolveSession, sessionFolder, sessionSubagentPage, sessionSubagents, sessionThread, setSessionExtraFolders, shellKey, startSession, type TypedMessage } from './sessions'
 import { parseCommandTarget, type CommandCatalog } from './skills/catalog'
 import { oneDiscoveryPerAction } from './skills/discover'
 import type { SessionToolsServer } from './sessionTools/server'
@@ -1021,6 +1021,12 @@ export function registerIpc(
   handle('orbit:sessions:thread', (_e, ref: unknown, opts: unknown) =>
     sessionThread(sessions, parseSessionRef(ref), { opened: (opts as { opened?: unknown } | null)?.opened === true }),
   )
+  // A session's subagents and one's conversation: read only, and only for the session view that asks.
+  handle('orbit:sessions:subagents', (_e, ref: unknown) => sessionSubagents(sessions, parseSessionRef(ref)))
+  handle('orbit:sessions:subagentPage', (_e, ref: unknown, id: unknown, cursor: unknown) => {
+    if (typeof id !== 'string' || (cursor !== null && typeof cursor !== 'string')) throw new Error('Invalid subagent page request')
+    return sessionSubagentPage(sessions, parseSessionRef(ref), id, cursor)
+  })
   handle('orbit:sessions:childDefaults', (_e, ref: unknown) => childDefaults(sessions, parseSessionRef(ref)))
   handle('orbit:sessions:setExtraFolders', (_e, ref: unknown, folders: unknown) => setSessionExtraFolders(sessions, parseSessionRef(ref), folders))
   // Which of a composer's extra folders are gone, so it marks their chips (a refused send names only the first).

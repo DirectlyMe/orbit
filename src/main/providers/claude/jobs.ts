@@ -1,5 +1,6 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isMissing } from '../../fsErrors'
 import { textLine } from '../../../shared/text'
 import { claudeToolCall, sessionStep } from '../../../shared/thread'
 import type { BackgroundJob, SessionStep } from '../../../shared/types'
@@ -44,6 +45,33 @@ const remember = <T>(cache: Map<string, T>, key: string, value: T): void => {
 
 /** The folder a session keeps its subagents' records in: `<transcript without .jsonl>/subagents`. */
 export const subagentsDir = (transcriptPath: string): string => join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents')
+
+/**
+ * The transcripts a session's subagents wrote, by path: its own (`<transcript without .jsonl>/subagents/agent-*.jsonl`),
+ * then each dynamic workflow's agents (`subagents/workflows/<run>/agent-*.jsonl`), each folder's by name; [] when none.
+ */
+export async function subagentRecords(transcriptPath: string): Promise<string[]> {
+  const dir = subagentsDir(transcriptPath)
+  const agents = async (folder: string): Promise<string[]> => {
+    try {
+      return (await readdir(folder))
+        .filter((name) => AGENT_RECORD_RE.test(name))
+        .sort()
+        .map((name) => join(folder, name))
+    } catch (err) {
+      if (isMissing(err)) return []
+      throw err
+    }
+  }
+  const workflows = join(dir, 'workflows')
+  let runs: string[] = []
+  try {
+    runs = (await readdir(workflows, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort()
+  } catch (err) {
+    if (!isMissing(err)) throw err
+  }
+  return [...(await agents(dir)), ...(await Promise.all(runs.map((run) => agents(join(workflows, run))))).flat()]
+}
 
 /**
  * Read only: the running jobs a transcript's scan found (./background), named where they can be and, for an agent,
