@@ -1475,7 +1475,6 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       const sentIds = new Map<string, string>()
       const send = async (ref: { projectId: string; threadId: string | null }, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult> => {
         if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
-        if (ref.threadId) return { ok: false, error: 'Replies in a thread are sent on claude.ai.' }
         const key = ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId
         const all = ((seed.claudeProjectConversations ??= {})[key] ??= [])
         const had = sentIds.get(clientMessageId)
@@ -1484,7 +1483,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
           sentIds.set(clientMessageId, message.id)
           all.push(message)
         }
-        return { ok: true, message: clone(message), threadRootId: ref.threadId ?? message.id, deduplicated: !!had }
+        return { ok: true, message: clone(message), deduplicated: !!had }
       }
       return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send }
     })(),

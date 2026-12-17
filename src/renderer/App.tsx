@@ -292,6 +292,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const projectsRead = claudeProjects.status?.state === 'ready' || claudeProjects.status?.state === 'error' ? claudeProjects.status : null
   const viewedProject = projectsRead?.projects.find((p) => p.id === projectRef?.projectId)
   const viewedProjectName = viewedProject?.name ?? null
+  const viewedThread = projectRef?.threadId ? projectsRead?.threads.find((t) => t.id === projectRef.threadId) : undefined
   const openProjectConversation = (threadId: string | null) => projectRef && void orbit.select(claudeProjectView({ projectId: projectRef.projectId, threadId }))
   // The board rows with something unseen, as their cards say (read in Orbit counts: markSeen).
   const unseenRows = useMemo(() => new Set(claudeProjects.rows.filter((r) => r.seenAt === null).map((r) => r.id)), [claudeProjects.rows])
@@ -677,10 +678,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           title={viewedRemote?.title ?? null}
                           url={claudeProjectUrl(view.ref)}
                           needsYou={viewedRemote?.needsYou ?? false}
-                          // Not yet read as live (the projects not read, or it is archived): no message box.
-                          archived={viewedProject?.archivedAt !== null}
+                          // Archived (the project, or the thread on its own) takes no messages; unknown until the projects are read.
+                          archived={viewedProject ? viewedProject.archivedAt !== null || viewedThread?.status === 'archived' : null}
                           projectName={viewedProjectName}
-                          onOpenProjectChat={() => openProjectConversation(null)}
+                          onOpenConversation={openProjectConversation}
                           runsHere={viewedLocalKey !== undefined}
                           onOpenLocal={viewedLocal && (() => viewRow(viewedLocal))}
                           onBack={() => void orbit.select(BOARD)}

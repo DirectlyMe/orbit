@@ -126,3 +126,16 @@ export const refusal = (reason: string) => ({
   error: { type: 'invalid_request_error', message: `Refused: ${reason}`, reason },
   request_id: 'req_011CXample',
 })
+
+/**
+ * The answer to a reply sent with `reply_to_message_id`, as recorded 2026-12-17 (ids replaced): it landed in the thread
+ * of its root message, which its answer names as thread_root_id.
+ */
+export const REPLY = {
+  message_id: 'cmsg_reply1',
+  thread_root_id: 'cmsg_sent1',
+  created_at: '2026-12-17T20:21:40.117530Z',
+  seq: '61',
+  deduplicated: false,
+  attestation_feedback: null,
+}

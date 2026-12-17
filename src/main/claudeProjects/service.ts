@@ -25,7 +25,7 @@ import { errorMessage } from '../../shared/errors'
 import { isUuid } from '../../shared/guards'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient, ClaudeAiError } from '../providers/claudeai/client'
-import { parseArtifacts, parseConversation, parseProjects, parseSent, parseThreads } from '../providers/claudeai/parse'
+import { parseArtifacts, parseConversation, parseProjects, parseSent, parseThreads, type SentMessage } from '../providers/claudeai/parse'
 
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
 const CONVERSATION_PAGE = 50
@@ -177,38 +177,48 @@ export class ClaudeProjectsService {
   }
 
   /**
-   * Sends a message a person typed and sent, to a project's chat, under their own claude.ai account: the one way Orbit
-   * posts a message, reached only from the window's send action (orbit:claudeProjects:send; a test holds every other
-   * caller out). It sends once: a failure is answered, never retried here, and a person's Retry passes the same
-   * `clientMessageId`, so claude.ai keeps one message however many tries reached it. Neither the text nor the sign-in
-   * is logged or kept. Answers how it went, never rejecting.
+   * Sends a message a person typed and sent, to a project's chat or as a reply in one of its threads, under their own
+   * claude.ai account: the one way Orbit posts a message, reached only from the window's send action
+   * (orbit:claudeProjects:send; a test holds every other caller out). It sends once: a failure is answered, never
+   * retried here, and a person's Send again passes the same `clientMessageId`, so claude.ai keeps one message however
+   * many tries reached it. Neither the text nor the sign-in is logged or kept. Answers how it went, never rejecting.
    */
   async sendAsPerson(ref: ClaudeProjectConversationRef, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult> {
     const body = text.trim()
     if (!this.reader) return { ok: false, error: CLAUDE_PROJECTS_OFF }
-    if (ref.threadId) return { ok: false, error: 'Replies in a thread are sent on claude.ai.' }
     if (!isUuid(clientMessageId)) return { ok: false, error: 'Orbit could not send that message.' }
     if (!body) return { ok: false, error: 'There is nothing to send.' }
     if (body.length > CLAUDE_PROJECT_MESSAGE_MAX) return { ok: false, error: CLAUDE_PROJECT_MESSAGE_TOO_LONG }
     let answer: unknown
     try {
-      answer = await this.reader.post(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/messages`, { client_message_id: clientMessageId, body })
+      // A reply names its thread's root message as reply_to_message_id (checked live 2026-12-17: the reply landed in its
+      // thread, and its answer's thread_root_id was that root; tests/main/providers/claudeai/fixtures.ts REPLY). claude.ai
+      // ignores a field it does not know and posts the message to the project chat, so where it landed is checked below.
+      const reply = ref.threadId ? { reply_to_message_id: ref.threadId } : {}
+      answer = await this.reader.post(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/messages`, { client_message_id: clientMessageId, body, ...reply })
     } catch (err) {
       const refusal = err instanceof ClaudeAiError && err.reason ? REFUSALS.get(err.reason) : undefined
       if (refusal) return { ok: false, error: REFUSED[refusal], refusal }
       return { ok: false, error: errorMessage(err), ...(err instanceof ClaudeAiError && err.unsure ? { unsure: true } : {}) }
     }
+    let sent: SentMessage
     try {
-      const sent = parseSent(answer)
-      return {
-        ok: true,
-        message: { id: sent.messageId, from: 'person', text: body, at: sent.at, links: [], files: [] },
-        threadRootId: sent.threadRootId,
-        deduplicated: sent.deduplicated,
-      }
+      sent = parseSent(answer)
     } catch (err) {
       // claude.ai accepted the request (a 2xx) but its answer is not one Orbit knows: the message most likely landed.
       return { ok: false, error: errorMessage(err), unsure: true }
+    }
+    // A reply that landed outside its thread (or a chat message put in one) already exists there: it is reported, never
+    // sent again.
+    const landedIn = sent.threadId
+    if (landedIn !== ref.threadId) {
+      const where = landedIn === null ? 'the project chat' : 'another thread'
+      return { ok: false, error: `claude.ai put this ${ref.threadId ? 'reply' : 'message'} in ${where}, not here.`, strayed: { projectId: ref.projectId, threadId: landedIn } }
+    }
+    return {
+      ok: true,
+      message: { id: sent.messageId, from: 'person', text: body, at: sent.at, links: [], files: [] },
+      deduplicated: sent.deduplicated,
     }
   }
 
@@ -269,7 +279,7 @@ const REFUSALS = new Map<string, ClaudeProjectRefusal>([
 
 /** Each refusal in one sentence. */
 const REFUSED: Record<ClaudeProjectRefusal, string> = {
-  archived: 'This project is archived, so it takes no new messages.',
+  archived: 'This is archived on claude.ai, so it takes no new messages.',
   plan: 'Your plan does not let Claude work in Projects, so the message was not sent.',
   unavailable: 'Your organization has turned the Project coordinator off, so the message was not sent.',
 }

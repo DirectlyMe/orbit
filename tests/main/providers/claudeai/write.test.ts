@@ -7,7 +7,7 @@ import { ClaudeAiToken, type ClaudeAiTokens } from '../../../../src/main/provide
 import { ClaudeAiClient, ClaudeAiError, type Fetch } from '../../../../src/main/providers/claudeai/client'
 import { parseSent } from '../../../../src/main/providers/claudeai/parse'
 import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECTS_OFF } from '../../../../src/shared/claudeProjects'
-import { refusal, SENT } from './fixtures'
+import { REPLY, refusal, SENT } from './fixtures'
 
 const ID = '7d3f2c1a-4b5e-4f60-8a9b-0c1d2e3f4a5b'
 const CHAT = { projectId: 'chan_live1', threadId: null }
@@ -87,7 +87,7 @@ describe('ClaudeAiClient writes', () => {
 
 describe('parseSent', () => {
   it("reads the recorded answer, and refuses one without its ids", () => {
-    expect(parseSent(SENT)).toEqual({ messageId: 'cmsg_sent1', threadRootId: 'cmsg_sent1', at: '2026-12-17T19:20:01.482913Z', deduplicated: false })
+    expect(parseSent(SENT)).toEqual({ messageId: 'cmsg_sent1', threadId: null, at: '2026-12-17T19:20:01.482913Z', deduplicated: false })
     expect(parseSent({ ...SENT, deduplicated: true }).deduplicated).toBe(true)
     expect(() => parseSent({ seq: '1' })).toThrow(/form Orbit does not know/)
   })
@@ -105,7 +105,6 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(result).toEqual({
       ok: true,
       message: { id: 'cmsg_sent1', from: 'person', text: 'Please look at the login bug', at: '2026-12-17T19:20:01.482913Z', links: [], files: [] },
-      threadRootId: 'cmsg_sent1',
       deduplicated: false,
     })
   })
@@ -119,9 +118,32 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(f.calls.map((c) => (c.body as { client_message_id: string }).client_message_id)).toEqual([ID, ID])
   })
 
+  it('replies in a thread by its root message, and reports a reply that landed elsewhere without sending it again', async () => {
+    // The recorded reply: its thread is the root message it was sent to.
+    const THREAD = { projectId: 'chan_live1', threadId: REPLY.thread_root_id }
+    const reply = REPLY
+    const f = fetcher({ status: 200, body: reply })
+    expect(await service(f).sendAsPerson(THREAD, ID, 'On it?')).toMatchObject({ ok: true, message: { id: 'cmsg_reply1' } })
+    expect(f.calls[0]!.body).toEqual({ client_message_id: ID, body: 'On it?', reply_to_message_id: 'cmsg_sent1' })
+    // claude.ai posted it top-level (its own root): it went to the project chat.
+    const top = fetcher({ status: 200, body: { ...SENT, message_id: 'cmsg_top', thread_root_id: 'cmsg_top' } })
+    expect(await service(top).sendAsPerson(THREAD, ID, 'On it?')).toEqual({
+      ok: false,
+      error: 'claude.ai put this reply in the project chat, not here.',
+      strayed: { projectId: 'chan_live1', threadId: null },
+    })
+    expect(top.calls).toHaveLength(1)
+    expect(await service(fetcher({ status: 200, body: { ...reply, thread_root_id: 'cmsg_other' } })).sendAsPerson(THREAD, ID, 'x')).toMatchObject({
+      ok: false,
+      strayed: { projectId: 'chan_live1', threadId: 'cmsg_other' },
+    })
+    // A project chat message is its own root; one claude.ai put in a thread went astray too.
+    expect(await service(fetcher({ status: 200, body: reply })).sendAsPerson(CHAT, ID, 'x')).toMatchObject({ ok: false, error: 'claude.ai put this message in another thread, not here.' })
+  })
+
   it('names each refusal a person can act on in its own sentence', async () => {
     const said = async (reason: string) => service(fetcher({ status: 400, body: refusal(reason) })).sendAsPerson(CHAT, ID, 'hi')
-    expect(await said('channel_archived')).toEqual({ ok: false, refusal: 'archived', error: 'This project is archived, so it takes no new messages.' })
+    expect(await said('channel_archived')).toEqual({ ok: false, refusal: 'archived', error: 'This is archived on claude.ai, so it takes no new messages.' })
     expect(await said('channel_disabled_by_plan')).toEqual({ ok: false, refusal: 'plan', error: 'Your plan does not let Claude work in Projects, so the message was not sent.' })
     expect(await said('projects_unavailable')).toEqual({ ok: false, refusal: 'unavailable', error: 'Your organization has turned the Project coordinator off, so the message was not sent.' })
     expect(await said('constructor')).toEqual({ ok: false, error: "claude.ai turned down Orbit's request (400); its interface may have changed." })
@@ -134,7 +156,7 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(await service(fetcher({ status: 500 })).sendAsPerson(CHAT, ID, 'hi')).toEqual({ ok: false, error: 'claude.ai had a problem (500).' })
   })
 
-  it('sends nothing while off, nothing empty or too long, and nothing to a thread yet', async () => {
+  it('sends nothing while off, nothing empty or too long, and nothing with a malformed id', async () => {
     const f = fetcher({ status: 200, body: SENT })
     const off = new ClaudeProjectsService({ makeReader: () => new ClaudeAiClient(tokens(), f) })
     expect(await off.sendAsPerson(CHAT, ID, 'hi')).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })
@@ -143,7 +165,6 @@ describe('ClaudeProjectsService.sendAsPerson', () => {
     expect(await on.sendAsPerson(CHAT, ID, '   ')).toMatchObject({ ok: false })
     expect(await on.sendAsPerson(CHAT, ID, 'x'.repeat(CLAUDE_PROJECT_MESSAGE_MAX + 1))).toMatchObject({ ok: false, error: expect.stringContaining('at most') })
     expect(await on.sendAsPerson(CHAT, 'not-a-uuid', 'hi')).toMatchObject({ ok: false })
-    expect(await on.sendAsPerson({ projectId: 'chan_live1', threadId: 'cmsg_t' }, ID, 'hi')).toMatchObject({ ok: false })
     expect(posted).not.toHaveBeenCalled()
     expect(f.calls).toEqual([])
   })
