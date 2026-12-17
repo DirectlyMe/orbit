@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ThreadItem } from '../../src/shared/thread'
-import { mergeItems, ReadOnlyConversationView, type ConversationPage } from '../../src/renderer/thread/ConversationView'
+import { ReadOnlyConversationView } from '../../src/renderer/thread/ConversationView'
+import { mergeById, type ConversationPage } from '../../src/shared/pages'
 
 const said = (id: string, text: string, kind: 'user' | 'assistant' = 'assistant'): ThreadItem => ({ kind, id, text, at: null })
 
@@ -49,11 +50,11 @@ describe('ReadOnlyConversationView', () => {
   })
 })
 
-describe('mergeItems', () => {
+describe('mergeById', () => {
   it('keeps the order read, takes a newer copy in place, adds new ones after, and returns the same list when nothing changed', () => {
     const older = [said('a', 'A'), said('b', 'B')]
-    expect(mergeItems(older, [said('b', 'B')])).toBe(older)
-    expect(mergeItems(older, [said('b', 'B2'), said('c', 'C')]).map((i) => (i.kind === 'assistant' ? i.text : ''))).toEqual(['A', 'B2', 'C'])
+    expect(mergeById(older, [said('b', 'B')])).toBe(older)
+    expect(mergeById(older, [said('b', 'B2'), said('c', 'C')]).map((i) => (i.kind === 'assistant' ? i.text : ''))).toEqual(['A', 'B2', 'C'])
   })
 })
 

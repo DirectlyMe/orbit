@@ -1,20 +1,14 @@
 import { Button, HoverTooltip, Text } from '@orbit/design-system'
 import { ArrowUpRight } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/errors'
+import { mergeById, pageGap, type ConversationPage } from '../../shared/pages'
 import type { ThreadItem } from '../../shared/thread'
 import type { OrbitBridge } from '../../shared/types'
 import { useAction } from '../state/useAction'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { Item, nearEnd } from './ThreadView'
 import styles from './ThreadView.module.css'
-
-/** One page of a conversation read from its newest back: its entries, oldest first, and the cursor of the page before. */
-export interface ConversationPage<M> {
-  messages: M[]
-  /** The cursor that reads the page before this one; null when this page reaches the start. */
-  earlier: string | null
-}
 
 /** How a caller's pages join: what two reads hold together, and whether a newest page leaves a gap after what is shown. */
 export interface PageRules<M> {
@@ -92,6 +86,9 @@ export function useConversationPages<P extends ConversationPage<unknown>>(
   return { pages: state.pages, loadError: state.loadError, readNow, showEarlier, older, earlierJoined: state.joins }
 }
 
+/** What the view needs of useConversationPages. */
+export type ConversationPages = Pick<ReturnType<typeof useConversationPages>, 'pages' | 'loadError' | 'readNow' | 'showEarlier' | 'older' | 'earlierJoined'>
+
 export interface ConversationViewProps {
   bridge: Pick<OrbitBridge, 'openLink'>
   /** Its heading. */
@@ -100,16 +97,8 @@ export interface ConversationViewProps {
   meta: string
   /** Its items, oldest first; null until first read. */
   items: readonly ThreadItem[] | null
-  /** Whether there is a page before what is shown, and reading it. */
-  earlier: boolean
-  showEarlier(): void
-  earlierBusy: boolean
-  earlierError: string | null
-  /** Bumped when a page read back joins (useConversationPages), so the reader's place is kept. */
-  earlierJoined: number
-  /** Why the newest read failed, and Try again. */
-  loadError: string | null
-  onRetry(): void
+  /** Its reads (useConversationPages): Show earlier, why a read failed and Try again, and the reader's place kept. */
+  pages: ConversationPages
   /**
    * Opens it elsewhere, said as where it opens ("on claude.ai"): a button beside the heading, and a way out in a read
    * error. Absent: neither.
@@ -142,13 +131,7 @@ export function ConversationView({
   title,
   meta,
   items,
-  earlier,
-  showEarlier,
-  earlierBusy,
-  earlierError,
-  earlierJoined,
-  loadError,
-  onRetry,
+  pages: { pages, loadError, readNow, showEarlier, older, earlierJoined },
   openElsewhere,
   actions,
   header,
@@ -186,13 +169,7 @@ export function ConversationView({
 
   const { run: runLink } = links
   const openLink = useCallback((href: string) => void runLink(() => bridge.openLink(href, null)), [bridge, runLink])
-  const shownItems = useMemo(() => items ?? [], [items])
-  // The design system capitalizes button labels, which would read "Claude.Ai": the label stays short, the name says where.
-  const openOutside = openElsewhere && (
-    <Button hierarchy="link" size="xs" aria-label={`Open it ${openElsewhere.where}`} onClick={openElsewhere.open}>
-      Open
-    </Button>
-  )
+  const earlier = pages?.earlier != null
   const where = openElsewhere?.where
 
   return (
@@ -226,25 +203,30 @@ export function ConversationView({
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
               {openElsewhere ? `${loadError} You can still open it ${where}. ` : `${loadError} `}
-              <Button hierarchy="link" size="xs" onClick={onRetry}>
+              <Button hierarchy="link" size="xs" onClick={() => void readNow()}>
                 Try again
               </Button>
-              {openOutside && <> {openOutside}</>}
+              {openElsewhere && (
+                <>
+                  {' '}
+                  <OpenElsewhere {...openElsewhere} />
+                </>
+              )}
             </Text>
           )}
           {earlier && (
-            <Button hierarchy="secondary" size="xs" disabled={earlierBusy} onClick={showEarlier}>
+            <Button hierarchy="secondary" size="xs" disabled={older.busy} onClick={showEarlier}>
               Show earlier messages
             </Button>
           )}
-          {(earlierError || links.error) && (
+          {(older.error || links.error) && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
-              {earlierError ?? links.error}
+              {older.error ?? links.error}
             </Text>
           )}
           {items && (
             <ol className={styles.items} aria-label="Thread">
-              {shownItems.map((item) => (
+              {items.map((item) => (
                 <Item key={item.id} item={item} provider="claude" folder={null} onOpenLink={openLink} webOnly />
               ))}
               {live}
@@ -268,32 +250,19 @@ export function ConversationView({
   )
 }
 
-/** Joins two reads of thread items by id, oldest first: a newer copy wins in place, and new ones follow in their order. */
-export function mergeItems(older: readonly ThreadItem[], newer: readonly ThreadItem[]): ThreadItem[] {
-  const at = new Map(older.map((item, i) => [item.id, i]))
-  const out = [...older]
-  let changed = false
-  for (const item of newer) {
-    const i = at.get(item.id)
-    if (i === undefined) {
-      at.set(item.id, out.push(item) - 1)
-      changed = true
-    } else if (JSON.stringify(out[i]) !== JSON.stringify(item)) {
-      out[i] = item
-      changed = true
-    }
-  }
-  return changed ? out : (older as ThreadItem[])
-}
+/** Thread items join by id in the order read; a newest page joins unless it leaves a gap. */
+const ITEM_RULES: PageRules<ThreadItem> = { merge: (older, newer) => mergeById(older, newer), gapBetween: (shown, page) => pageGap(shown, page) }
 
-const ITEM_RULES: PageRules<ThreadItem> = {
-  merge: mergeItems,
-  // A newest page that reaches back to the start, or holds an item already shown, joins on; one that does neither leaves a gap.
-  gapBetween: (shown, page) => {
-    if (page.earlier === null) return false
-    const known = new Set(shown.messages.map((m) => m.id))
-    return page.messages.length > 0 && !page.messages.some((m) => known.has(m.id))
-  },
+/**
+ * A link that opens a conversation elsewhere, named for where ("Open it on claude.ai"). The design system capitalizes
+ * button labels, which would read "Claude.Ai": the label stays short, the name says where.
+ */
+export function OpenElsewhere({ where, open }: NonNullable<ConversationViewProps['openElsewhere']>) {
+  return (
+    <Button hierarchy="link" size="xs" aria-label={`Open it ${where}`} onClick={open}>
+      Open
+    </Button>
+  )
 }
 
 export interface ReadOnlyConversationViewProps extends Pick<ConversationViewProps, 'bridge' | 'title' | 'meta' | 'header' | 'note' | 'openElsewhere'> {
@@ -310,18 +279,6 @@ export interface ReadOnlyConversationViewProps extends Pick<ConversationViewProp
  * that act on it, and nothing said of any service the caller does not name.
  */
 export function ReadOnlyConversationView({ read, everyMs, ...view }: ReadOnlyConversationViewProps) {
-  const { pages, loadError, readNow, showEarlier, older, earlierJoined } = useConversationPages(read, ITEM_RULES, { everyMs })
-  return (
-    <ConversationView
-      {...view}
-      items={pages?.messages ?? null}
-      earlier={pages?.earlier != null}
-      showEarlier={showEarlier}
-      earlierBusy={older.busy}
-      earlierError={older.error}
-      earlierJoined={earlierJoined}
-      loadError={loadError}
-      onRetry={() => void readNow()}
-    />
-  )
+  const pages = useConversationPages(read, ITEM_RULES, { everyMs })
+  return <ConversationView {...view} items={pages.pages?.messages ?? null} pages={pages} />
 }

@@ -4,6 +4,7 @@
  * friends mean `~/.claude/projects`, which is something else.
  */
 import { sessionCardKey } from './board'
+import { mergeById } from './pages'
 import { msFromIso } from './dates'
 import { offUnlessOn } from './onOff'
 import { joinParagraphs } from './text'
@@ -208,24 +209,12 @@ export function conversationItems(messages: readonly ClaudeProjectMessage[]): Th
 }
 
 /**
- * The messages of two reads together, oldest first, each once: a newer read's copy of a message wins. Times are
- * claude.ai's ISO strings; a message without one keeps its place after those with one. A message the newer read has
- * unchanged stays the same object, and when nothing was added or changed `older` itself comes back, so a poll that
- * found nothing new renders nothing again.
+ * The messages of two reads together, oldest first, each once (mergeById): a newer read's copy of a message wins. Times
+ * are claude.ai's ISO strings; a message without one keeps its place after those with one.
  */
 export function mergeMessages(older: readonly ClaudeProjectMessage[], newer: readonly ClaudeProjectMessage[]): ClaudeProjectMessage[] {
-  const byId = new Map(older.map((m) => [m.id, m]))
-  let changed = false
-  for (const m of newer) {
-    const had = byId.get(m.id)
-    if (had && JSON.stringify(had) === JSON.stringify(m)) continue
-    byId.set(m.id, m)
-    changed = true
-  }
-  const merged = [...byId.values()].map((m) => ({ m, t: msFromIso(m.at) ?? Infinity }))
-  merged.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0))
-  if (!changed && merged.every(({ m }, i) => m === older[i])) return older as ClaudeProjectMessage[]
-  return merged.map(({ m }) => m)
+  const t = (m: ClaudeProjectMessage) => msFromIso(m.at) ?? Infinity
+  return mergeById(older, newer, (a, b) => (t(a) < t(b) ? -1 : t(a) > t(b) ? 1 : 0))
 }
 
 /** claude.ai's page for a Claude Project, or for one of its threads. */

@@ -15,12 +15,13 @@ import {
 } from '../../shared/claudeProjects'
 import { baseModelId, effortLabel, effortsFor, listedModels, modelLabel } from '../../shared/models'
 import { errorMessage } from '../../shared/errors'
+import { pageGap } from '../../shared/pages'
 import type { OrbitBridge } from '../../shared/types'
 import { useModels } from '../state/useModels'
 import { useSessionSettings } from '../state/useSessionSettings'
 import { RunSettings, type RunAgent } from '../composer/RunSettings'
 import { PendingUserMessage } from './ThreadView'
-import { ConversationView, useConversationPages } from './ConversationView'
+import { ConversationView, OpenElsewhere, useConversationPages } from './ConversationView'
 import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
 import { DeliveryActions } from './DeliveryActions'
 import { LiveStatus } from './LiveStatus'
@@ -57,18 +58,6 @@ export interface RemoteThreadViewProps {
   onResolve?(resolved: boolean): void
   /** A change of a thread is under way: the action waits for it. */
   resolveBusy?: boolean
-}
-
-/**
- * Whether the newest page leaves a gap after what is shown: it does not reach back to the start, and none of its
- * messages is one already shown (a thread's page always opens with the thread's first message, which does not count).
- * More came in between reads than a page holds, so what is shown is set aside for the page, which reads back from there.
- */
-function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConversation, thread: boolean): boolean {
-  if (page.earlier === null) return false
-  const known = new Set(shown.messages.map((m) => m.id))
-  const replies = thread ? page.messages.slice(1) : page.messages
-  return replies.length > 0 && !replies.some((m) => known.has(m.id))
 }
 
 /** Where an outgoing message that is not shown yet stands, in a line under it. */
@@ -110,7 +99,8 @@ export function RemoteThreadView({
 }: RemoteThreadViewProps) {
   const { projectId, threadId } = conversation
   const readPage = useCallback((cursor: string | null) => bridge.claudeProjects.conversation({ projectId, threadId }, cursor), [bridge, projectId, threadId])
-  const rules = useMemo(() => ({ merge: mergeMessages, gapBetween: (shown: ClaudeProjectConversation, page: ClaudeProjectConversation) => gapBetween(shown, page, threadId !== null) }), [threadId])
+  // A thread's page always opens with the thread's first message, which does not count toward joining.
+  const rules = useMemo(() => ({ merge: mergeMessages, gapBetween: (shown: ClaudeProjectConversation, page: ClaudeProjectConversation) => pageGap(shown, page, threadId ? 1 : 0) }), [threadId])
   /**
    * When a send that went (or may have) was made: an answer is expected. Cleared once it is in and nothing works on it,
    * or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
@@ -119,10 +109,11 @@ export function RemoteThreadView({
   const expect = useCallback(() => setExpectingSince(Date.now()), [])
   // Read at once, then every poll while the view can be seen (sooner after a failure, quicker while an answer is
   // expected); Try again reads now.
-  const { pages: read, loadError, readNow, showEarlier, older, earlierJoined } = useConversationPages(readPage, rules, {
+  const pages = useConversationPages(readPage, rules, {
     everyMs: expectingSince === null ? CLAUDE_PROJECTS_POLL_MS : CLAUDE_PROJECTS_QUICK_MS,
     onRead,
   })
+  const { pages: read, readNow } = pages
   const outgoing = useOutgoing(conversation)
   const session = useSessionSettings(bridge, conversation)
   const { shown: modelsShown } = useModels()
@@ -207,12 +198,7 @@ export function RemoteThreadView({
   const canSend = archived === false && !refusedArchived
 
   const items = useMemo(() => (messages ? conversationItems(messages) : null), [messages])
-  // The design system capitalizes button labels, which would read "Claude.Ai": the label stays short, the name says where.
-  const openOnClaude = (
-    <Button hierarchy="link" size="xs" aria-label="Open it on claude.ai" onClick={() => onOpenExternal(url)}>
-      Open
-    </Button>
-  )
+  const onClaude = { where: 'on claude.ai', open: () => onOpenExternal(url) }
 
   return (
     <ConversationView
@@ -220,14 +206,8 @@ export function RemoteThreadView({
       title={title ?? (threadId ? 'Thread' : 'Project chat')}
       meta={`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${shownArchived ? ' · archived, read only' : ''}`}
       items={items}
-      earlier={read?.earlier != null}
-      showEarlier={showEarlier}
-      earlierBusy={older.busy}
-      earlierError={older.error}
-      earlierJoined={earlierJoined}
-      loadError={loadError}
-      onRetry={() => void readNow()}
-      openElsewhere={{ where: 'on claude.ai', open: () => onOpenExternal(url) }}
+      pages={pages}
+      openElsewhere={onClaude}
       actions={
         // A live thread read by the board can be resolved, or reopened once resolved.
         threadId &&
@@ -294,7 +274,7 @@ export function RemoteThreadView({
       note={
         needsYou && (
           <Text variant="body-sm" tone="system-warning" role="note">
-            {canSend ? 'Waiting on you: reply below.' : <>{'Waiting on you: answer on claude.ai. '}{openOnClaude}</>}
+            {canSend ? 'Waiting on you: reply below.' : <>{'Waiting on you: answer on claude.ai. '}<OpenElsewhere {...onClaude} /></>}
           </Text>
         )
       }

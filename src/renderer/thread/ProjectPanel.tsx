@@ -1,6 +1,5 @@
 import { Button, Tag, Text } from '@orbit/design-system'
 import { Check, RotateCcw, X } from 'lucide-react'
-import { useMemo } from 'react'
 import { claudeProjectThreadGroups, claudeProjectUrl, type ClaudeProjectArtifact, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import type { StatusKind } from '../../shared/types'
 import { msFromIso } from '../../shared/dates'
@@ -61,14 +60,12 @@ export function ProjectPanel({
   onDismissNotice,
 }: ProjectPanelProps) {
   const artifacts = useProjectArtifacts(readArtifacts, projectId)
-  const groups = useMemo(
-    () =>
-      threads &&
-      claudeProjectThreadGroups(threads, projectId).map(
-        (group): PanelGroup => ({ label: group.label, folded: group.folded, rows: group.threads.map((t) => threadRow(t, group.look, unseen(t.id), onResolve, resolveBusy)) }),
-      ),
-    [threads, projectId, unseen, onResolve, resolveBusy],
-  )
+  // Not memoized: the caller's `unseen` and `onResolve` are new on each render, and a project has few threads.
+  const groups =
+    threads &&
+    claudeProjectThreadGroups(threads, projectId).map(
+      (group): PanelGroup => ({ label: group.label, folded: group.folded, rows: group.threads.map((t) => threadRow(t, group.look, unseen(t.id), onResolve, resolveBusy)) }),
+    )
   return (
     <ConversationPanel
       label="Project"
