@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowUpRight, ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
-  CLAUDE_PROJECTS_RETRY_MS,
   conversationItems,
   mergeMessages,
   type ClaudeProjectConversation,
@@ -82,33 +81,27 @@ export function RemoteThreadView({
   const fromEnd = useRef<{ keep: number; earlier: string | null } | null>(null)
   /** The newest read started last: an older one that lands after it is dropped. */
   const seq = useRef(0)
-  /** When the last newest read started, and whether it failed: what coming back into view measures a poll (or retry) from. */
-  const readAt = useRef(-Infinity)
-  const failed = useRef(false)
   const { projectId, threadId } = conversation
   const messages = read?.messages ?? null
 
   const readNewest = useCallback(async () => {
     const mine = ++seq.current
     const sent = Date.now()
-    readAt.current = sent
     try {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
       if (mine !== seq.current) return
-      failed.current = false
       setRead((prev) => (prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
       readDone.current?.(new Date(sent).toISOString())
     } catch (err) {
       if (mine !== seq.current) return
-      failed.current = true
       setLoadError(errorMessage(err))
+      throw err
     }
   }, [bridge, projectId, threadId])
 
-  // Read at once, then every poll while the view can be seen; seen again, it reads at once only when a poll (or after a
-  // failure, a retry) is due.
-  usePollWhileShown(readNewest, () => readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now())
+  // Read at once, then every poll while the view can be seen (sooner after a failure); Try again reads now.
+  const readNow = usePollWhileShown(readNewest)
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {
@@ -194,7 +187,7 @@ export function RemoteThreadView({
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
               {`${loadError} You can still open it on claude.ai. `}
-              <Button hierarchy="link" size="xs" onClick={() => void readNewest()}>
+              <Button hierarchy="link" size="xs" onClick={() => void readNow()}>
                 Try again
               </Button>{' '}
               {openOnClaude}

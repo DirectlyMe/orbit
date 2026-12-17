@@ -127,7 +127,6 @@ button.heading:disabled {
   min-width: 0;
 }
 
-
 /* A thread's pull requests, under its row and in line with its title. */
 .prs {
   display: flex;

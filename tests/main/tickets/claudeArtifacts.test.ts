@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { artifactCall, artifactUrl } from '../../../src/main/tickets/claudeArtifacts'
+import { artifactCall } from '../../../src/main/tickets/claudeArtifacts'
+import { artifactUrl } from '../../../src/shared/urls'
 import { ToolCallLineReader } from '../../../src/main/tickets/parse'
 import { artifactResult, artifactUse, NOW, PAGE, PAGE_2, SESSION, T1, T2 } from './artifactFixtures'
 

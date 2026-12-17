@@ -16,7 +16,7 @@
  */
 import { isRecord } from '../../shared/guards'
 import { oneLine } from '../../shared/text'
-import { httpUrl } from '../../shared/urls'
+import { artifactUrl } from '../../shared/urls'
 import { parseJsonObject } from '../jsonl'
 
 /** Text every line calling one of these tools contains: its name as Claude Code writes the call (compact JSON). */
@@ -44,13 +44,6 @@ export interface ArtifactFinds {
 
 export const noArtifactFinds = (): ArtifactFinds => ({ published: [], titles: [], deleted: [] })
 
-const ARTIFACT_PATH = /^\/(?:code\/)?artifact\/[A-Za-z0-9_-]+$/
-
-/** `raw` when it is an artifact's page, `https://claude.ai/artifact/<id>` or `.../code/artifact/<id>`; null otherwise. */
-export function artifactUrl(raw: unknown): string | null {
-  const url = httpUrl(raw)
-  return url?.protocol === 'https:' && url.hostname === 'claude.ai' && ARTIFACT_PATH.test(url.pathname) && !url.search && !url.hash ? url.href : null
-}
 
 const title = (v: unknown): string | null => (typeof v === 'string' && oneLine(v, ARTIFACT_TITLE_MAX)) || null
 

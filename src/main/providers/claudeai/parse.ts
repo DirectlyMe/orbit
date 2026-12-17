@@ -6,7 +6,7 @@
 import { msFromIso } from '../../../shared/dates'
 import { isRecord, trimmedText } from '../../../shared/guards'
 import { firstLine, oneLine } from '../../../shared/text'
-import { httpUrl } from '../../../shared/urls'
+import { artifactUrl, httpUrl } from '../../../shared/urls'
 import {
   CLAUDE_PROJECT_THREAD_STATUSES,
   mergeMessages,
@@ -18,7 +18,6 @@ import {
   type ClaudeProjectThread,
   type ClaudeProjectThreadStatus,
 } from '../../../shared/claudeProjects'
-import { artifactUrl } from '../../tickets/claudeArtifacts'
 import { ClaudeAiError } from './client'
 
 const UNEXPECTED = (what: string) => new ClaudeAiError(`claude.ai sent ${what} in a form Orbit does not know; its interface may have changed.`)
