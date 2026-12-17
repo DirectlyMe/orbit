@@ -56,3 +56,16 @@ describe('mergeItems', () => {
     expect(mergeItems(older, [said('b', 'B2'), said('c', 'C')]).map((i) => (i.kind === 'assistant' ? i.text : ''))).toEqual(['A', 'B2', 'C'])
   })
 })
+
+describe('ReadOnlyConversationView with another reader', () => {
+  it('starts over when its reader changes, showing nothing the last one read', async () => {
+    const a = reader({ newest: { messages: [said('a1', 'From A')], earlier: null } })
+    const b = reader({ newest: { messages: [said('b1', 'From B')], earlier: null } })
+    const bridge = { openLink: vi.fn(async () => {}) }
+    const { rerender } = render(<ReadOnlyConversationView bridge={bridge} read={a.read} title="A" meta="m" />)
+    expect(await screen.findByText('From A')).toBeInTheDocument()
+    rerender(<ReadOnlyConversationView bridge={bridge} read={b.read} title="B" meta="m" />)
+    expect(await screen.findByText('From B')).toBeInTheDocument()
+    expect(screen.queryByText('From A')).toBeNull()
+  })
+})

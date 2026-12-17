@@ -123,7 +123,7 @@ function threadRow(
     look,
     lastActivityAt: thread.lastActivityAt,
     latestLine: thread.latestLine,
-    runsHere: thread.localRef !== undefined,
+    runsHere: Boolean(thread.localRef),
     unseen,
     pullRequests: thread.pullRequests,
     ...(onResolve && thread.status !== 'archived'

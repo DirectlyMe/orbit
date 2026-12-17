@@ -352,12 +352,11 @@ const THREAD_GROUPS: { label: string; look: StatusKind; folded: boolean; statuse
 
 
 /**
- * One project's threads grouped for its side panel, each group in claude.ai's own order, empty groups left out. With a
- * `query`, only threads whose title holds it (ignoring case and the spaces around it).
+ * One project's threads grouped for its side panel, each group in claude.ai's own order, empty groups left out. The
+ * panel (ConversationPanel) searches them.
  */
-export function claudeProjectThreadGroups(threads: readonly ClaudeProjectThread[], projectId: string, query = ''): ClaudeProjectThreadGroup[] {
-  const q = query.trim().toLowerCase()
-  const mine = threads.filter((t) => t.projectId === projectId && (!q || t.title.toLowerCase().includes(q)))
+export function claudeProjectThreadGroups(threads: readonly ClaudeProjectThread[], projectId: string): ClaudeProjectThreadGroup[] {
+  const mine = threads.filter((t) => t.projectId === projectId)
   return THREAD_GROUPS.map(({ statuses, ...group }) => ({ ...group, threads: mine.filter((t) => statuses.includes(effectiveStatus(t))) })).filter(
     (g) => g.threads.length > 0,
   )

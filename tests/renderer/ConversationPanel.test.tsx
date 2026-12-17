@@ -56,7 +56,7 @@ describe('ConversationPanel', () => {
   it("searches the rows' titles, showing matches in a folded group, and says when none match", () => {
     panel()
     const search = screen.getByRole('searchbox', { name: 'Search subagents' })
-    fireEvent.change(search, { target: { value: 'plan' } })
+    fireEvent.change(search, { target: { value: '  PLAN ' } })
     expect(screen.getByText('Plan the panel')).toBeInTheDocument()
     expect(screen.queryByText('Survey the readers')).toBeNull()
     fireEvent.change(search, { target: { value: 'nothing' } })

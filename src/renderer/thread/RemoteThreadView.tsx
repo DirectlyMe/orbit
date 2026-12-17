@@ -227,7 +227,7 @@ export function RemoteThreadView({
       earlierJoined={earlierJoined}
       loadError={loadError}
       onRetry={() => void readNow()}
-      openElsewhere={{ label: 'Open it on claude.ai', open: () => onOpenExternal(url) }}
+      openElsewhere={{ where: 'on claude.ai', open: () => onOpenExternal(url) }}
       actions={
         // A live thread read by the board can be resolved, or reopened once resolved.
         threadId &&

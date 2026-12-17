@@ -34,55 +34,62 @@ export function useConversationPages<P extends ConversationPage<unknown>>(
   rules: PageRules<P['messages'][number]>,
   options: { everyMs?: number; onRead?(sentAt: string): void } = {},
 ) {
-  /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
-  const [pages, setPagesState] = useState<P | null>(null)
-  /** What is shown as of the last change, for a page read back to check it still joins on. */
-  const shown = useRef<P | null>(null)
-  const setPages = useCallback((next: P | null | ((prev: P | null) => P | null)) => {
-    setPagesState((prev) => (shown.current = typeof next === 'function' ? next(prev) : next))
-  }, [])
-  const [loadError, setLoadError] = useState<string | null>(null)
-  /** Bumped when a page read back joins, so the view keeps the reader's place rather than following the end. */
-  const [earlierJoined, setEarlierJoined] = useState(0)
+  /**
+   * What has been read (null until the first read lands; `earlier` is the cursor of the page before the first shown),
+   * for which reader, and how many pages read back have joined (so the view keeps the reader's place rather than
+   * following the end). A new reader starts over: nothing read through the last one is shown.
+   */
+  const [state, setState] = useState<{ read: typeof read; pages: P | null; joins: number; loadError: string | null }>({ read, pages: null, joins: 0, loadError: null })
+  /** The newest read started last: an older one that lands after it, or one through a reader since replaced, is dropped. */
+  const seq = useRef(0)
+  if (state.read !== read) {
+    seq.current++
+    setState({ read, pages: null, joins: 0, loadError: null })
+  }
   const older = useAction()
   const onRead = useRef(options.onRead)
   onRead.current = options.onRead
   const rulesRef = useRef(rules)
   rulesRef.current = rules
-  /** The newest read started last: an older one that lands after it is dropped. */
-  const seq = useRef(0)
 
   const readNewest = useCallback(async () => {
     const mine = ++seq.current
     const sent = Date.now()
+    const mineOnly = (update: (s: typeof state) => typeof state) => setState((s) => (s.read === read ? update(s) : s))
     try {
       const page = await read(null)
       if (mine !== seq.current) return
       const { merge, gapBetween } = rulesRef.current
-      setPages((prev) => (prev && !gapBetween(prev, page) ? { ...page, messages: merge(prev.messages, page.messages), earlier: prev.earlier } : page))
-      setLoadError(null)
+      mineOnly((s) => ({
+        ...s,
+        loadError: null,
+        pages: s.pages && !gapBetween(s.pages, page) ? { ...page, messages: merge(s.pages.messages, page.messages), earlier: s.pages.earlier } : page,
+      }))
       onRead.current?.(new Date(sent).toISOString())
     } catch (err) {
       if (mine !== seq.current) return
-      setLoadError(errorMessage(err))
+      mineOnly((s) => ({ ...s, loadError: errorMessage(err) }))
       throw err
     }
   }, [read])
   const readNow = usePollWhileShown(readNewest, options.everyMs)
 
-  const earlier = pages?.earlier ?? null
+  const earlier = state.pages?.earlier ?? null
   const showEarlier = useCallback(() => {
     if (!earlier) return
     void older.run(async () => {
       const page = await read(earlier)
-      // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
-      if (shown.current?.earlier !== earlier) return
-      setPages((prev) => (prev?.earlier === earlier ? { ...prev, messages: rulesRef.current.merge(page.messages, prev.messages), earlier: page.earlier } : prev))
-      setEarlierJoined((n) => n + 1)
+      // What is shown was set aside for a newer page while this read (more came in than a page holds), or belongs to
+      // another reader now: it does not join on.
+      setState((s) =>
+        s.read === read && s.pages?.earlier === earlier
+          ? { ...s, joins: s.joins + 1, pages: { ...s.pages, messages: rulesRef.current.merge(page.messages, s.pages.messages), earlier: page.earlier } }
+          : s,
+      )
     })
   }, [earlier, older, read])
 
-  return { pages, setPages, loadError, readNow, showEarlier, older, earlierJoined }
+  return { pages: state.pages, loadError: state.loadError, readNow, showEarlier, older, earlierJoined: state.joins }
 }
 
 export interface ConversationViewProps {
@@ -103,8 +110,11 @@ export interface ConversationViewProps {
   /** Why the newest read failed, and Try again. */
   loadError: string | null
   onRetry(): void
-  /** Opens it elsewhere (claude.ai): a button beside the heading, and a way out in a read error. Absent: neither. */
-  openElsewhere?: { label: string; open(): void }
+  /**
+   * Opens it elsewhere, said as where it opens ("on claude.ai"): a button beside the heading, and a way out in a read
+   * error. Absent: neither.
+   */
+  openElsewhere?: { where: string; open(): void }
   /** Controls beside the heading before Open elsewhere (a thread's Resolve). */
   actions?: ReactNode
   /** Lines under the meta line (runs on this Mac, the model a session runs on). */
@@ -179,11 +189,11 @@ export function ConversationView({
   const shownItems = useMemo(() => items ?? [], [items])
   // The design system capitalizes button labels, which would read "Claude.Ai": the label stays short, the name says where.
   const openOutside = openElsewhere && (
-    <Button hierarchy="link" size="xs" aria-label={openElsewhere.label} onClick={openElsewhere.open}>
+    <Button hierarchy="link" size="xs" aria-label={`Open it ${openElsewhere.where}`} onClick={openElsewhere.open}>
       Open
     </Button>
   )
-  const where = openElsewhere?.label.replace(/^Open it /, '')
+  const where = openElsewhere?.where
 
   return (
     <div className={styles.view}>
