@@ -153,12 +153,16 @@ type ThreadState = Pick<OutsideRow, 'needsYou' | 'waitingReason' | 'lastTurn' | 
  */
 function threadState(t: ClaudeProjectThread, at: string): ThreadState {
   const idle: ThreadState = { needsYou: false, lastTurn: 'completed', processRunning: null, markedDoneAt: null }
-  if (t.status === 'failed') return { ...idle, needsYou: true, lastTurn: 'failed' }
-  if (t.status === 'needs_input') return { ...idle, needsYou: true, waitingReason: 'question' }
-  if (t.status === 'resolved' || t.status === 'archived') return { ...idle, markedDoneAt: at }
-  if (t.status === 'working' || t.working) return { ...idle, lastTurn: 'in_progress', processRunning: true }
+  const status = effectiveStatus(t)
+  if (status === 'failed') return { ...idle, needsYou: true, lastTurn: 'failed' }
+  if (status === 'needs_input') return { ...idle, needsYou: true, waitingReason: 'question' }
+  if (status === 'resolved' || status === 'archived') return { ...idle, markedDoneAt: at }
+  if (status === 'working') return { ...idle, lastTurn: 'in_progress', processRunning: true }
   return idle
 }
+
+/** A thread's status as Orbit shows it, on the board and in its project's panel: an idle one whose session is at work is working. */
+const effectiveStatus = (t: ClaudeProjectThread): ClaudeProjectThreadStatus => ((t.status === 'idle' || t.status === 'unknown') && t.working ? 'working' : t.status)
 
 /**
  * The read Claude Projects as board rows, which the board places as it places any session: each live project is its
@@ -248,8 +252,6 @@ const THREAD_GROUPS: { label: string; look: StatusKind; folded: boolean; statuse
   { label: 'Archived', look: 'done', folded: true, statuses: ['archived'] },
 ]
 
-/** The status a thread is grouped by: an idle one whose session is at work is Working, as the board places it (threadState). */
-const groupStatus = (t: ClaudeProjectThread): ClaudeProjectThreadStatus => ((t.status === 'idle' || t.status === 'unknown') && t.working ? 'working' : t.status)
 
 /**
  * One project's threads grouped for its side panel, each group in claude.ai's own order, empty groups left out. With a
@@ -258,7 +260,7 @@ const groupStatus = (t: ClaudeProjectThread): ClaudeProjectThreadStatus => ((t.s
 export function claudeProjectThreadGroups(threads: readonly ClaudeProjectThread[], projectId: string, query = ''): ClaudeProjectThreadGroup[] {
   const q = query.trim().toLowerCase()
   const mine = threads.filter((t) => t.projectId === projectId && (!q || t.title.toLowerCase().includes(q)))
-  return THREAD_GROUPS.map(({ statuses, ...group }) => ({ ...group, threads: mine.filter((t) => statuses.includes(groupStatus(t))) })).filter(
+  return THREAD_GROUPS.map(({ statuses, ...group }) => ({ ...group, threads: mine.filter((t) => statuses.includes(effectiveStatus(t))) })).filter(
     (g) => g.threads.length > 0,
   )
 }

@@ -215,7 +215,7 @@ export function SessionCard({
   const waits = familyOpens({ row, waitingOn })
   // A Claude Project's card opens its project chat, whose side panel lists the threads that wait (the waiting line opens
   // one). A local session waiting on its card is not in that panel, so the card opens it, as any card would.
-  const opens = row.remote && (!waitingOn || waitingOn.remote) ? row : waits
+  const opens = row.remote && waitingOn?.remote ? row : waits
   const at = activeAt ?? activityAt(row)
   // A card Chad is done with is never highlighted as fresh, however recent (as GroupCard); one a side session still holds
   // in Recent is, though its top session is done.
