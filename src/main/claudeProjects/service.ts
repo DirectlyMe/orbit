@@ -59,6 +59,8 @@ export class ClaudeProjectsService {
   private reader: ClaudeProjectsReader | null = null
   /** The read under way and the reader it uses: shared only while that reader is still the current one. */
   private reading: { reader: ClaudeProjectsReader; promise: Promise<void> } | null = null
+  /** Each thread a resolve or reopen is under way for, by id, with the status it shows meanwhile: a read landing then keeps it. */
+  private readonly changing = new Map<string, ClaudeProjectThreadStatus>()
   /** The windows that show Claude Projects (by their contents' id). */
   private readonly watchers = new Set<number>()
   private timer: unknown = null
@@ -239,17 +241,21 @@ export class ClaudeProjectsService {
     const was = this.threadStatus(ref.threadId)
     // Reopened, a thread's own status is claude.ai's to say: idle until the read after it says otherwise.
     const shown: ClaudeProjectThreadStatus = resolved ? 'resolved' : 'idle'
+    this.changing.set(ref.threadId, shown)
     if (was !== undefined) this.setThreadStatus(ref.threadId, shown)
     let answer: unknown
     try {
       answer = await reader.patch(`/v1/code/channels/${encodeURIComponent(ref.projectId)}/threads/${encodeURIComponent(ref.threadId)}`, { resolved })
     } catch (err) {
-      if (was !== undefined && this.threadStatus(ref.threadId) === shown) this.setThreadStatus(ref.threadId, was)
-      // Not answered, it may have gone through: a read says which.
+      if (this.changing.get(ref.threadId) === shown) this.changing.delete(ref.threadId)
+      // Not answered (or answered in a form Orbit cannot read), it may have gone through: it stays as shown until a read
+      // says which. Refused, it goes back.
       if (err instanceof ClaudeAiError && err.unsure) this.readAfterWrite()
+      else if (was !== undefined && this.threadStatus(ref.threadId) === shown) this.setThreadStatus(ref.threadId, was)
       const refusal = refusalOf(err)
       return { ok: false, error: refusal ? NOT_CHANGED[refusal] : errorMessage(err) }
     }
+    if (this.changing.get(ref.threadId) === shown) this.changing.delete(ref.threadId)
     this.readAfterWrite()
     return { ok: true, notice: parseUndoNotice(answer) }
   }
@@ -288,7 +294,10 @@ export class ClaudeProjectsService {
       // One project whose threads cannot be read leaves out only its own threads, with a warning naming it.
       const reads = await Promise.allSettled(live.map(async (p) => parseThreads(p.id, await reader.get(`/v1/code/channels/${encodeURIComponent(p.id)}/threads`))))
       if (reader !== this.reader) return // Turned off (or off and on) meanwhile: this read is stale.
-      const threads: ClaudeProjectThread[] = reads.flatMap((r) => (r.status === 'fulfilled' ? r.value.threads : []))
+      // A thread being resolved or reopened keeps the status it shows: this read may have started before the change.
+      const threads: ClaudeProjectThread[] = reads
+        .flatMap((r) => (r.status === 'fulfilled' ? r.value.threads : []))
+        .map((t) => (this.changing.has(t.id) ? { ...t, status: this.changing.get(t.id)! } : t))
       const failed = live.filter((_, i) => reads[i]?.status === 'rejected')
       const cut = live.filter((_, i) => { const r = reads[i]; return r?.status === 'fulfilled' && r.value.truncated })
       const warnings = [
@@ -335,7 +344,7 @@ const refusalOf = (err: unknown): ClaudeProjectRefusal | undefined => (err insta
 
 /** Each refusal of a thread's change, in one sentence. */
 const NOT_CHANGED: Record<ClaudeProjectRefusal, string> = {
-  archived: 'This is archived on claude.ai, so its threads cannot change.',
+  archived: 'This thread or its project is archived on claude.ai, so it cannot change.',
   plan: 'Your plan does not let Claude work in Projects, so nothing was changed.',
   unavailable: 'Your organization has turned the Project coordinator off, so nothing was changed.',
 }

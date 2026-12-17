@@ -285,7 +285,7 @@ button.heading:disabled {
   opacity: 1;
 }
 
-.thread:hover .age,
+.thread:has(.rowAction):hover .age,
 .thread:has(.rowAction:focus-within) .age {
   visibility: hidden;
 }

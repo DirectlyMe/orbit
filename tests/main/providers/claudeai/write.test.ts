@@ -220,6 +220,24 @@ describe('ClaudeProjectsService.resolveAsPerson', () => {
     await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0))
   })
 
+  it('keeps a thread as resolved when a read that began before the change lands while it is under way', async () => {
+    let land: (v: unknown) => void = () => {}
+    const { s, status } = await resolving(() => new Promise((r) => (land = r)))
+    const done = s.resolveAsPerson(THREAD, true)
+    await s.refresh() // claude.ai still says idle: the change has not reached it.
+    expect(status()).toBe('resolved')
+    land(RESOLVED)
+    await done
+  })
+
+  it('reads again when claude.ai may have taken the change, so a read says where the thread is', async () => {
+    const { s, reads } = await resolving(async () => {
+      throw new ClaudeAiError('Orbit could not reach claude.ai, so it cannot tell whether that went through.', undefined, undefined, true)
+    })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'Orbit could not reach claude.ai, so it cannot tell whether that went through.' })
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0))
+  })
+
   it('reopens a thread with resolved false', async () => {
     const { s, patches } = await resolving(async () => ({ message: {}, undo_notice: null }))
     expect(await s.resolveAsPerson(THREAD, false)).toEqual({ ok: true, notice: null })
@@ -239,7 +257,7 @@ describe('ClaudeProjectsService.resolveAsPerson', () => {
     const { s } = await resolving(async () => {
       throw new ClaudeAiError('claude.ai did not allow it.', 409, 'channel_archived')
     })
-    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'This is archived on claude.ai, so its threads cannot change.' })
+    expect(await s.resolveAsPerson(THREAD, true)).toEqual({ ok: false, error: 'This thread or its project is archived on claude.ai, so it cannot change.' })
   })
 
   it('changes nothing while off', async () => {

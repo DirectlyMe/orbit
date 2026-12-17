@@ -26,7 +26,7 @@ describe('useThreadResolve', () => {
       [REF, false],
     ])
     // Undone, it says claude.ai's words for that, with no Undo of its own.
-    expect(result.current.notice).toEqual({ text: 'Thread reopened', failed: false })
+    expect(result.current.notice).toEqual({ projectId: 'chan_a', text: 'Thread reopened', failed: false })
   })
 
   it('says why a change failed, and keeps it until the next change', async () => {
@@ -35,7 +35,7 @@ describe('useThreadResolve', () => {
     b.resolve.mockResolvedValueOnce({ ok: false, error: 'claude.ai did not allow it.' })
     const { result } = renderHook(() => useThreadResolve(b))
     await act(async () => result.current.change(REF, true))
-    expect(result.current.notice).toEqual({ text: 'claude.ai did not allow it.', failed: true })
+    expect(result.current.notice).toEqual({ projectId: 'chan_a', text: 'claude.ai did not allow it.', failed: true })
     await act(async () => void vi.advanceTimersByTime(RESOLVE_NOTICE_MS * 2))
     expect(result.current.notice).not.toBeNull()
   })

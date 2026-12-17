@@ -1,6 +1,7 @@
 /**
  * claude.ai's Claude Projects API on api.anthropic.com, with Claude Code's borrowed sign-in (auth.ts): GETs for the
- * reads, and the few writes a person's own action makes (post; the service's send is its only caller).
+ * reads, and the few writes a person's own action makes: post (the service's send its only caller) and patch (its
+ * resolve its only caller).
  * The API is unpublished and may change, so every answer is untrusted (parse.ts reads it) and every failure is a
  * ClaudeAiError with one sentence a person can read, never a token or what was sent.
  */

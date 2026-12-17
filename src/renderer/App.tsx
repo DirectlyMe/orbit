@@ -710,7 +710,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         onOpenExternal={orbit.openExternal}
                         onResolve={resolveThread}
                         resolveBusy={threadResolve.busy}
-                        notice={threadResolve.notice}
+                        // What a change said shows in its own project's panel only, with its Undo.
+                        notice={threadResolve.notice?.projectId === view.ref.projectId ? threadResolve.notice : null}
                         onDismissNotice={threadResolve.dismiss}
                       />
                     </div>
