@@ -12,9 +12,10 @@ const fresh = (read: () => Promise<void>): PollState => ({ read, settledAt: -Inf
  * when a read settles, so a read that hangs until it times out is not followed straight away by another; and seen
  * again, a view reads only when a read is due, so hiding and showing it sends nothing extra. The poll waits for a read
  * under way. Returns a read now (a Try again): it starts at once, even while one is under way, and only the last one
- * started sets when the next is due. `read` should be stable: a new one starts over.
+ * started sets when the next is due. `read` should be stable: a new one starts over. `everyMs` changes the pace from the
+ * next read on (a quicker one reads at once when that much has passed since the last).
  */
-export function usePollWhileShown(read: () => Promise<void>): () => Promise<void> {
+export function usePollWhileShown(read: () => Promise<void>, everyMs: number = CLAUDE_PROJECTS_POLL_MS): () => Promise<void> {
   // A new read starts over: nothing of the last one's timing or answer carries to it. Kept in a ref (a memo may be
   // dropped), made again when `read` changes.
   const held = useRef<PollState>(fresh(read))
@@ -40,7 +41,7 @@ export function usePollWhileShown(read: () => Promise<void>): () => Promise<void
     const next = () => {
       if (!live) return
       if (state.pending) return void state.pending.then(next)
-      const due = state.settledAt + (state.failed ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now()
+      const due = state.settledAt + (state.failed ? CLAUDE_PROJECTS_RETRY_MS : everyMs) - Date.now()
       if (due > 0) timer = setTimeout(next, due)
       else void readNow().then(next)
     }
@@ -49,6 +50,6 @@ export function usePollWhileShown(read: () => Promise<void>): () => Promise<void
       live = false
       clearTimeout(timer)
     }
-  }, [readNow, shown, state])
+  }, [readNow, shown, state, everyMs])
   return readNow
 }

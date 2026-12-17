@@ -75,6 +75,26 @@ describe('parseConversation', () => {
   it('rejects an answer of another outline', () => {
     expect(() => parseConversation({ messages: [] })).toThrow(/form Orbit does not know/)
   })
+
+  it("reads whether a thread's session works, and its step, from its opening message (checked live 2026-12-17)", () => {
+    const at = (working: boolean, extra: Record<string, unknown> = {}) => ({
+      ...THREAD_PAGE,
+      data: THREAD_PAGE.data.map((m, i) => (i === 0 ? { ...m, thread_any_session_working: working, ...extra } : m)),
+    })
+    const bound = { bound_sessions: [{ id: 'cse_t', current_step: 'Running the tests\nthen the build' }] }
+    expect(parseConversation(at(true, bound), true)).toMatchObject({ working: true, step: 'Running the tests' })
+    // A step named only by the read's linked sessions.
+    expect(parseConversation({ ...at(true), linked_sessions: [{ id: 'cse_t', current_step: 'Reading' }] }, true)).toMatchObject({ working: true, step: 'Reading' })
+    // A session that stopped says no step, whatever it last did.
+    expect(parseConversation(at(false, bound), true)).toMatchObject({ working: false, step: null })
+  })
+
+  it("says nothing of work in the project chat: each message there carries its own thread's", () => {
+    const page = { ...TIMELINE_PAGE, data: TIMELINE_PAGE.data.map((m) => ({ ...m, thread_any_session_working: true })) }
+    const read = parseConversation(page)
+    expect(read.working).toBeUndefined()
+    expect(read.step).toBeUndefined()
+  })
 })
 
 describe('parseProjects', () => {
@@ -353,8 +373,11 @@ describe('ClaudeProjectsService', () => {
     s.setEnabled(true)
     await s.refresh()
     paths.length = 0
-    expect((await s.conversation({ projectId: 'chan_a', threadId: null }, null)).messages).toHaveLength(2)
-    await s.conversation({ projectId: 'chan_a', threadId: 'cmsg_b' }, '17.ab/c')
+    const chat = await s.conversation({ projectId: 'chan_a', threadId: null }, null)
+    expect(chat.messages).toHaveLength(2)
+    expect(chat.working).toBeUndefined()
+    // A thread's read says whether it works; the chat's cannot.
+    expect((await s.conversation({ projectId: 'chan_a', threadId: 'cmsg_b' }, '17.ab/c')).working).toBe(false)
     expect(paths).toEqual(['/v1/code/channels/chan_a/timeline?limit=50', '/v1/code/channels/chan_a/threads/cmsg_b?limit=50&cursor=17.ab%2Fc&newest_first=true'])
   })
 

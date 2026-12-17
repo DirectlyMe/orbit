@@ -157,7 +157,7 @@ function fileNames(list: unknown): string[] {
  * with `author_account_id`; Claude wrote the rest. Of what Claude attached, http(s) links (a pull request, a doc) are
  * kept as links and files by name (any other link is dropped); a person's attachments by name.
  */
-export function parseConversation(body: unknown): ClaudeProjectConversation {
+export function parseConversation(body: unknown, thread = false): ClaudeProjectConversation {
   const data = isRecord(body) ? body['data'] : undefined
   if (!Array.isArray(data)) throw UNEXPECTED('a conversation')
   const messages = data.flatMap((raw): ClaudeProjectMessage[] => {
@@ -175,7 +175,16 @@ export function parseConversation(body: unknown): ClaudeProjectConversation {
     if (!text && links.length === 0 && files.length === 0) return []
     return [{ id, from: str(raw['author_account_id']) ? 'person' : 'claude', text, at: str(raw['created_at']), links, files }]
   })
-  return { messages: mergeMessages([], messages), earlier: isRecord(body) ? str(body['next_cursor']) : null }
+  const page = { messages: mergeMessages([], messages), earlier: isRecord(body) ? str(body['next_cursor']) : null }
+  if (!thread) return page
+  // A thread's opening message carries whether a session of the thread works (thread_any_session_working, as its row in
+  // the thread list does); its bound sessions, or the read's linked sessions, carry the step it is on. In the project
+  // chat's timeline each message carries its own thread's, not the coordinator's, so the chat's say nothing.
+  const rows = data.filter(isRecord)
+  const working = rows.some((r) => r['thread_any_session_working'] === true)
+  const sessions = [...rows.flatMap((r) => (Array.isArray(r['bound_sessions']) ? r['bound_sessions'] : [])), ...(isRecord(body) && Array.isArray(body['linked_sessions']) ? body['linked_sessions'] : [])]
+  const step = working ? (sessions.map((s) => (isRecord(s) ? titleLine(str(s['current_step'])) : null)).find((l) => l !== null) ?? null) : null
+  return { ...page, working, step }
 }
 
 /** claude.ai's answer to a sent message (`{message_id, thread_root_id, created_at, seq, deduplicated}`), as Orbit uses it. */

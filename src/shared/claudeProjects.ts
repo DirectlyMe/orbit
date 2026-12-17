@@ -14,6 +14,17 @@ import type { OutsideRow, StatusKind } from './types'
 export const CLAUDE_PROJECTS_POLL_MS = 60_000
 /** How soon a read that failed is tried again while what it reads shows. */
 export const CLAUDE_PROJECTS_RETRY_MS = 10_000
+/**
+ * How often a conversation is read while an answer to what the person sent there is expected: Claude answered 1.5 to 3.6
+ * seconds after a send in the live checks (2026-12-17), so a 2 second pace shows an answer within about 2 seconds of
+ * claude.ai having it. No faster: one read every 2 seconds for one conversation stays well under claude.ai's own app.
+ */
+export const CLAUDE_PROJECTS_QUICK_MS = 2_000
+/**
+ * The longest a conversation is read at the quick pace after one send: an answer that takes longer shows at the usual
+ * pace. Two minutes holds a thread's longer work in sight without reading quickly for ever.
+ */
+export const CLAUDE_PROJECTS_QUICK_FOR_MS = 120_000
 
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
@@ -139,6 +150,12 @@ export interface ClaudeProjectConversation {
   messages: ClaudeProjectMessage[]
   /** The cursor for the messages before these, or null at the conversation's start. */
   earlier: string | null
+  /**
+   * A thread's: whether a session of it is working now, and what it is on (claude.ai's current step, one line; null when
+   * it says nothing). The project chat's reads say neither: claude.ai's timeline does not tell whether the coordinator works.
+   */
+  working?: boolean
+  step?: string | null
 }
 
 /** Escapes the characters that would end a Markdown link's text early. */
