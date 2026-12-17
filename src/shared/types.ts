@@ -7,7 +7,7 @@ import type { LinearTicket } from './tickets'
 import type { Attachment, StoredAttachment } from './attachments'
 import type { ApprovalHookInfo, HookProvider } from './approvalHook'
 import type { StorageKind, StorageLocation } from './storage'
-import type { ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from './claudeProjects'
+import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectsStatus } from './claudeProjects'
 import type { DotStatus } from './dot'
 import type { ModelRoute, OpenRouterStatus } from './openrouter'
 import type { NewShiftItem, ShiftGroup, ShiftItem, ShiftItemPatch, ShiftLink, ShiftRun, ShiftsState } from './shifts'
@@ -657,6 +657,8 @@ export interface OrbitBridge {
      * `earlier`). Main keeps none of it. Rejects with a sentence while off or when claude.ai cannot be read.
      */
     conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation>
+    /** A project's artifacts, newest first, read now; main keeps none. Rejects with a sentence while off or unreadable. */
+    artifacts(projectId: string): Promise<ClaudeProjectArtifact[]>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

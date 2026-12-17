@@ -3,7 +3,6 @@ import { ArrowLeft, ArrowUpRight, ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
-  CLAUDE_PROJECTS_RETRY_MS,
   conversationItems,
   mergeMessages,
   type ClaudeProjectConversation,
@@ -11,8 +10,7 @@ import {
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
-import { useDocumentVisible } from '../state/attended'
-import { useCovered } from '../state/covered'
+import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useAction } from '../state/useAction'
 import { Item, nearEnd } from './ThreadView'
 import shared from '../shared.module.css'
@@ -83,52 +81,27 @@ export function RemoteThreadView({
   const fromEnd = useRef<{ keep: number; earlier: string | null } | null>(null)
   /** The newest read started last: an older one that lands after it is dropped. */
   const seq = useRef(0)
-  /** When the last newest read started, and whether it failed: what coming back into view measures a poll (or retry) from. */
-  const readAt = useRef(-Infinity)
-  const failed = useRef(false)
   const { projectId, threadId } = conversation
   const messages = read?.messages ?? null
 
   const readNewest = useCallback(async () => {
     const mine = ++seq.current
     const sent = Date.now()
-    readAt.current = sent
     try {
       const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
       if (mine !== seq.current) return
-      failed.current = false
       setRead((prev) => (prev && !gapBetween(prev, page, threadId !== null) ? { ...prev, messages: mergeMessages(prev.messages, page.messages) } : page))
       setLoadError(null)
       readDone.current?.(new Date(sent).toISOString())
     } catch (err) {
       if (mine !== seq.current) return
-      failed.current = true
       setLoadError(errorMessage(err))
+      throw err
     }
   }, [bridge, projectId, threadId])
 
-  // Read at once, then every poll while the view can be seen (not covered by Settings, the window not hidden); seen
-  // again, it reads at once only when a poll is due.
-  const visible = useDocumentVisible()
-  const covered = useCovered()
-  const shown = visible && !covered
-  useEffect(() => {
-    if (!shown) return
-    const poll = () => void readNewest()
-    let timer: ReturnType<typeof setInterval> | undefined
-    const start = () => {
-      poll()
-      timer = setInterval(poll, CLAUDE_PROJECTS_POLL_MS)
-    }
-    const due = readAt.current + (failed.current ? CLAUDE_PROJECTS_RETRY_MS : CLAUDE_PROJECTS_POLL_MS) - Date.now()
-    let wait: ReturnType<typeof setTimeout> | undefined
-    if (due > 0) wait = setTimeout(start, due)
-    else start()
-    return () => {
-      clearTimeout(wait)
-      clearInterval(timer)
-    }
-  }, [readNewest, shown])
+  // Read at once, then every poll while the view can be seen (sooner after a failure); Try again reads now.
+  const readNow = usePollWhileShown(readNewest)
 
   const earlier = read?.earlier ?? null
   const showEarlier = () => {
@@ -214,7 +187,7 @@ export function RemoteThreadView({
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
               {`${loadError} You can still open it on claude.ai. `}
-              <Button hierarchy="link" size="xs" onClick={() => void readNewest()}>
+              <Button hierarchy="link" size="xs" onClick={() => void readNow()}>
                 Try again
               </Button>{' '}
               {openOnClaude}

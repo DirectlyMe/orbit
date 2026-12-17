@@ -11,6 +11,14 @@ export function httpUrl(s: unknown): URL | null {
   }
 }
 
+const ARTIFACT_PATH = /^\/(?:code\/)?artifact\/[A-Za-z0-9_-]+$/
+
+/** `raw` when it is an artifact's page, `https://claude.ai/artifact/<id>` or `.../code/artifact/<id>`; null otherwise. */
+export function artifactUrl(raw: unknown): string | null {
+  const url = httpUrl(raw)
+  return url?.protocol === 'https:' && url.hostname === 'claude.ai' && ARTIFACT_PATH.test(url.pathname) && !url.search && !url.hash ? url.href : null
+}
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
 const C0_CONTROL = /[\u0000-\u001f]/
 /** The line an agent points at in a file: `:12`, `:12:5`, `:12-20`, `:L12`. */

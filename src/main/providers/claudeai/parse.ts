@@ -3,13 +3,16 @@
  * the wrong type reads as absent, and an answer whose outline is wrong throws a sentence (ClaudeAiError). Shapes checked
  * 2026-12-16 on Claude Code 2.1.345 (docs/feasibility.md).
  */
+import { msFromIso } from '../../../shared/dates'
 import { isRecord, trimmedText } from '../../../shared/guards'
 import { firstLine, oneLine } from '../../../shared/text'
-import { httpUrl } from '../../../shared/urls'
+import { artifactUrl, httpUrl } from '../../../shared/urls'
 import {
   CLAUDE_PROJECT_THREAD_STATUSES,
   mergeMessages,
+  type ClaudeProjectArtifact,
   type ClaudeProjectConversation,
+  type ClaudeProjectPullRequest,
   type ClaudeProjectMessage,
   type ClaudeProject,
   type ClaudeProjectThread,
@@ -82,6 +85,8 @@ export function parseThreads(projectId: string, body: unknown): { threads: Claud
           id,
           projectId,
           title,
+          latestLine: titleLine(str(session?.['current_step'])),
+          pullRequests: pullRequests(raw['attached_outputs']),
           status: threadStatus(raw['thread_status'] ?? section['status']),
           replyCount: count(raw['reply_count']),
           lastActivityAt: str(raw['last_reply_at']) ?? str(raw['created_at']),
@@ -93,6 +98,46 @@ export function parseThreads(projectId: string, body: unknown): { threads: Claud
     })
   })
   return { threads, truncated: isRecord(body) && body['truncated'] === true }
+}
+
+/** A GitHub pull request page (`https://github.com/<owner>/<repo>/pull/<n>`): its number, else null. */
+const PULL_PATH = /^(\/[^/]+\/[^/]+\/pull\/(\d{1,9}))\/?$/
+function pullRequest(href: unknown): ClaudeProjectPullRequest | null {
+  const url = httpUrl(href)
+  const m = url && url.protocol === 'https:' && url.hostname === 'github.com' ? PULL_PATH.exec(url.pathname) : null
+  // The page itself, so one PR linked with a trailing slash, a query or a fragment counts once.
+  return m ? { url: `https://github.com${m[1]}`, number: Number(m[2]) } : null
+}
+
+/** The pull requests among a thread's attached outputs, each once, in the order they came. */
+function pullRequests(outputs: unknown): ClaudeProjectPullRequest[] {
+  if (!Array.isArray(outputs)) return []
+  const seen = new Set<string>()
+  return outputs.flatMap((o) => {
+    const pr = isRecord(o) && o['kind'] === 'link' ? pullRequest(o['href']) : null
+    if (!pr || seen.has(pr.url)) return []
+    seen.add(pr.url)
+    return [pr]
+  })
+}
+
+/**
+ * The artifacts in a `GET /v1/code/channels/{id}/artifacts` answer (`{data: [{title, url, updated_at}], total,
+ * truncated}`), newest first, each page once. One without a title or an artifact page on claude.ai is skipped.
+ */
+export function parseArtifacts(body: unknown): ClaudeProjectArtifact[] {
+  const data = isRecord(body) ? body['data'] : undefined
+  if (!Array.isArray(data)) throw UNEXPECTED("a project's artifacts")
+  const artifacts = data.flatMap((raw): ClaudeProjectArtifact[] => {
+    if (!isRecord(raw)) return []
+    const title = titleLine(str(raw['title']))
+    const url = artifactUrl(raw['url'])
+    return title && url ? [{ title, url, updatedAt: str(raw['updated_at']) }] : []
+  })
+  const at = (a: ClaudeProjectArtifact) => msFromIso(a.updatedAt) ?? -Infinity
+  // Newest first, then each page once: the newest of an artifact listed twice.
+  const seen = new Set<string>()
+  return artifacts.sort((a, b) => at(b) - at(a)).filter((a) => !seen.has(a.url) && seen.add(a.url))
 }
 
 /** The name of each file entry (`{filename}` or `{path}`) in a list, skipping the rest. */

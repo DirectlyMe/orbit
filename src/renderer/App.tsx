@@ -684,6 +684,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         unseen={projectUnseen}
                         now={now}
                         onOpen={openProjectConversation}
+                        readArtifacts={bridge.claudeProjects.artifacts}
+                        onOpenExternal={orbit.openExternal}
                       />
                     </div>
                   ) : view.kind === 'session' ? (

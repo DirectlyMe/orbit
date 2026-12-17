@@ -5,7 +5,7 @@ import { reachesOutside } from '../../../../src/main/paths'
 import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS } from '../../../../src/shared/claudeProjects'
 import { ClaudeAiSignInError, ClaudeAiToken, type ClaudeAiCredentials, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, type Fetch } from '../../../../src/main/providers/claudeai/client'
-import { parseConversation, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
+import { parseArtifacts, parseConversation, parseProjects, parseThreads } from '../../../../src/main/providers/claudeai/parse'
 import { PROJECTS, THREAD_PAGE, THREADS, TIMELINE_PAGE } from './fixtures'
 
 const creds = (value: string): ClaudeAiCredentials => ({ token: new ClaudeAiToken(value), organizationUuid: 'org-1', expiresAt: Number.MAX_SAFE_INTEGER })
@@ -110,6 +110,28 @@ describe('parseThreads', () => {
     expect(threads[0]).toMatchObject({ projectId: 'chan_live1', replyCount: 4, hasUnread: true, working: false, lastActivityAt: '2026-12-16T19:00:00Z' })
     expect(threads[1]?.working).toBe(true)
     expect(JSON.stringify(threads)).not.toContain('second line')
+  })
+
+  it("reads a thread's latest line from its session's current step, and its pull requests from its GitHub links", () => {
+    const outputs = [
+      { kind: 'link', href: 'https://github.com/acme/app/pull/12', filename: 'PR 12' },
+      { kind: 'link', href: 'https://github.com/acme/app/pull/12/', filename: 'Same PR' },
+      { kind: 'link', href: 'https://github.com/acme/app/issues/3' },
+      { kind: 'link', href: 'http://github.com/acme/app/pull/4' },
+      { kind: 'link', href: 'https://evil.example/acme/app/pull/5' },
+      { kind: 'file', href: 'https://github.com/acme/app/pull/6' },
+      { kind: 'link', href: 'https://github.com/acme/app/pull/7' },
+    ]
+    const session = { id: 'cse_x', title: 'T', current_step: '  Ran the tests\nand more  ' }
+    const { threads } = parseThreads('chan_live1', { sections: [{ status: 'idle', data: [{ id: 'cmsg_x', bound_sessions: [session], attached_outputs: outputs }] }] })
+    expect(threads[0]).toMatchObject({
+      latestLine: 'Ran the tests',
+      pullRequests: [
+        { number: 12, url: 'https://github.com/acme/app/pull/12' },
+        { number: 7, url: 'https://github.com/acme/app/pull/7' },
+      ],
+    })
+    expect(parseThreads('chan_live1', THREADS).threads[1]).toMatchObject({ latestLine: null, pullRequests: [] })
   })
 
   it('keeps a status it does not know as unknown, and says when the answer was cut short', () => {
@@ -328,6 +350,19 @@ describe('ClaudeProjectsService', () => {
     expect(paths).toEqual(['/v1/code/channels/chan_a/timeline?limit=50', '/v1/code/channels/chan_a/threads/cmsg_b?limit=50&cursor=17.ab%2Fc&newest_first=true'])
   })
 
+  it("reads a project's artifacts, and refuses while off", async () => {
+    const paths: string[] = []
+    const ARTIFACTS = { data: [{ title: 'Plan', url: 'https://claude.ai/artifact/p', updated_at: '2026-12-17T10:00:00Z' }], total: 1, truncated: false }
+    const s = new ClaudeProjectsService({ makeReader: () => ({ get: async (path: string) => (paths.push(path), path.endsWith('/artifacts') ? ARTIFACTS : PROJECTS) }) })
+    await expect(s.artifacts('chan_a')).rejects.toThrow('Claude Projects is off')
+    expect(paths).toEqual([])
+    s.setEnabled(true)
+    await s.refresh()
+    paths.length = 0
+    expect(await s.artifacts('chan_a')).toEqual([{ title: 'Plan', url: 'https://claude.ai/artifact/p', updatedAt: '2026-12-17T10:00:00Z' }])
+    expect(paths).toEqual(['/v1/code/channels/chan_a/artifacts'])
+  })
+
   it('reads again when turned back on while a read of before is still under way', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))
@@ -389,5 +424,27 @@ describe('ClaudeProjectsService', () => {
     expect(reachesOutside({}, 'ORBIT_CLAUDE_PROJECTS')).toBe(true)
     expect(reachesOutside({ ORBIT_HOME: '/tmp/x' }, 'ORBIT_CLAUDE_PROJECTS')).toBe(false)
     expect(reachesOutside({ ORBIT_HOME: '/tmp/x', ORBIT_CLAUDE_PROJECTS: '1' }, 'ORBIT_CLAUDE_PROJECTS')).toBe(true)
+  })
+})
+
+describe('parseArtifacts', () => {
+  it("reads a project's artifacts newest first, keeping only titled claude.ai pages", () => {
+    const body = {
+      data: [
+        { slug: 'a', title: 'Older', url: 'https://claude.ai/artifact/a', updated_at: '2026-12-16T10:00:00.000000Z', thread_ids: [] },
+        { slug: 'b', title: 'Newer', url: 'https://claude.ai/artifact/b', updated_at: '2026-12-17T10:00:00.000000Z' },
+        { slug: 'c', title: 'Elsewhere', url: 'https://evil.example/artifact/c' },
+        { slug: 'd', title: '', url: 'https://claude.ai/artifact/d' },
+        { slug: 'e', title: 'Plain', url: 'http://claude.ai/artifact/e' },
+        { slug: 'b', title: 'Newer, listed again', url: 'https://claude.ai/artifact/b', updated_at: '2026-12-15T10:00:00.000000Z' },
+      ],
+      total: 5,
+      truncated: false,
+    }
+    expect(parseArtifacts(body)).toEqual([
+      { title: 'Newer', url: 'https://claude.ai/artifact/b', updatedAt: '2026-12-17T10:00:00.000000Z' },
+      { title: 'Older', url: 'https://claude.ai/artifact/a', updatedAt: '2026-12-16T10:00:00.000000Z' },
+    ])
+    expect(() => parseArtifacts({ sections: [] })).toThrow(/form Orbit does not know/)
   })
 })

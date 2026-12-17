@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ClaudeProjectThread } from '../../src/shared/claudeProjects'
 import { ProjectPanel } from '../../src/renderer/thread/ProjectPanel'
@@ -14,6 +15,8 @@ const thread = (id: string, title: string, status: ClaudeProjectThread['status']
   hasUnread: false,
   working: false,
   sessionId: null,
+  latestLine: null,
+  pullRequests: [],
 })
 const THREADS = [
   thread('t1', 'Pick the invoice layout', 'needs_input'),
@@ -22,9 +25,12 @@ const THREADS = [
   thread('t4', 'Audit old invoices', 'resolved'),
 ]
 
-function panel(openThreadId: string | null = null, unseen: (id: string | null) => boolean = () => false) {
+/** What every panel needs and these tests leave alone: no artifacts, nothing opened outside. */
+const OUTSIDE = { readArtifacts: async () => [], onOpenExternal: () => {} }
+
+function panel(openThreadId: string | null = null, unseen: (id: string | null) => boolean = () => false, over: Partial<ComponentProps<typeof ProjectPanel>> = {}) {
   const onOpen = vi.fn()
-  render(<ProjectPanel projectId="chan_a" threads={THREADS} openThreadId={openThreadId} unseen={unseen} now={NOW} onOpen={onOpen} />)
+  render(<ProjectPanel projectId="chan_a" threads={THREADS} openThreadId={openThreadId} unseen={unseen} now={NOW} onOpen={onOpen} {...OUTSIDE} {...over} />)
   return onOpen
 }
 const rows = () => screen.queryAllByRole('listitem').map((li) => li.textContent)
@@ -68,14 +74,50 @@ describe('ProjectPanel', () => {
     panel('t4')
     expect(screen.getByRole('button', { name: /Audit old invoices/ })).toHaveAttribute('aria-current', 'true')
     cleanup()
-    const props = { projectId: 'chan_a', openThreadId: 't3', unseen: () => false, now: NOW, onOpen: vi.fn() }
+    const props = { projectId: 'chan_a', openThreadId: 't3', unseen: () => false, now: NOW, onOpen: vi.fn(), ...OUTSIDE }
     const { rerender } = render(<ProjectPanel {...props} threads={THREADS} />)
     rerender(<ProjectPanel {...props} threads={THREADS.map((t) => (t.id === 't3' ? { ...t, status: 'resolved' as const } : t))} />)
     expect(screen.getByRole('button', { name: /Draft the copy/ })).toHaveAttribute('aria-current', 'true')
   })
 
   it('says nothing about threads before they are first read', () => {
-    render(<ProjectPanel projectId="chan_a" threads={null} openThreadId={null} unseen={() => false} now={NOW} onOpen={vi.fn()} />)
+    render(<ProjectPanel projectId="chan_a" threads={null} openThreadId={null} unseen={() => false} now={NOW} onOpen={vi.fn()} {...OUTSIDE} />)
     expect(screen.queryByText(/No threads/)).toBeNull()
+  })
+
+  it("shows a thread's latest line and its pull requests, which open on GitHub, and the project's artifacts, which open on claude.ai", async () => {
+    const onOpenExternal = vi.fn()
+    const busy = { ...THREADS[1]!, latestLine: 'Ran the webhook tests', pullRequests: [{ number: 41, url: 'https://github.com/a/b/pull/41' }] }
+    const day = 24 * 60 * 60_000
+    const artifacts = [1, 2, 3, 4, 5].map((n) => ({ title: `Artifact ${n}`, url: `https://claude.ai/artifact/${n}`, updatedAt: new Date(NOW - n * day + 60_000).toISOString() }))
+    const readArtifacts = vi.fn(async () => artifacts)
+    const onOpen = panel(null, undefined, { threads: [busy], readArtifacts, onOpenExternal })
+    expect(screen.getByRole('button', { name: /Wire the webhook/ })).toHaveTextContent('Ran the webhook tests')
+    fireEvent.click(screen.getByRole('button', { name: '#41 on GitHub' }))
+    expect(onOpenExternal).toHaveBeenLastCalledWith('https://github.com/a/b/pull/41')
+    expect(onOpen).not.toHaveBeenCalled()
+    const strip = await screen.findByRole('region', { name: 'Artifacts' })
+    expect(readArtifacts).toHaveBeenCalledWith('chan_a')
+    // Four cards, the one changed within a day marked New, then View all.
+    expect(within(strip).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      expect.stringMatching(/^Artifact 1New/),
+      expect.not.stringContaining('New'),
+      expect.not.stringContaining('New'),
+      expect.not.stringContaining('New'),
+      'View allon claude.ai',
+    ])
+    fireEvent.click(within(strip).getByRole('button', { name: /Artifact 2/ }))
+    expect(onOpenExternal).toHaveBeenLastCalledWith('https://claude.ai/artifact/2')
+    fireEvent.click(within(strip).getByRole('button', { name: /View all/ }))
+    expect(onOpenExternal).toHaveBeenLastCalledWith('https://claude.ai/code/project/chan_a')
+  })
+
+  it('shows no artifacts strip, and nothing in place of a latest line or pull requests, when there are none', async () => {
+    const readArtifacts = vi.fn(async () => [])
+    panel(null, undefined, { readArtifacts })
+    await act(async () => {})
+    expect(readArtifacts).toHaveBeenCalled()
+    expect(screen.queryByRole('region', { name: 'Artifacts' })).toBeNull()
+    expect(screen.queryByRole('list', { name: /Pull requests/ })).toBeNull()
   })
 })

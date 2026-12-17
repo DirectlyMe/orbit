@@ -18,6 +18,9 @@ export const CLAUDE_PROJECTS_RETRY_MS = 10_000
 /** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
 
+/** What a read of claude.ai answers while Claude Projects is off. */
+export const CLAUDE_PROJECTS_OFF = 'Claude Projects is off. Turn it on in Settings › Experimental.'
+
 /** Whether the stored setting turns Claude Projects on. */
 export const claudeProjectsOn = offUnlessOn
 
@@ -56,11 +59,29 @@ export interface ClaudeProjectThread {
   working: boolean
   /** The thread's session (`cse_…`), or null when none is bound. */
   sessionId: string | null
+  /** What its session is doing or last did, as one line (claude.ai's current step); null when it says nothing. */
+  latestLine: string | null
+  /** The GitHub pull requests the thread linked, each once, in the order claude.ai lists them. */
+  pullRequests: ClaudeProjectPullRequest[]
   /**
    * The native ref of the Claude Code session on this Mac that runs it (one the Claude app started for the thread);
    * absent when none does.
    */
   localRef?: string
+}
+
+/** A pull request a thread opened: its GitHub page and number. claude.ai's thread list gives no state for it. */
+export interface ClaudeProjectPullRequest {
+  url: string
+  number: number
+}
+
+/** An artifact of a Claude Project, as its artifacts list gives it; times are ISO strings or null. */
+export interface ClaudeProjectArtifact {
+  title: string
+  /** Its page on claude.ai. */
+  url: string
+  updatedAt: string | null
 }
 
 /** Where Claude Projects stand: off, being read for the first time, read, or failed (with a sentence why). */
