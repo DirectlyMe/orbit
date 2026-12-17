@@ -624,9 +624,9 @@ folders; 12 hold only `model-calls/`), from 2.1.283 to 2.1.347.
   (`src/main/providers/claude/jobs.ts`) is unchecked here; fixtures stand in.
 - Every transcript line a subagent writes for its conversation (user, assistant, attachment, system) carries
   `isSidechain: true` and `agentId`. Newer CLIs also write `api-request`, `api-request-blob` and
-  `api-request-shape` lines with no `isSidechain`; they are not conversation. The first line is the prompt it was
-  given (a user line) in 1,990 of 1,991; the other is a fork whose first line is an assistant line. No line failed to
-  parse.
+  `api-request-shape` lines with no `isSidechain`; they are not conversation. The first user or assistant line is the
+  prompt it was given (a user line) in 1,990 of 1,991; the other is a fork that opens on an assistant line. Newer CLIs
+  may write `attachment` lines (context copied from the parent) ahead of it. No line failed to parse.
 
 ### Metadata, against the 2026-11-30 notes
 
@@ -655,7 +655,7 @@ these differences:
 2. **Name.** `description` is there for 1,760 of 1,766 with metadata. Missing for the 12 `runGuard` agents with no
    description (6 of them) and for the 225 with no metadata. Fallback: the first line of the prompt it was given (the
    transcript's first user line), which every transcript has; then `agentType`.
-3. **Times.** Start: the transcript's first line's `timestamp` (all 1,991 have one). End: the parent's notification
+3. **Times.** Start: the transcript's first line's `timestamp` (every transcript's first line has one). End: the parent's notification
    line's `timestamp` for a background agent, else the transcript's last line's `timestamp`; the two agree to within
    about 50 ms here. File mtimes are not used: several transcripts' mtimes are weeks later than their last line.
 4. **Nested and workflow agents.** None nested on this Mac (`spawnDepth` 1 everywhere), and no workflow folders.
