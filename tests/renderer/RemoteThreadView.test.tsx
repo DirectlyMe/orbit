@@ -38,6 +38,8 @@ function bridge(pages: Record<string, ClaudeProjectConversation | Error>) {
       artifacts: vi.fn(),
       send: vi.fn<OrbitBridge['claudeProjects']['send']>(),
       resolve: vi.fn<OrbitBridge['claudeProjects']['resolve']>(),
+      sessionSettings: vi.fn<OrbitBridge['claudeProjects']['sessionSettings']>(async () => ({ model: 'claude-opus-5-5[1m]', effort: 'low', answeredBy: 'claude-opus-5-5' })),
+      changeSession: vi.fn<OrbitBridge['claudeProjects']['changeSession']>(),
       conversation: vi.fn(async (_ref: unknown, cursor: string | null) => {
         calls.push(cursor)
         const page = pages[cursor ?? 'newest']
@@ -540,5 +542,60 @@ describe("RemoteThreadView's Resolve", () => {
       expect(screen.queryByRole('button', { name: /^(Resolve|Reopen)$/ })).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe("RemoteThreadView's model and effort", () => {
+  const open = (b: ReturnType<typeof bridge>, archived = false) =>
+    render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} archived={archived} onBack={vi.fn()} onOpenExternal={vi.fn()} />)
+  const pick = async (menu: RegExp, option: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: menu }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^${option}`) }))
+  }
+
+  it("shows the model and effort the thread's session runs on, and says when a change applies", async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    open(b)
+    expect(await screen.findByRole('button', { name: 'Model: Opus 5.5' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Effort: Low' })).toBeInTheDocument()
+    expect(screen.getByText('Long context · Changes apply from the next message')).toBeInTheDocument()
+    expect(b.claudeProjects.sessionSettings).toHaveBeenCalledWith({ projectId: 'chan_a', threadId: 'cmsg_t' })
+  })
+
+  it("changes the model or effort on a person's pick, showing it at once, and sends nothing for what is already in force", async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    let land: (r: Awaited<ReturnType<OrbitBridge['claudeProjects']['changeSession']>>) => void = () => {}
+    b.claudeProjects.changeSession.mockImplementation(() => new Promise((r) => (land = r)))
+    open(b)
+    await pick(/^Model: /, 'Sonnet 5.5')
+    expect(screen.getByRole('button', { name: 'Model: Sonnet 5.5' })).toBeInTheDocument()
+    await act(async () => land({ ok: true, settings: { model: 'claude-sonnet-5-5', effort: 'low', answeredBy: 'claude-opus-5-5' } }))
+    expect(screen.getByText('Last answer: Opus 5.5 · Changes apply from the next message')).toBeInTheDocument()
+    b.claudeProjects.changeSession.mockResolvedValue({ ok: true, settings: null })
+    await pick(/^Effort: /, 'High')
+    expect(screen.getByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    await pick(/^Effort: /, 'High')
+    expect(b.claudeProjects.changeSession.mock.calls).toEqual([
+      [{ projectId: 'chan_a', threadId: 'cmsg_t' }, { model: 'claude-sonnet-5-5' }],
+      [{ projectId: 'chan_a', threadId: 'cmsg_t' }, { effort: 'high' }],
+    ])
+  })
+
+  it('puts the last value back when claude.ai refuses, saying why, and sends it once', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    b.claudeProjects.changeSession.mockResolvedValue({ ok: false, error: 'This thread or its project is archived on claude.ai, so it cannot change.' })
+    open(b)
+    await pick(/^Effort: /, 'Max')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This thread or its project is archived on claude.ai, so it cannot change.')
+    expect(screen.getByRole('button', { name: 'Effort: Low' })).toBeInTheDocument()
+    expect(b.claudeProjects.changeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows them read only on an archived thread', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    open(b, true)
+    expect(await screen.findByRole('button', { name: 'Model: Opus 5.5' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Effort: Low' })).toBeDisabled()
+    expect(screen.getByText('Long context')).toBeInTheDocument()
   })
 })

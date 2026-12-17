@@ -7,7 +7,7 @@ import type { LinearTicket } from './tickets'
 import type { Attachment, StoredAttachment } from './attachments'
 import type { ApprovalHookInfo, HookProvider } from './approvalHook'
 import type { StorageKind, StorageLocation } from './storage'
-import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectResolveResult, ClaudeProjectSendResult, ClaudeProjectsStatus, ClaudeProjectThreadRef } from './claudeProjects'
+import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectResolveResult, ClaudeProjectSendResult, ClaudeProjectSessionChange, ClaudeProjectSessionChangeResult, ClaudeProjectSessionSettings, ClaudeProjectsStatus, ClaudeProjectThreadRef } from './claudeProjects'
 import type { DotStatus } from './dot'
 import type { ModelRoute, OpenRouterStatus } from './openrouter'
 import type { NewShiftItem, ShiftGroup, ShiftItem, ShiftItemPatch, ShiftLink, ShiftRun, ShiftsState } from './shifts'
@@ -670,6 +670,17 @@ export interface OrbitBridge {
      * click on Resolve, Reopen or Undo: nothing automated may change a thread. Answers how it went, with claude.ai's notice.
      */
     resolve(ref: ClaudeProjectThreadRef, resolved: boolean): Promise<ClaudeProjectResolveResult>
+    /**
+     * The model and effort of the session behind a project's chat or a thread, read now. Rejects with a sentence while
+     * off, before the projects are read, or when claude.ai cannot be read.
+     */
+    sessionSettings(ref: ClaudeProjectConversationRef): Promise<ClaudeProjectSessionSettings>
+    /**
+     * Changes the model or effort of the session behind a project's chat or a thread, from its next message, under the
+     * person's own claude.ai account. Call it only from their own pick in its menu: nothing automated may change a
+     * session. Only a model in Orbit's Claude list, or a Claude effort, is sent. Answers how it went.
+     */
+    changeSession(ref: ClaudeProjectConversationRef, change: ClaudeProjectSessionChange): Promise<ClaudeProjectSessionChangeResult>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

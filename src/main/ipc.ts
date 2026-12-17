@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { clipboardImage, lastScreenshot } from './screenshots'
 import { guardedPath } from '../shared/folderAccess'
 import { APPROVAL_HOOK_KEYS, type HookProvider, isHookProvider } from '../shared/approvalHook'
-import { CLAUDE_PROJECT_MESSAGE_MAX, type ClaudeProjectArtifact, type ClaudeProjectConversation, type ClaudeProjectConversationRef, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectsStatus } from '../shared/claudeProjects'
+import { CLAUDE_PROJECT_MESSAGE_MAX, type ClaudeProjectArtifact, type ClaudeProjectConversation, type ClaudeProjectConversationRef, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectSessionChange, type ClaudeProjectSessionChangeResult, type ClaudeProjectSessionSettings, type ClaudeProjectsStatus } from '../shared/claudeProjects'
 import type { DotStatus } from '../shared/dot'
 import { NO_OPENROUTER, type OpenRouterStatus } from '../shared/openrouter'
 import type { OpenRouterService } from './openrouter/service'
@@ -179,6 +179,15 @@ function conversationRef(v: unknown): ClaudeProjectConversationRef {
   const threadId = r?.threadId ?? null
   if (threadId !== null && (typeof threadId !== 'string' || !/^cmsg_[A-Za-z0-9]{1,200}$/.test(threadId))) throw new Error('Invalid Claude Project thread id')
   return { projectId, threadId }
+}
+
+/** A change of a session as the renderer names it: exactly a model id or an effort, short. */
+function sessionChange(v: unknown): ClaudeProjectSessionChange {
+  const c = v as Record<string, unknown> | null
+  const keys = c && typeof c === 'object' ? Object.keys(c) : []
+  if (keys.length === 1 && keys[0] === 'model') return { model: id(c!['model'], 'model', 100) }
+  if (keys.length === 1 && keys[0] === 'effort') return { effort: id(c!['effort'], 'effort', 20) }
+  throw new Error('Invalid session change')
 }
 
 /** A folder from the renderer: an absolute path, or null for none. */
@@ -359,7 +368,7 @@ export interface IpcOptions {
    */
   remoteControl?: RemoteControlService
   /** Claude Projects (experimental): where they stand, a read now, and each window's watch (by its contents' id). */
-  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts' | 'sendAsPerson' | 'resolveAsPerson'>
+  claudeProjects?: Pick<ClaudeProjectsService, 'status' | 'refresh' | 'watch' | 'unwatch' | 'conversation' | 'artifacts' | 'sendAsPerson' | 'resolveAsPerson' | 'sessionSettings' | 'changeSessionAsPerson'>
   /**
    * The ChatGPT dot (experimental): where it stands, a fresh look for it, its delegated tasks as the board shows them,
    * and every task id it named this launch (DotWiring.taskIds: a row of one is the dot's own work, connected or not).
@@ -695,6 +704,17 @@ export function registerIpc(
     if (threadId === null) throw new Error('Only a thread is resolved')
     if (typeof resolved !== 'boolean') throw new Error('Invalid resolved')
     return claudeProjects.resolveAsPerson({ projectId, threadId }, resolved)
+  })
+  // The model and effort of the session behind a project's chat or a thread, read now.
+  handle('orbit:claudeProjects:sessionSettings', (_e, ref: unknown): Promise<ClaudeProjectSessionSettings> => {
+    if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
+    return claudeProjects.sessionSettings(conversationRef(ref))
+  })
+  // A person's own pick of a model or effort in a project's chat or a thread: the only route to changeSessionAsPerson,
+  // which checks the value against Orbit's list.
+  handle('orbit:claudeProjects:changeSession', (_e, ref: unknown, change: unknown): Promise<ClaudeProjectSessionChangeResult> => {
+    if (!claudeProjects) throw new Error('Claude Projects is not available in this launch')
+    return claudeProjects.changeSessionAsPerson(conversationRef(ref), sessionChange(change))
   })
   handle('orbit:dot:status', (): DotStatus => (dot ? dot.status() : { state: 'off' }))
   handle('orbit:dot:refresh', (): DotStatus | Promise<DotStatus> => (dot ? dot.refresh() : { state: 'off' }))

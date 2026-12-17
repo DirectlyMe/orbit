@@ -11,11 +11,17 @@ import {
   type ClaudeProjectConversationRef,
   type ClaudeProjectMessage,
   type ClaudeProjectSendResult,
+  type ClaudeProjectSessionSettings,
+  baseModelId,
 } from '../../shared/claudeProjects'
+import { findModel, modelLabel } from '../../shared/models'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useAction } from '../state/useAction'
+import { useModels } from '../state/useModels'
+import { useSessionSettings } from '../state/useSessionSettings'
+import { pickableModels, RunSettings, type RunAgent } from '../composer/RunSettings'
 import { Item, nearEnd, PendingUserMessage } from './ThreadView'
 import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
 import { DeliveryActions } from './DeliveryActions'
@@ -131,6 +137,8 @@ export function RemoteThreadView({
   const seq = useRef(0)
   const { projectId, threadId } = conversation
   const outgoing = useOutgoing(conversation)
+  const session = useSessionSettings(bridge, conversation)
+  const { shown: modelsShown } = useModels()
   /** claude.ai answered a send that the project is archived: the box goes, as it does for one read as archived. */
   const refusedArchived = outgoing.some((o) => o.state === 'failed' && o.refusal === 'archived')
   const readMessages = read?.messages ?? null
@@ -338,6 +346,7 @@ export function RemoteThreadView({
                 )}
               </Text>
             )}
+            {session.settings && <SessionSettings settings={session.settings} shown={modelsShown} disabled={!canSend} onChange={session.change} />}
           </header>
           {loadError && (
             <Text variant="body-sm" tone="system-destructive" role="alert">
@@ -413,6 +422,54 @@ export function RemoteThreadView({
             <ProjectComposer placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The model and effort the conversation's session runs on, each a menu of Orbit's Claude models and the model's levels
+ * (RunSettings, as a running session's own, without Fast: claude.ai's sessions keep no speed), and when a pick applies:
+ * from the next message. When the last answer came from another model (a change since, or claude.ai's own fallback), it
+ * says which. Picking what is already in force sends nothing. Read only (`disabled`) where nothing can be sent.
+ */
+function SessionSettings({
+  settings,
+  shown,
+  disabled,
+  onChange,
+}: {
+  settings: ClaudeProjectSessionSettings
+  shown: Record<string, boolean>
+  disabled: boolean
+  onChange(change: { model: string } | { effort: string }): Promise<void>
+}) {
+  if (!settings.model) return null
+  const model = baseModelId(settings.model)
+  const wide = settings.model !== model
+  const answeredBy = settings.answeredBy && baseModelId(settings.answeredBy)
+  const agent: RunAgent = {
+    provider: 'claude',
+    model,
+    fast: false,
+    effort: settings.effort,
+    models: findModel(model, 'claude') ? pickableModels({ origin: 'orbit', model, provider: 'claude', outside: null }, shown) : [],
+    onModel: (m) => (m === model ? Promise.resolve() : onChange({ model: m })),
+    onEffort: (e) => (e === settings.effort ? Promise.resolve() : onChange({ effort: e })),
+  }
+  const notes = [
+    // claude.ai's long-context variant (`[1m]`) has no entry of its own in Orbit's list.
+    wide && 'Long context',
+    answeredBy && answeredBy !== model && `Last answer: ${modelLabel(answeredBy, 'claude')}`,
+    !disabled && 'Changes apply from the next message',
+  ].filter(Boolean)
+  return (
+    <div className={styles.sessionRow}>
+      <RunSettings agent={agent} disabled={disabled} />
+      {notes.length > 0 && (
+        <Text variant="body-sm" tone="tertiary" as="span">
+          {notes.join(' · ')}
+        </Text>
       )}
     </div>
   )

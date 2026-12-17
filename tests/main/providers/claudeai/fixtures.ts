@@ -148,3 +148,12 @@ export const RESOLVED = {
   message: { ...thread('cmsg_c', 'resolved'), resolved_at: '2026-12-17T21:02:11.000000Z' },
   undo_notice: { text: 'Thread resolved', undo_label: 'Undo', undone_text: 'Thread reopened' },
 }
+
+/** `GET /v1/sessions/{id}` as recorded on 2026-12-17, cut to the fields around the model and effort, ids replaced. */
+export const SESSION = {
+  id: 'session_coord1',
+  configured_model: 'claude-opus-5-5[1m]',
+  session_status: 'idle',
+  session_context: { model: 'claude-sonnet-5-5', effort_level: 'low', cwd: '', allowed_tools: [] },
+  external_metadata: { last_served_model: 'claude-opus-5-5', permission_mode: 'auto' },
+}

@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClaudeProjectsService } from '../../../../src/main/claudeProjects/service'
 import { ClaudeAiToken, type ClaudeAiTokens } from '../../../../src/main/providers/claudeai/auth'
 import { ClaudeAiClient, ClaudeAiError, type Fetch } from '../../../../src/main/providers/claudeai/client'
-import { parseSent, parseUndoNotice } from '../../../../src/main/providers/claudeai/parse'
+import { parseSent, parseSessionSettings, parseUndoNotice } from '../../../../src/main/providers/claudeai/parse'
 import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECTS_OFF } from '../../../../src/shared/claudeProjects'
-import { PROJECTS, REPLY, RESOLVED, refusal, SENT, THREADS } from './fixtures'
+import { PROJECTS, REPLY, RESOLVED, refusal, SENT, SESSION, THREADS } from './fixtures'
 
 const ID = '7d3f2c1a-4b5e-4f60-8a9b-0c1d2e3f4a5b'
 const CHAT = { projectId: 'chan_live1', threadId: null }
@@ -272,6 +272,84 @@ describe('ClaudeProjectsService.resolveAsPerson', () => {
   })
 })
 
+describe('ClaudeProjectsService session settings', () => {
+  const THREAD = { projectId: 'chan_live1', threadId: 'cmsg_c' }
+  /** A service over claude.ai's read projects and threads, each POST answered by `answer` and recorded. */
+  async function sessions(answer: () => Promise<unknown> = async () => ({ events: [] })) {
+    const posts: { path: string; body: unknown }[] = []
+    const reads: string[] = []
+    const s = new ClaudeProjectsService({
+      makeReader: () => ({
+        get: async (path: string) => (reads.push(path), path.startsWith('/v1/sessions/') ? SESSION : path.includes('/threads') ? THREADS : PROJECTS),
+        post: async (path: string, body: unknown) => (posts.push({ path, body }), answer()),
+        patch: async () => {
+          throw new Error('a session change patches nothing')
+        },
+      }),
+    })
+    s.setEnabled(true)
+    await s.refresh()
+    reads.length = 0
+    return { s, posts, reads }
+  }
+  const READ = { model: 'claude-sonnet-5-5', effort: 'low', answeredBy: 'claude-opus-5-5' }
+
+  it("reads the model and effort of the project chat's coordinator and of a thread's own session", async () => {
+    const { s, reads } = await sessions()
+    expect(await s.sessionSettings(CHAT)).toEqual(READ)
+    expect(await s.sessionSettings(THREAD)).toEqual(READ)
+    expect(reads).toEqual(['/v1/sessions/cse_coord1', '/v1/sessions/cse_cmsg_c'])
+  })
+
+  it('reads a session that names no model in its context by the one it started on, and refuses an answer that is no record', () => {
+    expect(parseSessionSettings({ configured_model: 'claude-opus-5-5[1m]' })).toEqual({ model: 'claude-opus-5-5[1m]', effort: null, answeredBy: null })
+    expect(() => parseSessionSettings([])).toThrow('in a form Orbit does not know')
+  })
+
+  it('changes the model with a control request, once, and answers the session as read after it', async () => {
+    const { s, posts, reads } = await sessions()
+    expect(await s.changeSessionAsPerson(THREAD, { model: 'claude-sonnet-5-5' })).toEqual({ ok: true, settings: READ })
+    expect(posts).toEqual([
+      { path: '/v1/sessions/cse_cmsg_c/events', body: { events: [{ type: 'control_request', request_id: expect.stringMatching(/^[0-9a-f-]{36}$/), request: { subtype: 'set_model', model: 'claude-sonnet-5-5' } }] } },
+    ])
+    expect(reads).toEqual(['/v1/sessions/cse_cmsg_c'])
+  })
+
+  it('changes the effort with the flag settings Claude Code takes', async () => {
+    const { s, posts } = await sessions()
+    expect(await s.changeSessionAsPerson(CHAT, { effort: 'high' })).toEqual({ ok: true, settings: READ })
+    expect(posts.map((p) => p.body)).toEqual([{ events: [{ type: 'control_request', request_id: expect.any(String), request: { subtype: 'apply_flag_settings', settings: { effortLevel: 'high' } } }] }])
+  })
+
+  it('sends no model outside Orbit\'s Claude list and no unknown effort: claude.ai would keep either as is', async () => {
+    const { s, posts } = await sessions()
+    for (const model of ['orbit-not-a-model', 'claude-opus-5-5[1m]', 'gpt-6.2-sol', 'gemini-4-hydrogen']) {
+      expect(await s.changeSessionAsPerson(CHAT, { model })).toEqual({ ok: false, error: 'Orbit does not know that model, so nothing was changed.' })
+    }
+    expect(await s.changeSessionAsPerson(CHAT, { effort: 'ultra' })).toEqual({ ok: false, error: 'Orbit does not know that effort, so nothing was changed.' })
+    expect(posts).toEqual([])
+  })
+
+  it('says why when claude.ai refuses, and tries nothing again', async () => {
+    const { s, posts } = await sessions(async () => {
+      throw new ClaudeAiError('claude.ai did not allow it.', 409, 'channel_archived')
+    })
+    expect(await s.changeSessionAsPerson(CHAT, { effort: 'high' })).toEqual({ ok: false, error: 'This thread or its project is archived on claude.ai, so it cannot change.' })
+    expect(posts).toHaveLength(1)
+  })
+
+  it('changes nothing while off, or for a conversation whose session was not read', async () => {
+    const off = new ClaudeProjectsService({ makeReader: () => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }) })
+    expect(await off.changeSessionAsPerson(CHAT, { effort: 'high' })).toEqual({ ok: false, error: CLAUDE_PROJECTS_OFF })
+    await expect(off.sessionSettings(CHAT)).rejects.toThrow(CLAUDE_PROJECTS_OFF)
+    const { s, posts } = await sessions()
+    // cmsg_b's thread has no bound session; chan_other was never read.
+    expect(await s.changeSessionAsPerson({ projectId: 'chan_live1', threadId: 'cmsg_b' }, { effort: 'high' })).toEqual({ ok: false, error: 'claude.ai has not named the session behind this thread yet.' })
+    await expect(s.sessionSettings({ projectId: 'chan_other', threadId: null })).rejects.toThrow('claude.ai has not named the session behind this project chat yet.')
+    expect(posts).toEqual([])
+  })
+})
+
 describe('who can send', () => {
   /** Every source file under src/, by its path from the repo root. */
   function sources(dir = 'src'): string[] {
@@ -299,5 +377,15 @@ describe('who can send', () => {
     // In the window, only the resolve hook calls the bridge's resolve, from the click handlers it hands out.
     expect(using(/claudeProjects\.resolve\(/)).toEqual(['src/renderer/state/useThreadResolve.ts'])
     expect(using(/\.patch\(\s*`\/v1\/code/)).toEqual(['src/main/claudeProjects/service.ts'])
+  })
+
+  it("reaches changeSessionAsPerson only from the window's changeSession channel, and that only from a person's pick in a model or effort menu", () => {
+    expect(using(/\bchangeSessionAsPerson\b/)).toEqual(['src/main/claudeProjects/service.ts', 'src/main/ipc.ts'])
+    expect(using(/orbit:claudeProjects:changeSession\b/)).toEqual(['src/main/claudeProjects/service.ts', 'src/main/ipc.ts', 'src/preload/index.ts'])
+    // In the window, only the session settings hook calls the bridge's changeSession, from the change it hands the
+    // conversation view's model and effort menus.
+    expect(using(/claudeProjects\.changeSession\(/)).toEqual(['src/renderer/state/useSessionSettings.ts'])
+    // A claude.ai session's events (where its model, effort or a stop is sent) are posted only there.
+    expect(using(/\.post\([^)]*\/events`/)).toEqual(['src/main/claudeProjects/service.ts'])
   })
 })

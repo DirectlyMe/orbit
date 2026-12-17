@@ -28,7 +28,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
-import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectThreadRef, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectConversationRef, type ClaudeProjectSessionChange, type ClaudeProjectSessionChangeResult, type ClaudeProjectSessionSettings, type ClaudeProjectThreadRef, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -1495,7 +1495,23 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         emit({ kind: 'claudeProjects' })
         return { ok: true, notice: resolved ? { text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' } : { text: 'Thread reopened', undoLabel: 'Undo', undoneText: 'Thread resolved' } }
       }
-      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send, resolve }
+      // Like claude.ai: each conversation's session runs on its model and effort, and a change applies from the next turn.
+      const sessions = new Map<string, ClaudeProjectSessionSettings>()
+      const sessionOf = (ref: ClaudeProjectConversationRef) => {
+        const key = ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId
+        if (!sessions.has(key)) sessions.set(key, { model: 'claude-opus-5-5[1m]', effort: ref.threadId ? 'medium' : 'low', answeredBy: 'claude-opus-5-5' })
+        return sessions.get(key)!
+      }
+      const sessionSettings = async (ref: ClaudeProjectConversationRef) => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        return clone(sessionOf(ref))
+      }
+      const changeSession = async (ref: ClaudeProjectConversationRef, change: ClaudeProjectSessionChange): Promise<ClaudeProjectSessionChangeResult> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
+        Object.assign(sessionOf(ref), 'model' in change ? { model: change.model } : { effort: change.effort })
+        return { ok: true, settings: clone(sessionOf(ref)) }
+      }
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send, resolve, sessionSettings, changeSession }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {

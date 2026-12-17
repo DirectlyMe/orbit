@@ -24,7 +24,8 @@ export interface RunAgent {
   fast: boolean
   effort: string | null
   models: readonly string[]
-  onFast(fast: boolean): Promise<unknown>
+  /** Turns fast mode on or off; absent where speed cannot change (a Claude Project's session): no Fast toggle then. */
+  onFast?(fast: boolean): Promise<unknown>
   onEffort(effort: string): Promise<unknown>
   onModel(model: string): Promise<unknown>
 }
@@ -41,21 +42,29 @@ export type RunSettingChanges = Pick<OrbitBridge['runs'], 'setFast' | 'setEffort
 export function runAgent(run: Run | null | undefined, changes: RunSettingChanges, shown: Record<string, boolean> = {}): RunAgent | undefined {
   if (!run || !controllable(run)) return undefined
   const { provider } = run
-  const own = findModel(run.model, provider)
-  const listed = (id: string) => {
-    const model = findModel(id, provider)
-    return model !== undefined && (model === own || modelShown(model, shown))
-  }
   return {
     provider,
     model: run.model,
     fast: run.fast,
     effort: run.effort,
-    models: switchableModels(run).filter(listed),
+    models: pickableModels(run, shown),
     onFast: (f) => changes.setFast(run.id, f),
     onEffort: (e) => changes.setEffort(run.id, e),
     onModel: (m) => changes.setModel(run.id, m),
   }
+}
+
+/**
+ * The models a session on `run.model` may switch to (switchableModels) that Chad's checklist shows (`shown`, useModels:
+ * modelShown), its own among them.
+ */
+export function pickableModels(run: Parameters<typeof switchableModels>[0], shown: Record<string, boolean>): string[] {
+  const own = findModel(run.model, run.provider)
+  const listed = (id: string) => {
+    const model = findModel(id, run.provider)
+    return model !== undefined && (model === own || modelShown(model, shown))
+  }
+  return switchableModels(run).filter(listed)
 }
 
 /**
@@ -103,7 +112,7 @@ export function RunSettings({ agent, disabled }: { agent: RunAgent; disabled?: b
     <>
       <RunModelPicker model={model} provider={provider} models={models} disabled={disabled} onPick={(m) => run(() => onModel(m))} />
       <EffortPicker compact model={model} provider={provider} effort={effort} disabled={disabled} onPick={(e) => run(() => onEffort(e))} />
-      {(offersFast || blocked || fast) && (
+      {onFast && (offersFast || blocked || fast) && (
         <span
           className={styles.slot}
           // A model that needs a recent Claude Code reads it again as the toggle is reached for (on the slot: a disabled

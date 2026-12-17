@@ -398,3 +398,12 @@
   gap: var(--gap-xs);
   margin: 0;
 }
+
+/* A Claude Project conversation's model and effort, with when a change applies. */
+.sessionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin: 0;
+}

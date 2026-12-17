@@ -4,6 +4,7 @@
  * exist only while it is on. It reads once when turned on, then every CLAUDE_PROJECTS_POLL_MS while something in Orbit watches it
  * (watch()). A failure keeps what was last read, says why in one sentence, and the next read recovers on its own.
  */
+import { randomUUID } from 'node:crypto'
 import {
   CLAUDE_PROJECTS_ENABLED_KEY,
   CLAUDE_PROJECTS_OFF,
@@ -19,21 +20,28 @@ import {
   type ClaudeProjectRefusal,
   type ClaudeProjectResolveResult,
   type ClaudeProjectSendResult,
+  type ClaudeProjectSessionChange,
+  type ClaudeProjectSessionChangeResult,
+  type ClaudeProjectSessionSettings,
   type ClaudeProjectThread,
   type ClaudeProjectThreadRef,
   type ClaudeProjectThreadStatus,
   type ClaudeProjectsStatus,
 } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
+import { findModel, PROVIDER_EFFORTS } from '../../shared/models'
 import { isUuid } from '../../shared/guards'
 import { ClaudeAiTokenSource } from '../providers/claudeai/auth'
 import { ClaudeAiClient, ClaudeAiError } from '../providers/claudeai/client'
-import { parseArtifacts, parseConversation, parseProjects, parseSent, parseThreads, parseUndoNotice, type SentMessage } from '../providers/claudeai/parse'
+import { parseArtifacts, parseConversation, parseProjects, parseSent, parseSessionSettings, parseThreads, parseUndoNotice, type SentMessage } from '../providers/claudeai/parse'
 
 /** How many messages a conversation read asks for: the newest page, then each page further back. */
 const CONVERSATION_PAGE = 50
 
-/** The few calls the service makes, so tests can stand in for claude.ai. post is sendAsPerson's alone, patch resolveAsPerson's. */
+/**
+ * The few calls the service makes, so tests can stand in for claude.ai. post is sendAsPerson's and changeSessionAsPerson's
+ * alone, patch resolveAsPerson's.
+ */
 interface ClaudeProjectsReader {
   get(path: string): Promise<unknown>
   post(path: string, body: unknown): Promise<unknown>
@@ -258,6 +266,66 @@ export class ClaudeProjectsService {
     if (this.changing.get(ref.threadId) === shown) this.changing.delete(ref.threadId)
     this.readAfterWrite()
     return { ok: true, notice: parseUndoNotice(answer) }
+  }
+
+  /**
+   * The model and effort of the claude.ai session behind a project's chat (its coordinator) or a thread (its session),
+   * read now and kept nowhere. Rejects with a sentence while off, or when the projects have not named that session.
+   */
+  async sessionSettings(ref: ClaudeProjectConversationRef): Promise<ClaudeProjectSessionSettings> {
+    const reader = this.onReader()
+    return parseSessionSettings(await reader.get(`/v1/sessions/${encodeURIComponent(this.sessionOf(ref))}`))
+  }
+
+  /**
+   * Changes the model or the effort of the session behind a project's chat or a thread, as a person picked it in its
+   * menu: the one way Orbit changes a session, reached only from that pick (orbit:claudeProjects:changeSession; a test
+   * holds every other caller out). claude.ai checks neither value (a made-up model id is stored as is, checked live
+   * 2026-12-17), so only a model in Orbit's Claude list and a Claude effort are sent. It applies from the session's next
+   * turn. Sent once, never retried here; on success the session is read again. Answers how it went, never rejecting.
+   */
+  async changeSessionAsPerson(ref: ClaudeProjectConversationRef, change: ClaudeProjectSessionChange): Promise<ClaudeProjectSessionChangeResult> {
+    if (!this.reader) return { ok: false, error: CLAUDE_PROJECTS_OFF }
+    const reader = this.reader
+    let request: Record<string, unknown>
+    if ('model' in change) {
+      const model = findModel(change.model, 'claude')
+      if (!model || model.provider !== 'claude' || model.retired || model.route || model.id !== change.model) return { ok: false, error: 'Orbit does not know that model, so nothing was changed.' }
+      request = { subtype: 'set_model', model: change.model }
+    } else {
+      if (!PROVIDER_EFFORTS.claude.includes(change.effort)) return { ok: false, error: 'Orbit does not know that effort, so nothing was changed.' }
+      request = { subtype: 'apply_flag_settings', settings: { effortLevel: change.effort } }
+    }
+    let sessionId: string
+    try {
+      sessionId = this.sessionOf(ref)
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) }
+    }
+    const session = `/v1/sessions/${encodeURIComponent(sessionId)}`
+    try {
+      // A control request, as Claude Code's own (the interrupt that stops a turn is one too): checked live 2026-12-17,
+      // the session's next turn ran on the model set (docs/feasibility.md).
+      await reader.post(`${session}/events`, { events: [{ type: 'control_request', request_id: randomUUID(), request }] })
+    } catch (err) {
+      const refusal = refusalOf(err)
+      return { ok: false, error: refusal ? NOT_CHANGED[refusal] : errorMessage(err) }
+    }
+    try {
+      return { ok: true, settings: parseSessionSettings(await reader.get(session)) }
+    } catch {
+      return { ok: true, settings: null }
+    }
+  }
+
+  /** The claude.ai session behind a conversation, as the last read named it; throws a sentence when it named none. */
+  private sessionOf(ref: ClaudeProjectConversationRef): string {
+    const read = this.lastRead()
+    const id = ref.threadId
+      ? read?.threads.find((t) => t.projectId === ref.projectId && t.id === ref.threadId)?.sessionId
+      : read?.projects.find((p) => p.id === ref.projectId)?.coordinatorSessionId
+    if (!id || !/^(cse|session)_[A-Za-z0-9_]{1,200}$/.test(id)) throw new Error(`claude.ai has not named the session behind this ${ref.threadId ? 'thread' : 'project chat'} yet.`)
+    return id
   }
 
   /** Reads again once a read under way ends: that one may have started before the change and would show it undone. */
