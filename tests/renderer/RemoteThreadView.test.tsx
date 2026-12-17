@@ -403,6 +403,36 @@ describe('RemoteThreadView after a send', () => {
     expect(b.calls.length).toBe(reads + 1)
   })
 
+  it('waits on for the answer when earlier messages are read back, or a second message is sent', async () => {
+    fakeTimers()
+    const b = bridge({ newest: { messages: [msg('b', 2)], earlier: 'p1' }, p1: { messages: [msg('a', 1)], earlier: null } })
+    view(b)
+    await screen.findByText('Message b')
+    await send(b)
+    // Claude's older messages read back are not its answer.
+    fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+    expect(await screen.findByText('Message a')).toBeInTheDocument()
+    expect(working()).toBeInTheDocument()
+    // The answer to the first message is not the second's.
+    await send(b, { ...sent, message: { ...msg('mine2', 7, 'person'), text: 'And this' } })
+    b.pages['newest'] = { messages: [msg('b', 2), { ...msg('mine', 5, 'person'), text: 'Look at it' }, msg('answer', 6), { ...msg('mine2', 7, 'person'), text: 'And this' }], earlier: 'p1' }
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(await screen.findByText('Message answer')).toBeInTheDocument()
+    expect(working()).toBeInTheDocument()
+    const reads = b.calls.length
+    await tick(CLAUDE_PROJECTS_QUICK_MS)
+    expect(b.calls.length).toBe(reads + 1)
+  })
+
+  it('keeps a thread at work in sight when earlier messages are read back', async () => {
+    const b = bridge({ newest: { messages: [msg('root', 1, 'person'), msg('c', 3)], earlier: 'p1', working: true, step: 'Running the tests' }, p1: { messages: [msg('b', 2)], earlier: null } })
+    view(b, 'cmsg_t')
+    expect(await screen.findByText('Message c')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+    expect(await screen.findByText('Message b')).toBeInTheDocument()
+    expect(working()).toHaveTextContent('Running the tests')
+  })
+
   it('reads quickly for two minutes at most when no answer comes', async () => {
     fakeTimers()
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })

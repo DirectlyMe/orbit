@@ -160,40 +160,43 @@ export function RemoteThreadView({
   }, [bridge, projectId, threadId])
 
   /**
-   * Set by a send that went (or may have): when, and Claude's messages already read then, so the first one after it is
-   * its answer. Cleared once that answer is in and nothing works on it, or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
+   * When a send that went (or may have) was made: an answer is expected. Cleared once it is in and nothing works on it,
+   * or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
    */
-  const [expecting, setExpecting] = useState<{ since: number; known: ReadonlySet<string> } | null>(null)
-  const latest = useRef(read)
-  latest.current = read
-  const expect = useCallback(() => {
-    const known = new Set(latest.current?.messages.flatMap((m) => (m.from === 'claude' ? [m.id] : [])))
-    setExpecting({ since: Date.now(), known })
-  }, [])
+  const [expectingSince, setExpectingSince] = useState<number | null>(null)
+  const expect = useCallback(() => setExpectingSince(Date.now()), [])
   const working = read?.working === true
-  const answered = expecting !== null && (read?.messages.some((m) => m.from === 'claude' && !expecting.known.has(m.id)) ?? false)
+  // Answered: Claude wrote after the person's newest message. A message sent from here shows as theirs at once, so an
+  // earlier page read back, or the answer to an earlier send, does not count; one that may not have landed is answered
+  // as soon as a read shows it did not (Claude's newest message is after their newest).
+  const answered = useMemo(() => {
+    if (expectingSince === null || !messages) return false
+    const last = (from: ClaudeProjectMessage['from']) => messages.findLastIndex((m) => m.from === from)
+    return last('claude') > last('person')
+  }, [expectingSince, messages])
+  const settled = expectingSince === null || (answered && !working)
   useEffect(() => {
-    if (!expecting) return
-    if (answered && !working) {
-      setExpecting(null)
+    if (expectingSince === null) return
+    if (settled) {
+      setExpectingSince(null)
       return
     }
-    const timer = setTimeout(() => setExpecting(null), expecting.since + CLAUDE_PROJECTS_QUICK_FOR_MS - Date.now())
+    const timer = setTimeout(() => setExpectingSince(null), expectingSince + CLAUDE_PROJECTS_QUICK_FOR_MS - Date.now())
     return () => clearTimeout(timer)
-  }, [expecting, answered, working])
-  // The board's read (the side panel's thread status) is made again as the answer comes in and as the work ends, not on
-  // every quick read: those read only this conversation.
-  const phase = expecting === null ? 'settled' : answered || working ? `${answered}:${working}` : null
+  }, [expectingSince, settled])
+  // The board's read (the side panel's thread status) is made again as the work starts and as it ends, not on every
+  // quick read: those read only this conversation.
+  const phase = settled ? 'settled' : working ? 'working' : 'waiting'
   const lastPhase = useRef(phase)
   useEffect(() => {
-    if (phase === null || phase === lastPhase.current) return
+    if (phase === lastPhase.current) return
     lastPhase.current = phase
-    void bridge.claudeProjects.refresh().catch(() => {})
+    if (phase !== 'waiting') void bridge.claudeProjects.refresh().catch(() => {})
   }, [phase, bridge])
 
   // Read at once, then every poll while the view can be seen (sooner after a failure, quicker while an answer is
   // expected); Try again reads now.
-  const readNow = usePollWhileShown(readNewest, expecting ? CLAUDE_PROJECTS_QUICK_MS : CLAUDE_PROJECTS_POLL_MS)
+  const readNow = usePollWhileShown(readNewest, expectingSince === null ? CLAUDE_PROJECTS_POLL_MS : CLAUDE_PROJECTS_QUICK_MS)
 
   /** Sends one message (a new one, or a Retry of one not sent, with its own id), once; never again on its own. */
   const deliver = useCallback(
@@ -234,7 +237,7 @@ export function RemoteThreadView({
       const el = scrollRef.current
       fromEnd.current = el ? { keep: el.scrollHeight - el.scrollTop, earlier: page.earlier } : null
       // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
-      setRead((prev) => (prev?.earlier === earlier ? { messages: mergeMessages(page.messages, prev.messages), earlier: page.earlier } : prev))
+      setRead((prev) => (prev?.earlier === earlier ? { ...prev, messages: mergeMessages(page.messages, prev.messages), earlier: page.earlier } : prev))
     })
   }
 
@@ -347,7 +350,7 @@ export function RemoteThreadView({
               ))}
               {/* A thread's session at work, or an answer awaited after a send: the project chat's reads cannot tell
                   whether the coordinator works, so it is at work until its answer comes. */}
-              {(working || (expecting && !answered)) && <LiveStatus provider="claude" step={{ tool: null, text: read?.step ?? null }} />}
+              {(working || (expectingSince !== null && !answered)) && <LiveStatus provider="claude" step={{ tool: null, text: read?.step ?? null }} />}
             </ol>
           )}
           {outgoing.map((o) => {
