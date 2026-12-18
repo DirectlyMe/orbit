@@ -49,7 +49,7 @@
   color: var(--fg-placeholder);
 }
 
-/* In an empty composer, the suggestion and textarea share the first row, above the toolbar. */
+/* Share the first row so the wrapped suggestion sizes the textarea and clicks reach it. */
 .surface:has(> .suggestion) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -57,35 +57,20 @@
 
 .surface:has(> .suggestion) > .input {
   grid-area: 1 / 1;
+  align-self: stretch;
   max-height: none;
 }
 
 .suggestion {
   grid-area: 1 / 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: start;
-  align-items: flex-start;
-  gap: var(--gap-xs) var(--gap-md);
   padding: var(--padding-xs);
   pointer-events: none;
-}
-
-.suggestion > span {
-  flex: 1 1 8ch;
-  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--fg-placeholder);
   font-family: var(--font-font-family-body);
   font-size: var(--type-body-md-size);
   line-height: var(--type-body-md-line-height);
-}
-
-.suggestion > button {
-  flex: none;
-  margin-inline-start: auto;
-  pointer-events: auto;
 }
 
 .row {

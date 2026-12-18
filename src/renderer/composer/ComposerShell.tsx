@@ -1,5 +1,5 @@
 import { Button, HStack, HoverTooltip, Text, useHoverTooltip } from '@orbit/design-system'
-import { ArrowRight, ArrowUp, Mic, MicOff, MoonStar, PhoneOff, Square, VolumeX } from 'lucide-react'
+import { ArrowUp, Mic, MicOff, MoonStar, PhoneOff, Square, VolumeX } from 'lucide-react'
 import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import { STOPPING } from '../../shared/runs'
@@ -405,7 +405,6 @@ function ComposerInput({
     if (!hint || !box || box.value || draft.text || draft.files.length ||
       draft.reading.count || draft.sending || draft.dismissedSuggestion === hint.id) return
     updateDraft(draft, { dismissedSuggestion: hint.id, text: hint.text })
-    box.focus()
     return hint.text
   }
 
@@ -465,15 +464,7 @@ function ComposerInput({
         aria-description={hint ? `Suggested reply. ${hint.text} Press Tab or Right Arrow to edit, Enter to send, or Escape to dismiss.` : undefined}
         onKeyDown={onKeyDown}
       />
-      {hint && (
-        <div className={styles.suggestion}>
-          <span aria-hidden>{hint.text}</span>
-          <Button size="xs" hierarchy="secondary" endIcon={<ArrowRight />}
-            aria-label={`Use suggested reply. ${hint.text}`} title={hint.text} onClick={takeHint}>
-            Use
-          </Button>
-        </div>
-      )}
+      {hint && <div className={styles.suggestion} aria-hidden>{hint.text}</div>}
     </>
   )
 }
