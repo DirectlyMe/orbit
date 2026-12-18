@@ -97,6 +97,39 @@ export function mobileSummary(deps: MobileDeps) {
   }))
 }
 
+// A provider start or a new send begins a turn. Taking the first end in
+// that turn keeps duplicate end events from changing its identity or time.
+export function mobileSummaryEvent({ db }: MobileDeps, session: string, state: MobileState) {
+  // A working snapshot establishes visibility only. It never generates an alert.
+  if (state === 'working') return { identity: null }
+  const runId = session.split(':')[0]!
+  const turn = stmt(db, `SELECT coalesce((
+      SELECT max(seq) FROM events WHERE run_id = ?1 AND type = 'message' AND seq > started
+        AND json_extract(payload, '$.role') = 'user'
+        AND json_extract(payload, '$.historical') IS NULL AND json_extract(payload, '$.steer') IS NULL
+    ), started) AS seq FROM (
+      SELECT coalesce(max(seq), 0) AS started FROM events WHERE run_id = ?1 AND type = 'turn.started'
+    )`).get(runId)?.seq
+  if (state === 'needsYou') {
+    const open = stmt(db, `SELECT id, created_at FROM pending_requests WHERE run_id = ? AND state = 'open'
+      ORDER BY created_at DESC, rowid DESC`).all(runId)
+    return { identity: [turn, open[0]], open: open.map(row => JSON.stringify([turn, row.id, row.created_at])) }
+  }
+
+  const failure = state === 'failed' ? stmt(db, 'SELECT status, ended_at FROM runs WHERE id = ?').get(runId) : undefined
+  if (failure?.status === 'interrupted') return { identity: [turn, 'interrupted'] }
+
+  const end = stmt(db, `SELECT seq, coalesce(
+      CAST(round(unixepoch(json_extract(payload, '$.completedAt'), 'subsec') * 1000) AS INTEGER),
+      CASE WHEN json_extract(payload, '$.replayed') IS NULL THEN at END
+    ) AS at FROM events WHERE run_id = ? AND type = ? AND seq > ? ORDER BY seq LIMIT 1`)
+    .get(runId, state === 'idle' ? 'turn.completed' : 'run.failed', turn ?? 0)
+  // A launch or delivery can fail directly in Orbit. Use its recorded failure
+  // time only if there was no provider end. A replay with unknown time stays unknown.
+  const at = end ? end.at : failure?.ended_at
+  return { identity: [turn, end?.seq ?? failure?.ended_at], at: typeof at === 'number' ? at : undefined }
+}
+
 function searchSessions(entries: BoardRun[]) {
   return entries.map(({ run, instruction, waitingReason }) => {
     const scratch = isScratchName(basename(run.folder))

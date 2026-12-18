@@ -16,6 +16,7 @@ import type { ProviderHistory, ProviderHistoryTurn } from '../../../src/main/pro
 import { RECENT_MS } from '../../../src/shared/outside'
 import { type DesktopFields, type ProviderDeps, REAL_SOURCES, watcherDeps } from './fakeSources'
 import { dbPath } from '../../../src/main/paths'
+import { waitUntil } from '../../processes'
 import { openDb } from '../../../src/main/store/db'
 import { getExternalSession, listExternalSessions, markDismissed, markFiled, upsertExternalSession, waitingDue } from '../../../src/main/store/external'
 import { createRun, getRun, setNativeRef } from '../../../src/main/store/runs'
@@ -598,19 +599,34 @@ describe('SessionWatcher scanning', () => {
 
     it('really watches a folder: a new transcript scans within the pause', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'orbit-watch-records-'))
+      let listings = 0
+      let receiving = false
+      const { w } = watcher({
+        listClaude: async () => (listings++, []),
+        folders: [{ provider: 'claude', dir }],
+        setTimeout: (fn, ms) => {
+          receiving = true
+          return setTimeout(fn, ms)
+        },
+      })
       try {
-        let listings = 0
-        const { w } = watcher({ listClaude: async () => (listings++, []), folders: [{ provider: 'claude', dir }] })
         w.watchFolders()
-        await new Promise((r) => setTimeout(r, 100))
+        // macOS can return from watch() before delivering writes. Wait for the
+        // real watcher and let its probe scan finish before measuring the transcript.
+        await waitUntil(() => {
+          if (!receiving) writeFileSync(join(dir, 'watch-ready'), 'ready')
+          expect(receiving).toBe(true)
+        })
+        await waitUntil(() => expect(listings).toBe(1))
+        listings = 0
         mkdirSync(join(dir, 'project'))
         writeFileSync(join(dir, 'project', 'session.jsonl'), '{}\n')
         const start = Date.now()
         while (listings === 0 && Date.now() - start < 3_000) await new Promise((r) => setTimeout(r, 25))
         expect(listings).toBe(1)
         expect(Date.now() - start).toBeLessThan(2_000)
-        w.stop()
       } finally {
+        w.stop()
         rmSync(dir, { recursive: true, force: true })
       }
     })

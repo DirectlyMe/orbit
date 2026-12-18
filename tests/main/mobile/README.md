@@ -14,7 +14,7 @@ On the Mac, choose **Settings → Mobile → Enable controls** and review the ac
 
 - [Active sessions and approvals](../../../docs/mobile-controls.md) — Queue one text follow-up with the arrow. Where supported, type a message and tap **Send now** to steer the running turn. Check the target before stopping a turn or answering a request.
 - [History, Activity and Files](../../../docs/mobile-explore.md) — Tap the list icon in a conversation. Use Home search to open sessions, projects or older messages beyond the current page.
-- [Updates](../../../docs/mobile-updates.md) — Choose **Settings → Notifications & Live Activity**. Local counts can be enabled without Apple push credentials. Background updates require push setup.
+- [Updates](../../../docs/mobile-updates.md) — Choose **Settings → Notifications & Live Activity**. Enable Smart Notifications or a Live Activity independently. iOS chooses when to refresh in the background. No push setup is required.
 
 ### Appearance and attachments
 

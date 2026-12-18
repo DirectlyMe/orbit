@@ -238,6 +238,7 @@ struct StartSubmission {
 
     func sceneChanged(_ phase: ScenePhase) {
         self.phase = phase
+        if phase == .active { StatusRefresh.cancelRunning() }
         if phase != .active { scanID = nil }
         guard phase == .background else { return }
         foreground = UUID()
@@ -499,7 +500,7 @@ struct StartSubmission {
     }
 
     func mobileRead(_ request: Request, current: @escaping @MainActor @Sendable () -> Bool = { true }) async throws -> ResultPage {
-        guard ["explore", "search", "summary", "subscribe", "unsubscribe"].contains(request.action),
+        guard ["explore", "search", "summary", "unsubscribe"].contains(request.action),
               request.images == nil, request.answers == nil, request.confirmed == nil,
               mode == .home, online, let phone = session.phone, permits(phone) else { throw PilotError.inactive }
         let result = try await phone.send(request) { [weak self] in
@@ -1084,8 +1085,19 @@ struct StartSubmission {
     }
 
     private func clearConnection() {
-        OrbitAlerts.shared.reset()
+        // Detach first so a pending read cannot use this connection again.
+        // Forget locally even when the Mac cannot acknowledge the unsubscribe.
+        if mode == .home, online, let phone = session.phone, permits(phone) {
+            session.phone = nil
+            Task {
+                _ = try? await phone.send(Request(action: "unsubscribe")) {
+                    UIApplication.shared.applicationState == .active
+                }
+                await phone.client.close()
+            }
+        }
         disconnect()
+        OrbitAlerts.shared.reset()
         credential = nil
         pendingPairing = nil
         unlocked = false
@@ -1189,17 +1201,20 @@ struct DeviceView: View {
         #else
         .preferredColorScheme(.dark)
         #endif
+        #if os(macOS)
         .task {
             await device.start()
-            #if os(macOS)
             await device.verify()
-            #endif
         }
+        #endif
         .task(id: phase) {
+            guard phase == .active else { return }
             #if os(macOS)
             if device.verifying { return }
+            #else
+            // A background launch must never read the interactive pairing.
+            await device.start()
             #endif
-            guard phase == .active else { return }
             while !Task.isCancelled {
                 await device.update()
                 #if os(iOS)
@@ -1273,6 +1288,7 @@ struct Scanner: UIViewControllerRepresentable {
 @main struct OrbitDevice: App {
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AlertDelegate.self) private var alertDelegate
+    init() { StatusRefresh.register() }
     #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate

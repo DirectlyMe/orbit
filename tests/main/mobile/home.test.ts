@@ -4,9 +4,10 @@ import { basename, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { setSetting } from '../../../src/main/store/settings'
 import { APPEARANCE_KEY, mobileColors, WINDOW_GROUND_KEY } from '../../../src/shared/themes'
+import { mobileAlerts } from '../../../src/main/mobile/alerts'
 import { mobileHome } from '../../../src/main/mobile/home'
 import { makeGroup, setPinned } from '../../../src/main/store/board'
-import { getRun, listBoardRuns, setNativeRef } from '../../../src/main/store/runs'
+import { getRun, listBoardRuns, setNativeRef, setRunDone } from '../../../src/main/store/runs'
 import { renameInOrbit } from '../../../src/main/store/sessionTitles'
 import { choiceForModel, listedModels } from '../../../src/shared/models'
 import { childPinKey, groupCardKey, sessionRefKey } from '../../../src/shared/board'
@@ -319,4 +320,29 @@ it('keeps Full sessions off Home and preserves card identities across pages', as
   const changed = await h.send({ action: 'read', offset: 30, trackBoard: true }) as Board
   expect(changed.cards[0]!.title).toBe('Renamed between reads')
   expect(changed.boardDigest).not.toBe(first.boardDigest)
+})
+
+it('resolves and marks viewing only for a card still eligible for Home', async () => {
+  const h = await setup()
+  const id = h.page.cards[0]!.session
+  const alerts = mobileAlerts(h.deps, 'phone')
+  const key = JSON.parse(alerts.summary().explore).items[0].key
+  const request = { session: key, id }
+  expect(alerts.foreground(request).session).toBe(id)
+  expect(JSON.parse(alerts.foreground(request).explore).viewing).toBe(key)
+
+  const expectUnavailable = () => {
+    const result = alerts.foreground(request)
+    expect(result.session).toBeUndefined()
+    expect(JSON.parse(result.explore).viewing).toBeUndefined()
+    expect(JSON.parse(result.explore).items).not.toContainEqual(expect.objectContaining({ key }))
+  }
+  h.hidden.add('claude')
+  expectUnavailable()
+  h.hidden.delete('claude')
+  setRunDone(h.deps.db, h.runId, true)
+  expectUnavailable()
+  setRunDone(h.deps.db, h.runId, false)
+  setNativeRef(h.deps.db, h.runId, 'replacement')
+  expectUnavailable()
 })

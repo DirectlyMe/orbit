@@ -87,8 +87,7 @@
         GENERATE_INFOPLIST_FILE = YES;
         INFOPLIST_KEY_CFBundleDisplayName = "Orbit Mobile";
         INFOPLIST_KEY_NSSupportsLiveActivities = YES;
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(ORBIT_PUSH_FLAGS)";
-        CODE_SIGN_ENTITLEMENTS = "$(ORBIT_PUSH_ENTITLEMENTS)";
+        INFOPLIST_FILE = "Refresh-Info.plist";
         INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing code displayed on your Mac.";
         INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your Mac session and confirm command decisions.";
         INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to Orbit on your Mac over Wi-Fi.";

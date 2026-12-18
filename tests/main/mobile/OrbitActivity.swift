@@ -1,5 +1,6 @@
 #if os(iOS)
 import ActivityKit
+import Foundation
 
 struct OrbitActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
@@ -7,6 +8,7 @@ struct OrbitActivity: ActivityAttributes {
         let needsYou: Int
         let completed: Int
         let failed: Int
+        let refreshedAt: Date?
     }
 }
 #endif

@@ -1,22 +1,31 @@
 # Orbit Mobile updates
 
-Pair with Orbit Home, then choose **Settings → Mobile → Enable controls** on the Mac. Confirm the native dialog to allow the paired phone to use [session controls](mobile-controls.md), [search and session details](mobile-explore.md) and background updates. Access is saved inside the encrypted pairing. Existing pairings and new pairings default to standard access. Single-session access stays limited to the original features.
+Pair with Orbit Home and open **Settings → Notifications & Live Activity** on your iPhone. Both switches start off. Leave Orbit open on an awake, reachable Mac. Open Orbit Mobile to renew background access after a Mac app restart or 24 hours without a foreground check.
 
-On the iPhone, **Settings → Notifications & Live Activity** has two separate switches. Both start off.
+## Smart Notifications
 
-* **Live Activity** shows working, needs input, and completed counts on the Lock Screen and Dynamic Island. A stopped or failed session shows a warning. Completed counts are sessions observed finishing since monitoring began and still idle. With local updates the activity reflects the last foreground refresh. After a minute without a refresh it asks the user to open Orbit. The system controls the lifetime of the activity.
-* **Session alerts** ask the phone for notification permission. A newly observed request, failure or completion generates a generic alert. Tap it to unlock Orbit and open that card. If the card has since become unavailable, Orbit cannot open it. No title, folder, message, answer or command goes through Apple. Apple receives the destination token, an opaque card reference for an alert, and aggregate counts for Live Activity updates.
+Turn on **Smart Notifications** and allow notifications when iOS asks. The first check sets a quiet baseline. After that, the phone compares each successful check with the last one.
 
-## Running a push-enabled build
+- A new request for input, a stopped session or a completion can trigger an alert. Orbit skips the conversation you're viewing or opening and remembers events across launches.
+- Sessions that finish in the same check share one alert. A single-session alert opens that card after you unlock and reconnect, provided it's still available. A grouped alert returns to Home. Orbit removes resolved requests for input on the next successful check.
+- Orbit tracks up to 200 eligible cards, prioritizing active sessions. A timestamped completion or failure can alert you even if a session started and finished between checks. Orbit skips completions and failures older than an hour. When the Mac has no event time, the card must have been present at the previous check within the last hour. A new outstanding request for input can still alert you.
+- If notification access is denied, allow it in iPhone Settings. Turning off Smart Notifications clears delivered alerts and alert history.
 
-The ordinary development build works without any push credentials. Apple Push Notification service (APNs) requires a push-enabled App ID for the iPhone target, a matching profile, and a separate APNs signing key. The Mac acts as the provider for this self-hosted setup. There is no Orbit account or shared provider service.
+## Live Activity
 
-1. Build the staged iOS project with `ORBIT_PUSH_ENTITLEMENTS=Push.entitlements ORBIT_PUSH_FLAGS=ORBIT_APNS` and an appropriate signing team. The included entitlement is for development. Check the signed app's entitlements and match the provider environment to the signed build.
-2. Configure the main Orbit process on the Mac with `ORBIT_APNS_KEY` pointing to a private, local P-256 APNs signing key file, `ORBIT_APNS_KEY_ID`, `ORBIT_APNS_TEAM`, and `ORBIT_APNS_ENV` set to `development` or `production`. Only use this with a key and Mac you control. Never bundle or distribute the provider key. Keep Orbit open and the Mac awake.
-3. Open Orbit Home on the phone. Enable notifications or a Live Activity. The phone registers the corresponding token over the paired connection. After a Mac restart, reopen the phone app to register again.
+Enable **Live Activity** while connected. The Lock Screen and expanded Dynamic Island show counts and the age of the last successful check. Counts include eligible sessions beyond the alert limit. A clock indicates stale counts after 20 minutes. The compact display prioritizes requests for input and stopped sessions. Open Orbit to refresh. If you dismiss the activity or iOS ends it, toggle Live Activity off and on to start another.
 
-The Mac samples eligible Home cards every five seconds while registered. The first sample establishes a baseline. Changes between samples can be missed. Background Live Activity counts refresh on changes and periodically, with a six-minute stale date. Apple can delay delivery. Registration is in memory and ends on unsubscribe, disabling controls, revocation, gateway exit or Mac app exit. Use **Revoke access** on the Mac if the phone is lost or forgotten offline. Already submitted notifications may still arrive.
+## Background refresh and privacy
+
+Either switch enables background refresh when available. Keep Orbit Mobile open until the Updates screen says your iPhone manages background refresh. The Mac prepares that connection separately so you can keep using Home. iOS decides when to run a check. Orbit requests a check no earlier than 15 minutes later. There is no fixed interval or guaranteed alert while the app is closed. Check **Settings → General → Background App Refresh** on the phone if updates only arrive when Orbit is open. Older Mac versions can provide foreground counts but need an update for Smart Notifications and background checks.
+
+The phone generates alerts locally. No push credentials, account or notification server are needed. The Mac gives the phone a separate encrypted connection for summaries only. Its device-only key can be used after the first unlock following a restart. The interactive pairing keeps its existing unlock requirement. Background checks return counts, opaque card and event identifiers, states and completion or failure times when available. They cannot read transcripts, resolve a card, submit input or approve a request.
+
+Turn off both switches or forget the Mac to cancel scheduled checks and clear local background access. Revoking access on the Mac stops its summary connection.
 
 ## Verification
 
-Check both the standard and push-enabled builds. Confirm no initial alert flood, no duplicate alerts for unchanged state, delivery after locking the phone, safe handling of a tap after archiving the session and no new updates after revocation. Test with an expired token, a different peer and an unavailable Mac. The host tests in `tests/main/mobile/alerts.test.ts` use a synthetic signing key and transport. A signed phone and live APNs credentials are required to verify background delivery.
+1. Start with an outstanding request. Enable notifications, refresh twice and confirm silence. Generate another request, then check that one alert opens the right card after unlock. Repeat while viewing that card and expect silence.
+2. Finish two previously seen sessions between checks. Expect one grouped alert and no repeat on reconnect. Confirm the Lock Screen contains no session title, path or message.
+3. Enable Live Activity, background the phone and let counts go stale. Confirm the displayed age advances even when the Mac is unreachable. Check a successful refresh updates it. Dismiss the activity and confirm it stays dismissed.
+4. Test background refresh separately on a paired iPhone with the phone locked after first unlock. Check for a system-scheduled refresh, then revoke the pairing and verify the old connection stops working. A manually invoked refresh only tests the handler.

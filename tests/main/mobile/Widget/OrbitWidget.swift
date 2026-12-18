@@ -7,19 +7,23 @@ private struct Counts: View {
 
     var body: some View {
         let state = context.state
-        if context.isStale {
-            Label("Open Orbit to refresh", systemImage: "arrow.clockwise").foregroundStyle(.secondary)
-        } else {
-            HStack(spacing: 14) {
-                Text("\(state.working) working")
-                Text("\(state.needsYou) need\(state.needsYou == 1 ? "s" : "") you")
-                    .foregroundStyle(state.needsYou > 0 ? .orange : .primary)
-                Text("\(state.completed) done").foregroundStyle(.secondary)
-            }.monospacedDigit().font(.subheadline.weight(.medium)).minimumScaleFactor(0.75)
-            if state.failed > 0 {
-                Label("\(state.failed) stopped", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
-            }
+        HStack(spacing: 14) {
+            Text("\(state.working) working")
+            Text("\(state.needsYou) need\(state.needsYou == 1 ? "s" : "") you")
+                .foregroundStyle(state.needsYou > 0 ? .orange : .primary)
+            Text("\(state.completed) idle").foregroundStyle(.secondary)
+        }.monospacedDigit().font(.subheadline.weight(.medium)).minimumScaleFactor(0.75)
+        if state.failed > 0 {
+            Label("\(state.failed) stopped", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
         }
+        HStack(spacing: 6) {
+            if context.isStale { Label("Stale", systemImage: "clock") }
+            if let refreshedAt = state.refreshedAt {
+                Text("Updated \(Text(refreshedAt, style: .relative)) ago")
+            } else {
+                Text("Refresh time unavailable")
+            }
+        }.font(.caption).foregroundStyle(.secondary).monospacedDigit()
     }
 }
 
@@ -48,11 +52,17 @@ private struct Counts: View {
         }
     }
 
-    @ViewBuilder private func summary(_ context: ActivityViewContext<OrbitActivity>) -> some View {
-        if context.isStale { Image(systemName: "arrow.clockwise") }
-        else if context.state.needsYou > 0 { Text("\(context.state.needsYou)!").foregroundStyle(.orange) }
-        else if context.state.failed > 0 { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
-        else if context.state.working == 0 { Image(systemName: "checkmark").foregroundStyle(.mint) }
-        else { Text("\(context.state.working)").monospacedDigit() }
+    private func summary(_ context: ActivityViewContext<OrbitActivity>) -> some View {
+        HStack(spacing: 3) {
+            if context.isStale { Image(systemName: "clock").accessibilityLabel("Stale") }
+            indicator(context.state)
+        }.monospacedDigit()
+    }
+
+    @ViewBuilder private func indicator(_ state: OrbitActivity.ContentState) -> some View {
+        if state.needsYou > 0 { Text("\(state.needsYou)!").foregroundStyle(.orange) }
+        else if state.failed > 0 { Text("\(state.failed)!").foregroundStyle(.orange) }
+        else if state.working == 0 { Image(systemName: "checkmark").foregroundStyle(.mint) }
+        else { Text("\(state.working)") }
     }
 }
