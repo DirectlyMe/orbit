@@ -236,7 +236,14 @@ export interface SessionTasks {
  * live process that holds it), hold the reply until the session is quiet where it runs (`message` says so), or not at
  * all (`message` says why).
  */
-export type ReplyMode = { mode: 'blocked' | 'hold'; message: string } | { mode: 'continue'; message: string | null }
+export type ReplyMode =
+  | { mode: 'blocked' | 'hold'; message: string }
+  | {
+      mode: 'continue'
+      message: string | null
+      /** A reply was posted into the live session and has yet to appear in its record. */
+      unconfirmedLiveReply?: true
+    }
 
 /** A reply from the thread view: Chad's message, and the shell commands he ran since his last one, which go ahead of it (withShellContext). */
 export type Reply = UserMessage & { shells?: ShellRun[] }

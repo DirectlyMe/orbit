@@ -70,22 +70,22 @@ export function ReplyComposer({ mode, ...shell }: ShellProps & { mode: ReplyComp
 // Let the finished answer paint first. A new turn invalidates both pending work and an
 // already visible suggestion. Unrelated board refreshes can replace the answer object.
 function useSuggestion(answer: ReplyComposerMode['answer']) {
-  const [result, setResult] = useState<{ id: string; source: string; text: string } | null>(null)
-  const { id, text, asked } = answer ?? {}
+  const [result, setResult] = useState<{ id: string; source: string; asked: string | null; text: string } | null>(null)
+  const { id, text, asked = null } = answer ?? {}
   useEffect(() => {
     if (!id || !text) {
       setResult(null)
       return
     }
     const compute = () => {
-      const prompt = followUpPrompt({ text, asked: asked ?? null })
-      setResult(prompt ? { id, source: text, text: prompt } : null)
+      const prompt = followUpPrompt({ text, asked })
+      setResult(prompt ? { id, source: text, asked, text: prompt } : null)
     }
     if (typeof requestIdleCallback === 'undefined') return compute()
     const handle = requestIdleCallback(compute)
     return () => cancelIdleCallback(handle)
   }, [id, text, asked])
-  return result && result.id === id && result.source === text ? result : null
+  return result && result.id === id && result.source === text && result.asked === asked ? result : null
 }
 
 /**

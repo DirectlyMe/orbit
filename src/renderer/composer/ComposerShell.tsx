@@ -160,7 +160,8 @@ export function ComposerShell({
   const sending = busy || draftSending
   const empty = kind === 'empty' && attachments.files.length === 0
   // One way out at a time: a send and an Add to a shift never take the same words together.
-  const canSend = attachments.canSend(kind !== 'empty') && !sending && !shiftAdd.busy && !blocked && modeReady
+  const readyToSend = attachments.canSend(true) && !sending && !shiftAdd.busy && !blocked && modeReady
+  const canSend = readyToSend && !empty
   const showStop = (stopping || working) && !!onStop && empty
   // A spoken start is going out: the box's mic is closed, and the new thread's voice picks up once it opens.
   const [voiceStarting, setVoiceStarting] = useState(false)
@@ -275,7 +276,7 @@ export function ComposerShell({
           commands={commands}
           prompts={prompts}
           placeholder={placeholder}
-          suggestion={empty && !sending && !voice.on && !shiftAdd.busy && suggestion?.id !== dismissed ? suggestion : null}
+          suggestion={empty && readyToSend && !voice.on && suggestion?.id !== dismissed ? suggestion : null}
           label={label}
           canSend={canSend}
           typingShell={typingShell}
@@ -397,11 +398,15 @@ function ComposerInput({
     files: useContext(FileList),
   })
   const history = usePromptHistory(prompts, text, setText)
-  const hint = !text ? suggestion : null
-  const acceptHint = () => {
-    if (!hint || draft.text) return
+  const hint = !text && !slash.open ? suggestion : null
+  const takeHint = () => {
+    // A draft can change before the textarea and its suggestion render again.
+    const box = slash.boxProps.ref.current
+    if (!hint || !box || box.value || draft.text || draft.files.length ||
+      draft.reading.count || draft.sending || draft.dismissedSuggestion === hint.id) return
     updateDraft(draft, { dismissedSuggestion: hint.id, text: hint.text })
-    slash.boxProps.ref.current?.focus()
+    box.focus()
+    return hint.text
   }
 
   // The line under the box after an add stays until new words are typed.
@@ -409,9 +414,10 @@ function ComposerInput({
     if (text) clearShift?.()
   }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const send = (watched = false) => {
-    if (canSend) slash.sendOrRun(text, () => deliver(text, slash.pickedFor(text), watched))
+  const sendText = (message: string, watched = false) => {
+    slash.sendOrRun(message, () => deliver(message, slash.pickedFor(message), watched))
   }
+  const send = (watched = false) => { if (canSend) sendText(text, watched) }
   useImperativeHandle(actions, () => ({ focus: () => slash.boxProps.ref.current?.focus(), send }))
 
   // A send asked for from outside the box (a held start let go), on the render that carries the new picks.
@@ -420,13 +426,15 @@ function ComposerInput({
   }, [resend]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // An input method (pinyin, kana) owns the keys that select and confirm its candidate.
+    if (e.defaultPrevented || composing(e)) return
     // While the `/` menu is open, its keys are its own (Enter and Tab complete, not send), but for the arrows while a
     // recalled prompt shows.
     if (history(e, slash.open) || slash.onKeyDown(e)) return
-    if (hint && !composing(e) && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        acceptHint()
+    const useHint = hint && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
+    if (useHint) {
+      if (e.key === 'Tab' || e.key === 'ArrowRight') {
+        if (takeHint()) e.preventDefault()
         return
       }
       if (e.key === 'Escape') {
@@ -437,10 +445,12 @@ function ComposerInput({
       }
     }
     if (e.key !== 'Enter' || e.shiftKey) return
-    // An input method (pinyin, kana) confirms its candidate with Enter; that Enter is not a send.
-    if (composing(e)) return
     e.preventDefault()
-    send()
+    if (e.repeat) return
+    if (useHint) {
+      const accepted = takeHint()
+      if (accepted) sendText(accepted)
+    } else send()
   }
 
   return (
@@ -452,14 +462,14 @@ function ComposerInput({
         rows={1}
         className={styles.input}
         placeholder={hint ? '' : placeholder}
-        aria-description={hint ? `Suggested reply. ${hint.text} Press Right Arrow to edit or Escape to dismiss.` : undefined}
+        aria-description={hint ? `Suggested reply. ${hint.text} Press Tab or Right Arrow to edit, Enter to send, or Escape to dismiss.` : undefined}
         onKeyDown={onKeyDown}
       />
       {hint && (
         <div className={styles.suggestion}>
           <span aria-hidden>{hint.text}</span>
           <Button size="xs" hierarchy="secondary" endIcon={<ArrowRight />}
-            aria-label={`Use suggested reply. ${hint.text}`} title={hint.text} onClick={acceptHint}>
+            aria-label={`Use suggested reply. ${hint.text}`} title={hint.text} onClick={takeHint}>
             Use
           </Button>
         </div>

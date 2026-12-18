@@ -138,8 +138,8 @@ export const liveNote = (where: StartedIn): string =>
 const SHARED_PROMPT = 'Use the shared Claude terminal to reply directly.'
 
 /** A live terminal needs a different command from an idle session. Resuming alongside a foreground CLI risks two writers. */
-function threadReply(deps: SessionsDeps, session: ExternalSession | null, resumeCommand: string | null, reply: ReplyMode, key: string): Pick<SessionThread, 'resumeCommand' | 'reply' | 'claudeTerminal'> {
-  const result = { resumeCommand, reply: withDeliveryNote(reply, deps.deliveries?.note(key)) }
+function threadReply(deps: SessionsDeps, session: ExternalSession | null, resumeCommand: string | null, reply: ReplyMode, key: string, thread: Thread | null): Pick<SessionThread, 'resumeCommand' | 'reply' | 'claudeTerminal'> {
+  const result = { resumeCommand, reply: deps.deliveries?.withNote(key, reply, thread) ?? reply }
   if (!session || !heldLive(session)) return result
   const job = deps.live?.backgroundJob?.(session.nativeRef)
   if (job) return { claudeTerminal: 'shared', resumeCommand: `claude attach ${job}`, reply: { mode: 'blocked', message: SHARED_PROMPT } }
@@ -183,7 +183,7 @@ function sentWords(w: WaitingMessage, s: SentMessage): string | null {
  * that shows clears the warning. Held in memory.
  */
 export class LiveDeliveries {
-  private readonly pending = new Map<string, { waiting: number; unseen: boolean }>()
+  private readonly pending = new Map<string, { waiting: number; postedAt: number }>()
   /** What was posted into each session and when, newest last, so its queue can show it (queuedOf); bounded, oldest dropped. */
   private readonly sent = new Map<string, SentMessage[]>()
 
@@ -196,13 +196,13 @@ export class LiveDeliveries {
     this.sent.delete(key)
     this.sent.set(key, sent)
     if (this.sent.size > SENT_SESSIONS_MAX) this.sent.delete(this.sent.keys().next().value!)
-    const entry = this.pending.get(key) ?? { waiting: 0, unseen: false }
+    const entry = this.pending.get(key) ?? { waiting: 0, postedAt: 0 }
     entry.waiting++
+    entry.postedAt = posted.at
     this.pending.set(key, entry)
     void seen.then((shown) => {
       entry.waiting--
-      entry.unseen = !shown
-      if (entry.waiting === 0 && !entry.unseen && this.pending.get(key) === entry) this.pending.delete(key)
+      if (entry.waiting === 0 && shown && this.pending.get(key) === entry) this.pending.delete(key)
       this.broadcast({ kind: 'thread', key })
     })
   }
@@ -212,11 +212,14 @@ export class LiveDeliveries {
     return this.sent.get(key) ?? []
   }
 
-  /** The note for the session `key` shows, or null. */
-  note(key: string): string | null {
+  /** A timeout warning can outlive the turn. Never suppress a newer answer's suggestion. */
+  withNote(key: string, reply: ReplyMode, thread: Thread | null): ReplyMode {
     const entry = this.pending.get(key)
-    if (!entry) return null
-    return entry.waiting > 0 ? SENT_WAITING : SENT_UNSEEN
+    if (!entry || reply.mode !== 'continue') return reply
+    const message = entry.waiting > 0 ? SENT_WAITING : SENT_UNSEEN
+    const answer = thread?.items.findLast((item) => item.kind === 'assistant')
+    if (answer?.at && Date.parse(answer.at) > entry.postedAt) return { ...reply, message }
+    return { ...reply, message, unconfirmedLiveReply: true }
   }
 }
 
@@ -245,10 +248,6 @@ function queuedOf(thread: Thread | null, live: boolean, sent: () => SentMessage[
   })
   return { thread: rest, queued }
 }
-
-/** A reply mode with the note about a reply sent into the live session, when there is one and the reply continues. */
-const withDeliveryNote = (reply: ReplyMode, note: string | null | undefined): ReplyMode =>
-  note && reply.mode === 'continue' ? { ...reply, message: note } : reply
 
 /** How many recent folders the composer's folder picker offers. */
 export const RECENT_FOLDERS = 12
@@ -1148,7 +1147,7 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
     pending,
     approvals,
     opensIn: ways.url ? run.provider : null,
-    ...threadReply(deps, working ? null : filed, ways.resume, runReply(run, now, filed, deps.supervisor.terminalHolds?.bind(deps.supervisor)), key),
+    ...threadReply(deps, working ? null : filed, ways.resume, runReply(run, now, filed, deps.supervisor.terminalHolds?.bind(deps.supervisor)), key, thread),
     // Replies held for the session it was filed from go first (sent from there, in order), then what waits in Orbit's run.
     held: [...(own ? (deps.held?.list(own.id) ?? []) : []), ...(deps.waitingFor?.(run.id) ?? [])],
     shells,
@@ -1214,7 +1213,7 @@ export async function sessionThread(deps: SessionsDeps, ref: SessionRef, { opene
     pending: [],
     approvals,
     opensIn: ways.url ? s.provider : null,
-    ...threadReply(deps, s, ways.resume, outsideReply(s, now), sessionKey(ref)),
+    ...threadReply(deps, s, ways.resume, outsideReply(s, now), sessionKey(ref), thread),
     held: deps.held?.list(s.id) ?? [],
     shells,
     shellsKey,

@@ -177,20 +177,67 @@ describe('ThreadView', () => {
     })
     const use = { name: /Use suggested reply/ }
     const message = { name: 'Message' }
+    const suggested = 'Could you review the release checklist?'
 
     it.each(['claude', 'codex', 'gemini', 'dot'] as const)('lets a %s reply be edited before sending', async (provider) => {
       const { fake } = show(finished({ provider, run: null, ref: OUTSIDE_REF, answerComplete: true }))
       const button = await screen.findByRole('button', use)
       const box = screen.getByRole('combobox', message)
       expect(box).toHaveValue('')
-      fireEvent.keyDown(box, { key: 'Enter' })
       fireEvent.click(button)
-      expect(box).toHaveValue('Could you review the release checklist?')
+      expect(box).toHaveValue(suggested)
       expect(box).toHaveFocus()
       expect(fake.sessions.reply).not.toHaveBeenCalled()
       fireEvent.change(box, { target: { value: 'Review only the packaging steps.' } })
       fireEvent.keyDown(box, { key: 'Enter' })
       await waitFor(() => expect(fake.sessions.reply).toHaveBeenCalledWith(OUTSIDE_REF, 'Review only the packaging steps.', []))
+    })
+
+    it('Tab puts the complete visible suggestion into an editable draft and keeps focus', async () => {
+      const topic = 'the release checklist for packaging desktop builds and testing updates on supported Macs'
+      const prompt = `Could you review ${topic}?`
+      const { fake } = show(finished({
+        thread: { items: [{ kind: 'assistant', id: 'a', text: `I can review ${topic}.`, at: null }] },
+      }))
+      await screen.findByRole('button', { name: `Use suggested reply. ${prompt}` })
+      expect(screen.getByText(prompt)).toBeVisible()
+      const box = screen.getByRole('combobox', message)
+      act(() => box.focus())
+      expect(box).toHaveAccessibleDescription(`Suggested reply. ${prompt} Press Tab or Right Arrow to edit, Enter to send, or Escape to dismiss.`)
+      expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(false)
+      expect(box).toHaveValue(prompt)
+      expect(box).toHaveFocus()
+      expect(box).toHaveProperty('selectionStart', prompt.length)
+      expect(box).not.toHaveAttribute('aria-description')
+      expect(screen.queryByRole('button', use)).toBeNull()
+      expect(fake.sessions.reply).not.toHaveBeenCalled()
+      expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(true)
+    })
+
+    it('Enter sends the visible suggestion once and leaves a rejected reply ready to edit and retry', async () => {
+      const { fake } = show(finished())
+      const sent = deferred<SessionRef>()
+      fake.sessions.reply.mockReturnValueOnce(sent.promise)
+      await screen.findByRole('button', use)
+      const box = screen.getByRole('combobox', message)
+      act(() => box.focus())
+      fireEvent.keyDown(box, { key: 'Enter' })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(fake.sessions.reply).toHaveBeenCalledExactlyOnceWith(RUN_REF, suggested, [])
+      expect(screen.queryByRole('button', use)).toBeNull()
+      await act(async () => sent.reject(new Error('Reply failed')))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Reply failed')
+      expect(box).toHaveValue(suggested)
+      expect(box).toHaveFocus()
+      fireEvent.keyDown(box, { key: 'Enter', repeat: true })
+      expect(fake.sessions.reply).toHaveBeenCalledOnce()
+      fireEvent.change(box, { target: { value: 'Review the packaging steps.' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await waitFor(() => expect(box).toHaveValue(''))
+      expect(fake.sessions.reply).toHaveBeenNthCalledWith(2, RUN_REF, 'Review the packaging steps.', [])
+      expect(screen.queryByRole('button', use)).toBeNull()
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(fake.sessions.reply).toHaveBeenCalledTimes(2)
     })
 
     it('respects an existing draft, IME keys, dismissal and later turns', async () => {
@@ -200,19 +247,66 @@ describe('ThreadView', () => {
       fireEvent.change(box, { target: { value: ' ' } })
       expect(screen.queryByRole('button', use)).toBeNull()
       fireEvent.keyDown(box, { key: 'ArrowRight' })
+      expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(true)
+      fireEvent.keyDown(box, { key: 'Enter' })
       expect(box).toHaveValue(' ')
       fireEvent.change(box, { target: { value: '' } })
       fireEvent.keyDown(box, { key: 'ArrowRight', isComposing: true })
       fireEvent.keyDown(box, { key: 'ArrowRight', shiftKey: true })
+      expect(fireEvent.keyDown(box, { key: 'Tab', isComposing: true })).toBe(true)
+      expect(fireEvent.keyDown(box, { key: 'Tab', shiftKey: true })).toBe(true)
+      fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
+      fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+      fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })
+      expect(fake.sessions.reply).not.toHaveBeenCalled()
       expect(box).toHaveValue('')
       fireEvent.keyDown(box, { key: 'Escape' })
       expect(screen.queryByRole('button', use)).toBeNull()
+      fireEvent.keyDown(box, { key: 'Enter' })
       set(finished({ thread: { items: [{ kind: 'assistant', id: 'b', text: 'I can draft a welcome email.', at: null }] } }))
       act(() => emit({ kind: 'thread', key: 'run:r1' }))
       await screen.findByRole('button', use)
       fireEvent.keyDown(box, { key: 'ArrowRight' })
       expect(box).toHaveValue('Could you draft a welcome email?')
       expect(fake.sessions.reply).not.toHaveBeenCalled()
+    })
+
+    it('hides the old suggestion while the refreshed prompt is being checked', async () => {
+      const { set, emit, fake, view } = show(finished())
+      await screen.findByRole('button', use)
+      // Leave the recalculation pending so Enter is tested before the idle callback could clear the old result.
+      vi.stubGlobal('requestIdleCallback', vi.fn(() => 1))
+      vi.stubGlobal('cancelIdleCallback', vi.fn())
+      try {
+        set(finished({ thread: { items: [
+          { kind: 'user', id: 'u', text: suggested, at: null },
+          { kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null },
+        ] } }))
+        act(() => emit({ kind: 'thread', key: 'run:r1' }))
+        await within(screen.getByRole('list', { name: 'Thread' })).findByText(suggested)
+        expect(screen.queryByRole('button', use)).toBeNull()
+        fireEvent.keyDown(screen.getByRole('combobox', message), { key: 'Enter' })
+        expect(fake.sessions.reply).not.toHaveBeenCalled()
+      } finally {
+        view.unmount()
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('does not accept a suggestion while a file is being read or attached', async () => {
+      const { fake } = show(finished())
+      await screen.findByRole('button', use)
+      const box = screen.getByRole('combobox', message)
+      pasteFiles(box, [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+      expect(screen.queryByRole('button', use)).toBeNull()
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(fake.sessions.reply).not.toHaveBeenCalled()
+      await screen.findByRole('button', { name: 'Remove notes.txt' })
+      expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(true)
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await waitFor(() => expect(fake.sessions.reply).toHaveBeenCalledExactlyOnceWith(RUN_REF, '', [
+        expect.objectContaining({ name: 'notes.txt' }),
+      ]))
     })
 
     it('retires the old suggestion as soon as a handwritten reply succeeds, before the thread refresh', async () => {
@@ -2494,6 +2588,57 @@ describe("ThreadView: a session's unsent reply", () => {
     await act(async () => sent.resolve(RUN_REF))
     expect(await box()).toHaveValue('')
     expect(screen.queryByRole('button', use)).toBeNull()
+  })
+
+  it('keeps a posted live reply from being suggested again after its draft is pruned', async () => {
+    const drafts: Drafts = new Map()
+    const { box, open, emit, set, fake, view } = showSessions(drafts)
+    const initial = thread({
+      thread: { items: [{ kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null }] },
+      reply: { mode: 'continue', message: 'Sends into the live Claude session' },
+    })
+    const note = 'Waiting for the live session record'
+    const posted: SessionThread = { ...initial, reply: { mode: 'continue', message: note, unconfirmedLiveReply: true } }
+    const use = { name: /Use suggested reply/ }
+    fake.sessions.reply.mockImplementationOnce(async (ref) => {
+      set(posted)
+      return ref
+    })
+    set(initial)
+    act(() => emit({ kind: 'thread', key: 'run:r1' }))
+    await screen.findByRole('button', use)
+    const composer = await box()
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    await waitFor(() => expect(composer).toHaveValue(''))
+    expect(fake.sessions.reply).toHaveBeenCalledExactlyOnceWith(RUN_REF, 'Could you review the release checklist?', [])
+
+    const other = thread({
+      ref: OTHER, run: null, answerComplete: true,
+      thread: { items: [{ kind: 'assistant', id: 'b', text: 'I can draft a welcome email.', at: null }] },
+    })
+    view.rerender(<div />)
+    set(other)
+    await open(OTHER)
+    await screen.findByRole('button', { name: 'Use suggested reply. Could you draft a welcome email?' })
+    expect(drafts.has(sessionKey(RUN_REF))).toBe(false)
+
+    set(posted)
+    const reopened = await open(RUN_REF)
+    await screen.findByText(note)
+    expect(screen.queryByRole('button', use)).toBeNull()
+    fireEvent.keyDown(reopened, { key: 'Enter' })
+    expect(fake.sessions.reply).toHaveBeenCalledOnce()
+    fireEvent.change(reopened, { target: { value: 'Check the packaging steps.' } })
+    fireEvent.keyDown(reopened, { key: 'Enter' })
+    await waitFor(() => expect(reopened).toHaveValue(''))
+    expect(fake.sessions.reply).toHaveBeenNthCalledWith(2, RUN_REF, 'Check the packaging steps.', [])
+
+    set({
+      ...initial,
+      thread: { items: [{ kind: 'assistant', id: 'c', text: 'I can verify the update flow.', at: null }] },
+    })
+    act(() => emit({ kind: 'thread', key: 'run:r1' }))
+    await screen.findByRole('button', { name: 'Use suggested reply. Could you verify the update flow?' })
   })
 
   it("each session's box keeps its own unsent text across switching between them, and none shows in another's", async () => {

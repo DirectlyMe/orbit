@@ -1467,9 +1467,22 @@ describe('replyToSession', () => {
     live.deliver.mockResolvedValue({ seen: new Promise<boolean>((r) => (show = r)) })
     // Sent once posted: the reply resolves (the composer clears) before the record shows it.
     expect(await replyToSession(withDeliveries, { type: 'outside', id }, msg('Hello'))).toEqual({ type: 'outside', id })
-    expect((await sessionThread(withDeliveries, { type: 'outside', id })).reply).toEqual({ mode: 'continue', message: SENT_WAITING })
+    expect((await sessionThread(withDeliveries, { type: 'outside', id })).reply).toEqual({
+      mode: 'continue', message: SENT_WAITING, unconfirmedLiveReply: true,
+    })
     show(false)
     await vi.waitFor(() => expect(events).toContainEqual({ kind: 'thread', key: `outside:${id}` }))
+    expect((await sessionThread(withDeliveries, { type: 'outside', id })).reply).toEqual({
+      mode: 'continue', message: SENT_UNSEEN, unconfirmedLiveReply: true,
+    })
+    // A delayed transcript can advance even though the confirmation wait already ended.
+    const posted = withDeliveries.deliveries.sentTo(`outside:${id}`).at(-1)!.at
+    const answer = (at: number) => setThread(ref, { items: [
+      { kind: 'assistant', id: String(at), text: 'I can review the checklist.', at: new Date(at).toISOString() },
+    ] })
+    answer(posted - 1)
+    expect((await sessionThread(withDeliveries, { type: 'outside', id })).reply).toMatchObject({ unconfirmedLiveReply: true })
+    answer(posted + 1)
     expect((await sessionThread(withDeliveries, { type: 'outside', id })).reply).toEqual({ mode: 'continue', message: SENT_UNSEEN })
     // A later reply that shows clears the warning.
     live.deliver.mockResolvedValue(true)

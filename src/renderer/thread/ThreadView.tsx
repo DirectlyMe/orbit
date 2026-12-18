@@ -485,7 +485,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
             ...(agent && data.run && (shift?.link?.role === 'worker' || !parent || sessionKey(parent) === key) ? { delegationRunId: data.run.id } : {}),
             session: sessionRef,
             answer,
-            suggestFollowUp: finished && data.reply.mode === 'continue' && !data.thread?.ask && !data.delivery &&
+            suggestFollowUp: finished && data.reply.mode === 'continue' && !data.reply.unconfirmedLiveReply && !data.thread?.ask && !data.delivery &&
               !data.approvals.length && !open.length && !data.queued.length && !data.held.length &&
               !shared,
             // Replies still queued or held count too: the one just sent is the first Up recalls.

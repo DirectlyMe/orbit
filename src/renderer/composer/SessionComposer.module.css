@@ -49,28 +49,42 @@
   color: var(--fg-placeholder);
 }
 
-/* Keep the editable surface and its first line in place as the suggestion disappears. */
+/* In an empty composer, the suggestion and textarea share the first row, above the toolbar. */
+.surface:has(> .suggestion) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.surface:has(> .suggestion) > .input {
+  grid-area: 1 / 1;
+  max-height: none;
+}
+
 .suggestion {
-  position: absolute;
-  inset: var(--padding-md) var(--padding-md) auto;
+  grid-area: 1 / 1;
   display: flex;
-  align-items: center;
-  gap: var(--gap-md);
-  height: calc(var(--type-body-md-line-height) + 2 * var(--padding-xs));
-  padding-left: var(--padding-xs);
+  flex-wrap: wrap;
+  align-content: start;
+  align-items: flex-start;
+  gap: var(--gap-xs) var(--gap-md);
+  padding: var(--padding-xs);
   pointer-events: none;
 }
 
 .suggestion > span {
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  flex: 1 1 8ch;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--fg-placeholder);
+  font-family: var(--font-font-family-body);
   font-size: var(--type-body-md-size);
+  line-height: var(--type-body-md-line-height);
 }
 
 .suggestion > button {
+  flex: none;
+  margin-inline-start: auto;
   pointer-events: auto;
 }
 
