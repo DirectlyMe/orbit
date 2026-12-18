@@ -1629,12 +1629,13 @@ describe('replyToSession', () => {
     const ref = '019a0000-0000-7000-8000-0000000000b5'
     codex.history.set(ref, { turns: [{ userText: 'x', status: 'completed', assistantFinal: 'y', startedAt: null, endedAt: '2026-11-30T10:00:00.000Z' }], lastActivityAt: '2026-11-30T10:00:00.000Z' })
     codex.sendError = new WriterHeldError(`thread ${ref} already has an active writer`)
+    codex.beforeResume = ({ runId }) => sup.setFast(runId, true)
     const id = outsideSession('codex', ref)
     await expect(replyToSession(deps, { type: 'outside', id }, msg('Continue'))).rejects.toThrow(CODEX_WRITER_HELD)
     // Nothing reached the thread: the run is not failed, and the session is observed again (not driven).
     const runId = (db.prepare('SELECT run_id, driven_at FROM external_sessions WHERE id = ?').get(id) as { run_id: string; driven_at: number | null })
     expect(runId.driven_at).toBeNull()
-    expect(getRun(db, runId.run_id)).toMatchObject({ status: 'idle', error: null })
+    expect(getRun(db, runId.run_id)).toMatchObject({ status: 'idle', error: null, fast: false, fastKnown: false })
   })
 
   it('queues a reply on a Codex thread the Codex app holds, for the app to run, never resuming beside it', async () => {

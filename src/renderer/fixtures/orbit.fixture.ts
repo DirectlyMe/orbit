@@ -832,8 +832,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     }
   }
 
-  /** Where an outside row runs, as a sentence names it: its app, else a terminal. */
-  const placeOf = (o: OutsideRow) => OUTSIDE_PLACE[o.opensIn === 'codex' ? 'codex_app' : o.opensIn === 'claude' ? 'claude' : 'terminal']
+  /** Where an outside row runs: its app, else a terminal. */
+  const startedInOf = (o: OutsideRow) => o.opensIn === 'codex' ? 'codex_app' : o.opensIn === 'claude' ? 'claude' : 'terminal'
+  const placeOf = (o: OutsideRow) => OUTSIDE_PLACE[startedInOf(o)]
 
   /** Replies held until a session's turn ends; the fixture's turns never end, so they stay held. */
   const heldReplies = new Map<string, HeldReply>()
@@ -943,8 +944,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
    * A new run Orbit drives, starting with `text` (after `history`, when it continues an outside session, whose
    * native ref it carries).
    */
-  const startBoardRun = (input: AgentChoice & { folder: string; extraFolders?: string[]; permissionProfile: Run['permissionProfile']; text: string; images?: StoredAttachment[]; nativeRef?: string }, history: ThreadItem[] = [], origin: Run['origin'] = 'orbit', parent?: string) => {
+  const startBoardRun = (input: AgentChoice & { folder: string; extraFolders?: string[]; permissionProfile: Run['permissionProfile']; text: string; images?: StoredAttachment[]; nativeRef?: string }, history: ThreadItem[] = [], outside: Run['outside'] = null, parent?: string) => {
     const now = new Date().toISOString()
+    const origin = outside ? 'external' : 'orbit'
     const r: Run = {
       id: nextId('run'),
       provider: input.provider,
@@ -970,7 +972,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       sessionTitle: null,
       sessionSync: null,
       waitsOnYou: false,
-      outside: null,
+      outside,
     }
     runs.push(r)
     if (parent) runParents.set(r.id, parent)
@@ -1934,7 +1936,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         const native = view !== null && view.provider === input.provider
         const context = view?.thread && !native ? sessionContextOf({ title: view.title, folder: view.folder, thread: view.thread }) : null
         const text = context ? `${input.text.trim()}\n\n${context}` : input.text.trim()
-        const r = startBoardRun({ ...rest, text, images: saveAttachments(images) }, native ? items : [], 'orbit', parent?.ref.id)
+        const r = startBoardRun({ ...rest, text, images: saveAttachments(images) }, native ? items : [], null, parent?.ref.id)
         if (delegation) settings.set(delegationRunKey(r.id), delegation)
         return clone(r)
       },
@@ -2003,7 +2005,15 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         const card = parseCardKey(o.cardKey)
         if (card?.kind !== 'session') throw new Error(`Outside session ${o.id} has no native ref`)
         // A side session stays under the session that started it, as main keeps its parent ref.
-        const r = startBoardRun({ ...base, nativeRef: card.nativeRef }, history, 'external', o.parentId ?? undefined)
+        const r = startBoardRun({ ...base, nativeRef: card.nativeRef }, history, {
+          startedIn: startedInOf(o),
+          driven: true,
+          lastTurn: o.lastTurn,
+          recordActivityAt: o.recordActivityAt,
+          sessionStartedAt: null,
+          processRunning: o.processRunning,
+          jobs: [],
+        }, o.parentId ?? undefined)
         r.title = (o.title ?? o.firstMessage).slice(0, 60)
         outside.splice(outside.indexOf(o), 1)
         emit({ kind: 'outside' })

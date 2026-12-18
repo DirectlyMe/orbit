@@ -563,6 +563,7 @@ describe('CodexAdapter', () => {
     const tiers = resumed.server().sent('thread/resume').map((m) => m['params'] as Json)
     expect(tiers[0]).toMatchObject({ serviceTier: 'priority' })
     expect(tiers[1]).not.toHaveProperty('serviceTier')
+    expect(resumed.adapter.reportedFast('run-standard')).toBe(true)
 
     // Codex granted the tier every time: nothing to say.
     for (const s of [started, fork, resumed]) expect(s.types()).not.toContain('speed.standard')
@@ -2591,7 +2592,7 @@ describe('CodexAdapter skills and commands', () => {
     expect(order().slice(-2)).toEqual(['set /inject/w/a', 'list /w/a'])
   })
 
-  it('a Stop while a send waits for its thread to land keeps it from the thread (DEMO-43, C1)', async () => {
+  it('a Stop while a send waits for its thread to land keeps it from the thread (C1)', async () => {
     const { adapter, server, flush, land } = await landingSetup()
     // The send's signal, which the supervisor aborts as a Stop begins.
     const stop = new AbortController()

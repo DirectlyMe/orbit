@@ -86,7 +86,7 @@ export type ComposerMode =
       /** False when the session already needs a decision or has a reply waiting. */
       suggestFollowUp?: boolean
       /**
-       * The run's effort and speed, which can change mid-session (an Orbit run on a catalog model, controllable):
+       * The run's effort and speed, which can change mid-session (a run Orbit drives on a catalog model, controllable):
        * its effort menu and, on a model that offers fast mode, a Fast toggle then show beside the model's words
        * (RunSettings). Absent: the model's words alone.
        */

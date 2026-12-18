@@ -15,7 +15,7 @@ import composer from './SessionComposer.module.css'
 import styles from './RunSettings.module.css'
 
 /**
- * A running session's model, effort and speed, how to change each (an Orbit run on a catalog model), and the models it
+ * A running session's model, effort and speed, how to change each (a run Orbit drives on a catalog model), and the models it
  * can switch to (switchableModels: its provider's).
  */
 export interface RunAgent {
@@ -33,10 +33,8 @@ export interface RunAgent {
 export type RunSettingChanges = Pick<OrbitBridge['runs'], 'setFast' | 'setEffort' | 'setModel'>
 
 /**
- * The run's model, effort and speed controls, bound to the run, or undefined when none can change (controllable: an
- * outside session's, or a model outside the catalog): its model then shows as is. The models it offers to switch to are
- * those it may (switchableModels, which keeps a run on a routed model on its route) that Chad's checklist shows
- * (`shown`, useModels: modelShown), its own among them.
+ * Show the model as plain text until Orbit controls the run. The picker lists the run's own model and the
+ * models on the same provider and route (switchableModels) that are visible in Settings.
  */
 export function runAgent(run: Run | null | undefined, changes: RunSettingChanges, shown: Record<string, boolean> = {}): RunAgent | undefined {
   if (!run || !controllable(run)) return undefined

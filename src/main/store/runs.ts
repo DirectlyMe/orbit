@@ -23,6 +23,7 @@ interface RunRow {
   model: string | null
   effort: string | null
   fast: number
+  fast_known: number
   permission_profile: string | null
   folder: string | null
   native_ref: string | null
@@ -86,6 +87,7 @@ function toRun(r: RunRow): Run {
     model: r.model ?? '',
     effort: r.effort,
     fast: r.fast === 1,
+    ...(r.provider === 'codex' && r.origin === 'external' ? { fastKnown: r.fast_known === 1 } : {}),
     permissionProfile: (r.permission_profile ?? 'auto') as PermissionProfile,
     folder: r.folder ?? '',
     ...runExtraFolders(r),
@@ -285,8 +287,9 @@ export function clearRunsStopping(db: DatabaseSync): void {
 }
 
 /** The speed the CLI really runs the session at (a fast run it runs at standard speed is recorded standard). */
-export function setRunFast(db: DatabaseSync, runId: string, fast: boolean): void {
-  stmt(db, 'UPDATE runs SET fast = ? WHERE id = ?').run(fast ? 1 : 0, runId)
+export function setRunFast(db: DatabaseSync, runId: string, fast: boolean, known?: boolean): void {
+  stmt(db, 'UPDATE runs SET fast = ?, fast_known = coalesce(?, fast_known) WHERE id = ?')
+    .run(fast ? 1 : 0, known === undefined ? null : Number(known), runId)
 }
 
 /** The effort the run's next messages run at (Chad changed it mid-session); null: the model's own default. */

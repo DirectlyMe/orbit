@@ -433,7 +433,7 @@ interface Session {
   heldAnswer: AgentMessageItem | null
   /** A speed Chad picked mid-session, sent with the next turn (and kept by the thread for later ones); null: none. */
   nextTier: string | null
-  /** The tier Orbit asked this thread for; null when it named none (a thread another app started keeps its own). */
+  /** The tier requested for this thread, or the tier Codex reported when Orbit inherited it. */
   tier: string | null
   /**
    * The reasoning effort every turn/start of the thread names: the run's, changed mid-session by setEffort. turn/start
@@ -1257,6 +1257,13 @@ export class CodexAdapter implements ProviderAdapter {
     if (session) session.nextTier = codexTier(fast)
   }
 
+  reportedFast(runId: string): boolean | undefined {
+    const tier = this.sessions.get(runId)?.tier
+    if (tier === codexTier(true)) return true
+    if (tier === codexTier(false)) return false
+    return undefined
+  }
+
   /**
    * The run's turns from the next one run at this effort: Orbit's turn/start names it, and the live thread is told
    * (thread/settings/update) so a turn it starts itself, one a voice session delegates, runs at it too. A refusal
@@ -1683,7 +1690,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.checkTier(cfg, res.serviceTier)
     // A session that went live meanwhile (a start on the run) is never replaced by an empty one.
     if (this.sessions.has(cfg.runId)) return
-    const session = this.addSession(cfg, cfg.nativeRef, resumedTier(cfg))
+    const session = this.addSession(cfg, cfg.nativeRef, resumedTier(cfg) ?? res.serviceTier ?? null)
     this.resumedRoots(session, cfg, res)
     this.applyRoots(session)
     this.readGoal(session)
@@ -1730,8 +1737,7 @@ export class CodexAdapter implements ProviderAdapter {
       model: cfg.model,
       ...resumeRoots(cfg),
       excludeTurns,
-      // Orbit's own runs name their tier (cfg.fast set); a thread another app started (a Codex app session replied to
-      // from Orbit) keeps the tier it has, that app's choice, not Orbit's.
+      // A run that names its speed (cfg.fast) names its tier on resume. An omitted speed leaves the thread's tier alone.
       ...(tier !== null ? { serviceTier: tier } : {}),
       ...(await this.permissions(cfg)),
       ...(await this.threadServers(cfg)),
@@ -1808,6 +1814,7 @@ export class CodexAdapter implements ProviderAdapter {
       if (this.abandoned.has(cfg.nativeRef)) this.unsubscribe(cfg.nativeRef)
       return 'none'
     }
+    if (cfg.fast === undefined) session.tier = res.serviceTier ?? null
     this.resumedRoots(session, cfg, res)
     await this.alignEffort(cfg, res.reasoningEffort)
     const result = this.replay(session, turns, stored, sent)

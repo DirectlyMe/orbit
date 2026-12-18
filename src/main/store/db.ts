@@ -105,6 +105,7 @@ const ADDED_RUN_COLUMNS: { column: string; decl: string }[] = [
   { column: 'parent_ref', decl: 'TEXT' },
   { column: 'waits_on_you_at', decl: 'INTEGER' },
   { column: 'fast', decl: 'INTEGER NOT NULL DEFAULT 0' },
+  { column: 'fast_known', decl: 'INTEGER NOT NULL DEFAULT 0' },
   { column: 'keeper_state', decl: 'TEXT' },
   { column: 'keeper_lines', decl: 'TEXT' },
   { column: 'stopping_at', decl: 'INTEGER' },

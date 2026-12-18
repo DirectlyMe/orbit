@@ -553,12 +553,12 @@ export interface OrbitBridge {
     /** `command`: the `/` menu command the text calls, when a row completed it; main refuses it if it has gone since. */
     continue(runId: string, text: string, images?: Attachment[], command?: string): Promise<void>
     interrupt(runId: string): Promise<void>
-    /** Turns fast mode on or off for the run's next messages (an Orbit run on a model that offers it). */
+    /** Turns fast mode on or off for the next messages of a run Orbit drives on a model that offers it. */
     setFast(runId: string, fast: boolean): Promise<void>
-    /** Sets the effort of the run's next messages (an Orbit run on a catalog model; one of effortsFor(model)). */
+    /** Sets the effort of the next messages of a run Orbit drives (one of effortsFor(model)). */
     setEffort(runId: string, effort: string): Promise<void>
     /**
-     * Switches the run's next messages to another model of its provider (an Orbit run on a catalog model; one of
+     * Switches the next messages of a run Orbit drives to another model of its provider (one of
      * switchableModels(run)). Its effort and speed follow (choiceForModel): a level or Fast the new model lacks resets.
      */
     setModel(runId: string, model: string): Promise<void>
@@ -1067,6 +1067,8 @@ export interface Run {
   effort: string | null
   /** Started in fast mode (only ever true on a model that offers it). */
   fast: boolean
+  /** For an imported Codex session, whether its speed has been reported or picked in Orbit. */
+  fastKnown?: boolean
   permissionProfile: PermissionProfile
   folder: string
   /** Folders it works in beside its main one (absolute, validated in main); empty when none. */

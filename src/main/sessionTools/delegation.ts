@@ -45,7 +45,7 @@ interface Availability {
 }
 
 function policy(db: DatabaseSync, run: Run, { providerShown, routerAvailable }: Availability) {
-  if (!controllable(run)) return null
+  if (run.origin !== 'orbit' || !controllable(run)) return null
   const override = getSetting(db, delegationRunKey(run.id))
   const settings = parseDelegation(getSetting(db, DELEGATION_KEY))
   const strategy = isDelegationStrategy(override) ? override : settings.strategy

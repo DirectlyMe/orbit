@@ -27,8 +27,8 @@ export interface RunConfig {
   model: string
   effort?: string
   /**
-   * Fast mode: Claude's fastMode setting, Codex's priority service tier. Absent for a session Orbit did not start: its
-   * speed is left to the app that made it (Claude: standard for this launch; Codex: the thread keeps its tier).
+   * Fast mode: Claude's fastMode setting, Codex's priority service tier. When omitted, Claude uses standard speed
+   * for this launch and Codex keeps the thread’s tier.
    */
   fast?: boolean
   permissionProfile: PermissionProfile
@@ -301,6 +301,8 @@ export interface ProviderAdapter {
    * for send): an adapter that starts a process for the session refuses (StoppedBeforeSendError) once it aborted.
    */
   resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<void>
+  /** The live session's speed when its provider can identify it as Fast or Standard. */
+  reportedFast?(runId: string): boolean | undefined
   /**
    * Stops the run's turn (Stop). Resolves to what the Stop left (StopOutcome); a bare string is only its shortfall, and
    * nothing is nothing to say. `loopCfg` is given when the run's record shows a loop scheduled (Claude's /loop), or its

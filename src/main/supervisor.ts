@@ -13,7 +13,7 @@ import { assertEffort, choiceForModel, controllable, defaultEffort, DEFAULT_MODE
 import { isActive, isTerminal, runLooping, stopOwed } from '../shared/status'
 import { isCliProvider } from '../shared/types'
 import type { AnswerResult, PermissionProfile, Provider, RecoveryRecord, Run, RunStatus } from '../shared/types'
-import { continueBlock, isObserved, OUTSIDE_PLACE, UNKNOWN_MODEL } from '../shared/outside'
+import { continueBlock, isObserved, isOrbitDriven, OUTSIDE_PLACE, UNKNOWN_MODEL } from '../shared/outside'
 import { AGENT_TERMINAL_TITLE, TERMINAL_ALREADY_HOLDS, TERMINAL_CONFIRM_MS, TERMINAL_PROMPT_WAIT_MS, TERMINAL_RECHECK_MAX_MS, TERMINAL_BUSY, TERMINAL_CODEX_APP, TERMINAL_HOLDS, TERMINAL_NOT_LOCAL, TERMINAL_NOT_STARTED } from '../shared/terminal'
 import { CLOSED_WHILE_ACTIVE, runDisplayTitle, START_NEW_RUN } from '../shared/runs'
 import { usableExtraFolders, validateExtraFolders } from './extraFolders'
@@ -256,6 +256,9 @@ const isUserEvent = (e: NormalizedEvent): e is UserEvent => e.type === 'message'
  * model provider (switchableModels keeps a run on its model's route).
  */
 export const ROUTE_SWITCH_REFUSED = "A session can't switch between OpenRouter's models and Codex's own: start a new session on that model"
+
+/** Undefined leaves the tier of an imported Codex session to Codex until its speed is known. */
+const configuredFast = (run: Run): boolean | undefined => run.fastKnown === false ? undefined : run.fast
 
 /** Why a slash command cannot start a session that never started: the message that never arrived must go first. */
 export const NEVER_STARTED_COMMAND = 'This session never started, so a command cannot be its first message. Send your request again first.'
@@ -1480,6 +1483,8 @@ export class RunSupervisor {
       transaction(this.db, () => {
         unmarkDriven(this.db, runId)
         setRunModel(this.db, runId, takenOver.model)
+        setRunEffort(this.db, runId, takenOver.run.effort)
+        setRunFast(this.db, runId, takenOver.run.fast, takenOver.run.fastKnown)
       })
     }
     try {
@@ -1988,13 +1993,13 @@ export class RunSupervisor {
    * Turns fast mode on or off for a run mid-session: stored, and its next message runs at it (the adapter relaunches a
    * Claude process or sets the next Codex turn's tier). Turning it on is refused on a model without fast mode; a fast
    * run can always turn it off, even once the catalog no longer lists its model with fast mode (speedChangeable). Both
-   * are refused on an outside session's run, whose speed is its own app's.
+   * are refused while Orbit only observes the session.
    */
   setFast(runId: string, fast: boolean): void {
     const run = this.requireRun(runId)
     if (!speedChangeable(run, fast)) throw new Error(`Fast mode is not available on ${run.model}`)
-    if (run.fast === fast) return
-    this.storeSettings(run, { fast })
+    if (configuredFast(run) === fast) return
+    this.storeSettings(run, { fast, fastKnown: true })
     this.adapters[run.provider].setFast?.(runId, fast)
   }
 
@@ -2002,8 +2007,8 @@ export class RunSupervisor {
    * Sets the effort of a run's next messages mid-session: stored, then told to the adapter (Codex sends it with every
    * turn from the next, Claude relaunches its process once that is safe, Gemini sets the live session's thought_level).
    * Stored first, as setFast, so a session being started or resumed meanwhile reads it (syncLaunch). A CLI that refuses
-   * it rejects, and the run goes back to its effort before. Refused on a model outside the catalog, an outside session's
-   * run (its effort is its own app's), and an effort the model does not take.
+   * it rejects, and the run goes back to its effort before. Orbit must drive the session on a catalog model that
+   * takes the requested effort.
    */
   setEffort(runId: string, effort: string): Promise<void> {
     // One model or effort change at a time per run (a pick, or the post-start sync), in the order asked
@@ -2053,8 +2058,8 @@ export class RunSupervisor {
     if (!switchableModels(run).includes(model)) {
       const target = findModel(model, run.provider)
       throw new Error(
-        !controllable(run) ? `Switching model is not available on ${run.model}`
-        : isObserved(run) ? 'Switching model is not available while the session continues outside Orbit'
+        isObserved(run) ? 'Switching model is not available while the session continues outside Orbit'
+        : !controllable(run) ? `Switching model is not available on ${run.model}`
         : target && target.route !== modelRoute(run.model, run.provider) ? ROUTE_SWITCH_REFUSED
         : `${model} is not a ${run.provider} model`,
       )
@@ -2112,11 +2117,11 @@ export class RunSupervisor {
   }
 
   /** Stores the run's model, effort or speed (those given, together) and tells the board and its thread view. */
-  private storeSettings(run: Run, settings: Partial<Pick<Run, 'model' | 'effort' | 'fast'>>): void {
+  private storeSettings(run: Run, settings: Partial<Pick<Run, 'model' | 'effort' | 'fast' | 'fastKnown'>>): void {
     transaction(this.db, () => {
       if (settings.model !== undefined) setRunModel(this.db, run.id, settings.model)
       if (settings.effort !== undefined) setRunEffort(this.db, run.id, settings.effort)
-      if (settings.fast !== undefined) setRunFast(this.db, run.id, settings.fast)
+      if (settings.fast !== undefined) setRunFast(this.db, run.id, settings.fast, settings.fastKnown)
     })
     this.broadcast()
     this.notify('onThreadChanged', run)
@@ -2131,32 +2136,34 @@ export class RunSupervisor {
    */
   private async syncLaunch(runId: string, cfg: RunConfig): Promise<void> {
     const run = getRun(this.db, runId)
-    if (!run || run.origin !== 'orbit') return
+    if (!run || !isOrbitDriven(run)) return
     const adapter = this.adapters[run.provider]
+    const launchedFast = cfg.fast ?? adapter.reportedFast?.(runId)
     if (run.model !== cfg.model) {
       // In order with picks, the model first: the speed and effort it brought apply to it.
       let wanted: Run | undefined
       try {
         await this.outbox.inOrder(runId, async () => {
           wanted = getRun(this.db, runId) ?? undefined
-          if (wanted && wanted.model !== cfg.model) await adapter.setModel?.(runId, wanted.model)
+          if (wanted && isOrbitDriven(wanted) && wanted.model !== cfg.model) await adapter.setModel?.(runId, wanted.model)
         })
       } catch (err) {
         // The session stays as launched: the run goes back to the launch's model, effort and speed (undoSwitch), and
         // nothing else is told.
         console.warn(`[orbit] run ${runId} stays on model ${cfg.model}: ${errorMessage(err)}`)
-        if (wanted) this.undoSwitch({ ...run, model: cfg.model, effort: cfg.effort ?? null, fast: cfg.fast === true }, wanted)
+        if (wanted) this.undoSwitch({ ...run, model: cfg.model, effort: cfg.effort ?? null, fast: cfg.fast ?? wanted.fast }, wanted)
+        if (cfg.fast === undefined) this.syncFast(runId, cfg.model, launchedFast)
         return
       }
     }
-    const now = getRun(this.db, runId) ?? run
-    if (now.fast !== cfg.fast) adapter.setFast?.(runId, now.fast)
+    this.syncFast(runId, cfg.model, launchedFast)
     // In order with picks: read in its turn, since one may have landed since.
     await this.outbox.inOrder(runId, async () => {
       // Null too: a switch to a model whose default effort is none takes the session off the level it launched at.
       const wanted = getRun(this.db, runId)
-      const launched = { ...run, model: cfg.model, effort: cfg.effort ?? null, fast: cfg.fast === true }
-      if (!wanted || wanted.effort === launched.effort) return
+      if (!wanted || !isOrbitDriven(wanted)) return
+      const launched = { ...run, model: cfg.model, effort: cfg.effort ?? null, fast: cfg.fast ?? wanted.fast }
+      if (wanted.effort === launched.effort) return
       try {
         await adapter.setEffort?.(runId, wanted.effort)
       } catch (err) {
@@ -2167,6 +2174,20 @@ export class RunSupervisor {
         else await this.revertSwitch(launched, wanted, wanted.fast !== launched.fast)
       }
     })
+  }
+
+  /** Learns an inherited speed only while the stored speed is unknown, so a pick during resume takes precedence. */
+  private syncFast(runId: string, launchedModel: string, launchedFast: boolean | undefined): void {
+    const run = getRun(this.db, runId)
+    if (!run || !isOrbitDriven(run)) return
+    let wanted = configuredFast(run)
+    if (wanted === undefined) {
+      if (launchedFast === undefined) return
+      // A switch made while resuming can only carry Fast to a model that offers it.
+      wanted = launchedFast && (run.model === launchedModel || supportsFast(run.model, run.provider))
+      this.storeSettings(run, { fast: wanted, fastKnown: true })
+    }
+    if (wanted !== launchedFast) this.adapters[run.provider].setFast?.(runId, wanted)
   }
 
   /** The installed CLI's version for the provider; null when its adapter does not track one or it does not read. */
@@ -2228,12 +2249,13 @@ export class RunSupervisor {
       title: runDisplayTitle(run),
     }
     const chrome = this.opts.chrome?.(run.provider)
+    const fast = isOrbitDriven(run) ? configuredFast(run) : undefined
     return {
       ...base,
       // Named whenever Orbit has decided them, even as none, so a provider takes away folders a session held before.
       ...(run.extraFoldersSet ? { extraFolders: run.extraFolders } : {}),
-      // Orbit's own runs name their speed both ways, so a speed turned off sticks across a resume.
-      ...(run.origin === 'orbit' ? { fast: run.fast } : {}),
+      // Name a known speed both ways, so switching to Standard sticks across a resume.
+      ...(fast === undefined ? {} : { fast }),
       ...((this.opts.sessionTools?.() ?? true) ? { sessionTools: true as const } : {}),
       ...(chrome === undefined ? {} : { chrome }),
     }

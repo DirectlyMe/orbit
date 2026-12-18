@@ -534,10 +534,9 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
             onReply: reply,
             // Only where shell commands run beside the session (`data.shell`): elsewhere no `!cmd`.
             ...(data.shell ? { onShell: runShell, warmShell: () => void bridge.sessions.warmShell().catch(() => {}) } : {}),
-            // An Orbit run on a catalog model can change effort (and speed, on a model with fast mode) mid-session; a
-            // change applies from the next turn.
+            // Model, effort and speed changes apply from the next turn. Delegation stays with Orbit-started runs.
             ...(agent ? { agent } : {}),
-            ...(agent && data.run && (shift?.link?.role === 'worker' || !parent || sessionKey(parent) === key) ? { delegationRunId: data.run.id } : {}),
+            ...(agent && data.run?.origin === 'orbit' && (shift?.link?.role === 'worker' || !parent || sessionKey(parent) === key) ? { delegationRunId: data.run.id } : {}),
             session: sessionRef,
             answer,
             suggestFollowUp: finished && data.reply.mode === 'continue' && !data.reply.unconfirmedLiveReply && !data.thread?.ask && !data.delivery &&

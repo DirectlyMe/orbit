@@ -2,7 +2,7 @@ import type { AgentDefault, AgentPresence, DetectedAgents } from './agents'
 import { isRecord } from './guards'
 import { compareVersions, parseModelId } from './modelFamilies'
 import { isOpenRouterModel, OPENROUTER_MODELS, type ModelRoute } from './openrouter'
-import { isObserved } from './outside'
+import { isOrbitDriven } from './outside'
 import { CLI_PROVIDERS, type CliProvider, isCliProvider, PROVIDERS } from './types'
 import type { AgentChoice, Provider, Run } from './types'
 
@@ -364,27 +364,25 @@ export function assertEffort(model: string, effort: string | null | undefined, p
   if (!effortAllowed(model, effort, provider)) throw new Error(`Unknown effort ${effort} for ${model}`)
 }
 
-/**
- * Whether Orbit controls a run's settings mid-session: an Orbit run on an agent CLI's catalog model. A session another
- * app started keeps the model, effort and speed that app gave it, a model outside the catalog has nothing to check a
- * change against, and the dot has none to change.
- */
-export const controllable = (run: (Pick<Run, 'origin' | 'model'> & Partial<Pick<Run, 'provider'>>)): boolean => run.origin === 'orbit' && isCliProvider(findModel(run.model, run.provider)?.provider)
+type RunSettingsModel = Pick<Run, 'origin' | 'model'> & Partial<Pick<Run, 'provider' | 'outside'>>
+
+/** Whether Orbit controls a run's settings mid-session: a run Orbit drives on an agent CLI's catalog model. */
+export const controllable = (run: RunSettingsModel): boolean =>
+  isOrbitDriven(run) && isCliProvider(findModel(run.model, run.provider)?.provider)
 
 /** Whether a run's effort can change mid-session: a controllable run on a model that takes efforts. */
-export const effortChangeable = (run: (Pick<Run, 'origin' | 'model'> & Partial<Pick<Run, 'provider'>>)): boolean => controllable(run) && effortsFor(run.model, run.provider).length > 0
+export const effortChangeable = (run: RunSettingsModel): boolean => controllable(run) && effortsFor(run.model, run.provider).length > 0
 
 /**
  * The models a run may switch to mid-session (setModel): every catalog model of its own provider, in picker order
- * (top, then More), whether Chad's checklist shows it or not; what a picker offers of them is listedModels' call. None
- * for a run that is not controllable, nor while another app drives its session (isObserved: taking it back reads the
- * model from that app's record). Another provider's model never counts: a session stays with its CLI, and on its
- * model's route (ModelInfo.route).
+ * (top, then More), whether Chad's checklist shows it or not; what a picker offers of them is listedModels' call.
+ * Only runs Orbit controls (controllable) can switch. A session stays with its CLI and on its model's route
+ * (ModelInfo.route).
  */
 export function switchableModels(run: Pick<Run, 'origin' | 'model' | 'outside'> & Partial<Pick<Run, 'provider'>>): string[] {
   const model = findModel(run.model, run.provider)
   const provider = model?.provider
-  if (!controllable(run) || provider === undefined || isObserved(run)) return []
+  if (!controllable(run) || provider === undefined) return []
   // Codex cannot move a thread to another model provider, so a run stays on its model's route (OpenRouter's, or none).
   if (model?.route) return routeCatalog(model.route).filter((m) => !m.retired || m === model).map((m) => m.id)
   const { top, more } = inPickerOrder((p) => (p === provider ? providerCatalog(p).filter((m) => !m.retired || m === model) : []))
@@ -433,7 +431,7 @@ export const supportsFast = (id: string, provider?: Provider): boolean => findMo
  * Whether a run's speed can change mid-session, to `to` when given: a controllable run on a model with fast mode. A
  * fast run can always turn it off (`to` false), even on a model the catalog no longer lists with fast mode.
  */
-export const speedChangeable = (run: (Pick<Run, 'origin' | 'model'> & Partial<Pick<Run, 'provider'>>) & { fast?: boolean }, to?: boolean): boolean =>
+export const speedChangeable = (run: RunSettingsModel & { fast?: boolean }, to?: boolean): boolean =>
   controllable(run) && (supportsFast(run.model, run.provider) || (to === false && run.fast === true))
 
 /**

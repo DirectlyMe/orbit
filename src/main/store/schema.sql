@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS runs (
   model TEXT,
   effort TEXT,
   fast INTEGER NOT NULL DEFAULT 0,
+  fast_known INTEGER NOT NULL DEFAULT 0,
   permission_profile TEXT,
   folder TEXT,
   native_ref TEXT,
