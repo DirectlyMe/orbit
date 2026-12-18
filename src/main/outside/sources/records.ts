@@ -1,7 +1,6 @@
 import { stat } from 'node:fs/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { errorMessage } from '../../../shared/errors'
-import { isClaudeSubagentRecord } from '../../../shared/subagents'
 import type { Provider } from '../../../shared/types'
 import type { ReaderState } from '../../cost/parse'
 import { transaction } from '../../store/db'
@@ -355,8 +354,8 @@ export async function scanRecords<T>(db: DatabaseSync, sources: SessionSource[],
 /** Any of these scans is to be read again next pass. */
 const readAgain = (scans: Iterable<Scan>): boolean => [...scans].some(leftToReadAgain)
 
-/** Any of these paths is a Claude subagent's record (sessionsWithSubagents). */
-const anySubagent = (paths: Iterable<string>): boolean => [...paths].some(isClaudeSubagentRecord)
+/** These scans hold records past the session's own: its subagents' (sessionsWithSubagents). */
+const beyondOwn = (paths: Iterable<string>): boolean => [...paths].filter((p) => p !== '').length > 1
 
 /**
  * A usage scan that changed what a card shows whatever its usage did (costsBySession, sessionsWithSubagents): the
@@ -369,4 +368,4 @@ const costShown = (table: ScanTable, before: ReadonlyMap<string, Scan>, after: S
   table === 'usage_scans' &&
   (before.size === 0 ||
     readAgain(before.values()) !== readAgain(after) ||
-    (after.length > 0 && anySubagent(before.keys()) !== anySubagent(after.map((s) => s.path))))
+    (after.length > 0 && beyondOwn(before.keys()) !== beyondOwn(after.map((s) => s.path))))

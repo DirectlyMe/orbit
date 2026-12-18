@@ -154,14 +154,16 @@ describe('sessionsWithSubagents', () => {
     setScan(db, 'usage_scans', 'claude', REF, AGENT, 0, 0)
     expect(sessionsWithSubagents(db)).toEqual(new Set([`claude:${REF}`]))
     // A workflow's agent counts the same way.
+    setScan(db, 'usage_scans', 'claude', '00000000-0000-4000-8000-000000000002', '/records/two.jsonl', 10, NOW)
     setScan(db, 'usage_scans', 'claude', '00000000-0000-4000-8000-000000000002', '/records/two/subagents/workflows/r1/agent-b2.jsonl', 0, 0)
     expect(sessionsWithSubagents(db).has('claude:00000000-0000-4000-8000-000000000002')).toBe(true)
     forgetScans(db, 'usage_scans', 'claude', REF, [OWN])
     expect(sessionsWithSubagents(db).has(`claude:${REF}`)).toBe(false)
   })
 
-  it("marks no session by a folder named subagents above its own record", () => {
+  it("marks no session by its own record alone, wherever it is, nor by an empty-path mark", () => {
     setScan(db, 'usage_scans', 'claude', REF, '/Volumes/x/subagents/claude/projects/-p/own.jsonl', 10, NOW)
+    setScan(db, 'usage_scans', 'claude', '00000000-0000-4000-8000-000000000003', '', 0, NOW)
     expect(sessionsWithSubagents(db).size).toBe(0)
   })
 

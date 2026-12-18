@@ -11,15 +11,6 @@ import type { BackgroundJob, SessionStep } from './types'
  */
 export type SubagentStatus = 'working' | 'finished' | 'stopped' | 'unfinished'
 
-/**
- * The parts of a record's path that mark it a Claude subagent's: `<session>/subagents/agent-<id>.jsonl`, or a workflow's
- * `<session>/subagents/workflows/<run>/agent-<id>.jsonl`, as the usage scan lists a session's records beside its own.
- */
-export const CLAUDE_SUBAGENT_PATH_PARTS = ['/subagents/agent-', '/subagents/workflows/'] as const
-
-/** A record path is a Claude subagent's (CLAUDE_SUBAGENT_PATH_PARTS). */
-export const isClaudeSubagentRecord = (path: string): boolean => CLAUDE_SUBAGENT_PATH_PARTS.some((part) => path.includes(part))
-
 /** A conversation a session handed work to, as a session's subagents read gives it: the same shape whatever the agent. */
 export interface Subagent {
   /** Its id, the same on every read: the agent's own, or `<workflow run>/<agent>` for a workflow's agent. */

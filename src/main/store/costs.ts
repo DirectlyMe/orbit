@@ -1,19 +1,21 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { sessionRefKey } from '../../shared/board'
 import type { SessionCost } from '../../shared/cost'
-import { CLAUDE_SUBAGENT_PATH_PARTS } from '../../shared/subagents'
 import type { CliProvider, Provider, Run } from '../../shared/types'
 import { sessionCost } from '../cost/prices'
 import { hasTokens, type Tokens, type UsageBucket } from '../cost/types'
 import { groupBy, onRollback, stmt } from './db'
 
 /**
- * Each database's priced costs (costsBySession), dropped whenever its usage or usage scans change: the board builds its
- * rows twice per broadcast, and pricing every session's buckets each time is waste while nothing was read.
+ * Each database's priced costs (costsBySession) and its sessions with subagents (sessionsWithSubagents), read together
+ * and dropped whenever its usage or usage scans change: the board builds its rows twice per broadcast, and pricing every
+ * session's buckets each time is waste while nothing was read.
  */
-const priced = new WeakMap<DatabaseSync, ReadonlyMap<string, SessionCost>>()
-/** Each database's sessions with subagents (sessionsWithSubagents), read and dropped with its priced costs. */
-const spawned = new WeakMap<DatabaseSync, ReadonlySet<string>>()
+interface Priced {
+  costs: ReadonlyMap<string, SessionCost>
+  spawned: ReadonlySet<string>
+}
+const priced = new WeakMap<DatabaseSync, Priced>()
 
 /**
  * Drops the database's priced costs after its record_usage rows changed (here, or through a usage scan's cascade) or
@@ -21,12 +23,8 @@ const spawned = new WeakMap<DatabaseSync, ReadonlySet<string>>()
  * changed them rolls back, so costs read meanwhile never outlive the writes.
  */
 export function usageChanged(db: DatabaseSync): void {
-  const drop = () => {
-    priced.delete(db)
-    spawned.delete(db)
-  }
-  drop()
-  onRollback(db, drop)
+  priced.delete(db)
+  onRollback(db, () => priced.delete(db))
 }
 
 /**
@@ -73,47 +71,48 @@ const SESSION_USAGE = `${SESSION_USAGE_OF} GROUP BY provider, native_ref, model,
 type UsageRow = Tokens & { provider: CliProvider; native_ref: string; model: string; variant: string }
 
 /** Every session a usage scan read, and whether any of its records is to be read again (scanned_at 0). */
-const SESSION_SCANS_OF = `SELECT provider, native_ref, max(scanned_at = 0) AS partial FROM usage_scans`
+const SCAN_COLUMNS = 'provider, native_ref, max(scanned_at = 0) AS partial'
+const SESSION_SCANS_OF = `SELECT ${SCAN_COLUMNS} FROM usage_scans`
 /**
- * Every session a usage scan read, as SESSION_SCANS_OF, and whether it is a Claude session one of whose records is a
- * subagent's (CLAUDE_SUBAGENT_PATH_PARTS): Codex's
- * usage scan lists every child thread (reviews, compactions) beside the sub-agents it spawned, so it is left out.
+ * SESSION_SCANS_OF per session, and whether it spawned subagents: a Claude session's records past its own are its
+ * subagents' (sessionRecords lists its own, then subRecords). Codex is left out: its usage scan lists every child thread
+ * (reviews, compactions) beside the sub-agents it spawned.
  */
-const SESSION_SCANS_SPAWNED = `SELECT provider, native_ref, max(scanned_at = 0) AS partial,
-    max(provider = 'claude' AND (${CLAUDE_SUBAGENT_PATH_PARTS.map(() => 'instr(path, ?) > 0').join(' OR ')})) AS spawned
-  FROM usage_scans GROUP BY provider, native_ref`
+const SESSION_SCANS = `SELECT ${SCAN_COLUMNS}, provider = 'claude' AND count(nullif(path, '')) > 1 AS spawned FROM usage_scans
+  GROUP BY provider, native_ref`
+
+/** Every session's cost and which spawned subagents, read once per change to the usage or its scans (usageChanged). */
+function priceAll(db: DatabaseSync): Priced {
+  const cached = priced.get(db)
+  if (cached) return cached
+  const rows = stmt(db, SESSION_USAGE).all() as unknown as UsageRow[]
+  const bySession = groupBy(rows, (r) => sessionRefKey(r.provider, r.native_ref))
+  const scanned = stmt(db, SESSION_SCANS).all() as { provider: Provider; native_ref: string; partial: number; spawned: number }[]
+  const costs = new Map<string, SessionCost>()
+  const spawned = new Set<string>()
+  for (const { provider, native_ref, partial, spawned: has } of scanned) {
+    const key = sessionRefKey(provider, native_ref)
+    const buckets = (bySession.get(key) ?? []).map(({ provider, native_ref: _ref, model, variant, ...tokens }) => ({ provider, bucket: { model, variant, tokens } }))
+    costs.set(key, { ...sessionCost(buckets), partial: partial === 1 })
+    if (has === 1) spawned.add(key)
+  }
+  const read = { costs, spawned }
+  priced.set(db, read)
+  return read
+}
 
 /**
  * Every session's cost at API list prices, keyed by sessionRefKey(provider, nativeRef): one for each session the usage
  * scan read (usd 0 when it used nothing yet), partial while any of its records is to be read again; none for a session
  * not read yet. Priced once per change to the usage or its scans (usageChanged), not per call.
  */
-export function costsBySession(db: DatabaseSync): ReadonlyMap<string, SessionCost> {
-  const cached = priced.get(db)
-  if (cached) return cached
-  const rows = stmt(db, SESSION_USAGE).all() as unknown as UsageRow[]
-  const bySession = groupBy(rows, (r) => sessionRefKey(r.provider, r.native_ref))
-  const scanned = stmt(db, SESSION_SCANS_SPAWNED).all(...CLAUDE_SUBAGENT_PATH_PARTS) as { provider: Provider; native_ref: string; partial: number; spawned: number }[]
-  spawned.set(db, new Set(scanned.filter((s) => s.spawned === 1).map((s) => sessionRefKey(s.provider, s.native_ref))))
-  const costs = new Map(
-    scanned.map(({ provider, native_ref, partial }) => {
-      const key = sessionRefKey(provider, native_ref)
-      const buckets = (bySession.get(key) ?? []).map(({ provider, native_ref: _ref, model, variant, ...tokens }) => ({ provider, bucket: { model, variant, tokens } }))
-      return [key, { ...sessionCost(buckets), partial: partial === 1 }]
-    }),
-  )
-  priced.set(db, costs)
-  return costs
-}
+export const costsBySession = (db: DatabaseSync): ReadonlyMap<string, SessionCost> => priceAll(db).costs
 
 /**
- * The Claude sessions that spawned subagents, keyed by sessionRefKey: those the usage scan found a subagent's record for
- * beside their own, so the board knows it with no read of its own. Read with the costs (costsBySession), once per change.
+ * The Claude sessions that spawned subagents, keyed by sessionRefKey: those the usage scan found a record for beside
+ * their own (SESSION_SCANS), so the board knows it with no read of its own.
  */
-export function sessionsWithSubagents(db: DatabaseSync): ReadonlySet<string> {
-  if (!spawned.has(db)) costsBySession(db)
-  return spawned.get(db)!
-}
+export const sessionsWithSubagents = (db: DatabaseSync): ReadonlySet<string> => priceAll(db).spawned
 
 /**
  * Session `nativeRef`'s entry as costsBySession has it, read from that map once priced, else for this session alone, so
@@ -121,7 +120,7 @@ export function sessionsWithSubagents(db: DatabaseSync): ReadonlySet<string> {
  */
 export function costOfSession(db: DatabaseSync, provider: Provider, nativeRef: string): ReadonlyMap<string, SessionCost> {
   const cached = priced.get(db)
-  if (cached) return cached
+  if (cached) return cached.costs
   const key = sessionRefKey(provider, nativeRef)
   // An aggregate over no rows still answers one row, its partial NULL: a session not read yet.
   const scanned = stmt(db, `${SESSION_SCANS_OF} WHERE provider = ? AND native_ref = ?`).get(provider, nativeRef) as { partial: number | null } | undefined
