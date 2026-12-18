@@ -1,4 +1,4 @@
-/* A Claude Project's side panel: beside its conversation, scrolling on its own so the conversation's place is kept. */
+/* A side panel beside a conversation (a Claude Project's threads, a session's subagents), scrolling on its own so the conversation's place is kept. */
 .panel {
   /* The containing block of its hidden "Unread" labels, which would otherwise escape its scroll (scrollerContainment). */
   position: relative;

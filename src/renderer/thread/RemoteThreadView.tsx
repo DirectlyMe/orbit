@@ -1,6 +1,6 @@
-import { Button, HoverTooltip, Text } from '@orbit/design-system'
-import { ArrowUpRight, Check, Laptop, RotateCcw } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button, Text } from '@orbit/design-system'
+import { Check, Laptop, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CLAUDE_PROJECTS_POLL_MS,
   CLAUDE_PROJECTS_QUICK_FOR_MS,
@@ -15,13 +15,13 @@ import {
 } from '../../shared/claudeProjects'
 import { baseModelId, effortLabel, effortsFor, listedModels, modelLabel } from '../../shared/models'
 import { errorMessage } from '../../shared/errors'
+import { pageGap } from '../../shared/pages'
 import type { OrbitBridge } from '../../shared/types'
-import { usePollWhileShown } from '../state/usePollWhileShown'
-import { useAction } from '../state/useAction'
 import { useModels } from '../state/useModels'
 import { useSessionSettings } from '../state/useSessionSettings'
 import { RunSettings, type RunAgent } from '../composer/RunSettings'
-import { Item, nearEnd, PendingUserMessage } from './ThreadView'
+import { PendingUserMessage } from './ThreadView'
+import { ConversationView, OpenElsewhere, useConversationPages } from './ConversationView'
 import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
 import { DeliveryActions } from './DeliveryActions'
 import { LiveStatus } from './LiveStatus'
@@ -58,18 +58,6 @@ export interface RemoteThreadViewProps {
   onResolve?(resolved: boolean): void
   /** A change of a thread is under way: the action waits for it. */
   resolveBusy?: boolean
-}
-
-/**
- * Whether the newest page leaves a gap after what is shown: it does not reach back to the start, and none of its
- * messages is one already shown (a thread's page always opens with the thread's first message, which does not count).
- * More came in between reads than a page holds, so what is shown is set aside for the page, which reads back from there.
- */
-function gapBetween(shown: ClaudeProjectConversation, page: ClaudeProjectConversation, thread: boolean): boolean {
-  if (page.earlier === null) return false
-  const known = new Set(shown.messages.map((m) => m.id))
-  const replies = thread ? page.messages.slice(1) : page.messages
-  return replies.length > 0 && !replies.some((m) => known.has(m.id))
 }
 
 /** Where an outgoing message that is not shown yet stands, in a line under it. */
@@ -109,24 +97,23 @@ export function RemoteThreadView({
   onResolve,
   resolveBusy = false,
 }: RemoteThreadViewProps) {
-  /** What has been read: null until the first read lands. `earlier` is the cursor of the page before the first shown. */
-  const [read, setRead] = useState<ClaudeProjectConversation | null>(null)
-  const readDone = useRef(onRead)
-  readDone.current = onRead
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const older = useAction()
-  const links = useAction()
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-  const atBottom = useRef(true)
-  /**
-   * Set while a page of earlier messages lands: how far the reader was from the end, kept as they are added above, and
-   * the cursor the joined read has (a page that did not join leaves it unused).
-   */
-  const fromEnd = useRef<{ keep: number; earlier: string | null } | null>(null)
-  /** The newest read started last: an older one that lands after it is dropped. */
-  const seq = useRef(0)
   const { projectId, threadId } = conversation
+  const readPage = useCallback((cursor: string | null) => bridge.claudeProjects.conversation({ projectId, threadId }, cursor), [bridge, projectId, threadId])
+  // A thread's page always opens with the thread's first message, which does not count toward joining.
+  const rules = useMemo(() => ({ merge: mergeMessages, gapBetween: (shown: ClaudeProjectConversation, page: ClaudeProjectConversation) => pageGap(shown, page, threadId ? 1 : 0) }), [threadId])
+  /**
+   * When a send that went (or may have) was made: an answer is expected. Cleared once it is in and nothing works on it,
+   * or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
+   */
+  const [expectingSince, setExpectingSince] = useState<number | null>(null)
+  const expect = useCallback(() => setExpectingSince(Date.now()), [])
+  // Read at once, then every poll while the view can be seen (sooner after a failure, quicker while an answer is
+  // expected); Try again reads now.
+  const pages = useConversationPages(readPage, rules, {
+    everyMs: expectingSince === null ? CLAUDE_PROJECTS_POLL_MS : CLAUDE_PROJECTS_QUICK_MS,
+    onRead,
+  })
+  const { pages: read, readNow } = pages
   const outgoing = useOutgoing(conversation)
   const session = useSessionSettings(bridge, conversation)
   const { shown: modelsShown } = useModels()
@@ -149,30 +136,6 @@ export function RemoteThreadView({
     if (outgoing.some(shown)) updateOutgoing({ projectId, threadId }, (list) => list.filter((o) => !shown(o)))
   }, [readMessages, outgoing, projectId, threadId])
 
-  const readNewest = useCallback(async () => {
-    const mine = ++seq.current
-    const sent = Date.now()
-    try {
-      const page = await bridge.claudeProjects.conversation({ projectId, threadId }, null)
-      if (mine !== seq.current) return
-      setRead((prev) =>
-        prev && !gapBetween(prev, page, threadId !== null) ? { ...page, messages: mergeMessages(prev.messages, page.messages), earlier: prev.earlier } : page,
-      )
-      setLoadError(null)
-      readDone.current?.(new Date(sent).toISOString())
-    } catch (err) {
-      if (mine !== seq.current) return
-      setLoadError(errorMessage(err))
-      throw err
-    }
-  }, [bridge, projectId, threadId])
-
-  /**
-   * When a send that went (or may have) was made: an answer is expected. Cleared once it is in and nothing works on it,
-   * or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
-   */
-  const [expectingSince, setExpectingSince] = useState<number | null>(null)
-  const expect = useCallback(() => setExpectingSince(Date.now()), [])
   const working = read?.working === true
   // Answered: Claude wrote after the person's newest message. A message sent from here shows as theirs at once, so an
   // earlier page read back, or the answer to an earlier send, does not count; one that may not have landed is answered
@@ -202,9 +165,6 @@ export function RemoteThreadView({
     if (phase !== 'waiting') void bridge.claudeProjects.refresh().catch(() => {})
   }, [phase, bridge])
 
-  // Read at once, then every poll while the view can be seen (sooner after a failure, quicker while an answer is
-  // expected); Try again reads now.
-  const readNow = usePollWhileShown(readNewest, expectingSince === null ? CLAUDE_PROJECTS_POLL_MS : CLAUDE_PROJECTS_QUICK_MS)
 
   /** Sends one message (a new one, or a Retry of one not sent, with its own id), once; never again on its own. */
   const deliver = useCallback(
@@ -237,163 +197,89 @@ export function RemoteThreadView({
   const shownArchived = archived === true || refusedArchived
   const canSend = archived === false && !refusedArchived
 
-  const earlier = read?.earlier ?? null
-  const showEarlier = () => {
-    if (!earlier) return
-    void older.run(async () => {
-      const page = await bridge.claudeProjects.conversation({ projectId, threadId }, earlier)
-      const el = scrollRef.current
-      fromEnd.current = el ? { keep: el.scrollHeight - el.scrollTop, earlier: page.earlier } : null
-      // What is shown was set aside for a newer page while this read (more came in than a page holds): it does not join on.
-      setRead((prev) => (prev?.earlier === earlier ? { ...prev, messages: mergeMessages(page.messages, prev.messages), earlier: page.earlier } : prev))
-    })
-  }
-
-  // The reader keeps their place: at the end, new messages (and a size change: a long message laid out, the window
-  // resized) keep them there; reading back, a page added above does not move what they read.
-  const place = useCallback(() => {
-    const el = scrollRef.current
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [])
-  useLayoutEffect(() => {
-    const el = scrollRef.current
-    if (!el || !messages) return
-    const back = fromEnd.current
-    fromEnd.current = null
-    if (back && back.earlier === earlier) el.scrollTop = el.scrollHeight - back.keep
-    else place()
-  }, [messages, earlier, place])
-  useEffect(() => {
-    const observer = new ResizeObserver(place)
-    for (const el of [scrollRef.current, contentRef.current]) if (el) observer.observe(el)
-    return () => observer.disconnect()
-  }, [place])
-
-  const items = useMemo(() => (messages ? conversationItems(messages) : []), [messages])
-  const { run: runLink } = links
-  const openLink = useCallback((href: string) => void runLink(() => bridge.openLink(href, null)), [bridge, runLink])
-  const name = title ?? (threadId ? 'Thread' : 'Project chat')
-  // The design system capitalizes button labels, which would read "Claude.Ai": the label stays short, the name says where.
-  const openOnClaude = (
-    <Button hierarchy="link" size="xs" aria-label="Open it on claude.ai" onClick={() => onOpenExternal(url)}>
-      Open
-    </Button>
-  )
+  const items = useMemo(() => (messages ? conversationItems(messages) : null), [messages])
+  const onClaude = { where: 'on claude.ai', open: () => onOpenExternal(url) }
 
   return (
-    <div className={styles.view}>
-      <div ref={scrollRef} className={`${styles.scroll} ${styles.unbarred}`} onScroll={(e) => (atBottom.current = nearEnd(e.currentTarget))}>
-        <div ref={contentRef} className={styles.measure}>
-          <header className={styles.header}>
-            <div className={styles.titleRow}>
-              <Text variant="heading-h3" as="h1" className={styles.title}>
-                {name}
-              </Text>
-              {/* A live thread read by the board can be resolved, or reopened once resolved. */}
-              {threadId && onResolve && resolved !== null && archived === false && (
-                <Button hierarchy="secondary" size="sm" startIcon={resolved ? <RotateCcw /> : <Check />} disabled={resolveBusy} onClick={() => onResolve(!resolved)}>
-                  {resolved ? 'Reopen' : 'Resolve'}
-                </Button>
-              )}
-              <HoverTooltip content="Open on claude.ai" focusable={false}>
-                <Button hierarchy="ghost" size="sm" iconOnly startIcon={<ArrowUpRight />} aria-label="Open on claude.ai" onClick={() => onOpenExternal(url)} />
-              </HoverTooltip>
-            </div>
-            <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
-              {`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${shownArchived ? ' · archived, read only' : ''}`}
-            </Text>
-            {runsHere && (
-              <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
-                <Laptop size={14} aria-hidden />
-                Runs on this Mac
-                {onOpenLocal && (
-                  <>
-                    {' · '}
-                    <Button hierarchy="link" size="xs" className={shared.verbatimControl} onClick={onOpenLocal}>
-                      Open the session
-                    </Button>
-                  </>
-                )}
-              </Text>
-            )}
-            {session.settings && <SessionSettings settings={session.settings} shown={modelsShown} disabled={!canSend} onChange={session.change} />}
-          </header>
-          {loadError && (
-            <Text variant="body-sm" tone="system-destructive" role="alert">
-              {`${loadError} You can still open it on claude.ai. `}
-              <Button hierarchy="link" size="xs" onClick={() => void readNow()}>
-                Try again
-              </Button>{' '}
-              {openOnClaude}
-            </Text>
-          )}
-          {earlier && (
-            <Button hierarchy="secondary" size="xs" disabled={older.busy} onClick={showEarlier}>
-              Show earlier messages
-            </Button>
-          )}
-          {(older.error || links.error) && (
-            <Text variant="body-sm" tone="system-destructive" role="alert">
-              {older.error ?? links.error}
-            </Text>
-          )}
-          {messages && (
-            <ol className={styles.items} aria-label="Thread">
-              {items.map((item) => (
-                <Item key={item.id} item={item} provider="claude" folder={null} onOpenLink={openLink} webOnly />
-              ))}
-              {/* A thread's session at work, or an answer awaited after a send: the project chat's reads cannot tell
-                  whether the coordinator works, so it is at work until its answer comes. */}
-              {(working || (expectingSince !== null && !answered)) && <LiveStatus provider="claude" step={{ tool: null, text: read?.step ?? null }} />}
-            </ol>
-          )}
-          {outgoing.map((o) => {
-            if (o.state === 'sent') return null
-            const strayed = o.state === 'failed' ? o.strayed : undefined
-            return (
-              <PendingUserMessage
-                key={o.id}
-                label={o.state === 'sending' ? 'Sending' : strayed ? 'Sent elsewhere' : 'Not sent'}
-                text={o.text}
-                tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
-                note={outgoingNote(o)}
-              >
-                {strayed && onOpenConversation && (
-                  <Button hierarchy="link" size="xs" onClick={() => onOpenConversation(strayed.threadId)}>
-                    {strayed.threadId ? 'Open the thread it went to' : 'Open the project chat'}
+    <ConversationView
+      bridge={bridge}
+      title={title ?? (threadId ? 'Thread' : 'Project chat')}
+      meta={`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${shownArchived ? ' · archived, read only' : ''}`}
+      items={items}
+      pages={pages}
+      openElsewhere={onClaude}
+      actions={
+        // A live thread read by the board can be resolved, or reopened once resolved.
+        threadId &&
+        onResolve &&
+        resolved !== null &&
+        archived === false && (
+          <Button hierarchy="secondary" size="sm" startIcon={resolved ? <RotateCcw /> : <Check />} disabled={resolveBusy} onClick={() => onResolve(!resolved)}>
+            {resolved ? 'Reopen' : 'Resolve'}
+          </Button>
+        )
+      }
+      header={
+        <>
+          {runsHere && (
+            <Text variant="body-sm" tone="tertiary" as="p" className={styles.runsHere}>
+              <Laptop size={14} aria-hidden />
+              Runs on this Mac
+              {onOpenLocal && (
+                <>
+                  {' · '}
+                  <Button hierarchy="link" size="xs" className={shared.verbatimControl} onClick={onOpenLocal}>
+                    Open the session
                   </Button>
-                )}
-                {o.state === 'failed' && (
-                  <DeliveryActions
-                    // A refused message cannot go, and a stray one already exists where it went.
-                    canResend={!o.refusal && !o.strayed}
-                    whyNot={null}
-                    onResolve={async (action) => (action === 'resend' ? deliver(o) : updateOutgoing(conversation, (list) => list.filter((x) => x.id !== o.id)))}
-                  />
-                )}
-              </PendingUserMessage>
-            )
-          })}
-          {messages?.length === 0 && outgoing.length === 0 && !earlier && !loadError && (
-            <Text variant="body-sm" tone="tertiary">
-              No messages yet
+                </>
+              )}
             </Text>
           )}
-          {needsYou && (
-            <Text variant="body-sm" tone="system-warning" role="note">
-              {canSend ? 'Waiting on you: reply below.' : <>{'Waiting on you: answer on claude.ai. '}{openOnClaude}</>}
-            </Text>
-          )}
-        </div>
-      </div>
-      {canSend && (
-        <div className={styles.dock}>
-          <div className={styles.measure}>
-            <ProjectComposer placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />
-          </div>
-        </div>
-      )}
-    </div>
+          {session.settings && <SessionSettings settings={session.settings} shown={modelsShown} disabled={!canSend} onChange={session.change} />}
+        </>
+      }
+      live={
+        // A thread's session at work, or an answer awaited after a send: the project chat's reads cannot tell whether the
+        // coordinator works, so it is at work until its answer comes.
+        (working || (expectingSince !== null && !answered)) && <LiveStatus provider="claude" step={{ tool: null, text: read?.step ?? null }} />
+      }
+      after={outgoing.map((o) => {
+        if (o.state === 'sent') return null
+        const strayed = o.state === 'failed' ? o.strayed : undefined
+        return (
+          <PendingUserMessage
+            key={o.id}
+            label={o.state === 'sending' ? 'Sending' : strayed ? 'Sent elsewhere' : 'Not sent'}
+            text={o.text}
+            tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
+            note={outgoingNote(o)}
+          >
+            {strayed && onOpenConversation && (
+              <Button hierarchy="link" size="xs" onClick={() => onOpenConversation(strayed.threadId)}>
+                {strayed.threadId ? 'Open the thread it went to' : 'Open the project chat'}
+              </Button>
+            )}
+            {o.state === 'failed' && (
+              <DeliveryActions
+                // A refused message cannot go, and a stray one already exists where it went.
+                canResend={!o.refusal && !o.strayed}
+                whyNot={null}
+                onResolve={async (action) => (action === 'resend' ? deliver(o) : updateOutgoing(conversation, (list) => list.filter((x) => x.id !== o.id)))}
+              />
+            )}
+          </PendingUserMessage>
+        )
+      })}
+      pending={outgoing.length > 0}
+      note={
+        needsYou && (
+          <Text variant="body-sm" tone="system-warning" role="note">
+            {canSend ? 'Waiting on you: reply below.' : <>{'Waiting on you: answer on claude.ai. '}<OpenElsewhere {...onClaude} /></>}
+          </Text>
+        )
+      }
+      dock={canSend && <ProjectComposer placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />}
+    />
   )
 }
 

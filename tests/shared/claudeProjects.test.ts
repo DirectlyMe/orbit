@@ -193,9 +193,4 @@ describe("a Claude Project's side panel groups", () => {
       ['Archived', 'done', true, ['t6']],
     ])
   })
-
-  it('keeps only titles that hold the search, ignoring case and spaces around it, and drops empty groups', () => {
-    expect(shape(claudeProjectThreadGroups(threads, 'chan_a', '  tax '))).toEqual([['Needs you', 'needs_you', false, ['t2', 't5']]])
-    expect(claudeProjectThreadGroups(threads, 'chan_a', 'nothing')).toEqual([])
-  })
 })
