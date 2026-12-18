@@ -20,6 +20,7 @@ import { ProvidersSettings } from './ProvidersSettings'
 import { ReleaseNotesSettings } from './ReleaseNotesSettings'
 import { ScheduleSettings } from './ScheduleSettings'
 import { ShiftSettings } from './ShiftSettings'
+import { SuggestedRepliesSetting } from './SuggestedRepliesSetting'
 import { SupportedFeatures } from './SupportedFeatures'
 import { UpdateSettings } from './UpdateSettings'
 import { VoiceSettings } from './VoiceSettings'
@@ -164,6 +165,7 @@ export function SettingsPage({
             <div className={styles.group}>
               <OpenStartedPicker settings={settings} />
               <HousekeepingPicker settings={settings} />
+              <SuggestedRepliesSetting settings={settings} />
             </div>
             <div className={styles.group}>
               <UpdateSettings bridge={updates} onInstall={onInstallUpdate} />

@@ -4,27 +4,28 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ContextualReplies } from '../../../src/main/housekeeping/contextualReplies'
 import type { Housekeeper, HousekeepingTask } from '../../../src/main/housekeeping/types'
 import { validate } from '../../../src/main/housekeeping/prompts'
 import { outsideRows } from '../../../src/main/outside/file'
 import { claudeSource, listClaudeSessions } from '../../../src/main/outside/sources/claude'
 import type { AppState, OutsideSession, SessionSource } from '../../../src/main/outside/sources/types'
 import {
-  cursorKey, FIRST_SCAN_WINDOW_MS, type RowDataChange, SessionWatcher, WAITING_PER_SCAN, type WatcherDeps,
+  cursorKey, FIRST_SCAN_WINDOW_MS, type RowDataChange, SessionWatcher, WAITING_PER_SCAN, WATCH_DEBOUNCE_MS, type WatcherDeps,
 } from '../../../src/main/outside/watcher'
 import type { ProviderHistory, ProviderHistoryTurn } from '../../../src/main/providers/types'
 import { RECENT_MS } from '../../../src/shared/outside'
-import { type DesktopFields, type ProviderDeps, REAL_SOURCES, watcherDeps } from './fakeSources'
+import { type DesktopFields, type ProviderDeps, fakeSource, REAL_SOURCES, watcherDeps } from './fakeSources'
 import { dbPath } from '../../../src/main/paths'
-import { waitUntil } from '../../processes'
 import { openDb } from '../../../src/main/store/db'
-import { getExternalSession, listExternalSessions, markDismissed, markFiled, upsertExternalSession, waitingDue } from '../../../src/main/store/external'
+import { getExternalSession, listExternalSessions, markDismissed, markFiled, setWaitingJudgment, upsertExternalSession, waitingDue } from '../../../src/main/store/external'
 import { createRun, getRun, setNativeRef } from '../../../src/main/store/runs'
 import { getSetting, setSetting } from '../../../src/main/store/settings'
 import { costsBySession } from '../../../src/main/store/costs'
 import { storedRoutines } from '../../../src/main/store/routines'
 import { scansOf, setScan } from '../../../src/main/store/scans'
 import { ticketsForSession } from '../../../src/main/store/tickets'
+import { waitUntil } from '../../processes'
 import { http, listBody, trigger, TRIGGER_ID, triggerCall, triggerResult } from '../tickets/routineFixtures'
 
 const NOW = Date.parse('2026-11-26T12:00:00Z')
@@ -597,36 +598,40 @@ describe('SessionWatcher scanning', () => {
       expect(closed).toEqual(FOLDERS.map((f) => f.dir))
     })
 
-    it('really watches a folder: a new transcript scans within the pause', async () => {
+    it('passes a native transcript write to the provider scan through its debounce', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'orbit-watch-records-'))
+      const project = join(dir, 'project')
+      mkdirSync(project)
       let listings = 0
-      let receiving = false
+      let tick: (() => void) | undefined
+      const delays: number[] = []
+      let onScanned!: () => void
+      const scanned = new Promise<void>((resolve) => { onScanned = resolve })
       const { w } = watcher({
         listClaude: async () => (listings++, []),
         folders: [{ provider: 'claude', dir }],
-        setTimeout: (fn, ms) => {
-          receiving = true
-          return setTimeout(fn, ms)
+        onScanned,
+        setTimeout: (fn, delay) => {
+          tick = fn
+          delays.push(delay)
+          return {} as NodeJS.Timeout
         },
+        clearTimeout: () => {},
       })
       try {
         w.watchFolders()
-        // macOS can return from watch() before delivering writes. Wait for the
-        // real watcher and let its probe scan finish before measuring the transcript.
+        // Keep writing until the native watch delivers a nested change. Its startup and delivery latency vary by OS.
         await waitUntil(() => {
-          if (!receiving) writeFileSync(join(dir, 'watch-ready'), 'ready')
-          expect(receiving).toBe(true)
+          if (!tick) appendFileSync(join(project, 'session.jsonl'), '{}\n')
+          expect(tick).toBeTypeOf('function')
         })
-        await waitUntil(() => expect(listings).toBe(1))
-        listings = 0
-        mkdirSync(join(dir, 'project'))
-        writeFileSync(join(dir, 'project', 'session.jsonl'), '{}\n')
-        const start = Date.now()
-        while (listings === 0 && Date.now() - start < 3_000) await new Promise((r) => setTimeout(r, 25))
+        expect(delays.every((delay) => delay === WATCH_DEBOUNCE_MS)).toBe(true)
+        expect(listings).toBe(0)
+        tick!()
+        await scanned
         expect(listings).toBe(1)
-        expect(Date.now() - start).toBeLessThan(2_000)
       } finally {
-        w.stop()
+        w.dispose()
         rmSync(dir, { recursive: true, force: true })
       }
     })
@@ -846,7 +851,7 @@ describe('SessionWatcher tickets', () => {
       {
         type: 'assistant',
         timestamp: '2026-11-26T11:00:00.000Z',
-        message: { content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'mcp__claude_ai_Linear__save_issue', input: { team: 'Intelligence', title: `Ticket ${id}` } }] },
+        message: { content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'mcp__claude_ai_Linear__save_issue', input: { team: 'Example Team', title: `Ticket ${id}` } }] },
       },
       {
         type: 'user',
@@ -1304,6 +1309,78 @@ describe('SessionWatcher waiting checks', () => {
     const limit = async <T,>(fn: () => Promise<T>): Promise<T> => (await slot, fn())
     return { free, limit }
   }
+
+  it('judges a second Codex completion in one second and ignores unrelated rollout appends', async () => {
+    const at = NOW - 30_000
+    const s = codex({ lastActivityAt: at })
+    const path = join(root, 'same-second.jsonl')
+    const completed = (turnId: string, final: string): ProviderHistory => ({
+      ...record('completed', at, final),
+      precision: 's',
+      turns: [{ ...record('completed', at, final).turns[0]!, turnId }],
+    })
+    const boundary = (turnId: string) => JSON.stringify({ timestamp: iso(at), type: 'event_msg', payload: { type: 'task_complete', turn_id: turnId } }) + '\n'
+    let history = completed('first', QUESTION)
+    writeFileSync(path, boundary('first'))
+    const nextAnswer = 'One packaging check is still missing.'
+    const nextReply = 'Can you identify which packaging check is missing?'
+    let resolveSecond!: (value: unknown) => void
+    const second = new Promise((r) => { resolveSecond = r })
+    const { hk, inputs } = fakeHousekeeper((input) => input.includes(QUESTION) ? { waiting: true, reply: nextReply } : second, 'waiting')
+    const replies = new ContextualReplies(() => hk)
+    const readHistory = vi.fn(async () => history)
+    const w = new SessionWatcher(db, {
+      sources: [fakeSource('codex', { list: async () => [s], readHistory, recordPath: async () => path })],
+      housekeeper: () => hk, replies, now: () => NOW, onChange: () => {},
+    })
+    try {
+      await w.scan()
+      await w.waitingSettled()
+      const id = listExternalSessions(db)[0]!.id
+      const ref = { type: 'outside', id } as const
+      expect(getExternalSession(db, id)?.waitsOnYou).toBe(true)
+      expect(replies.read(ref, { items: [{ kind: 'assistant', id: 'a', text: QUESTION, at: iso(at) }] }, () => true)).toBeUndefined()
+
+      appendFileSync(path, '{"type":"event_msg","payload":{"type":"token_count"}}\n')
+      await w.scan()
+      await w.waitingSettled()
+      expect(readHistory).toHaveBeenCalledTimes(2)
+      expect(inputs).toHaveLength(1)
+      expect(getExternalSession(db, id)?.waitsOnYou).toBe(true)
+
+      appendFileSync(path, boundary('second'))
+      await w.scan()
+      await w.waitingSettled()
+      expect(inputs).toHaveLength(1)
+      // The app-server catches up after the rollout already recorded the second completion.
+      history = completed('second', nextAnswer)
+      // After observation, Codex flushes usage while the waiting check reads that same completed turn.
+      readHistory.mockResolvedValueOnce(history).mockImplementationOnce(async () => {
+        appendFileSync(path, '{"type":"event_msg","payload":{"type":"token_count"}}\n')
+        return history
+      })
+      await w.scan()
+      await vi.waitFor(() => expect(inputs).toHaveLength(2))
+      expect(getExternalSession(db, id)?.recordActivityAt).toBe(at)
+      expect(getExternalSession(db, id)?.waitsOnYou).toBe(false)
+      expect(setWaitingJudgment(db, id, at, true, 'first')).toBe(false)
+      resolveSecond({ waiting: false, reply: nextReply })
+      await w.waitingSettled()
+      expect(replies.read(ref, { items: [{ kind: 'assistant', id: 'b', text: nextAnswer, at: iso(at) }] },
+        (turn) => 'recordRevision' in turn && turn.recordRevision === undefined && turn.turnId === 'second',
+      )).toEqual({ id: 'b', text: nextReply })
+
+      s.lastActivityAt = at + 1_000
+      history = { ...history, lastActivityAt: iso(s.lastActivityAt) }
+      appendFileSync(path, '{"type":"event_msg","payload":{"type":"token_count"}}\n')
+      await w.scan()
+      await w.waitingSettled()
+      expect(getExternalSession(db, id)?.recordActivityAt).toBe(s.lastActivityAt)
+      expect(inputs).toHaveLength(2)
+    } finally {
+      w.dispose()
+    }
+  })
 
   it('a completed last turn judged waiting puts the session in Needs you, judged once per record', async () => {
     const s = claude({ lastActivityAt: NOW - 30_000 })

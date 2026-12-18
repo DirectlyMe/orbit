@@ -205,6 +205,7 @@ export interface Thread {
 export interface ParsedThread {
   /** Whether the last visible assistant message is a completed answer, when the record says. */
   answerComplete?: boolean
+  completedTurnId?: string
   items: ThreadItem[]
   taskCalls: TaskCall[]
   /** Ids of tool calls whose result was an error: those of them that are task-list calls change nothing. */
@@ -305,6 +306,8 @@ export interface SessionThread {
   status: { text: string; tone: 'tertiary' | 'system-destructive' }
   /** The session's last assistant message is final. Absent when only Orbit's run status is known. */
   answerComplete?: boolean
+  /** A housekeeping draft tied to the last visible answer's item id. */
+  contextualReply?: { id: string; text: string }
   /** Working right now: the composer shows Stop (for a run Orbit drives). */
   working: boolean
   /**

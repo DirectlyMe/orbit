@@ -126,6 +126,7 @@ const ADDED_EXTERNAL_COLUMNS: { column: string; decl: string }[] = [
   { column: 'desktop_awaiting', decl: 'INTEGER' },
   { column: 'waits_on_you', decl: 'INTEGER' },
   { column: 'waiting_judged_at', decl: 'INTEGER' },
+  { column: 'waiting_turn_id', decl: 'TEXT' },
   { column: 'seen_at', decl: 'INTEGER' },
   { column: 'marked_done_at', decl: 'INTEGER' },
   { column: 'followups_through', decl: 'TEXT' },
@@ -206,7 +207,7 @@ function dropGoalEra(db: DatabaseSync): void {
       .all() as { name: string }[]
     for (const { name } of searchTriggers) db.exec(`DROP TRIGGER "${name}"`)
     db.exec('DROP VIEW IF EXISTS session_search_rows')
-    // The goal search index's own view and tables, on a database from before DEMO-328.
+    // The goal search index's own view and tables, on a database with the original goal index.
     db.exec('DROP VIEW IF EXISTS search_rows')
     db.exec('DROP TABLE IF EXISTS search_fts')
     db.exec('DROP TABLE IF EXISTS search_index')
@@ -228,7 +229,7 @@ function dropGoalEra(db: DatabaseSync): void {
 }
 
 /**
- * Takes out what Claude Cowork support left in a database made while Orbit had it (DEMO-354, removed 2026-12-09): the
+ * Takes out what Claude Cowork support left in a database made while Orbit had it (removed 2026-12-09): the
  * sessions listed from Cowork (started_in 'cowork') and the column that pointed a converted one at the run continuing
  * it. Each such session leaves the board as a dismissed one does (dropCard: out of its group, unpinned) and its row is
  * deleted; one filed as a run keeps its row and card, which are the run's, now marked started in Claude. The runs those
@@ -254,7 +255,7 @@ function dropCoworkEra(db: DatabaseSync): void {
 const SHIFTS_V1_TABLES = ['shift_verifications', 'shift_decisions', 'shift_reports', 'shift_attempts', 'shift_items', 'shifts']
 
 /**
- * Takes out what the first Shifts left (DEMO-414, replaced on 2026-12-10 by DEMO-448): its tables, whose shift_items has
+ * Takes out what the first Shifts left (replaced on 2026-12-10): its tables, whose shift_items has
  * another shape than today's, and the runs column that marked a contained worker. Pre-launch, so nothing is carried
  * over: the sessions its workers ran stay as ordinary sessions. It runs before the schema is applied, which would
  * otherwise keep the old shift_items and fail on its new indexes. A database without the old `shifts` table has

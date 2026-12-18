@@ -28,7 +28,7 @@ import { addDays, todayLocal } from '../../shared/dates'
 import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, sessionNoticeNumber, updateNotification } from '../../shared/notifications'
 import { searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
-import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF } from '../../shared/housekeeping'
+import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF, SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../../shared/housekeeping'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -192,6 +192,8 @@ export interface FixtureSeed {
   forYouPaused?: string | null
   /** Outside sessions' threads, by outside id; a session without one reads as unreadable. */
   threads?: Record<string, Thread>
+  /** Housekeeping drafts keyed by sessionKey, with the last assistant item's id. */
+  contextualReplies?: Record<string, NonNullable<SessionThread['contextualReply']>>
   /**
    * Orbit runs' threads read from elsewhere than their events, by run id: the ChatGPT dot's room as Orbit mirrors it. They
    * come before the run's events, as a fork's history does.
@@ -303,6 +305,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   const events = clone(seed.events ?? [])
   const pending = clone(seed.pending ?? [])
   const settings = new Map(Object.entries(seed.settings ?? {}))
+  const contextualReplies = new Map(Object.entries(seed.contextualReplies ?? {}))
   const agents: DetectedAgents = clone(seed.agents ?? everyAgent('unknown'))
   let claudeAuth: AgentAuth = seed.claudeAuth ?? 'signed-in'
   // As main reads it: before any detection auto-picks a preferred agent.
@@ -852,6 +855,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
 
   /** What the thread view shows, built like main's sessions.thread. */
   const sessionThread = (ref: SessionRef): SessionThread => {
+    const contextualReply = !housekeepingOff() && settings.get(SUGGESTED_REPLIES_KEY) !== 'off'
+      ? contextualReplies.get(sessionKey(ref))
+      : undefined
     if (ref.type === 'run') {
       const r = run(ref.id)
       const row = runRow(r)
@@ -868,6 +874,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         extraFolders: row.extraFolders,
         status: runHeader(r, openKinds(open.map((p) => p.kind), approvals.length), Date.now()),
         working: isActive(r.status),
+        ...(contextualReply ? { contextualReply: clone(contextualReply) } : {}),
         stoppable: PROVIDER_TRAITS[r.provider].stoppable,
         shell: PROVIDER_TRAITS[r.provider].shell,
         thread: runThread(r),
@@ -917,6 +924,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
           : { text: `Finished in ${placeOf(o)}`, tone: 'tertiary' },
       working: false,
       answerComplete: o.lastTurn === 'completed',
+      ...(contextualReply ? { contextualReply: clone(contextualReply) } : {}),
       stoppable: PROVIDER_TRAITS[o.provider].stoppable,
       shell: PROVIDER_TRAITS[o.provider].shell,
       thread: clone(threads.get(o.id) ?? null),
@@ -1400,6 +1408,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     settings: {
       get: async (key) => settings.get(key) ?? null,
       set: async (key, value) => {
+        if (housekeepingSetting(key) && settings.get(key) !== value) contextualReplies.clear()
         settings.set(key, value)
         emit({ kind: 'settings', key })
         // As main does: hiding or showing a provider reads usage again.
@@ -2223,7 +2232,7 @@ function dotRun(seed: FixtureSeed, dot: DotStatus, now: number, preview: DotRunP
     title: 'Fix the flaky upload test',
     sync: null,
     firstMessage: 'Fix the flaky upload test',
-    folder: '~/Documents/github/orbit',
+    folder: '~/work/orbit',
     extraFolders: [],
     lastActivityAt: ago(1),
     lastTurn: 'in_progress',
@@ -2265,7 +2274,7 @@ function dotRun(seed: FixtureSeed, dot: DotStatus, now: number, preview: DotRunP
         message: 'Book the Harbor Room for Thursday 2 pm and Friday 9 am, and let Morgan know.',
         details: [
           { label: 'To', value: 'events@harborhotel.example' },
-          { label: 'Cc', value: 'taylor@example.com' },
+          { label: 'Cc', value: 'morgan@example.com' },
           { label: 'Subject', value: 'Harbor Room booking, Thursday and Friday' },
         ],
         fingerprint: preview === 'changed' ? 'fp-2' : 'fp-1',
@@ -2419,7 +2428,7 @@ export function withTasksPreview(seed: FixtureSeed, name: string | null, now = D
       groupOf: { ...board.groupOf, ...Object.fromEntries(runs.map((r) => [sessionCardKey(r.provider, r.nativeRef, r.id), 'group-release'])) },
     },
     taskGroups: [
-      group('tg-release', 'Retry and release', 'housekeeping', { folder: '/Users/example/work/orbit', boardGroupId: 'group-release' }),
+      group('tg-release', 'Retry and release', 'housekeeping', { folder: '/Users/you/work/orbit', boardGroupId: 'group-release' }),
       group('tg-ios', 'iOS checks', 'chad'),
       group('tg-docs', 'Docs cleanup', 'housekeeping'),
     ],
@@ -2444,10 +2453,10 @@ export function withTasksPreview(seed: FixtureSeed, name: string | null, now = D
       }),
       task('g6', 'Check the flaky watcher test', {
         groupId: 'tg-docs', source: source('fixture-watcher', 'Watcher test timing'),
-        screen: screen('sc6', 'not_needed', 'The source turn shows it fixed in DEMO-66.'),
+        screen: screen('sc6', 'not_needed', 'The source turn shows it fixed in DEMO-16.'),
       }),
       task('g7', 'Remove the old setup section from the README', { groupId: 'tg-docs', source: source('fixture-docs', 'Docs pass after the setup rewrite') }),
-      task('g8', 'Ask Jack about the docs queue', { ...manual, groupId: 'tg-docs' }),
+      task('g8', 'Ask Morgan about the docs queue', { ...manual, groupId: 'tg-docs' }),
       task('g9', 'Book the security review for the release', { ...manual, createdAt: ago(30) }),
     ],
   }
@@ -2718,14 +2727,14 @@ export function sampleSites(now = Date.now()): SiteList {
   const chatgpt = (slug: string, title: string, min: number | null, session: SiteSession | null) =>
     site('chatgpt-sites', slug, title, `https://${slug}.fieldnotes.chatgpt.site`, min, session)
   const all: Site[] = [
-    artifact('00000009-0000-4000-8000-350fff6bb58a', 'Liability cap comparison', 14, onHome('outside', 'o1', 'Check the MSA limitation of liability clause')),
+    artifact('00000000-0000-4000-8000-000000000101', 'Liability cap comparison', 14, onHome('outside', 'o1', 'Check the MSA limitation of liability clause')),
     chatgpt('pricing-tiers', 'Pricing tier comparison', 38, onHome('outside', 'o3', 'Rebuild the tier comparison table from the pricing pages')),
-    artifact('00000009-0000-4000-8000-603d39482422', 'Competitor onboarding teardown', 55, onHome('outside', 'o4', 'Summarize three competitor onboarding flows')),
+    artifact('00000000-0000-4000-8000-000000000102', 'Competitor onboarding teardown', 55, onHome('outside', 'o4', 'Summarize three competitor onboarding flows')),
     chatgpt('docs-dark-mode', 'Docs site dark mode preview', 50, onHome('run', 'l2', 'Docs site dark mode toggle')),
-    artifact('00000009-0000-4000-8000-9389194416da', 'Q4 board deck outline', 160, onHome('run', 'd1', 'Draft the Q4 board deck narrative')),
+    artifact('00000000-0000-4000-8000-000000000103', 'Q4 board deck outline', 160, onHome('run', 'd1', 'Draft the Q4 board deck narrative')),
     chatgpt('clause-table', 'Clause comparison table', 60 * 5, onHome('run', 'v2', 'Build the clause comparison table')),
-    artifact('00000009-0000-4000-8000-c33c8c1300d8', 'Webhook handler rename checklist', 60 * 26, onHome('run', 'l1', 'Rename the billing webhook handlers')),
-    artifact('00000009-0000-4000-8000-03858934759a', 'Team offsite agenda', 60 * 24 * 4, null),
+    artifact('00000000-0000-4000-8000-000000000104', 'Webhook handler rename checklist', 60 * 26, onHome('run', 'l1', 'Rename the billing webhook handlers')),
+    artifact('00000000-0000-4000-8000-000000000105', 'Team offsite agenda', 60 * 24 * 4, null),
     chatgpt('launch-faq', 'Launch FAQ', null, null),
   ]
   // Main's order: newest updated first, the unknown last.
@@ -2744,7 +2753,7 @@ export function sampleCollections(now = Date.now()): SiteCollection[] {
     key: `${key}:${id}`,
     id,
     title,
-    url: name ? `https://${name}.fieldnotes.site/` : null,
+    url: name ? `https://${name}.fieldnotes.example/` : null,
     updatedAt: ago(min),
     name,
     mine: owner === null,
@@ -2882,7 +2891,7 @@ export function sampleReleases(day: string): Release[] {
 }
 
 /**
- * What each CLI listed for Chad's accounts on 2026-12-07 (Claude Code 2.1.319's initialize, Codex's model/list with the
+ * Example model listings (Claude Code's initialize, Codex's model/list with the
  * hidden ones, `agy models`), as main's model service keeps them: one entry per model, current set (markCurrent), and
  * Codex's hidden ones passed in as not current.
  */
@@ -2930,7 +2939,7 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
   const cardTree = { name: 'card-check', path: '~/work/research/.claude/worktrees/card-check' }
   /** Where a session folder's code stands in git, as main's probe stores it. */
   const gitAt = (over: Pick<GitProgress, 'branch' | 'state'> & Partial<GitProgress>): GitProgress => ({
-    head: '4b067c7',
+    head: '1111111',
     changed: 0,
     ahead: 0,
     base: 'main',
@@ -3132,7 +3141,7 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
       },
       {
         id: 't2', text: 'Separate PR for the retry logic', dueOn: null, origin: 'session',
-        source: { provider: 'claude', nativeRef: '00000009-0000-4000-8000-f428aa6f77a1', title: 'Rename the billing webhook handlers', runId: 'l1', opens: true },
+        source: { provider: 'claude', nativeRef: '00000000-0000-4000-8000-000000000106', title: 'Rename the billing webhook handlers', runId: 'l1', opens: true },
         state: 'open', kind: 'yours', createdBy: 'for_you', createdAt: ago(35), closedAt: null, closedBy: null, closeWhy: null, lastEvent: { id: 'te2', by: 'for_you', kind: 'added' },
         groupId: null, sent: null, screen: null,
       },
@@ -3183,20 +3192,20 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
       // A detached HEAD: the chip shows the short sha in the branch's place.
       {
         ...o('o5', 'codex', '~/work/pricing-pages', 'Pull the public pricing pages into a table', 200),
-        git: gitAt({ branch: null, head: 'e7d41b0', state: 'clean' }),
+        git: gitAt({ branch: null, head: '2222222', state: 'clean' }),
         cost: { usd: 0, unpriced: ['gpt-5.5-codex-mini'], partial: false },
       },
       // o6 ran in a worktree since shipped and removed, so its chip keeps the last state, merged, dimmed.
       {
         ...o('o6', 'claude', cardTree.path, 'Which of these flows asks for a credit card first?', 260),
         worktree: cardTree,
-        git: gitAt({ branch: 'claude/card-check', head: 'c51a8e3', state: 'merged', gone: true }),
+        git: gitAt({ branch: 'claude/card-check', head: '3333333', state: 'merged', gone: true }),
       },
       { ...o('o7', 'claude', null, 'Quick question about date math', 60 * 30), cost: { usd: 0.003, unpriced: [], partial: false } },
       {
         ...o('o8', 'codex', '~/work/pricing-model', 'Reconcile the seat counts against billing', 75, 'in_progress'),
         step: { tool: { name: 'shell', summary: 'python3 scripts/reconcile_seats.py --month 2026-11 --billing exports/billing.csv' }, text: null, startedAt: ago(0.7) },
-        tickets: [linearTicket('SAMPLE-7601', 'Seat counts drift from billing', 'started', 'In Progress', 'Billing counts seats at invoice time; the workbook counts them at month end.')],
+        tickets: [linearTicket('DEMO-27', 'Seat counts drift from billing', 'started', 'In Progress', 'Billing counts seats at invoice time; the workbook counts them at month end.')],
         git: pricingGit,
       },
       {
@@ -3216,18 +3225,18 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
       // worktree on a branch with commits not yet on main, so its card shows the git chip.
       // It also created the plan's Linear tickets, some finished, so its title leads with their progress chip.
       {
-        ...o('o13', 'claude', harborTree.path, 'Run the review gate on the collector branch', 6),
+        ...o('o13', 'claude', harborTree.path, 'Review the import changes', 6),
         title: 'Harbor: review gate',
         jobs: [FIXTURE_JOBS[1]!],
         cost: { usd: 5.2, unpriced: [], partial: false },
         worktree: harborTree,
-        git: gitAt({ branch: 'claude/collector', head: '9d2e5f1', state: 'committed', ahead: 4 }),
+        git: gitAt({ branch: 'claude/collector', head: '4444444', state: 'committed', ahead: 4 }),
         tickets: [
-          linearTicket('SAMPLE-7548', 'Make imports resumable', 'completed', 'Done', 'Save the last completed batch to resume an import.'),
-          linearTicket('SAMPLE-7549', 'Validate sample rows', 'completed', 'Done', 'Reject invalid records and report the row numbers.'),
-          linearTicket('SAMPLE-7550', 'Show import progress', 'started', 'In Progress', 'Report progress after each batch.'),
-          linearTicket('SAMPLE-7551', 'Remove the old import command', 'canceled', 'Canceled', null),
-          linearTicket('SAMPLE-7552', 'Review the import changes', 'unstarted', 'Todo', 'Run simplify and code review on the final diff before merge.'),
+          linearTicket('DEMO-31', 'Make imports resumable', 'completed', 'Done', 'Save the last completed batch so a retry can resume an import.'),
+          linearTicket('DEMO-32', 'Validate the sample records', 'completed', 'Done', 'Reject invalid records and report the row numbers.'),
+          linearTicket('DEMO-33', 'Show import progress', 'started', 'In Progress', 'Report the number of rows processed as each batch finishes.'),
+          linearTicket('DEMO-34', 'Remove the old import command', 'canceled', 'Canceled', null),
+          linearTicket('DEMO-35', 'Review the import changes', 'unstarted', 'Todo', 'Run simplify and code review on the final diff before merge.'),
         ],
       },
       {
@@ -3373,7 +3382,7 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
           {
             kind: 'user',
             id: 'o4-8',
-            // A multi-line reply in Chad's style: his own numbering and blank lines, kept as typed.
+            // A multi-line reply with numbering and blank lines, kept as typed.
             text: '1. agree\n2. yes, rerun it on a fresh account\n3. table is fine\n\nAlso check whether Globex asks for a card before export. If it does, that changes the story for the pricing page.',
             at: ago(0),
           },
@@ -3444,14 +3453,14 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
       // Runs started from the board's composer: one working and waiting on an approval, one finished.
       r('l1', 'claude', 'Rename the billing webhook handlers', {
         folder: '~/work/ledger',
-        nativeRef: '00000009-0000-4000-8000-f428aa6f77a1',
+        nativeRef: '00000000-0000-4000-8000-000000000106',
         startedAt: ago(9),
         lastEventAt: ago(0.5),
         status: 'running',
       }),
       r('l2', 'codex', 'Add a dark mode toggle to the docs site', {
         folder: '~/work/docs-site',
-        nativeRef: '00000009-0000-7000-8000-d8603bf69b74',
+        nativeRef: '00000000-0000-7000-8000-000000000107',
         startedAt: ago(70),
         lastEventAt: ago(48),
         hasOutput: true,

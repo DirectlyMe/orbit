@@ -150,6 +150,8 @@ CREATE TABLE IF NOT EXISTS external_sessions (
   -- is judged again, and until then waits_on_you only counts while record_activity_at still equals it.
   waits_on_you INTEGER,
   waiting_judged_at INTEGER,
+  -- Codex reports whole seconds. Its observed turn id distinguishes turns completed in the same second.
+  waiting_turn_id TEXT,
   -- Background jobs (shells, subagents) its record showed started and not yet ended when last read, as JSON (a
   -- BackgroundJob list); null: none. The count is its length. (Databases from before keep an unused background_jobs.)
   background_job_list TEXT,

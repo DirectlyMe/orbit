@@ -39,7 +39,7 @@ describe('Housekeeping control', () => {
     const panel = await openSettingsSection('General')
     expect(
       within(panel).getByText(
-        'New questions asked in plain text are not detected, so those sessions stay in Recent. Question cards and approvals still show in Needs you.',
+        'Suggested replies are off. New questions in plain text stay in Recent. Question cards and approvals still show in Needs you.',
       ),
     ).toBeInTheDocument()
     fireEvent.click(await trigger())

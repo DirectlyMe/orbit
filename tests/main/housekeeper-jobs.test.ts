@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HousekeeperJobs, MAX_CONCURRENT_CALLS, housekeeperFromSettings } from '../../src/main/housekeeper-jobs'
 import type { Housekeeper, HousekeepingBackend, HousekeepingResult, HousekeepingTask } from '../../src/main/housekeeping'
+import { ContextualReplies } from '../../src/main/housekeeping/contextualReplies'
 import { ConnectorsUnavailableError } from '../../src/main/housekeeping/types'
 import { dbPath } from '../../src/main/paths'
 import { FakeAdapter } from '../../src/main/providers/fake'
@@ -84,6 +85,15 @@ const happy = {
   waiting: { waiting: false },
 }
 
+const askedWaiting = (hk: FakeHousekeeper) =>
+  new Promise<void>((resolve) => {
+    const before = hk.onCall
+    hk.onCall = (task) => {
+      before?.(task)
+      if (task === 'waiting') resolve()
+    }
+  })
+
 describe('HousekeeperJobs', () => {
   it("a run's start queues its title and its completed turn queues the waiting judgment, and nothing else", async () => {
     const hk = new FakeHousekeeper(happy)
@@ -95,6 +105,68 @@ describe('HousekeeperJobs', () => {
     expect(hk.calls[0]!.input).toBe(LONG)
     expect(hk.calls[1]!.input).toContain('<agent_message>\nWe agreed to cap liability at 12 months of fees.\n</agent_message>')
     expect(getRun(db, run.id)).toMatchObject({ title: LONG_TITLE, generatedTitle: 'Redline the vendor MSA', waitsOnYou: false })
+  })
+
+  it('reads no settings or turn state on a thread refresh with no cached hint', () => {
+    const source = vi.fn(() => null)
+    const enabled = vi.fn(() => true)
+    const matches = vi.fn(() => true)
+    const replies = new ContextualReplies(source, enabled)
+    expect(replies.read({ type: 'run', id: 'unused' }, { items: [] }, matches)).toBeUndefined()
+    expect(source).not.toHaveBeenCalled()
+    expect(enabled).not.toHaveBeenCalled()
+    expect(matches).not.toHaveBeenCalled()
+  })
+
+  it('refreshes when a non-waiting turn gets a reply and retires it when another turn starts', async () => {
+    const reply = 'Compare the two caps against the policy.'
+    const hk = new FakeHousekeeper({ ...happy, waiting: { waiting: false, reply } })
+    const { jobs, sup } = setup(hk)
+    const run = await sup.startRun('claude', msg('Review the caps'), { folder: root })
+    const answer = 'The policy leaves one cap unresolved.'
+    finishTurn(run.id, answer)
+    await jobs.idle()
+    const ref = { type: 'run', id: run.id } as const
+    const items = [{ kind: 'assistant', id: 'a', text: answer, at: getRun(db, run.id)!.lastEventAt }] as const
+    expect(jobs.replies.read(ref, { items: [...items] }, () => true)).toEqual({ id: 'a', text: reply })
+    expect(hk.calls).toEqual([{ task: 'waiting', input: expect.stringContaining('<user_request>\nReview the caps\n</user_request>') }])
+    expect(jobBroadcasts()).toBe(1)
+    expect(getRun(db, run.id)?.waitsOnYou).toBe(false)
+    await sup.continueRun(run.id, msg('Use the policy'))
+    await sup.interrupt(run.id)
+    expect(jobs.replies.read(ref, { items: [...items] }, () => true)).toBeUndefined()
+  })
+
+  it('a reply setting change in flight discards the draft while still recording waiting', async () => {
+    let release!: (v: unknown) => void
+    const hk = new FakeHousekeeper({ ...happy, waiting: new Promise((r) => (release = r)) })
+    const asked = askedWaiting(hk)
+    const { jobs, sup } = setup(hk)
+    const run = await sup.startRun('claude', msg('Review the caps'), { folder: root })
+    finishTurn(run.id, 'Which cap should I use?')
+    await asked
+    setSetting(db, 'housekeeping.suggestedReplies', 'off')
+    jobs.replies.clear(false)
+    setSetting(db, 'housekeeping.suggestedReplies', 'on')
+    jobs.replies.clear(false)
+    release({ waiting: true, reply: 'Compare the caps against the policy.' })
+    await jobs.idle()
+    const saved = getRun(db, run.id)!
+    expect(saved.waitsOnYou).toBe(true)
+    expect(jobs.replies.read({ type: 'run', id: run.id }, { items: [
+      { kind: 'assistant', id: 'a', text: 'Which cap should I use?', at: saved.lastEventAt },
+    ] }, () => true)).toBeUndefined()
+  })
+
+  it('when suggestions are off the waiting call omits the request', async () => {
+    setSetting(db, 'housekeeping.suggestedReplies', 'off')
+    const hk = new FakeHousekeeper({ ...happy, waiting: { waiting: true, reply: 'Verify the policy.' } })
+    const { jobs, sup } = setup(hk)
+    const run = await sup.startRun('claude', msg('Review the confidential policy'), { folder: root })
+    finishTurn(run.id, 'Which cap should I use?')
+    await jobs.idle()
+    expect(hk.calls).toEqual([{ task: 'waiting', input: '<reply_disabled/>\n\n<agent_message>\nWhich cap should I use?\n</agent_message>' }])
+    expect(getRun(db, run.id)?.waitsOnYou).toBe(true)
   })
 
   it("spends no model call on the dot's run: no title, no waiting judgment", async () => {
@@ -259,14 +331,6 @@ describe('HousekeeperJobs: a turn that ends waiting on Chad in text', () => {
   const boardRunOf = (runId: string) => listBoardRuns(db).find((l) => l.run.id === runId)!
   const flag = (runId: string) => getRun(db, runId)!.waitsOnYou
   /** Resolves once the housekeeper is asked the waiting task: that judgment is then in flight. */
-  const askedWaiting = (hk: FakeHousekeeper) =>
-    new Promise<void>((resolve) => {
-      const before = hk.onCall
-      hk.onCall = (task) => {
-        before?.(task)
-        if (task === 'waiting') resolve()
-      }
-    })
 
   it('a run judged waiting needs you, and the judgment is broadcast', async () => {
     const hk = new FakeHousekeeper({ ...asking })

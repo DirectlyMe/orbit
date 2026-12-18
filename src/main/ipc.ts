@@ -84,6 +84,7 @@ import { dropWorkFoldersIn, setWorkFolder, workFolderOf } from './store/workFold
 import { acceptSuggestion, dismissSuggestion } from './foryou/ops'
 import { closeChecksOfDoneSessions, closeTodo, createTodo, deleteTodo, listTodos, reopenTodo, setSessionDone, todoSource, undoEvent, updateTodo } from './store/todos'
 import { type ForYouRunner } from './foryou/runner'
+import { SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../shared/housekeeping'
 import type { HousekeeperJobs } from './housekeeper-jobs'
 import { groupSimilar, screenGroup, sendGroup, sendPreview, type TaskGroupsDeps } from './taskGroups'
 import { createTaskGroup, dissolveTaskGroup, getTaskGroup, listTaskGroups, moveTodo, passRate, renameTaskGroup, setTaskGroupExtraFolders, setTaskGroupFolder, TASKS_EXTRA_FOLDERS_KEY, taskExtraFolderDefaults, undoBatch } from './store/taskGroups'
@@ -416,7 +417,7 @@ export function forgetThreadUpdates(contents: Electron.WebContents) {
 export function registerIpc(
   db: DatabaseSync,
   supervisor: RunSupervisor,
-  jobs: Pick<HousekeeperJobs, 'housekeeper' | 'limited'>,
+  jobs: Pick<HousekeeperJobs, 'housekeeper' | 'limited'> & Partial<Pick<HousekeeperJobs, 'replies'>>,
   {
     agents,
     env = Promise.resolve(),
@@ -577,6 +578,7 @@ export function registerIpc(
   // paint, and neither depends on runs.
   early('orbit:settings:get', (_e, key: string) => getSetting(db, key))
   handle('orbit:settings:set', (_e, key: string, value: string) => {
+    if (housekeepingSetting(key) && getSetting(db, key) !== value) jobs.replies?.clear(key !== SUGGESTED_REPLIES_KEY)
     setSetting(db, key, value)
     broadcast({ kind: 'settings', key })
     onSetting?.(key)
@@ -944,6 +946,7 @@ export function registerIpc(
     db,
     supervisor,
     sources: outside.sources,
+    contextualReplies: jobs.replies,
     home: homedir(),
     folderChecks,
     grantFolder,

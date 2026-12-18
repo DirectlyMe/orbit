@@ -39,6 +39,10 @@ export const OBSERVE_PER_SCAN = 50
 export const watchedLastTurn = (history: Pick<ProviderHistory, 'turns' | 'openElsewhere'> | null): ProviderHistoryTurn['status'] | null =>
   history?.openElsewhere ? 'in_progress' : (history?.turns.at(-1)?.status ?? null)
 
+/** Codex's app-server rounds activity down to whole seconds. Its turn id survives later unrelated record writes. */
+const waitingTurnId = (provider: Provider, history: ProviderHistory | null): string | undefined =>
+  provider === 'codex' && watchedLastTurn(history) === 'completed' ? history?.turns.at(-1)?.turnId ?? undefined : undefined
+
 /**
  * The step a record's read stores: while its last turn runs (watchedLastTurn), that turn's latest step with when the
  * turn began, so a card can time it even before it shows a step; the record's step as read otherwise.
@@ -155,6 +159,7 @@ export function applyRecord(db: DatabaseSync, runId: string, history: ProviderHi
     }
     const importedThrough = fresh.reduce<number | null>((mark, { at }) => Math.max(mark ?? 0, at), since)
     const lastTurn = watchedLastTurn(history)
+    const turnId = waitingTurnId(run.provider, history)
     const jobs = recordJobs(history, prev.jobsText)
     const step = stepText(runningStep(history))
     // A continue Orbit could not deliver left the run failed; that stays in view until the record moves on.
@@ -162,6 +167,7 @@ export function applyRecord(db: DatabaseSync, runId: string, history: ProviderHi
     const status = lastTurn === 'in_progress' ? 'running' : keepFailure ? 'failed' : 'idle'
     let changed =
       fresh.length > 0 || prev.lastTurn !== lastTurn || prev.recordActivityAt !== activity || prev.jobsText !== jobs || prev.stepText !== step
+    if (turnId && prev.waitingTurnId && turnId !== prev.waitingTurnId) changed = true
     if (fresh.length > 0 || run.status !== status) {
       setRunStatus(db, runId, status, { allowTerminal: true, ...(fresh.length > 0 ? { hasOutput: true } : {}) })
       changed = true
@@ -175,7 +181,7 @@ export function applyRecord(db: DatabaseSync, runId: string, history: ProviderHi
     if (history?.startedAt) setSessionStarted(db, runId, Date.parse(history.startedAt))
     // The run was last heard from when the record was last written, not when Orbit read it.
     if (activity !== null) stmt(db, 'UPDATE runs SET last_event_at = ? WHERE id = ?').run(activity, runId)
-    setObservedRecord(db, runId, { lastTurn, recordActivityAt: activity, importedThrough, jobsText: jobs, stepText: step })
+    setObservedRecord(db, runId, { lastTurn, recordActivityAt: activity, importedThrough, jobsText: jobs, stepText: step, waitingTurnId: turnId })
     return changed
   })
 }
@@ -188,6 +194,8 @@ export interface ObserveDeps {
    * not read again. Any other provider's records are always read. Default: none.
    */
   listed?: ReadonlySet<Provider>
+  /** A relisted Codex rollout changed without its whole-second listing time moving. */
+  recordMoved?(provider: Provider, nativeRef: string): Promise<boolean>
   /** Only these providers' records are read (a scan of one provider's changes). Default: every provider. */
   providers?: ReadonlySet<Provider>
   /**
@@ -281,7 +289,7 @@ async function observeRuns(
     if (!run?.nativeRef || (deps.providers && !deps.providers.has(run.provider))) return
     const known = recordSignature(db, id)
     const { skip, sig } = listedSkip(deps, run.provider, known?.listedActivity ?? null, known?.sig ?? null)
-    if (skip && !deps.readOnce?.has(id) && !readAnyway(id)) return
+    if (skip && !deps.readOnce?.has(id) && !readAnyway(id) && !(await deps.recordMoved?.(run.provider, run.nativeRef))) return
     let history: ProviderHistory | null
     try {
       history = await deps.readHistory(run.provider, run.nativeRef)
@@ -440,7 +448,7 @@ export async function observeTrackedSessions(db: DatabaseSync, deps: ObserveDeps
   await inBatches(sessions, stopped, async (s) => {
     if (deps.providers && !deps.providers.has(s.provider)) return
     const { skip, sig } = listedSkip(deps, s.provider, s.listedActivity, s.sig)
-    if (skip) return
+    if (skip && !(await deps.recordMoved?.(s.provider, s.nativeRef))) return
     let history: ProviderHistory | null
     try {
       history = await deps.readHistory(s.provider, s.nativeRef)
@@ -455,12 +463,14 @@ export async function observeTrackedSessions(db: DatabaseSync, deps: ObserveDeps
     // A slow read landing after a newer one shows an older record: nothing in it is news.
     if (activity !== null && s.recordActivityAt !== null && activity < s.recordActivityAt) return
     const lastTurn = watchedLastTurn(history)
+    const turnId = waitingTurnId(s.provider, history)
     const awaitingUser = history.awaitingUser === true
     const jobs = recordJobs(history, s.jobsText)
     const step = stepText(runningStep(history))
     deps.read?.add(s.id)
     if (lastTurn !== s.lastTurn || activity !== s.recordActivityAt || awaitingUser !== s.awaitingUser || jobs !== s.jobsText || step !== s.stepText) changed = true
-    setTrackedRecord(db, s.id, { lastTurn, recordActivityAt: activity, awaitingUser, jobsText: jobs, stepText: step, sig })
+    if (turnId && s.waitingTurnId && turnId !== s.waitingTurnId) changed = true
+    setTrackedRecord(db, s.id, { lastTurn, recordActivityAt: activity, awaitingUser, jobsText: jobs, stepText: step, sig, waitingTurnId: turnId })
     // A fresh history: its completed turns since Tasks' mark are queued (sessions marked done included).
     queueFor(db, deps, s.id, sessionTarget(s), history)
   })

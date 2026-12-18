@@ -2,6 +2,8 @@ import { Button, HStack, HoverTooltip, Input, Text, useHoverTooltip } from '@orb
 import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { contextualReplyText } from '../../shared/contextualReply'
+import { housekeepingSetting } from '../../shared/housekeeping'
 import { errorMessage } from '../../shared/errors'
 import { modelRoute } from '../../shared/models'
 import { runAgent } from '../composer/RunSettings'
@@ -170,6 +172,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
     const read = threadReader(bridge.sessions, sessionRef)
     let asOpened = opened
     let driven = false
+    let hintsInvalidatedAt = 0
     let reading: Map<string, ShellChange> | null = null
     const refresh = async () => {
       refreshRevision.current++
@@ -192,7 +195,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
           const latest = during.get(next.shellsKey)
           setSnapshot((prev) => {
             const shells = keepShells(prev?.data.shells ?? [], latest ? applyShells(next.shells, latest) : next.shells)
-            return { data: { ...next, shells }, revision }
+            return { data: { ...next, shells, ...(revision < hintsInvalidatedAt ? { contextualReply: undefined } : {}) }, revision }
           })
           setLoadError(null)
         } catch (err) {
@@ -226,9 +229,16 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
         return setSnapshot((s) => s && e.key === s.data.shellsKey
           ? { ...s, data: { ...s.data, shells: applyShells(s.data.shells, e) } } : s)
       }
+      // Retire the hint immediately while a record or setting change is being read.
+      if ((e.kind === 'settings' && housekeepingSetting(e.key)) || (e.kind === 'thread' && e.key === key) ||
+        (e.kind === 'sessions' && sessionRef.type === 'run' && e.runIds?.includes(sessionRef.id))) {
+        hintsInvalidatedAt = refreshRevision.current + 1
+        setSnapshot((s) => s?.data.contextualReply ? { ...s, data: { ...s.data, contextualReply: undefined } } : s)
+        return void refresh()
+      }
       // Outside refs can be filed. Observed runs can become replyable as their quiet period passes without a write.
       if (e.kind === 'sessions' && e.runIds && driven && sessionRef.type === 'run' && !e.runIds.includes(sessionRef.id)) return
-      if ((e.kind === 'thread' && e.key === key) || e.kind === 'sessions' || (e.kind === 'outside' && sessionRef.type === 'outside')) void refresh()
+      if (e.kind === 'sessions' || (e.kind === 'outside' && sessionRef.type === 'outside')) void refresh()
     })
     void refresh()
     void bridge.sessions.watch(sessionRef).catch(() => {})
@@ -501,6 +511,13 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       }
     }
   }
+  const hint = data?.contextualReply
+  const hintText = hint?.id === answer?.id && answer ? contextualReplyText(hint?.text) : null
+  const contextualReply = data && answer && hintText && sessionKey(data.ref) === key &&
+    finished && data.reply.mode === 'continue' && !data.reply.unconfirmedLiveReply && !data.thread?.ask &&
+    !data.delivery && !data.approvals.length && !open.length && !data.queued.length && !data.held.length && !shared
+    ? { id: answer.id, text: hintText }
+    : null
   const composerProps: SessionComposerProps | null = !data
     ? null
     : child
@@ -539,9 +556,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
             ...(agent && data.run?.origin === 'orbit' && (shift?.link?.role === 'worker' || !parent || sessionKey(parent) === key) ? { delegationRunId: data.run.id } : {}),
             session: sessionRef,
             answer,
-            suggestFollowUp: finished && data.reply.mode === 'continue' && !data.reply.unconfirmedLiveReply && !data.thread?.ask && !data.delivery &&
-              !data.approvals.length && !open.length && !data.queued.length && !data.held.length &&
-              !shared,
+            contextualReply,
             // Replies still queued or held count too: the one just sent is the first Up recalls.
             prompts: () =>
               threadPrompts(data.thread?.items ?? [], [...data.queued.map((q) => shellsOf(q.id, q.text).text), ...data.held.map((h) => h.text)]),

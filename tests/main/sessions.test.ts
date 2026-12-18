@@ -6,6 +6,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseCodexThread } from '../../src/main/outside/thread/codex'
+import { HousekeeperJobs } from '../../src/main/housekeeper-jobs'
+import type { Housekeeper, HousekeepingTask } from '../../src/main/housekeeping'
 import { COMPRESSED_SUFFIX } from '../../src/main/outside/thread/tail'
 import { acceptMessage, savedIds } from '../../src/main/attachments'
 import { sweepAttachments } from '../../src/main/retention'
@@ -13,7 +15,7 @@ import { attachmentRefsAmong, getOrSetAttachmentRefsSince } from '../../src/main
 import { setBackgroundAccess } from '../../src/main/backgroundAccess'
 import { macOSBlocks, type FolderChecks } from '../../src/main/folderGrant'
 import { fileOutsideSession, runOpenWays, runRows, outsideRows } from '../../src/main/outside/file'
-import { exclusionReason, orbitNativeRefs } from '../../src/main/outside/watcher'
+import { exclusionReason, orbitNativeRefs, SessionWatcher } from '../../src/main/outside/watcher'
 import { setPinned } from '../../src/main/store/board'
 import { sessionCardKey } from '../../src/shared/board'
 import { addRecordUsage } from '../../src/main/store/costs'
@@ -629,6 +631,101 @@ describe('extra folders', () => {
 })
 
 describe('sessionThread', () => {
+  it('loads the housekeeping reply for an Orbit turn and drops it on delivery of another prompt', async () => {
+    const text = 'The rollback path remains untested.'
+    const reply = 'What rollback cases should we verify?'
+    const runCall = vi.fn(async (_task: HousekeepingTask, _input: string) => ({ value: { waiting: false, reply } as never, model: 'fixture', backend: 'codex' as const, ms: 1 }))
+    const hk: Housekeeper = { run: runCall }
+    // The model source returns the same configured backend across reads.
+    const jobs = new HousekeeperJobs(db, () => hk, () => {})
+    const adapter = new FakeAdapter('claude')
+    const supervisor = new RunSupervisor(db, { claude: adapter, codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {}, jobs)
+    const run = await supervisor.startRun('claude', msg('Review the release plan'), { folder })
+    const ref = { type: 'run', id: run.id } as const
+    adapter.emit(run.id, { type: 'message', role: 'assistant', text, final: true })
+    adapter.emit(run.id, { type: 'turn.completed' })
+    await jobs.idle()
+    setThread(run.nativeRef!, { items: [{ kind: 'assistant', id: 'answer', text, at: getRun(db, run.id)!.lastEventAt }] })
+    const view = { ...deps, supervisor, contextualReplies: jobs.replies }
+    expect((await sessionThread(view, ref)).contextualReply).toEqual({ id: 'answer', text: reply })
+    expect(runCall).toHaveBeenCalledOnce()
+    expect(getRun(db, run.id)?.waitsOnYou).toBe(false)
+    expect((await sessionThread({ ...view, contextualReplies: new HousekeeperJobs(db, () => hk, () => {}).replies }, ref)).contextualReply).toBeUndefined()
+    await supervisor.continueRun(run.id, msg('Check interrupted rollbacks'))
+    expect((await sessionThread(view, ref)).contextualReply).toBeUndefined()
+  })
+
+  it('keeps a Codex draft through token counts but drops it on a new turn with identical text', async () => {
+    const ref = '019a0000-0000-7000-8000-0000000000bc'
+    const target = { type: 'outside' as const, id: outsideSession('codex', ref, { quietMs: 0 }) }
+    const hk: Housekeeper = { run: vi.fn() }
+    const { replies } = new HousekeeperJobs(db, () => hk, () => {})
+    const sources = deps.sources.map((s) => s.provider === 'codex' ? { ...s, parseThread: parseCodexThread } : s)
+    const read = async () => (await sessionThread({ ...deps, sources, contextualReplies: replies }, target)).contextualReply
+    const text = 'Two migrations remain.'
+    const event = (type: string, turn_id: string) => ({ type: 'event_msg', payload: { type, turn_id } })
+    const turn = (id: string) => [
+      event('task_started', id),
+      { type: 'response_item', timestamp: new Date(NOW).toISOString(),
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } },
+      event('task_complete', id),
+    ]
+    const lines = [...turn('first'), event('token_count', 'first')]
+    const write = () => writeFileSync(recordOf(ref), lines.map((line) => JSON.stringify(line)).join('\n') + '\n')
+    replies.scope()
+    replies.keep(target, { recordRevision: 'before-token-count', turnId: 'first' }, text, 'Which migrations?')
+    write()
+    expect(await read()).toMatchObject({ text: 'Which migrations?' })
+    lines.push(...turn('second'))
+    write()
+    expect(await read()).toBeUndefined()
+  })
+
+  it('refreshes a non-waiting outside thread and binds the reply to the same file revision', async () => {
+    const nativeRef = '00000000-0000-4000-8000-000000000099'
+    const { id } = upsertExternalSession(db, {
+      provider: 'claude', nativeRef, folder: null, title: null, firstMessage: 'Review the migration', lastActivityAt: NOW, startedIn: 'claude',
+    })
+    setTrackedRecord(db, id, { lastTurn: 'completed', recordActivityAt: NOW, awaitingUser: false, jobsText: null, stepText: null, sig: 's' })
+    const ref = { type: 'outside', id } as const
+    const at = new Date(NOW).toISOString()
+    const answer = { kind: 'assistant', id: 'a', text: 'There are two open migration questions.', at } as const
+    setThread(nativeRef, { items: [answer] })
+    const reply = 'Can you explain the two migration questions?'
+    const runCall = vi.fn(async (_task: HousekeepingTask, _input: string) => ({ value: { waiting: false, reply } as never, model: 'fixture', backend: 'gemini' as const, ms: 1 }))
+    const hk: Housekeeper = { run: runCall }
+    const jobs = new HousekeeperJobs(db, () => hk, () => {})
+    const sources = deps.sources.map((source) => ({
+      ...source,
+      readHistory: async () => ({
+        lastActivityAt: at,
+        precision: 'ms' as const,
+        turns: [{
+          status: 'completed' as const, userText: 'Review the migration', steeredText: 'Focus on the rollback',
+          assistantFinal: answer.text, startedAt: at, endedAt: at,
+        }],
+      }),
+    }))
+    const view = { ...deps, contextualReplies: jobs.replies }
+    const changed = vi.fn(async () => (await sessionThread(view, ref)).contextualReply)
+    const watcher = new SessionWatcher(db, {
+      sources, now: () => NOW, housekeeper: () => hk, replies: jobs.replies, onChange: () => void changed(),
+    })
+    await watcher.scan()
+    await watcher.waitingSettled()
+    expect(runCall).toHaveBeenCalledExactlyOnceWith('waiting', expect.stringContaining('<user_request>\nFocus on the rollback\n</user_request>'), expect.any(Function))
+    expect(runCall.mock.calls[0]![1]).not.toContain('Review the migration')
+    expect(getExternalSession(db, id)?.waitsOnYou).toBe(false)
+    expect(await changed.mock.results.at(-1)?.value).toEqual({ id: 'a', text: reply })
+    const filed = await fileOutsideSession(db, id, { readHistory: sources[0]!.readHistory })
+    const filedRef = { type: 'run', id: filed.id } as const
+    expect((await sessionThread(view, filedRef)).contextualReply).toEqual({ id: 'a', text: reply })
+    // A provider can write another turn in the same activity tick, with the same answer text.
+    setThread(nativeRef, { items: [answer, { kind: 'user', id: 'u', text: 'Try again', at }, { ...answer, id: 'b' }] })
+    expect((await sessionThread(view, filedRef)).contextualReply).toBeUndefined()
+    watcher.dispose()
+  })
+
   it('carries the tool approvals its session waits on where it runs, and then reads Waiting for you', async () => {
     const ref = '00000000-0000-4000-8000-0000000000f1'
     const id = outsideSession('claude', ref)

@@ -211,6 +211,7 @@ export interface TrackedSession {
   title: string
   folder: string | null
   sig: string | null
+  waitingTurnId?: string | null
   listedActivity: number
   recordActivityAt: number | null
   lastTurn: string | null
@@ -225,7 +226,7 @@ export interface TrackedSession {
 export function trackedSessions(db: DatabaseSync, limit: number): TrackedSession[] {
   const rows = stmt(
     db,
-    `SELECT id, provider, native_ref, title, first_message, folder, record_sig, last_activity_at, record_activity_at, last_turn, awaiting_user, background_job_list, session_step FROM external_sessions
+    `SELECT id, provider, native_ref, title, first_message, folder, record_sig, waiting_turn_id, last_activity_at, record_activity_at, last_turn, awaiting_user, background_job_list, session_step FROM external_sessions
      WHERE state = 'new'
      ORDER BY ${OBSERVE_ORDER}
      LIMIT ?`,
@@ -237,6 +238,7 @@ export function trackedSessions(db: DatabaseSync, limit: number): TrackedSession
     first_message: string
     folder: string | null
     record_sig: string | null
+    waiting_turn_id: string | null
     last_activity_at: number
     record_activity_at: number | null
     last_turn: string | null
@@ -251,6 +253,7 @@ export function trackedSessions(db: DatabaseSync, limit: number): TrackedSession
     title: r.title ?? r.first_message,
     folder: r.folder,
     sig: r.record_sig,
+    ...(r.waiting_turn_id !== null ? { waitingTurnId: r.waiting_turn_id } : {}),
     listedActivity: r.last_activity_at,
     recordActivityAt: r.record_activity_at,
     lastTurn: r.last_turn,
@@ -260,15 +263,28 @@ export function trackedSessions(db: DatabaseSync, limit: number): TrackedSession
   }))
 }
 
+/**
+ * Keep a known Codex turn's verdict through later writes to the same turn. When a different turn is observed,
+ * invalidate the judgment even if Codex reports the same activity second. Missing ids keep legacy timestamp behavior.
+ */
+const waitingTurnFields = (turn: string, activity: string, status: string) => `
+  waiting_judged_at = CASE
+    WHEN ${turn} IS NOT NULL AND waiting_turn_id IS NOT NULL AND waiting_turn_id != ${turn} THEN NULL
+    WHEN ${turn} = waiting_turn_id AND last_turn = 'completed' AND ${status} = 'completed' AND waiting_judged_at = record_activity_at
+      THEN ${activity}
+    ELSE waiting_judged_at END,
+  waiting_turn_id = coalesce(${turn}, waiting_turn_id)`
+
 /** What a tracked session's record showed when last read, and the signature it was read at. No stepText: no step. */
 export function setTrackedRecord(
   db: DatabaseSync,
   id: string,
-  r: { lastTurn: string | null; recordActivityAt: number | null; awaitingUser: boolean; jobsText: string | null; stepText?: string | null; sig: string | null },
+  r: { lastTurn: string | null; recordActivityAt: number | null; awaitingUser: boolean; jobsText: string | null; stepText?: string | null; sig: string | null; waitingTurnId?: string | null },
 ): void {
   stmt(
     db,
-    "UPDATE external_sessions SET last_turn = ?, record_activity_at = ?, awaiting_user = ?, background_job_list = ?, session_step = ?, record_sig = ? WHERE id = ? AND state = 'new'",
+    `UPDATE external_sessions SET last_turn = ?1, record_activity_at = ?2, awaiting_user = ?3, background_job_list = ?4,
+      session_step = ?5, record_sig = ?6, ${waitingTurnFields('?8', '?2', '?1')} WHERE id = ?7 AND state = 'new'`,
   ).run(
     r.lastTurn,
     r.recordActivityAt,
@@ -277,6 +293,7 @@ export function setTrackedRecord(
     r.stepText ?? null,
     r.sig,
     id,
+    r.waitingTurnId ?? null,
   )
 }
 
@@ -308,16 +325,19 @@ export function waitingDue(
   db: DatabaseSync,
   since: number,
   limit: number,
-): (Pick<ExternalSession, 'id' | 'provider' | 'nativeRef' | 'runId'> & { recordActivityAt: number })[] {
+): (Pick<ExternalSession, 'id' | 'provider' | 'nativeRef' | 'runId'> & { recordActivityAt: number; turnId?: string })[] {
   const rows = stmt(
     db,
-    `SELECT id, provider, native_ref, run_id, record_activity_at FROM external_sessions es
+    `SELECT id, provider, native_ref, run_id, record_activity_at, waiting_turn_id FROM external_sessions es
      WHERE ${waitingJudgedSql('es')} AND last_turn = 'completed' AND record_activity_at >= ?
        AND waiting_judged_at IS NOT record_activity_at
        AND (marked_done_at IS NULL OR marked_done_at < record_activity_at) AND (state != 'new' OR awaiting_user IS NOT 1)
      ORDER BY record_activity_at DESC, id LIMIT ?`,
-  ).all(since, limit) as { id: string; provider: OutsideSession['provider']; native_ref: string; run_id: string | null; record_activity_at: number }[]
-  return rows.map((r) => ({ id: r.id, provider: r.provider, nativeRef: r.native_ref, runId: r.run_id, recordActivityAt: r.record_activity_at }))
+  ).all(since, limit) as { id: string; provider: OutsideSession['provider']; native_ref: string; run_id: string | null; record_activity_at: number; waiting_turn_id: string | null }[]
+  return rows.map((r) => ({
+    id: r.id, provider: r.provider, nativeRef: r.native_ref, runId: r.run_id, recordActivityAt: r.record_activity_at,
+    ...(r.waiting_turn_id !== null ? { turnId: r.waiting_turn_id } : {}),
+  }))
 }
 
 /**
@@ -325,10 +345,10 @@ export function waitingDue(
  * (waitingJudgedSql) and shows that record with its last turn completed: a judgment landing after a newer read is
  * dropped. True when it was stored.
  */
-export function setWaitingJudgment(db: DatabaseSync, id: string, recordActivityAt: number, waits: boolean): boolean {
+export function setWaitingJudgment(db: DatabaseSync, id: string, recordActivityAt: number, waits: boolean, turnId?: string): boolean {
   const sql = `UPDATE external_sessions AS es SET waits_on_you = ?1, waiting_judged_at = ?2
-     WHERE id = ?3 AND ${waitingJudgedSql('es')} AND record_activity_at = ?2 AND last_turn = 'completed'`
-  return Number(stmt(db, sql).run(waits ? 1 : 0, recordActivityAt, id).changes) === 1
+     WHERE id = ?3 AND ${waitingJudgedSql('es')} AND record_activity_at = ?2 AND last_turn = 'completed' AND waiting_turn_id IS ?4`
+  return Number(stmt(db, sql).run(waits ? 1 : 0, recordActivityAt, id, turnId ?? null).changes) === 1
 }
 
 /**
@@ -357,6 +377,7 @@ export interface ObservedRecord {
   lastTurn: string | null
   recordActivityAt: number | null
   importedThrough: number | null
+  waitingTurnId?: string | null
   /** The background jobs the record showed running, as stored (jobsText); null when none. */
   jobsText: string | null
   /** The latest step of the record's running turn, as stored (stepText); null when none. */
@@ -390,15 +411,16 @@ export function touchFiled(db: DatabaseSync, provider: OutsideSession['provider'
 export function observedRecord(db: DatabaseSync, runId: string): ObservedRecord | null {
   const row = stmt(
     db,
-    "SELECT last_turn, record_activity_at, imported_through, background_job_list, session_step FROM external_sessions WHERE run_id = ? AND state = 'filed' AND driven_at IS NULL",
+    "SELECT last_turn, record_activity_at, imported_through, background_job_list, session_step, waiting_turn_id FROM external_sessions WHERE run_id = ? AND state = 'filed' AND driven_at IS NULL",
   ).get(runId) as
-    | { last_turn: string | null; record_activity_at: number | null; imported_through: number | null; background_job_list: string | null; session_step: string | null }
+    | { last_turn: string | null; record_activity_at: number | null; imported_through: number | null; background_job_list: string | null; session_step: string | null; waiting_turn_id: string | null }
     | undefined
   return row
     ? {
         lastTurn: row.last_turn,
         recordActivityAt: row.record_activity_at,
         importedThrough: row.imported_through,
+        ...(row.waiting_turn_id !== null ? { waitingTurnId: row.waiting_turn_id } : {}),
         jobsText: row.background_job_list,
         stepText: row.session_step,
       }
@@ -409,8 +431,9 @@ export function observedRecord(db: DatabaseSync, runId: string): ObservedRecord 
 export function setObservedRecord(db: DatabaseSync, runId: string, r: Omit<ObservedRecord, 'stepText'> & { stepText?: string | null }): void {
   stmt(
     db,
-    'UPDATE external_sessions SET last_turn = ?, record_activity_at = ?, imported_through = ?, background_job_list = ?, session_step = ? WHERE run_id = ?',
-  ).run(r.lastTurn, r.recordActivityAt, r.importedThrough, r.jobsText, r.stepText ?? null, runId)
+    `UPDATE external_sessions SET last_turn = ?1, record_activity_at = ?2, imported_through = ?3, background_job_list = ?4,
+      session_step = ?5, ${waitingTurnFields('?7', '?2', '?1')} WHERE run_id = ?6`,
+  ).run(r.lastTurn, r.recordActivityAt, r.importedThrough, r.jobsText, r.stepText ?? null, runId, r.waitingTurnId ?? null)
 }
 
 /** A session whose background jobs still count: one the watcher keeps their steps fresh for. */
@@ -588,7 +611,7 @@ export function trackOrbitSession(db: DatabaseSync, runId: string, now = Date.no
       const moved = stmt(
         db,
         `UPDATE OR IGNORE external_sessions SET native_ref = ?, last_turn = NULL, record_activity_at = NULL, imported_through = NULL,
-           background_job_list = NULL, session_step = NULL, record_sig = NULL, desktop_running = NULL, desktop_session_id = NULL, last_activity_at = 0,
+           background_job_list = NULL, session_step = NULL, record_sig = NULL, waiting_turn_id = NULL, desktop_running = NULL, desktop_session_id = NULL, last_activity_at = 0,
            driven_at = coalesce(driven_at, ?)
          WHERE id = ?`,
       ).run(run.native_ref, now, row.id)

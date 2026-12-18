@@ -29,6 +29,7 @@ interface RolloutLine {
   type?: unknown
   timestamp?: unknown
   payload?: {
+    turn_id?: unknown
     type?: unknown
     id?: unknown
     call_id?: unknown
@@ -194,12 +195,14 @@ export function parseCodexThread(lines: RecordLine[]): ParsedThread {
   // Commentary remains visible. Only a final answer in this turn can supply a draft.
   let hasAnswer = false
   let answerComplete: boolean | undefined
+  let completedTurnId: string | undefined
   for (const line of lines) {
     const record = parseJsonObject<RolloutLine>(line.text)
     const p = record?.payload
     if (record?.type === 'event_msg') {
       if (p?.type === 'task_started' || p?.type === 'turn_aborted' || p?.type === 'task_complete') {
         answerComplete = p.type === 'task_complete' && hasAnswer
+        completedTurnId = typeof p.turn_id === 'string' ? p.turn_id : undefined
         hasAnswer = false
       }
       continue
@@ -248,6 +251,11 @@ export function parseCodexThread(lines: RecordLine[]): ParsedThread {
       toolOutputs.push(resultTexts(p.output).join('\n'))
     }
   }
-  return { items, taskCalls, ...(answerComplete !== undefined ? { answerComplete } : {}), ...(toolOutputs.length > 0 ? { toolOutputs } : {}) }
+  return {
+    items, taskCalls,
+    ...(answerComplete !== undefined ? { answerComplete } : {}),
+    ...(answerComplete && completedTurnId ? { completedTurnId } : {}),
+    ...(toolOutputs.length > 0 ? { toolOutputs } : {}),
+  }
 }
 

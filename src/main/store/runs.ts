@@ -322,6 +322,12 @@ export function lastEventSeq(db: DatabaseSync, runId: string): number {
   return (stmt(db, 'SELECT COALESCE(MAX(seq), 0) AS n FROM events WHERE run_id = ?').get(runId) as { n: number }).n
 }
 
+/** A later prompt, answer or turn supersedes a reply hint for this turn. */
+export function hasNewerTurnActivity(db: DatabaseSync, runId: string, endSeq: number): boolean {
+  return stmt(db, `SELECT 1 FROM events WHERE run_id = ? AND seq > ?
+    AND type IN ('message', 'turn.started', 'run.failed') LIMIT 1`).get(runId, endSeq) !== undefined
+}
+
 /**
  * The sequence of the turn.completed event before the one that ended the turn at `uptoSeq` (0 when none): where that
  * turn's own events start, as stored, for a turn whose start Orbit did not see this launch.

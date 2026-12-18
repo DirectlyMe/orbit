@@ -1197,6 +1197,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
         // Filed sessions Orbit only observes are refreshed from their records through these (read only).
         sources,
         housekeeper,
+        replies: housekeeperJobs.replies,
         // Waiting checks share after-turn housekeeping's model-call slots.
         limit: (fn) => housekeeperJobs.limited(fn),
         onChange: () => {

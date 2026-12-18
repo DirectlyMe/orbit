@@ -9,7 +9,6 @@ import {
   claudeProjectsDir,
   findTranscript,
   INTERRUPTED_PREFIX,
-  isOrbitOrigin,
   isPromptEntry,
   machineWritten,
   NextStepQuestion,
@@ -17,6 +16,7 @@ import {
   orbitReplyParts,
   pdfDocumentName,
   peerMessages,
+  queuedPrompt,
   OrbitTurns,
   replyHash,
   textOf,
@@ -69,21 +69,6 @@ function claudeTaskUpdate(name: string, input: unknown): TaskUpdate | null {
   const start = Number.isInteger(args['start']) ? (args['start'] as number) : null
   const done = stepNumbers(args['done'])
   return done.length > 0 || start !== null ? { kind: 'mark', done, start } : null
-}
-
-/**
- * A message sent while a turn ran, which the CLI records only as a `queued_command` attachment, as a user line; null
- * for any other line. It reads as typed when its origin is human, or absent with plain text (machineWritten); Orbit's
- * is marked meta so only orbitReplies can accept it; any other sender is dropped. The line's own meta flag stands.
- */
-function queuedPrompt(e: Entry): Entry | null {
-  const a = e.type === 'attachment' && isRecord(e.attachment) ? e.attachment : null
-  if (a?.['type'] !== 'queued_command' || a['commandMode'] !== 'prompt') return null
-  const origin = a['origin']
-  const fromOrbit = isOrbitOrigin(origin)
-  const typed = origin === undefined ? !machineWritten(textOf(a['prompt'])) : isRecord(origin) && origin['kind'] === 'human'
-  if (!typed && !fromOrbit) return null
-  return { ...e, type: 'user', isMeta: Boolean(e.isMeta || a['isMeta']) || fromOrbit, origin, message: { content: a['prompt'] } }
 }
 
 /** A message in the CLI's queue, with its replyHash for matching the line that takes it. */

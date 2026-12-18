@@ -610,6 +610,7 @@ describe('Claude history', () => {
       prompt('First ask', '2026-12-01T10:00:00.000Z'),
       orphanToolUse('2026-12-01T10:00:02.000Z'),
       orbit('While you work', '2026-12-01T10:00:03.000Z', { form: 'wrapped' }),
+      orbit('Also fix the tests', '2026-12-01T10:00:04.000Z'),
       orphanAnswer('Done both', '2026-12-01T10:00:05.000Z'),
       orbit('', '2026-12-01T10:01:00.000Z', { members: ['Merged one', 'Merged two'] }),
     ].join('\n') + '\n'
@@ -619,6 +620,7 @@ describe('Claude history', () => {
       ['First ask', 'completed'],
       ['Merged one\n\nMerged two', 'in_progress'],
     ])
+    expect(history?.turns.map((t) => t.steeredText)).toEqual(['Also fix the tests', undefined])
   })
 
   it("claude history: a merged line's turn opens with every reply's shell commands, its words after them", async () => {
@@ -640,7 +642,9 @@ describe('Claude history', () => {
     const adapter = projects({ [SESSIONS.tools]: { dir: '-tmp-orbit-fixture', content: working.join('\n') + '\n' } })
     expect((await adapter.readHistory(SESSIONS.tools))?.turns.map((t) => [t.userText, t.status])).toEqual([['First ask', 'in_progress']])
     writeFileSync(join(root, '-tmp-orbit-fixture', `${SESSIONS.tools}.jsonl`), [...working, orphanAnswer('Done both', '2026-12-01T10:00:05.000Z')].join('\n') + '\n')
-    expect((await adapter.readHistory(SESSIONS.tools))?.turns.map((t) => [t.userText, t.status, t.assistantFinal])).toEqual([['First ask', 'completed', 'Done both']])
+    const completed = await adapter.readHistory(SESSIONS.tools)
+    expect(completed?.turns.map((t) => [t.userText, t.status, t.assistantFinal])).toEqual([['First ask', 'completed', 'Done both']])
+    expect(completed?.turns.at(-1)?.steeredText).toBe('While you work')
   })
 
   it('claude history: the rename turn Orbit posted is no turn of the session; the same text from an unverified sender stays', async () => {
@@ -788,7 +792,7 @@ describe('Codex history', () => {
     const [first] = thread.turns as [Json & { items: Json[] }]
     const prompt = first.items[0]!
     const tools = (turn: string, n: number) =>
-      Array.from({ length: n }, (_, i) => ({ type: 'commandExecution', id: `${turn}-cmd-${i}`, command: 'ls', status: 'completed', completedAtMs: 1795716000000 + i }))
+      Array.from({ length: n }, (_, i) => ({ type: 'commandExecution', id: `${turn}-cmd-${i}`, command: 'ls', status: 'completed', completedAtMs: 1741888800000 + i }))
     const answer = (id: string, text: string, at: number) => ({ type: 'agentMessage', id, text, phase: 'final_answer', completedAtMs: at })
     const turns = [
       { ...first, id: 't1', items: [prompt, ...tools('t1', 30), answer('a1', 'First answer', 1741888900000)] },

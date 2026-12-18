@@ -29,12 +29,12 @@ export function HousekeepingPicker({ settings, onSaving }: {
   const options = [...runnable(HOUSEKEEPING_BACKENDS, shown, detected).map((b) => ({ value: b, label: MODEL_NAME[b] })), { value: OFF, label: 'Off' }]
   return (
     <>
-      <SettingRow label="Housekeeping" hint="This model writes session titles and spots questions for Needs you.">
+      <SettingRow label="Housekeeping" hint="This model writes titles, spots questions for Needs you, and may suggest a reply after a turn.">
         <DropdownSelect name="Housekeeping" options={options} value={shown} onValueChange={(next) => write(next, [[HOUSEKEEPING_KEY, next]])} size="xs" hierarchy="secondary" />
       </SettingRow>
       {shown === OFF && (
         <Text variant="body-sm" tone="tertiary">
-          New questions asked in plain text are not detected, so those sessions stay in Recent. Question cards and approvals still show in Needs you.
+          Suggested replies are off. New questions in plain text stay in Recent. Question cards and approvals still show in Needs you.
         </Text>
       )}
       {stale && <StaleNote stale={stale} using={preferred} />}

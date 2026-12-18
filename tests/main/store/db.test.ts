@@ -402,14 +402,14 @@ CREATE TRIGGER session_search_title_upd AFTER UPDATE OF title ON session_titles 
 END;
 `
 
-/** What the DEMO-328 launch added: which goal a run or step was in, and the index on it. */
+/** What the original goal search launch added: which goal a run or step was in, and the index on it. */
 const TOOL_328_ADDITIONS = `
 ALTER TABLE runs ADD COLUMN former_goal_id TEXT;
 ALTER TABLE steps ADD COLUMN former_goal_id TEXT;
 CREATE INDEX idx_runs_goal_line ON runs(coalesce(goal_id, former_goal_id));
 `
 
-/** The goal search index a database last opened before DEMO-328 still has, as schema.sql made it then. */
+/** The goal search index a database last opened before goal search was removed still has, as schema.sql made it then. */
 const GOAL_SEARCH_INDEX = `
 CREATE TABLE search_index (
   id INTEGER PRIMARY KEY,
@@ -595,7 +595,9 @@ function expectGoalEraMigrated(prepare: (db: DatabaseSync) => void): void {
   // Sessions, tasks and what runs own keep every other column.
   // The filed session of a run that was in a goal waits on no one either; the board run's session still does.
   expect(db.prepare('SELECT * FROM external_sessions ORDER BY id').all()).toEqual(
-    without(before.externalSessions, GOAL_SESSION_COLUMNS).map((e) => (e['id'] === 'e-invoices' ? { ...e, waits_on_you: 0 } : e)),
+    without(before.externalSessions, GOAL_SESSION_COLUMNS).map((e) => ({
+      ...e, waiting_turn_id: null, ...(e['id'] === 'e-invoices' ? { waits_on_you: 0 } : {}),
+    })),
   )
   expect(db.prepare("SELECT waits_on_you FROM external_sessions WHERE id = 'e-memo'").get()).toEqual({ waits_on_you: 1 })
   // Their kind (added since) is yours, as every task was before kinds, with no kind_at.
@@ -682,7 +684,7 @@ describe('store', () => {
     expectGoalEraMigrated((old) => {
       old.exec(TOOL_328_ADDITIONS)
       seedGoalEra(old)
-      // As the DEMO-328 launch left them: the run in the done goal back on the board, done, and its step out of the goal;
+      // As the original goal search launch left them: the run in the done goal back on the board, done, and its step out of the goal;
       // the second opinion kept in its goal.
       old.exec("UPDATE runs SET former_goal_id = goal_id, goal_id = NULL, done_at = 5000 WHERE id = 'r-invoices'")
       old.exec("UPDATE steps SET former_goal_id = goal_id, goal_id = NULL WHERE id = 's-invoices'")

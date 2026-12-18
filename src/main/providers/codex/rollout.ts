@@ -184,12 +184,31 @@ export async function rolloutTurnSpans(
 const LINE_TIME_RE = /^\{"timestamp":"([^"]+)"/
 
 /** The lifecycle event a rollout line is, with its time (null when it has none that reads); null for any other line. */
-function lifecycle(line: string): { kind: 'start' | 'end'; at: string | null; aborted: boolean } | null {
+function lifecycle(line: string): { kind: 'start' | 'end'; at: string | null; aborted: boolean; turnId?: string } | null {
   if (!line.includes('task_') && !line.includes('turn_aborted')) return null
-  const o = parseJsonObject<{ type?: unknown; timestamp?: unknown; payload?: { type?: unknown } }>(line)
+  const o = parseJsonObject<{ type?: unknown; timestamp?: unknown; payload?: { type?: unknown; turn_id?: unknown } }>(line)
   const type = eventType(o)
   const kind = type === null ? undefined : LIFECYCLE[type]
-  return kind ? { kind, at: isoAt(o!.timestamp), aborted: type === 'turn_aborted' } : null
+  const id = o?.payload?.turn_id
+  return kind ? { kind, at: isoAt(o!.timestamp), aborted: type === 'turn_aborted', ...(typeof id === 'string' ? { turnId: id } : {}) } : null
+}
+
+/** Identify the newest turn boundary without an app-server read. Its offset is stable while the rollout appends. */
+export async function rolloutTurnMarker(path: string): Promise<{
+  key: string; turnId?: string; completed: boolean
+} | undefined> {
+  if (isCompressedRecord(path)) return
+  const tail = await readTailLines(path, 32 * 1024)
+  const lines = tail?.lines ?? []
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const { text, offset } = lines[i]!
+    const marker = lifecycle(text)
+    if (marker) return {
+      key: `${offset}:${marker.kind}:${marker.aborted}:${marker.at ?? ''}:${marker.turnId ?? ''}`,
+      turnId: marker.turnId,
+      completed: marker.kind === 'end' && !marker.aborted,
+    }
+  }
 }
 
 /** The type of the `event_msg` a parsed rollout line holds; null for any other line. */

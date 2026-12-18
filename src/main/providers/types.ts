@@ -102,6 +102,8 @@ export interface ProviderHistoryTurn {
   turnId?: string | null
   /** The prompt; null when the record no longer shows it (outside the read window, or items not loaded). */
   userText: string | null
+  /** Latest reply delivered into this already running turn, when recorded separately from its opening prompt. */
+  steeredText?: string
   status: 'completed' | 'in_progress' | 'interrupted' | 'failed'
   /** The final assistant answer of a completed turn; null otherwise. */
   assistantFinal: string | null

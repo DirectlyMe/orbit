@@ -124,7 +124,7 @@ function fakeBridge(first: SessionThread) {
 const showFolders = (t: SessionThread, ref: SessionRef = t.ref) => {
   const f = fakeBridge(t)
   Object.assign(f.fake.sessions, {
-    folders: vi.fn(async () => ['/Users/me/work/harbor', '/Users/me/work/sample']),
+    folders: vi.fn(async () => ['/Users/me/work/harbor', '/Users/me/work/cypress']),
     chooseFolder: vi.fn(async () => null),
     setExtraFolders: vi.fn(async (_ref: SessionRef, folders: string[]) => folders),
   })
@@ -167,18 +167,19 @@ function stubScroller(scroller: HTMLElement, size: { scrollHeight: number; clien
 }
 
 describe('ThreadView', () => {
-  describe('follow-up suggestions', () => {
+  describe('contextual replies', () => {
+    const suggested = 'Compare the rollback and packaging checks before release.'
     const finished = (over: Partial<SessionThread> = {}) => thread({
       thread: { items: [
         { kind: 'user', id: 'u', text: 'Check the release script', at: null },
         { kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null },
       ] },
+      contextualReply: { id: 'a', text: suggested },
       ...over,
     })
     const message = { name: 'Message' }
-    const suggested = 'Could you review the release checklist?'
 
-    it.each(['claude', 'codex', 'gemini', 'dot'] as const)('lets a %s reply be edited before sending', async (provider) => {
+    it.each(['claude', 'codex', 'gemini'] as const)('lets a %s reply be edited before sending', async (provider) => {
       const { fake } = show(finished({ provider, run: null, ref: OUTSIDE_REF, answerComplete: true }))
       expect(await screen.findByText(suggested)).toBeVisible()
       const box = screen.getByRole('combobox', message)
@@ -197,6 +198,7 @@ describe('ThreadView', () => {
       const topic = 'the release checklist for packaging desktop builds and testing updates on supported Macs'
       const prompt = `Could you review ${topic}?`
       const { fake } = show(finished({
+        contextualReply: { id: 'a', text: prompt },
         thread: { items: [{ kind: 'assistant', id: 'a', text: `I can review ${topic}.`, at: null }] },
       }))
       const suggestion = await screen.findByText(prompt)
@@ -268,7 +270,7 @@ describe('ThreadView', () => {
       expect(fireEvent.keyDown(box, { key: 'Escape' })).toBe(false)
       expect(screen.queryByText(suggested)).toBeNull()
       fireEvent.keyDown(box, { key: 'Enter' })
-      set(finished({ thread: { items: [{ kind: 'assistant', id: 'b', text: 'I can draft a welcome email.', at: null }] } }))
+      set(finished({ contextualReply: { id: 'b', text: 'Could you draft a welcome email?' }, thread: { items: [{ kind: 'assistant', id: 'b', text: 'I can draft a welcome email.', at: null }] } }))
       act(() => emit({ kind: 'thread', key: 'run:r1' }))
       await screen.findByText('Could you draft a welcome email?')
       fireEvent.keyDown(box, { key: 'ArrowRight' })
@@ -276,26 +278,39 @@ describe('ThreadView', () => {
       expect(fake.sessions.reply).not.toHaveBeenCalled()
     })
 
-    it('hides the old suggestion while the refreshed prompt is being checked', async () => {
-      const { set, emit, fake, view } = show(finished())
-      await screen.findByText(suggested)
-      // Leave the recalculation pending so Enter is tested before the idle callback could clear the old result.
-      vi.stubGlobal('requestIdleCallback', vi.fn(() => 1))
-      vi.stubGlobal('cancelIdleCallback', vi.fn())
-      try {
-        set(finished({ thread: { items: [
-          { kind: 'user', id: 'u', text: suggested, at: null },
-          { kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null },
-        ] } }))
-        act(() => emit({ kind: 'thread', key: 'run:r1' }))
-        const posted = await within(screen.getByRole('list', { name: 'Thread' })).findByText(suggested)
-        expect(screen.queryAllByText(suggested)).toEqual([posted])
-        fireEvent.keyDown(screen.getByRole('combobox', message), { key: 'Enter' })
-        expect(fake.sessions.reply).not.toHaveBeenCalled()
-      } finally {
-        view.unmount()
-        vi.unstubAllGlobals()
+    it('shows no template for old records and rejects stale or malformed replies', async () => {
+      const { set, emit, fake } = show(finished({ contextualReply: undefined }))
+      const box = await screen.findByRole('combobox', message)
+      expect(screen.queryByText(suggested)).toBeNull()
+      expect(screen.queryByText('Could you review the release checklist?')).toBeNull()
+      for (const hint of [
+        { id: 'old-answer', text: suggested },
+        { id: 'a', text: '/deploy' },
+        { id: 'a', text: 'Review packaging.\nDeploy now.' },
+      ]) {
+        set(finished({ contextualReply: hint }))
+        await act(async () => emit({ kind: 'thread', key: 'run:r1' }))
+        expect(box).not.toHaveAttribute('aria-description')
+        fireEvent.keyDown(box, { key: 'Enter' })
       }
+      expect(fake.sessions.reply).not.toHaveBeenCalled()
+      set(finished())
+      act(() => emit({ kind: 'sessions' }))
+      expect(await screen.findByText(suggested)).toBeVisible()
+    })
+
+    it('retires the hint on a setting change before the refreshed thread arrives', async () => {
+      const { fake, emit } = show(finished())
+      await screen.findByText(suggested)
+      const reply = deferred<SessionThread>()
+      fake.sessions.thread.mockReturnValueOnce(reply.promise)
+      act(() => emit({ kind: 'settings', key: 'housekeeping.suggestedReplies' }))
+      const box = screen.getByRole('combobox', message)
+      expect(screen.queryByText(suggested)).toBeNull()
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(fake.sessions.reply).not.toHaveBeenCalled()
+      await act(async () => reply.resolve(finished({ contextualReply: undefined })))
+      expect(screen.queryByText(suggested)).toBeNull()
     })
 
     it('does not accept a suggestion while a file is being read or attached', async () => {
@@ -512,10 +527,10 @@ describe('ThreadView', () => {
   })
 
   it('a session with extra folders shows +N after the folder name, every folder in the hover title', async () => {
-    show(thread({ extraFolders: ['~/work/orbit', '~/work/sample'] }))
+    show(thread({ extraFolders: ['~/work/orbit', '~/work/cypress'] }))
     const header = (await screen.findByRole('heading', { name: 'Tidy the release script' })).closest('header')!
     const label = header.querySelector('[title^="~/work/harbor"]')!
-    expect(label).toHaveAttribute('title', '~/work/harbor\n~/work/orbit\n~/work/sample')
+    expect(label).toHaveAttribute('title', '~/work/harbor\n~/work/orbit\n~/work/cypress')
     expect(label).toHaveTextContent(/^· harbor \+2$/)
   })
 
@@ -525,10 +540,10 @@ describe('ThreadView', () => {
     expect(within(list).getByRole('listitem')).toHaveAttribute('title', '/Users/me/work/orbit')
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add folder' }))
-    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'section' })).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('menuitem', { name: 'section' }))
-    await waitFor(() => expect(fake.sessions.setExtraFolders).toHaveBeenCalledWith(RUN_REF, ['/Users/me/work/orbit', '/Users/me/work/sample']))
-    await waitFor(() => expect(within(list).getAllByRole('listitem').map((c) => c.textContent)).toEqual(['orbit', 'section']))
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'cypress' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'cypress' }))
+    await waitFor(() => expect(fake.sessions.setExtraFolders).toHaveBeenCalledWith(RUN_REF, ['/Users/me/work/orbit', '/Users/me/work/cypress']))
+    await waitFor(() => expect(within(list).getAllByRole('listitem').map((c) => c.textContent)).toEqual(['orbit', 'cypress']))
   })
 
   it('a session Orbit does not run offers no Add folder', async () => {
@@ -2719,9 +2734,12 @@ describe("ThreadView: a session's unsent reply", () => {
     const { box, open, emit, set, fake } = showSessions(new Map())
     const sent = deferred<SessionRef>()
     fake.sessions.reply.mockReturnValueOnce(sent.promise)
-    set(thread({ thread: { items: [{ kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null }] } }))
-    act(() => emit({ kind: 'thread', key: 'run:r1' }))
     const suggested = 'Could you review the release checklist?'
+    set(thread({
+      contextualReply: { id: 'a', text: suggested },
+      thread: { items: [{ kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null }] },
+    }))
+    act(() => emit({ kind: 'thread', key: 'run:r1' }))
     await screen.findByText(suggested)
     fireEvent.change(await box(), { target: { value: 'Check the other items.' } })
     fireEvent.keyDown(await box(), { key: 'Enter' })
@@ -2737,6 +2755,7 @@ describe("ThreadView: a session's unsent reply", () => {
     const drafts: Drafts = new Map()
     const { box, open, emit, set, fake, view } = showSessions(drafts)
     const initial = thread({
+      contextualReply: { id: 'a', text: 'Could you review the release checklist?' },
       thread: { items: [{ kind: 'assistant', id: 'a', text: 'I can review the release checklist.', at: null }] },
       reply: { mode: 'continue', message: 'Sends into the live Claude session' },
     })
@@ -2757,6 +2776,7 @@ describe("ThreadView: a session's unsent reply", () => {
 
     const other = thread({
       ref: OTHER, run: null, answerComplete: true,
+      contextualReply: { id: 'b', text: 'Could you draft a welcome email?' },
       thread: { items: [{ kind: 'assistant', id: 'b', text: 'I can draft a welcome email.', at: null }] },
     })
     view.rerender(<div />)
@@ -2778,6 +2798,7 @@ describe("ThreadView: a session's unsent reply", () => {
 
     set({
       ...initial,
+      contextualReply: { id: 'c', text: 'Could you verify the update flow?' },
       thread: { items: [{ kind: 'assistant', id: 'c', text: 'I can verify the update flow.', at: null }] },
     })
     act(() => emit({ kind: 'thread', key: 'run:r1' }))
@@ -2936,14 +2957,14 @@ describe('ThreadView: a new session in this card', () => {
 
   it("a new child session starts with the top session's extra folders", async () => {
     const { extra } = showWithParent()
-    extra.childDefaults.mockResolvedValueOnce({ ...(await extra.childDefaults(TOP)), extraFolders: ['/Users/me/work/sample'] })
+    extra.childDefaults.mockResolvedValueOnce({ ...(await extra.childDefaults(TOP)), extraFolders: ['/Users/me/work/cypress'] })
     extra.childDefaults.mockClear()
     fireEvent.click(await screen.findByRole('button', { name: 'New child session' }))
     await screen.findByText('New child session in this card')
-    expect(within(screen.getByRole('list', { name: 'Extra folders' })).getByRole('listitem')).toHaveTextContent('section')
+    expect(within(screen.getByRole('list', { name: 'Extra folders' })).getByRole('listitem')).toHaveTextContent('cypress')
     fireEvent.change(screen.getByRole('combobox', { name: 'Message' }), { target: { value: 'Carry on there' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(extra.start).toHaveBeenCalledWith(expect.objectContaining({ text: 'Carry on there', extraFolders: ['/Users/me/work/sample'] })))
+    await waitFor(() => expect(extra.start).toHaveBeenCalledWith(expect.objectContaining({ text: 'Carry on there', extraFolders: ['/Users/me/work/cypress'] })))
   })
 
   it('/clear opens a Fresh new child session in this card; on no card it is not offered', async () => {

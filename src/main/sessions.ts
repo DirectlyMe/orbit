@@ -35,14 +35,15 @@ import { withDeadline } from './timeout'
 import { costField, fileOutsideSession, gitField, openWays, runOpenWays, runStep, sessionRefKey, ticketsField } from './outside/file'
 import { folderFields, workFolderField } from './outside/worktree'
 import type { SessionSource } from './outside/sources/types'
-import { readThreadRecord, type ThreadRecord } from './outside/thread/tail'
+import type { ContextualReplies } from './housekeeping/contextualReplies'
+import { readThreadRecord, threadRecordRevision, type ThreadRecord } from './outside/thread/tail'
 import { WriterHeldError, type DeliveryGuard } from './providers/types'
 import { DOT_NOT_CONNECTED } from './providers/dot/adapter'
 import { noteAttachmentRefs } from './store/attachmentRefs'
 import { iso } from './store/db'
 import { externalSessionOfRun, getExternalSession, outsideWaitsOnChad, setClaudeRunning } from './store/external'
 import type { ExternalSession } from './store/external'
-import { appendEvent, dotRunOf, getRun, listOpenPendingForRun, openDeliveryMessage, recentUserMessages, runInstruction, runNotices, runTurnStep, setRunExtraFolders, type SentMessage } from './store/runs'
+import { appendEvent, dotRunOf, getRun, hasNewerTurnActivity, listOpenPendingForRun, openDeliveryMessage, recentUserMessages, runInstruction, runNotices, runTurnStep, setRunExtraFolders, type SentMessage } from './store/runs'
 import { usableExtraFolders, validateExtraFolders } from './extraFolders'
 import { gitProgressOf } from './store/gitProgress'
 import { runCardKey, setPinned } from './store/board'
@@ -62,6 +63,7 @@ export interface SessionsDeps {
   supervisor: Pick<RunSupervisor, 'startRun' | 'continueRun' | 'readHistory'> &
     Partial<Pick<RunSupervisor, 'checkMessage' | 'checkSideLaunch' | 'terminalHolds' | 'appHolds' | 'extraFoldersChanged' | 'folderChangeBusy'>>
   sources: SessionSource[]
+  contextualReplies?: ContextualReplies
   /** The home folder, for folders shown from ~. */
   home: string
   now?: () => number
@@ -809,7 +811,7 @@ export class HeldElsewhereError extends Error {
 }
 
 /**
- * Whether run `run`'s next turn goes on where Orbit does not run it (DEMO-376: an agent's send or wait): replies
+ * Whether run `run`'s next turn goes on where Orbit does not run it (an agent's send or wait): replies
  * already held for its session go first, Orbit's terminal holds it, a live process outside Orbit holds the Claude
  * session it was filed from (as last read), or the Codex app holds its thread.
  */
@@ -1124,6 +1126,14 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
   // Orbit's events are read only while it drives that turn and the run's record does not already say. It shows exactly
   // while the header says Working: never while something waits on Chad, nor for an observed turn that stopped where it ran.
   const step = status === WORKING ? runStep(run, working && !run.outside?.step ? runTurnStep(db, run.id) : null) : undefined
+  const observed = isObserved(run)
+  const answerComplete = observed
+    ? completedOutsideAnswer(record, run.outside.lastTurn, run.outside.recordActivityAt)
+    : (run.status === 'idle' || run.status === 'completed') && record?.answerComplete !== false
+  const contextualReply = answerComplete && (observed
+    ? own && outsideContextualReply(deps, own, record, thread)
+    : deps.contextualReplies?.read({ type: 'run', id: run.id }, thread,
+      (turn) => 'endSeq' in turn && !hasNewerTurnActivity(db, run.id, turn.endSeq)))
   return {
     ref: { type: 'run', id: run.id },
     provider: run.provider,
@@ -1134,10 +1144,9 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
     ...(await workFolderField(folder, at, home, access)),
     status,
     working,
-    answerComplete: isObserved(run)
-      ? completedOutsideAnswer(record, run.outside.lastTurn, run.outside.recordActivityAt)
-      : (run.status === 'idle' || run.status === 'completed') && record?.answerComplete !== false,
+    answerComplete,
     ...(step ? { step } : {}),
+    ...(contextualReply ? { contextualReply } : {}),
     stoppable: traits.stoppable,
     shell: traits.shell,
     thread,
@@ -1170,6 +1179,16 @@ function undeliveredField(db: DatabaseSync, runId: string): { delivery?: Undeliv
   return { delivery: { seq, text: message?.text ?? event.text, images: message?.images ?? [], canResend: event.resend !== 'none' } }
 }
 
+function outsideContextualReply(deps: SessionsDeps, s: ExternalSession, record: ThreadRecord | null, thread: Thread | null) {
+  const revision = threadRecordRevision(record)
+  if (!revision || s.lastTurn !== 'completed') return
+  return deps.contextualReplies?.read({ type: 'outside', id: s.id }, thread,
+    // Codex can append token counts after completion without changing the answer or the turn.
+    (turn) => 'recordRevision' in turn && (turn.turnId && record?.completedTurnId
+      ? turn.turnId === record.completedTurnId
+      : turn.recordRevision === revision))
+}
+
 /**
  * What the thread view shows for one session. An outside session already filed (replied to) shows as its run, with
  * the run's ref, so the view moves to it. Rejects an unknown session. `opened` when Chad opened the view himself just
@@ -1192,6 +1211,8 @@ export async function sessionThread(deps: SessionsDeps, ref: SessionRef, { opene
   const approvals = deps.approvals?.forSession(s.provider, s.nativeRef) ?? []
   const { thread, queued } = queuedOf(record?.thread ?? null, takesQueued(s), () => deps.deliveries?.sentTo(sessionKey(ref)) ?? [])
   const status = outsideStatus(s, approvals.length > 0, now)
+  const answerComplete = completedOutsideAnswer(record, s.lastTurn, iso(s.recordActivityAt))
+  const contextualReply = answerComplete ? outsideContextualReply(deps, s, record, thread) : undefined
   const view: SessionThread = {
     ref,
     provider: s.provider,
@@ -1202,7 +1223,8 @@ export async function sessionThread(deps: SessionsDeps, ref: SessionRef, { opene
     ...(await workFolderField(s.folder, at, deps.home, access)),
     status,
     working: false,
-    answerComplete: completedOutsideAnswer(record, s.lastTurn, iso(s.recordActivityAt)),
+    answerComplete,
+    ...(contextualReply ? { contextualReply } : {}),
     // While its header says Working (its record's last turn runs live, waiting on no one), the step its card shows.
     ...(s.step && status === WORKING ? { step: s.step } : {}),
     stoppable: PROVIDER_TRAITS[s.provider].stoppable,
