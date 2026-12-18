@@ -18,12 +18,12 @@
     };
     100000000000000000000002 = {
       isa = XCConfigurationList;
-      buildConfigurations = (100000000000000000000005);
+      buildConfigurations = (100000000000000000000005, 100000000000000000000012);
       defaultConfigurationName = Debug;
     };
     100000000000000000000003 = {
       isa = PBXGroup;
-      children = (100000000000000000000006, 100000000000000000000007, 200000000000000000000002, 200000000000000000000003);
+      children = (100000000000000000000006, 100000000000000000000007, 200000000000000000000002, 200000000000000000000003, 100000000000000000000014, 100000000000000000000018);
       sourceTree = "<group>";
     };
     100000000000000000000004 = {
@@ -40,13 +40,10 @@
     };
     100000000000000000000005 = {
       isa = XCBuildConfiguration;
+      baseConfigurationReference = 100000000000000000000015;
       name = Debug;
       buildSettings = {
-        SDKROOT = iphoneos;
-        IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-        SWIFT_VERSION = 6.0;
         SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-        CLANG_ENABLE_MODULES = YES;
       };
     };
     100000000000000000000006 = {
@@ -62,7 +59,7 @@
     };
     100000000000000000000008 = {
       isa = XCConfigurationList;
-      buildConfigurations = (100000000000000000000010);
+      buildConfigurations = (100000000000000000000010, 100000000000000000000013);
       defaultConfigurationName = Debug;
     };
     100000000000000000000009 = {
@@ -74,36 +71,64 @@
     100000000000000000000011 = {
       isa = PBXResourcesBuildPhase;
       buildActionMask = 2147483647;
-      files = ();
+      files = (100000000000000000000019);
       runOnlyForDeploymentPostprocessing = 0;
     };
     100000000000000000000010 = {
       isa = XCBuildConfiguration;
+      baseConfigurationReference = 100000000000000000000016;
       name = Debug;
+      buildSettings = {};
+    };
+    100000000000000000000012 = {
+      isa = XCBuildConfiguration;
+      baseConfigurationReference = 100000000000000000000015;
+      name = Release;
       buildSettings = {
-        ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-        CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 1;
-        GENERATE_INFOPLIST_FILE = YES;
-        INFOPLIST_KEY_CFBundleDisplayName = "Orbit Mobile";
-        INFOPLIST_KEY_NSSupportsLiveActivities = YES;
-        INFOPLIST_FILE = "Refresh-Info.plist";
-        INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing code displayed on your Mac.";
-        INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your Mac session and confirm command decisions.";
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to Orbit on your Mac over Wi-Fi.";
-        INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record your voice when you choose to dictate a message. Audio stays on this iPhone.";
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe your voice into draft text on this iPhone.";
-        INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-        MARKETING_VERSION = 0.1;
-        OTHER_LDFLAGS = ("$(PROJECT_DIR)/libtailcat_ios.a", "-lresolv", "-framework", CoreFoundation, "-framework", Security);
-        PRODUCT_BUNDLE_IDENTIFIER = com.jinkxed.orbit.mobile.pilot;
-        PRODUCT_NAME = OrbitMobile;
-        SUPPORTED_PLATFORMS = iphoneos;
-        SUPPORTS_MACCATALYST = NO;
-        SWIFT_INCLUDE_PATHS = "\"$(PROJECT_DIR)/include\"";
-        TARGETED_DEVICE_FAMILY = 1;
+        DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+        SWIFT_COMPILATION_MODE = wholemodule;
+        SWIFT_OPTIMIZATION_LEVEL = "-O";
       };
+    };
+    100000000000000000000013 = {
+      isa = XCBuildConfiguration;
+      baseConfigurationReference = 100000000000000000000016;
+      name = Release;
+      buildSettings = {};
+    };
+    100000000000000000000014 = {
+      isa = PBXGroup;
+      children = (100000000000000000000015, 100000000000000000000016, 100000000000000000000017);
+      path = Config;
+      sourceTree = "<group>";
+    };
+    100000000000000000000015 = {
+      isa = PBXFileReference;
+      lastKnownFileType = text.xcconfig;
+      path = Project.xcconfig;
+      sourceTree = "<group>";
+    };
+    100000000000000000000016 = {
+      isa = PBXFileReference;
+      lastKnownFileType = text.xcconfig;
+      path = App.xcconfig;
+      sourceTree = "<group>";
+    };
+    100000000000000000000017 = {
+      isa = PBXFileReference;
+      lastKnownFileType = text.xcconfig;
+      path = Activity.xcconfig;
+      sourceTree = "<group>";
+    };
+    100000000000000000000018 = {
+      isa = PBXFileReference;
+      lastKnownFileType = text.xml;
+      path = PrivacyInfo.xcprivacy;
+      sourceTree = "<group>";
+    };
+    100000000000000000000019 = {
+      isa = PBXBuildFile;
+      fileRef = 100000000000000000000018;
     };
     200000000000000000000001 = {
       isa = PBXNativeTarget;
@@ -143,7 +168,7 @@
     };
     200000000000000000000006 = {
       isa = XCConfigurationList;
-      buildConfigurations = (200000000000000000000009);
+      buildConfigurations = (200000000000000000000009, 200000000000000000000010);
       defaultConfigurationName = Debug;
     };
     200000000000000000000007 = {
@@ -159,20 +184,15 @@
     };
     200000000000000000000009 = {
       isa = XCBuildConfiguration;
+      baseConfigurationReference = 100000000000000000000017;
       name = Debug;
-      buildSettings = {
-        CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 1;
-        GENERATE_INFOPLIST_FILE = YES;
-        INFOPLIST_FILE = "Widget-Info.plist";
-        APPLICATION_EXTENSION_API_ONLY = YES;
-        MARKETING_VERSION = 0.1;
-        PRODUCT_BUNDLE_IDENTIFIER = com.jinkxed.orbit.mobile.pilot.activity;
-        PRODUCT_NAME = OrbitActivity;
-        SKIP_INSTALL = YES;
-        SUPPORTED_PLATFORMS = iphoneos;
-        TARGETED_DEVICE_FAMILY = 1;
-      };
+      buildSettings = {};
+    };
+    200000000000000000000010 = {
+      isa = XCBuildConfiguration;
+      baseConfigurationReference = 100000000000000000000017;
+      name = Release;
+      buildSettings = {};
     };
   };
   rootObject = 100000000000000000000001;

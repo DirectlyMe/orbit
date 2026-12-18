@@ -44,6 +44,8 @@ struct HomeBrowsing {
     var expandedFamilies: Set<Data> = []
 }
 
+private let aiSharingNotice = "Your Mac can send messages, files and project context to OpenAI, Anthropic, Google or OpenRouter and its model providers. Delegated work can reach more than one provider. Their privacy policies apply."
+
 struct MobileRoot: View {
     @Environment(\.orbitTheme) private var theme
     let device: Device
@@ -55,6 +57,7 @@ struct MobileRoot: View {
     @Binding var colorTheme: String
 
     var body: some View {
+        @Bindable var device = device
         VStack(spacing: 0) {
             if !device.online {
                 HStack {
@@ -109,6 +112,12 @@ struct MobileRoot: View {
         .background(theme.canvas.ignoresSafeArea())
         .tint(theme.accent)
         .disabled(showingSettings || explore != nil || alerts.unavailable)
+        .alert("Allow sharing with AI services?", isPresented: $device.showingAIConsent) {
+            Button("Allow") { device.allowsAISharing = true }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text(aiSharingNotice + "\n\nAllow, then repeat your action to send. You can change this in Settings.")
+        }
         .alert("This session is no longer available.", isPresented: $alerts.unavailable) {
             Button("OK", role: .cancel) {}
         }
@@ -231,6 +240,7 @@ private struct MobileSettings: View {
     }
 
     var body: some View {
+        @Bindable var device = device
         NavigationStack {
             Form {
                 Section("Appearance") {
@@ -247,6 +257,16 @@ private struct MobileSettings: View {
                             .accessibilityIdentifier("settings.updates")
                     }.listRowBackground(theme.surface)
                 }
+                Section {
+                    Toggle("Allow sharing with AI services", isOn: $device.allowsAISharing)
+                        .accessibilityIdentifier("settings.aiSharing")
+                    Link("Privacy policy", destination: URL(string: "https://jinkxed.github.io/orbit/#iphone-privacy")!)
+                        .accessibilityIdentifier("settings.privacy")
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    Text(aiSharingNotice + " Turning this off affects future sends from this iPhone.")
+                }.listRowBackground(theme.surface)
                 Section("Connection") {
                     LabeledContent("Status", value: connectionStatus)
                         .foregroundStyle(theme.primary)

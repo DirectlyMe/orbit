@@ -12,7 +12,7 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
   const bin = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources'), 'bin')
   if (!existsSync(join(bin, 'orbit-mobile')) || !existsSync(join(bin, 'orbit-pairing'))) return
   const host = new MobileHost(deps, safeStorage, pairing => mobilePipe(bin, pairing), () => {
-    void dialog.showMessageBox({ message: 'Orbit Mobile couldn’t connect', detail: 'Check the network, Keychain and selected session. Try again in Settings → Mobile.' })
+    void dialog.showMessageBox({ message: 'Couldn’t connect to your iPhone', detail: 'Check the network, Keychain and selected session. Try again in Settings → Mobile.' })
   }, changed)
   host.start()
 
@@ -72,7 +72,7 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
     const state = host.state
     const shown = host.revision
     const click = (action: MobileAction) => () => {
-      void act(action, shown).catch(() => dialog.showErrorBox('Orbit Mobile', action === 'revoke'
+      void act(action, shown).catch(() => dialog.showErrorBox('iPhone pairing', action === 'revoke'
         ? 'Could not remove the saved pairing. Try revoking access again before restarting Orbit.'
         : 'Could not open pairing. Try again in Settings → Mobile.'))
     }
@@ -112,7 +112,7 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
   }
   return {
     status, act,
-    item: (): MenuItemConstructorOptions => ({ label: 'Orbit Mobile', submenu: submenu() }),
+    item: (): MenuItemConstructorOptions => ({ label: 'Orbit for iPhone', submenu: submenu() }),
     stop: () => host.stop(),
   }
 }

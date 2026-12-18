@@ -25,6 +25,7 @@ it('shares native consent and cancellation across Settings and the menu and igno
   expect(mobileMenu(deps, changed)).toBeUndefined()
   writeFileSync(join(bin, 'orbit-pairing'), '')
   const mobile = mobileMenu(deps, changed)!
+  expect(mobile.item().label).toBe('Orbit for iPhone')
   const consent = deferred<{ response: number }>()
   const vault = deferred<boolean>()
   encryption.mockReturnValue(vault.promise)

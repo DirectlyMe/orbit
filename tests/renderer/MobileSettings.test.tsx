@@ -25,6 +25,12 @@ it.each(['session', 'home'] as const)('shows the paired scope and handles revoca
   expect(await button('Revoke access')).toBeEnabled()
 })
 
+it('points to Orbit by name when pairing an iPhone', async () => {
+  render(<MobileSettings bridge={createFixtureBridge({ mobile: 'off' })} />)
+  expect(await button('Pair iPhone')).toBeEnabled()
+  expect(screen.getByText(/Open Orbit on your iPhone/)).toBeInTheDocument()
+})
+
 it('explains a build without helpers and offers no inoperative buttons', async () => {
   render(<MobileSettings bridge={createFixtureBridge({ mobile: 'unavailable' })} />)
   expect(await screen.findByText('Pairing unavailable')).toBeInTheDocument()

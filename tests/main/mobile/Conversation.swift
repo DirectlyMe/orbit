@@ -600,7 +600,7 @@ struct Conversation: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label("Orbit Mobile", systemImage: "laptopcomputer")
+                Label("Orbit", systemImage: "laptopcomputer")
                 Spacer()
                 Text(session.route).foregroundStyle(.mint)
             }.font(.callout)

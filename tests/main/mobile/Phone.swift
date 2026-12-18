@@ -21,6 +21,10 @@ struct Request: Codable, Sendable {
     var workSection: String?
     var workTarget: String?
 
+    var needsAIConsent: Bool {
+        ["start", "reply", "queue", "steer", "answer", "allow", "allowOnce", "workAgentRun"].contains(action)
+    }
+
     var isControl: Bool { ["queue", "steer", "stop", "allowOnce", "denyRequest", "answer"].contains(action) }
 }
 

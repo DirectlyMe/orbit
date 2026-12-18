@@ -1,12 +1,16 @@
-# Orbit Mobile preview
+# Orbit for iPhone
 
 ## Connect to Orbit Home
 
-Build the iPhone project below and sign it with your development team. In a source checkout run `pnpm build:mobile` before launching Orbit. Choose **Settings → Mobile → Pair iPhone** on the Mac, or **Orbit Mobile → Pair iPhone with Orbit Home** in the menu bar. Read the access summary, then show the code. Scan it with Orbit Mobile, enter the phone’s six digits on your Mac and unlock on the phone. Keep both codes private.
+Build the iPhone project below and sign it with your development team. In a source checkout run `pnpm build:mobile` before launching Orbit. Choose **Settings → Mobile → Pair iPhone** on the Mac, or **Orbit for iPhone → Pair iPhone with Orbit Home** in the menu bar. Read the access summary, then show the code. Scan it with Orbit on your iPhone, enter the phone’s six digits on your Mac and unlock on the phone. Keep both codes private.
 
 Home shows active and recent single-folder Auto sessions started in Orbit with Claude, Codex and Gemini. It includes future sessions too. Scroll near the bottom to load more sessions. Tap **Retry loading sessions** if a load fails. Tap a card to read recent messages and reply while idle. Side sessions appear in an expandable list on their parent’s card once both have loaded. The collapsed list shows working sessions, sessions that need you, drafts and replies that need a delivery check. Tap a side session to open its own conversation. Until its parent loads, a side session stays visible as a compact row. Siblings share a list when Orbit can identify their parent. Named group membership is shown separately. To start a session, tap the bar at the bottom of the board. The project, model, effort and Auto permissions appear above it. Swipe sideways on the options row to see the full labels when space is tight. You can choose Scratch or an eligible recent project. Orbit uses your Mac’s default model when available. Tap the up arrow to start, or close the options with the down chevron when the draft is empty. Agents can act automatically under Auto permissions. With standard access, only supported one-time Claude Bash requests can be answered from the phone. Review other requests on the Mac.
 
 With standard access, tap **Search** in the bottom row to search Home by title, project, group or status. Search loads more sessions automatically and shows matches as they arrive. Matching side sessions appear with the list open. Searching for an eligible parent’s title also finds its side sessions. Tap **Close search** or **Home** to clear the filter. The bottom row reappears when you dismiss the keyboard. Tap a section heading to collapse it. Pull down to refresh. From a conversation, tap **Latest** to catch up after scrolling back. Board drafts stay in the bar across refreshes and when you return from a conversation. When a draft has a message or attachments, tap the trash button by its options to discard it. A start awaiting a delivery check keeps its recovery controls.
+
+### Sharing with AI services
+
+Before the first send to an agent, Orbit explains what the configured AI services on your Mac can receive. Choose **Allow**, then repeat the action after reviewing the current session. **Not now** keeps the draft and leaves browsing available. Change this permission under **Settings → Privacy** on iPhone. Turning it off does not recall messages, stop work already sent to the Mac or affect the Mac’s scheduled runs.
 
 ### Pinned sessions
 
@@ -64,7 +68,7 @@ The two standalone Mac windows and the version 1 test QR use a separate pilot. T
 
 ## Build and run
 
-On Apple Silicon use the full Xcode installation with its iPhone SDK, Node 24, installed repo dependencies and Go 1.27. The script builds [Tailcat v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0) and copies an independent iPhone project under the private build directory. Rebuilding overwrites that copy.
+On Apple Silicon use the full Xcode installation with its iPhone SDK, Node 24, installed repo dependencies and a Go installation that supports toolchain selection. The script uses Go 1.27.5 by default, verifies [Tailcat v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0), stages an independent iPhone project and checks the unsigned Release build. Use a fresh build directory each time.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -76,9 +80,25 @@ node "$MOBILE_BUILD/demo.mjs" --device
 
 On one Mac, Core Image decodes the generated QR. A private pipe carries those bytes to the phone window. Enter the six digits from that window on the Mac. Send a plain message and choose Allow once or Deny. No real commands run. The original one-window demonstration remains available by omitting `--device`.
 
+## Stage for an archive
+
+Use `--stage-only` to prepare the iPhone project without building or running the Mac pilot or invoking Xcode to build the app.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export MOBILE_BUILD="$(mktemp -d)"
+bash tests/main/mobile/build.sh --stage-only "$MOBILE_BUILD"
+```
+
+Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj` and use the shared **OrbitMobile** scheme. Run uses Debug and Archive uses Release. Choose your signing team for both targets in the generated project. For a command-line archive, pass `DEVELOPMENT_TEAM`, `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` as Xcode build-setting overrides. Both bundles inherit the same version and build number from `iPhone/Config/Project.xcconfig`, which also contains the local defaults.
+
+The staged app includes the Orbit and Tailcat license notices. Its privacy manifest declares `CA92.1` for app-local preferences, `35F9.1` for Go’s monotonic in-app timing, and `3B52.1` for file type and regular-file checks on attachments selected through Files. [Apple’s required reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
+
+The Go 1.27.5 iOS library also links `stat`, `fstat`, `fstatat` and `lstat` for general file handling, resolver and hosts-file metadata checks, and Tailscale state-directory and atomic file handling. A linked symbol alone does not establish file access. In Tailcat 0.8.0, the client sets an in-memory state store (`tailcat.go`), the Swift Makefile enables cgo, and Tailscale’s DNS cache leaves Go resolver preference off on iOS (`net/dnscache/dnscache.go`). Go 1.27.5 prefers the native resolver on iOS (`net/conf.go`). Before submission, verify file access on device, including fallback paths, and review SDK manifest coverage. The attachment declaration covers only user-granted files.
+
 ## Physical iPhone trial
 
-Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj`, select your development team and an available bundle ID, and run on an iOS 17+ iPhone with camera scanning support. The build script checks the unsigned app. Installing it requires Apple development signing. Pairing requires no user account.
+Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj`, select your development team for both targets and run on an iOS 17+ iPhone with camera scanning support. Keep the existing bundle IDs and signing team when upgrading an installed copy. Pairing requires no Orbit account.
 
 For an isolated, trusted Wi-Fi test, set `ORBIT_PILOT_RELAY` to the Mac’s private IPv4 address for this invocation only. This explicitly starts a temporary DERP test fixture on that interface. Its test TLS certificate is unverified and the STUN helper binds wildcard UDP. Keep it off shared or public networks. Tailcat still encrypts the session. For cellular use the DNS name of an operator-controlled DERP node with a valid TLS certificate on TCP 443 and separate relay access controls. No public node, relay entitlement or deployment is supplied. The hostname mode disables STUN. Verify the actual route separately.
 
@@ -86,7 +106,7 @@ For an isolated, trusted Wi-Fi test, set `ORBIT_PILOT_RELAY` to the Mac’s priv
 ORBIT_PILOT_RELAY="<private IPv4 or controlled DERP hostname>" node "$MOBILE_BUILD/demo.mjs" --device
 ```
 
-Open Orbit Mobile, grant camera and local network access when requested, and scan only the QR shown by your own Mac. Never share, log or save the QR. It contains an ephemeral Tailcat pre-shared secret. A single candidate has two minutes and three code attempts. The Mac binds consent to the authenticated WireGuard key. A separate gateway only admits this key. Its address is delivered over the pairing tunnel. The iPhone keeps the address and identity in a device-only Keychain item available while unlocked. Closing the pilot destroys the host keys. Forget the previous Mac before a fresh trial.
+Open Orbit on your iPhone, grant camera and local network access when requested, and scan only the QR shown by your own Mac. Never share, log or save the QR. It contains an ephemeral Tailcat pre-shared secret. A single candidate has two minutes and three code attempts. The Mac binds consent to the authenticated WireGuard key. A separate gateway only admits this key. Its address is delivered over the pairing tunnel. The iPhone keeps the address and identity in a device-only Keychain item available while unlocked. Closing the pilot destroys the host keys. Forget the previous Mac before a fresh trial.
 
 ## Checks
 

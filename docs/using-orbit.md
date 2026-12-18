@@ -15,9 +15,9 @@ Use **←** and **→** beside the pins to go back and forward across pages and 
 
 ## Connect an iPhone
 
-With Orbit Mobile installed on your iPhone, open **Settings → Mobile → Pair iPhone** on your Mac. Review what the phone can do and choose **Show QR code**. In Orbit Mobile, tap **Scan QR code**. Enter the phone’s six digits on your Mac and choose **Allow access**. Unlock the phone to open Orbit Home.
+With Orbit installed on your iPhone, open **Settings → Mobile → Pair iPhone** on your Mac. Review what the phone can do and choose **Show QR code**. On your iPhone, open Orbit and tap **Scan QR code**. Enter the phone’s six digits on your Mac and choose **Allow access**. Unlock the phone to open Orbit Home.
 
-Keep Orbit open and the Mac awake. Go back to **Settings → Mobile** to reconnect or revoke access. To share just one eligible Claude session, use **Orbit Mobile** in the Mac menu bar instead.
+Keep Orbit open and the Mac awake. Go back to **Settings → Mobile** to reconnect or revoke access. To share just one eligible Claude session, use **Orbit for iPhone** in the Mac menu bar instead.
 
 ## Share a Codex session with a terminal
 

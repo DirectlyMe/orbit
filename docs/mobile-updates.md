@@ -1,6 +1,6 @@
-# Orbit Mobile updates
+# Orbit updates on iPhone
 
-Pair with Orbit Home and open **Settings → Notifications & Live Activity** on your iPhone. Both switches start off. Leave Orbit open on an awake, reachable Mac. Open Orbit Mobile to renew background access after a Mac app restart or 24 hours without a foreground check.
+Pair with Orbit Home and open **Settings → Notifications & Live Activity** on your iPhone. Both switches start off. Leave Orbit open on an awake, reachable Mac. Open Orbit on your iPhone to renew background access after a Mac app restart or 24 hours without a foreground check.
 
 ## Smart Notifications
 
@@ -17,7 +17,7 @@ Enable **Live Activity** while connected. The Lock Screen and expanded Dynamic I
 
 ## Background refresh and privacy
 
-Either switch enables background refresh when available. Keep Orbit Mobile open until the Updates screen says your iPhone manages background refresh. The Mac prepares that connection separately so you can keep using Home. iOS decides when to run a check. Orbit requests a check no earlier than 15 minutes later. There is no fixed interval or guaranteed alert while the app is closed. Check **Settings → General → Background App Refresh** on the phone if updates only arrive when Orbit is open. Older Mac versions can provide foreground counts but need an update for Smart Notifications and background checks.
+Either switch enables background refresh when available. Keep Orbit open on your iPhone until the Updates screen says your iPhone manages background refresh. The Mac prepares that connection separately so you can keep using Home. iOS decides when to run a check. Orbit requests a check no earlier than 15 minutes later. There is no fixed interval or guaranteed alert while the app is closed. Check **Settings → General → Background App Refresh** on the phone if updates only arrive when Orbit is open. Older Mac versions can provide foreground counts but need an update for Smart Notifications and background checks.
 
 The phone generates alerts locally. No push credentials, account or notification server are needed. The Mac gives the phone a separate encrypted connection for summaries only. Its device-only key can be used after the first unlock following a restart. The interactive pairing keeps its existing unlock requirement. Background checks return counts, opaque card and event identifiers, states and completion or failure times when available. They cannot read transcripts, resolve a card, submit input or approve a request.
 

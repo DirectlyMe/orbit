@@ -3,6 +3,13 @@ import SwiftUI
 
 @main struct ReceiptTests {
     @MainActor static func main() async throws {
+        for action in ["start", "reply", "queue", "steer", "answer", "allow", "allowOnce", "workAgentRun"] {
+            precondition(Request(action: action).needsAIConsent)
+        }
+        for action in ["read", "receipt", "stop", "deny", "denyRequest", "work", "workReceipt", "workTaskAdd"] {
+            precondition(!Request(action: action).needsAIConsent)
+        }
+
         try checkThemes()
         try checkHomeCardPalettes()
         let session = Session()

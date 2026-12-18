@@ -666,7 +666,7 @@ export function registerIpc(
   handle('orbit:mobile:status', (e): MobileStatus => mobileController(e)?.status() ?? { state: 'unavailable', revision: 0 })
   handle('orbit:mobile:act', (e, action: unknown, revision: unknown) => {
     const controller = mobileController(e)
-    if (!controller) throw new Error('Orbit Mobile is unavailable in this build.')
+    if (!controller) throw new Error('iPhone pairing is unavailable in this build.')
     if ((action !== 'pair' && action !== 'reconnect' && action !== 'cancel' && action !== 'revoke' &&
          action !== 'enableControls' && action !== 'disableControls') ||
         typeof revision !== 'number' || !Number.isSafeInteger(revision)) throw new Error('Invalid mobile action')

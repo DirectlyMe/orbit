@@ -230,6 +230,18 @@ struct StartSubmission {
 
     #if os(iOS)
     let work = MobileWorkState()
+    var showingAIConsent = false
+    var allowsAISharing = UserDefaults.standard.bool(forKey: "allowsAISharing") {
+        didSet { UserDefaults.standard.set(allowsAISharing, forKey: "allowsAISharing") }
+    }
+
+    // Never replay the original tap after consent. Its session or prompt may have changed.
+    private func canSendToAgent() -> Bool {
+        if !mode.isLive || allowsAISharing { return true }
+        showingAIConsent = true
+        return false
+    }
+
     private var threadOpenedFromWork = false
     private var started = false
     private var phase: ScenePhase = .inactive
@@ -241,7 +253,7 @@ struct StartSubmission {
     func sceneChanged(_ phase: ScenePhase) {
         self.phase = phase
         if phase == .active { StatusRefresh.cancelRunning() }
-        if phase != .active { scanID = nil }
+        if phase != .active { scanID = nil; showingAIConsent = false }
         guard phase == .background else { return }
         foreground = UUID()
         authentication?.invalidate()
@@ -416,7 +428,7 @@ struct StartSubmission {
             online = true
         } catch {
             self.error = mode.isLive ? unavailable :
-                "Couldn’t finish pairing. Check Orbit Mobile on your Mac before scanning a new code."
+                "Couldn’t finish pairing. Check the pairing window on your Mac before scanning a new code."
         }
     }
     #endif
@@ -465,9 +477,10 @@ struct StartSubmission {
         }
     }
 
-    private func permits(_ phone: Phone) -> Bool {
+    private func permits(_ phone: Phone, sending request: Request? = nil) -> Bool {
         guard session.phone === phone else { return false }
         #if os(iOS)
+        if mode.isLive && request?.needsAIConsent == true && !allowsAISharing { return false }
         return phase == .active && (mode == .pilot || unlocked)
         #else
         return true
@@ -506,7 +519,7 @@ struct StartSubmission {
     }
 
     private func send(_ request: Request, via phone: Phone) async throws -> ResultPage {
-        let result = try await phone.send(request) { [weak self] in self?.permits(phone) == true }
+        let result = try await phone.send(request) { [weak self] in self?.permits(phone, sending: request) == true }
         guard permits(phone) else { throw PilotError.inactive }
         return result
     }
@@ -558,6 +571,7 @@ struct StartSubmission {
         guard mode == .home, online, !connecting, !session.busy, threadID == nil,
               let phone = session.phone, permits(phone), let id = request.id,
               (checking ? work.pending?.id == id : work.pending == nil) else { return }
+        if !checking && request.needsAIConsent && !canSendToAgent() { return }
         session.busy = true
         defer { session.busy = false }
         poll?.cancel()
@@ -904,6 +918,9 @@ struct StartSubmission {
     func startSession(_ draft: StartDraft, revision: String, retryID: String?) async {
         guard mode == .home, online, !connecting, !session.busy, threadID == nil, startDraft === draft,
               let phone = session.phone, permits(phone) else { return }
+        #if os(iOS)
+        guard canSendToAgent() else { return }
+        #endif
         let optionsChanged = "The Mac’s options changed. Review them before starting again."
         let previous = pendingStart
         let previousDelivery = startDelivery
@@ -937,7 +954,7 @@ struct StartSubmission {
         let result: ResultPage
         do {
             // Inactive from Phone.send means the write was never attempted.
-            result = try await phone.send(request) { [weak self] in self?.permits(phone) == true }
+            result = try await phone.send(request) { [weak self] in self?.permits(phone, sending: request) == true }
         } catch PilotError.inactive {
             pendingStart = previous
             startDelivery = previousDelivery
@@ -1101,6 +1118,7 @@ struct StartSubmission {
               !write.isDecision || session.decided != write.target else { return }
 
         #if os(iOS)
+        if write.request.needsAIConsent && !canSendToAgent() { return }
         if mode.isLive && (write.isDecision || write.request.action == "stop") {
             let reason = switch write.request.action {
             case "allow", "allowOnce": "Confirm Allow once for this request."
@@ -1136,7 +1154,7 @@ struct StartSubmission {
         let receipt: ResultPage
         do {
             receipt = try await phone.send(write.request) { [weak self] in
-                self?.online == true && self?.permits(phone) == true
+                self?.online == true && self?.permits(phone, sending: write.request) == true
             }
         } catch PilotError.inactive {
             session.pending = previous
@@ -1205,6 +1223,8 @@ struct StartSubmission {
 
     #if os(iOS)
     func forget() {
+        allowsAISharing = false
+        showingAIConsent = false
         for query in [Credential.pendingQuery, Credential.query] {
             let result = SecItemDelete(query as CFDictionary)
             guard result == errSecSuccess || result == errSecItemNotFound else {
@@ -1375,7 +1395,7 @@ struct DeviceView: View {
                 ProgressView("Connecting…")
             } else {
                 Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(.mint)
-                Text("Orbit Mobile").font(.title.bold())
+                Text("Orbit").font(.title.bold())
                 if !device.error.isEmpty { Text(verbatim: device.error).foregroundStyle(.orange) }
                 if device.credential != nil {
                     Button("Reconnect") { Task { await device.reconnect() } }
@@ -1433,7 +1453,7 @@ struct Scanner: UIViewControllerRepresentable {
     #endif
     var body: some Scene {
         #if os(macOS)
-        Window("Orbit Mobile", id: "mobile") { DeviceView() }.defaultSize(width: 390, height: 680)
+        Window("Orbit", id: "mobile") { DeviceView() }.defaultSize(width: 390, height: 680)
             .defaultPosition(UnitPoint(x: 0.77, y: 0.5))
         #else
         WindowGroup { DeviceView() }
