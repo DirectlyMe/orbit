@@ -7,6 +7,7 @@ import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orb
 import { OPEN_STARTED_KEY, STAY } from '../../src/renderer/composer/send'
 import { deferred } from '../deferred'
 import { attachedFiles } from './attached'
+import { sessionRow, sideRow } from './familyPanel'
 import { launching, pasteFiles, todo } from './helpers'
 import { openSettingsSection } from './settingsPage'
 
@@ -135,29 +136,33 @@ describe('App', () => {
     expect(env.micStop).toHaveBeenCalledTimes(1)
   })
 
-  it("each session's reply box keeps its own unsent text across the card's tabs, another card and another page", async () => {
+  it("each session's reply box keeps its own unsent text across the card's sessions, another card and another page", async () => {
     render(<App bridge={createFixtureBridge({ ...sampleSeed(), settings: SETTLED })} />)
     await screen.findByRole('region', { name: 'Needs you' })
     const replyBox = () => within(screen.getByRole('main')).findByRole('combobox', { name: 'Message' })
-    const sessionTab = (name: string) => within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: new RegExp(name) })
+    // The card's family panel: its top session pinned as "Session", its side sessions as rows.
+    const sessionTab = (name: string) => {
+      const panel = screen.getByRole('complementary', { name: /^Side sessions/ })
+      return name === 'Orbit: child sessions' ? sessionRow(panel) : sideRow(panel, name)
+    }
     const openCard = async (title: string) => {
       fireEvent.click(screen.getByRole('tab', { name: 'Home' }))
       await screen.findByRole('region', { name: 'Needs you' })
       fireEvent.click(screen.getByRole('button', { name: `Open ${title}` }))
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs you' })).not.toBeInTheDocument())
+      await screen.findByRole('heading', { name: title, level: 1 })
     }
 
-    // The card shows the side session waiting on Chad; its top session is another tab.
+    // The card shows the side session waiting on Chad; its top session is pinned in the panel.
     await openCard('Orbit: approval signal')
-    await waitFor(() => expect(sessionTab('Orbit: approval signal')).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(sessionTab('Orbit: approval signal')).toHaveAttribute('aria-current', 'true'))
     fireEvent.change(await replyBox(), { target: { value: 'Reply to the side session' } })
     // Another session on the card: its own box, empty, then its own text.
     fireEvent.click(sessionTab('Orbit: child sessions'))
-    await waitFor(() => expect(sessionTab('Orbit: child sessions')).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(sessionTab('Orbit: child sessions')).toHaveAttribute('aria-current', 'true'))
     expect(await replyBox()).toHaveValue('')
     fireEvent.change(await replyBox(), { target: { value: 'Reply to the top session' } })
     fireEvent.click(sessionTab('Orbit: approval signal'))
-    await waitFor(() => expect(sessionTab('Orbit: approval signal')).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(sessionTab('Orbit: approval signal')).toHaveAttribute('aria-current', 'true'))
     expect(await replyBox()).toHaveValue('Reply to the side session')
 
     // Another card's session starts empty; back on this card, the text is where it was.
@@ -166,12 +171,12 @@ describe('App', () => {
     await openCard('Orbit: approval signal')
     expect(await replyBox()).toHaveValue('Reply to the side session')
 
-    // Another page, and back to the card's other tab.
+    // Another page, and back to the card's top session.
     fireEvent.click(screen.getByRole('tab', { name: /Tasks/ }))
     await screen.findByRole('heading', { name: 'Tasks' })
     await openCard('Orbit: approval signal')
     fireEvent.click(sessionTab('Orbit: child sessions'))
-    await waitFor(() => expect(sessionTab('Orbit: child sessions')).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(sessionTab('Orbit: child sessions')).toHaveAttribute('aria-current', 'true'))
     expect(await replyBox()).toHaveValue('Reply to the top session')
   })
 

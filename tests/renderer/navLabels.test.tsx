@@ -69,24 +69,22 @@ describe('railAt and clampRailWidth', () => {
 })
 
 describe('Top nav icons in the pinned row', () => {
-  it.each(['top', 'left'] as const)('pinned and card-session tabs show only their icons, each still named and tooltipped (%s)', async (layout) => {
+  it.each(['top', 'left'] as const)('pinned tabs show only their icons, each still named and tooltipped (%s)', async (layout) => {
     const bridge = createFixtureBridge({
       outside,
       board: pinnedBoard,
       settings: { 'ui.layout': layout, 'ui.topLabels': 'icons', 'ui.selected': 'session:outside:s2' },
     })
     render(<App bridge={bridge} />)
-    await waitFor(() => expect(tabsIn('Sessions on this card')).toHaveLength(2))
-    const tabs = [...tabsIn('Pinned'), ...tabsIn('Sessions on this card')]
-    expect(tabs.map(tooltipOf)).toEqual(['Vendor review', 'Pricing model', 'Release notes', 'Changelog wording'])
+    await waitFor(() => expect(tabsIn('Pinned')).toHaveLength(2))
+    const tabs = tabsIn('Pinned')
+    expect(tabs.map(tooltipOf)).toEqual(['Vendor review', 'Pricing model'])
     // Each is still named by its title.
     expect(within(screen.getByRole('tablist', { name: 'Pinned' })).getByRole('tab', { name: /Vendor review/ })).toBeInTheDocument()
     expect(within(screen.getByRole('tablist', { name: 'Pinned' })).getByRole('tab', { name: /^Pricing model/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: /Release notes/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: /Changelog wording/ })).toBeInTheDocument()
     for (const tab of tabs) expect(tab.querySelector('svg')).not.toBeNull()
     // Every title is screen-reader text alone.
-    for (const words of ['Vendor review', 'Pricing model', 'Release notes', 'Changelog wording', 'TOOL-7', 'TOOL-8']) {
+    for (const words of ['Vendor review', 'Pricing model', 'TOOL-7']) {
       for (const tab of tabs) for (const el of within(tab).queryAllByText(words)) expect(el.className).toMatch(/hidden/)
     }
   })

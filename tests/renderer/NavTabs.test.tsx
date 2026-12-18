@@ -6,6 +6,7 @@ import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orb
 import { NavTabs } from '../../src/renderer/tabs/NavTabs'
 import { AGENTS, BOARD, FOR_YOU, SHIFTS, SITES, shiftRunView } from '../../src/renderer/views'
 import type { View } from '../../src/renderer/views'
+import { findFamilyPanel, sideRow } from './familyPanel'
 import { openSettingsSection } from './settingsPage'
 import { pollUntil, tooltipOf } from './tooltip'
 
@@ -30,7 +31,7 @@ describe('NavTabs', () => {
     await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/linear\.app\/[^/]+\/issue\/INT-2548(\/|$)/)))
   })
 
-  it("an open session's title sits in the top strip, follows its card's tabs, and leaves with the thread", async () => {
+  it("an open session's title sits in the top strip, follows its card's sessions, and leaves with the thread", async () => {
     render(<App bridge={createFixtureBridge(sampleSeed())} />)
     const working = await screen.findByRole('region', { name: 'Working' })
     expect(stripTitle()).toBeNull()
@@ -39,7 +40,7 @@ describe('NavTabs', () => {
     await waitFor(() => expect(stripTitle()).toHaveTextContent('Vale: review gate'))
     // Its Linear tickets (the fixture's five, three finished) lead the title there too.
     expect(stripTitle()!.textContent).toBe('3/5Vale: review gate')
-    fireEvent.click(screen.getByRole('tab', { name: /Vale: integration suite/ }))
+    fireEvent.click(sideRow(await findFamilyPanel(), 'Vale: integration suite'))
     await waitFor(() => expect(stripTitle()).toHaveTextContent('Vale: integration suite'))
     // Settings covers the session, and its title with it; Back brings both back.
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
@@ -70,8 +71,8 @@ describe('NavTabs', () => {
     // On a side session the same card's count stays, its list now leading with the top session.
     fireEvent.click(screen.getByRole('button', { name: '3 side sessions: show them' }))
     expect(within(screen.getByRole('list', { name: 'Sessions on this card' })).getAllByRole('listitem')[0]).toHaveTextContent('Orbit: child sessions')
-    // A list left open does not follow to the next session (a tab picked from the keyboard presses nothing outside it).
-    fireEvent.click(within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: /Orbit: todo due dates/ }))
+    // A list left open does not follow to the next session (a row picked from the keyboard presses nothing outside it).
+    fireEvent.click(sideRow(await findFamilyPanel(), 'Orbit: todo due dates'))
     await waitFor(() => expect(stripTitle()).toHaveTextContent('Orbit: todo due dates'))
     expect(screen.queryByRole('list', { name: 'Sessions on this card' })).toBeNull()
     expect(screen.getByRole('button', { name: '3 side sessions: show them' })).toHaveAttribute('aria-expanded', 'false')

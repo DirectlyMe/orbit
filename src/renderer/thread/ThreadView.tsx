@@ -375,7 +375,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
             onStart: async (input, voice) => {
               const open = await opensStarted(bridge.settings, voice)
               const run = await bridge.sessions.start(input)
-              // Run in background: back to replying here; the new session joins the card's tabs once the board lists it.
+              // Run in background: back to replying here; the new session joins the card's panel once the board lists it.
               if (!open) return setChild(null)
               const ref: SessionRef = { type: 'run', id: run.id }
               if (onStarted) onStarted(ref, outsideLine(input.text) || attachmentsTitle(input.images), voice)

@@ -95,7 +95,7 @@
   padding: var(--padding-3xl);
 }
 
-/* A session's thread under its card's tabs: the tabs stay put, the thread fills the rest. */
+/* A session's thread, filling the content area beside its panel. */
 .threadView {
   display: flex;
   flex-direction: column;

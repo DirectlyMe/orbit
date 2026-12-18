@@ -11,7 +11,7 @@
   border-bottom: var(--border-width-thin) solid var(--border-primary);
 }
 
-/* Pinned cards, then (in a thread) the card's sessions, in the top strip's tab look (underline for the open one, no
+/* Pinned cards, in the top strip's tab look (underline for the open one, no
    fills), scrolling sideways when they do not fit. */
 .row {
   position: relative;
@@ -32,21 +32,12 @@
   overflow: hidden;
 }
 
-/* One tablist in the row: the pinned tabs, or the card's sessions (FamilyTabs composes this and .tab; titles are TabTitle's). */
+/* The row's tablist: the pinned tabs (titles are TabTitle's). */
 .list {
   display: flex;
   align-items: stretch;
   gap: var(--padding-xl);
   flex: none;
-}
-
-/* Between the pinned cards and the sessions of the card on screen. */
-.divider {
-  flex: none;
-  align-self: center;
-  width: var(--border-width-thin);
-  height: var(--padding-xl);
-  background: var(--border-primary);
 }
 
 .tab {

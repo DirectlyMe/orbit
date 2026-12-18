@@ -18,6 +18,8 @@ export interface PanelRow {
   latestLine: string | null
   /** A session on this Mac runs it (a Claude Project thread's). */
   runsHere?: boolean
+  /** What kind of conversation it is, when the panel lists more than one kind: an icon, named on hover and to a screen reader. */
+  mark?: { icon: ReactNode; label: string }
   /** It has something not yet seen. */
   unseen?: boolean
   /** Pull requests it opened, as chips that open outside Orbit. */
@@ -103,10 +105,13 @@ export function ConversationPanel({ label, pinned, groups, search, openId, now, 
 }
 
 /** A laptop for a conversation a session on this Mac runs, as Claude Desktop marks it. */
-function RunsHere() {
+const RunsHere = () => <RowMark icon={<Laptop size={12} aria-hidden />} label="Runs on this Mac" />
+
+/** A small icon named on hover and to screen readers: a row's kind (PanelRow's `mark`), or RunsHere's laptop. */
+function RowMark({ icon, label }: { icon: ReactNode; label: string }) {
   return (
-    <HoverTooltip content="Runs on this Mac" inline focusable={false} role="img" aria-label="Runs on this Mac" className={styles.runsHere}>
-      <Laptop size={12} aria-hidden />
+    <HoverTooltip content={label} inline focusable={false} role="img" aria-label={label} className={styles.runsHere}>
+      {icon}
     </HoverTooltip>
   )
 }
@@ -187,6 +192,7 @@ function Row({ row, open, now, onOpen, onOpenExternal }: { row: PanelRow; open: 
             <Text variant="body-sm" as="span" tone="inherit" className={styles.title} data-unseen={row.unseen || undefined}>
               {row.title}
             </Text>
+            {row.mark && <RowMark {...row.mark} />}
             {row.runsHere && <RunsHere />}
             {row.unseen && <Unseen />}
             {row.lastActivityAt && (

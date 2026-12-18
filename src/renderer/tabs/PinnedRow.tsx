@@ -1,13 +1,10 @@
 import { TooltipButton, VisuallyHidden } from '@orbit/design-system'
 import { Layers } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DragEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
-import { familyMembers } from '../../shared/outside'
+import type { DragEvent, MouseEvent, ReactNode } from 'react'
 import { CardIcon } from '../board/status'
 import { TicketMark } from '../board/TicketChip'
 import { placementLook } from '../board/look'
-import { FamilyTabs } from '../thread/FamilyTabs'
-import type { FamilyTabsProps } from '../thread/FamilyTabs'
 import { moveTo } from './moveTo'
 import type { PinnedTab } from './pinnedTabs'
 import type { NavLabels } from '../views'
@@ -27,8 +24,6 @@ export interface PinnedRowProps {
   onMove(key: string, beforeKey: string | null): void
   /** Unpins a pinned tab's card, which removes the tab. */
   onUnpin(key: string): void
-  /** In a thread of a card with sessions to tab between: that card, whose sessions show where it (or its group) is pinned. */
-  card?: FamilyTabsProps
   /** At the row's far right, outside the tabs' scroller: search, in the left layout (the top strip holds it otherwise). */
   start?: ReactNode
   end?: ReactNode
@@ -41,15 +36,13 @@ const keyAt = (target: EventTarget): string | null =>
 
 /**
  * The second row of navigation, under the top strip in every view: Chad's pins as tabs, in the order he pinned
- * them, with (in a thread) the sessions of the card on screen set off by dividers, and `end` (search, in the left
- * layout) at the far right. The session list replaces pins for that card and its children. It follows the group's
- * pin if there is one, otherwise it takes the first replaced pin's place or follows all the pins.
+ * them, and `end` (search, in the left layout) at the far right.
  * The row is always drawn, even empty, so the view under it never moves as pins come and go; the tabs scroll sideways in their own area when they do not fit. A tab opens
  * its card or the pinned child's thread. Dragging a tab or its menu's Move left and Move right reorders the pins, and Unpin removes one.
  * The leading tab (the dot's, first in pinnedTabs) stays first: it does not move, and no other tab moves before it.
  * Arrow keys, Home and End move focus between the pinned tabs.
  */
-export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, card, start, end, labels = 'text' }: PinnedRowProps) {
+export function PinnedRow({ pins, selected, onOpen, onMove, onUnpin, start, end, labels = 'text' }: PinnedRowProps) {
   const iconOnly = labels === 'icons'
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -60,37 +53,25 @@ export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, ca
     dragging.current = key
     rowRef.current?.toggleAttribute('data-dragging', key !== null)
   }
-  const cardId = card?.family.row.id
-  const memberIds = new Set(card ? familyMembers(card.family).map(({ row }) => row.id) : [])
-  const replaced = ({ card: pin }: PinnedTab) =>
-    (pin.kind === 'session' && pin.family.row.id === cardId) || (pin.kind === 'child' && memberIds.has(pin.row.id))
-  const replacementAt = allPins.findIndex(replaced)
-  const pins = replacementAt === -1 ? allPins : allPins.filter((p) => !replaced(p))
-  const groupAt = pins.findIndex((p) => p.card.kind === 'group' && p.card.members.some((f) => f.row.id === cardId))
-  const split = groupAt !== -1 ? groupAt + 1 : replacementAt !== -1 ? replacementAt : pins.length
-  const before = pins.slice(0, split)
-  const after = pins.slice(split)
   const keys = pins.map((p) => p.card.key)
-  // A card's family tabs replace any of its pins as a single stop. A pinned group is already a visible stop.
-  const moveKeys = groupAt === -1 && replacementAt !== -1 ? keys.toSpliced(split, 0, allPins[replacementAt].card.key) : keys
   // The leading tabs (the dot's) never move, and nothing moves before them.
-  const leads = allPins.filter((p) => p.card.lead).length
-  const leading = (key: string) => moveKeys.indexOf(key) < leads
+  const leads = pins.filter((p) => p.card.lead).length
+  const leading = (key: string) => keys.indexOf(key) < leads
   /** Moves the pin within the displayed stops and saves it before the stop that follows it, or last. */
   const move = (key: string, to: number) => {
     if (leading(key)) return
-    const moved = moveTo(moveKeys, key, Math.max(to, leads))
+    const moved = moveTo(keys, key, Math.max(to, leads))
     onMove(key, moved[moved.indexOf(key) + 1] ?? null)
   }
 
   // The row scrolls when its tabs do not fit: the open tab is always brought into view, when it opens, when the pins
-  // reorder around it and when the labels change width. With a pinned group selected too, the card's open session is
-  // the one: it comes after the group's tab, so last. `container`: only the row scrolls (Chromium 140+).
+  // reorder around it and when the labels change width. `container`: only the row scrolls (Chromium 140+).
   const order = keys.join('\n')
   useEffect(() => {
-    const open = rowRef.current?.querySelectorAll('[role="tab"][aria-selected="true"]')
-    open?.[open.length - 1]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions)
-  }, [selected, card?.activeId, order, labels])
+    rowRef.current
+      ?.querySelector('[role="tab"][aria-selected="true"]')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions)
+  }, [selected, order, labels])
 
   // A pin that leaves the row while dragged takes its dragend with it (a detached tab's events never reach the row).
   useEffect(() => {
@@ -120,7 +101,7 @@ export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, ca
       drag(null)
       if (!from || !target || from === target) return
       e.preventDefault()
-      move(from, moveKeys.indexOf(target))
+      move(from, keys.indexOf(target))
     },
     // A drag let go anywhere else ends here too, so a later drag from outside the row moves no pin.
     onDragEnd: () => drag(null),
@@ -133,55 +114,38 @@ export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, ca
   }, [menu, menuShown])
 
   const menuPin = menu ? pins.find((p) => p.card.key === menu.key) : undefined
-  const menuIndex = menuPin ? moveKeys.indexOf(menuPin.card.key) : -1
+  const menuIndex = menuPin ? keys.indexOf(menuPin.card.key) : -1
 
-  // Arrow keys, Home and End move among every pinned tab, across the card's sessions between the two lists.
-  const pinFocus = (e: KeyboardEvent<HTMLElement>) =>
-    rovingFocus(e, () => Array.from(rowRef.current?.querySelectorAll<HTMLElement>('[role="tab"][data-pin]') ?? []))
-
-  /** A run of pinned tabs as a tablist (none when empty), one keyboard stop: its selected tab, or its first. */
-  const pinList = (list: PinnedTab[], label: string) => {
-    if (list.length === 0) return null
-    const stop = list.find((p) => p.card.key === selected)?.card.key ?? list[0].card.key
-    return (
-      <div role="tablist" aria-label={label} aria-orientation="horizontal" className={styles.list} onKeyDown={pinFocus} {...handlers}>
-        {list.map((p) => {
-          const key = p.card.key
-          const active = key === selected
-          return (
-            <TooltipButton
-              key={key}
-              role="tab"
-              data-pin={key}
-              aria-selected={active}
-              tabIndex={key === stop ? 0 : -1}
-              draggable={!p.card.lead}
-              className={styles.tab}
-              tooltip={p.title}
-              onClick={() => onOpen(key)}
-            >
-              <PinnedFace tab={p} active={active} iconOnly={iconOnly} />
-            </TooltipButton>
-          )
-        })}
-      </div>
-    )
-  }
+  // One keyboard stop: the selected tab, or the first.
+  const stop = pins.find((p) => p.card.key === selected)?.card.key ?? pins[0]?.card.key
 
   return (
     <div className={styles.bar} data-labels={labels}>
       {start}
       <div ref={rowRef} className={styles.row}>
-        {pinList(before, 'Pinned')}
-        {card && (
-          <>
-            {before.length > 0 && <span aria-hidden className={styles.divider} />}
-            {/* A tab keeps its place while Chad moves within one card's sessions; another card starts afresh. */}
-            <FamilyTabs key={card.family.row.id} {...card} iconOnly={iconOnly} />
-            {after.length > 0 && <span aria-hidden className={styles.divider} />}
-          </>
+        {pins.length > 0 && (
+          <div role="tablist" aria-label="Pinned" aria-orientation="horizontal" className={styles.list} onKeyDown={rovingFocus} {...handlers}>
+            {pins.map((p) => {
+              const key = p.card.key
+              const active = key === selected
+              return (
+                <TooltipButton
+                  key={key}
+                  role="tab"
+                  data-pin={key}
+                  aria-selected={active}
+                  tabIndex={key === stop ? 0 : -1}
+                  draggable={!p.card.lead}
+                  className={styles.tab}
+                  tooltip={p.title}
+                  onClick={() => onOpen(key)}
+                >
+                  <PinnedFace tab={p} active={active} iconOnly={iconOnly} />
+                </TooltipButton>
+              )
+            })}
+          </div>
         )}
-        {pinList(after, before.length > 0 ? 'More pinned' : 'Pinned')}
       </div>
       {end}
       {menu && menuPin && (
@@ -192,7 +156,7 @@ export function PinnedRow({ pins: allPins, selected, onOpen, onMove, onUnpin, ca
           onClose={closeMenu}
           items={[
             { label: 'Move left', disabled: menuIndex <= leads, onSelect: () => move(menuPin.card.key, menuIndex - 1) },
-            { label: 'Move right', disabled: menuIndex < leads || menuIndex === moveKeys.length - 1, onSelect: () => move(menuPin.card.key, menuIndex + 1) },
+            { label: 'Move right', disabled: menuIndex < leads || menuIndex === keys.length - 1, onSelect: () => move(menuPin.card.key, menuIndex + 1) },
             { label: 'Unpin', onSelect: () => onUnpin(menuPin.card.key) },
           ]}
         />
