@@ -458,6 +458,11 @@ export interface OutsideRow {
    */
   cardKey: string
   /**
+   * It spawned subagents, running or finished, as the usage scan found their records (Claude only); absent when it has
+   * none, or none were found yet.
+   */
+  subagents?: true
+  /**
    * Background jobs (shells, subagents) its record shows started and not yet ended, as last read; absent or empty when
    * none. Whether they still count is liveBackgroundJobs'.
    */

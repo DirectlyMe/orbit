@@ -20,7 +20,7 @@ import { cap } from '../../shared/untrusted'
 import { parseJsonObject } from '../jsonl'
 import type { ProviderHistory } from '../providers/types'
 import { dropCard } from '../store/board'
-import { costsBySession, rowCost, runCost } from '../store/costs'
+import { costsBySession, rowCost, runCost, sessionsWithSubagents } from '../store/costs'
 import { iso, stmt, transaction } from '../store/db'
 import { getExternalSession, listExternalSessions, markDismissed, markFiled, outsideWaitingReason, outsideWaitsOnChad } from '../store/external'
 import type { ExternalSession } from '../store/external'
@@ -186,6 +186,7 @@ export function outsideRows(
 ): OutsideRow[] {
   const tickets = ticketsBySession(db)
   const costs = costsBySession(db)
+  const spawned = sessionsWithSubagents(db)
   const git = gitProgressByFolder(db)
   const work = workFoldersByRef(db)
   const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
@@ -219,6 +220,7 @@ export function outsideRows(
       ...ticketsField(tickets.get(sessionRefKey(s.provider, s.nativeRef))),
       ...checksField(checks.get(sessionRefKey(s.provider, s.nativeRef))),
       ...costField(rowCost(costs, s.provider, s.nativeRef)),
+      ...subagentsField(spawned, s.provider, s.nativeRef),
       ...gitField(at ? git.get(at) : undefined),
     }
   })
@@ -242,6 +244,7 @@ export function runRows(
 ): OutsideRow[] {
   const tickets = ticketsBySession(db)
   const costs = costsBySession(db)
+  const spawned = sessionsWithSubagents(db)
   const git = gitProgressByFolder(db)
   const work = workFoldersByRef(db)
   const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
@@ -289,6 +292,7 @@ export function runRows(
       ...ticketsField(run.nativeRef ? tickets.get(sessionRefKey(run.provider, run.nativeRef)) : undefined),
       ...checksField(run.nativeRef ? checks.get(sessionRefKey(run.provider, run.nativeRef)) : undefined),
       ...costField(runCost(costs, run)),
+      ...subagentsField(spawned, run.provider, run.nativeRef),
       ...gitField(at ? git.get(at) : undefined),
       ...shiftField(shifts.get(run.id)),
     }
@@ -350,6 +354,10 @@ export function runStep(run: Pick<Run, 'outside'>, turn: TurnStep | null): Sessi
 
 /** A row's or thread's `tickets` field: present only when the session created any. */
 export const ticketsField = (tickets: LinearTicket[] | undefined): { tickets?: LinearTicket[] } => (tickets?.length ? { tickets } : {})
+
+/** A row's `subagents` field: present when its session spawned subagents (sessionsWithSubagents). */
+const subagentsField = (spawned: ReadonlySet<string>, provider: Provider, nativeRef: string | null): { subagents?: true } =>
+  nativeRef && spawned.has(sessionRefKey(provider, nativeRef)) ? { subagents: true } : {}
 
 /** A row's or thread's `cost` field (rowCost): present for any session with a record to read, nothing so far until it is read. */
 export const costField = (cost: SessionCost | undefined): { cost?: SessionCost } => (cost ? { cost } : {})

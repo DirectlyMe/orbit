@@ -328,6 +328,23 @@ describe('subagent records', () => {
 })
 
 describe('board rows', () => {
+  it("carry the subagents mark once the usage scan lists a subagent's record, one that used nothing yet included", async () => {
+    const paths = new Map<string, string>()
+    const s = session()
+    const sources = recordSources(paths, { subRecords: subagentRecords })
+    const path = add(s, message(1, 100, 10), paths)
+    const rowOf = () => outsideRows(db, root, sources).find((r) => r.title === s.title)
+    await scanSessionUsage(db, sources, { now: () => NOW })
+    expect(rowOf()?.subagents).toBeUndefined()
+    // A subagent starts and has written nothing that used tokens: no usage changed, but its card now shows the mark.
+    const dir = join(path.replace(/\.jsonl$/, ''), 'subagents')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'agent-a1.jsonl'), userLine('Check the tests'))
+    moved(s, NOW + 500)
+    expect(await scanSessionUsage(db, sources, { now: () => NOW + 1_000 })).toBe(true)
+    expect(rowOf()?.subagents).toBe(true)
+  })
+
   it("carry the session's cost once its records were read, and nothing so far before", async () => {
     const paths = new Map<string, string>()
     const s = session()
@@ -339,6 +356,22 @@ describe('board rows', () => {
     expect(cost?.usd).toBeGreaterThan(0)
     expect(cost?.unpriced).toEqual([])
     expect(rowOf()?.cost).toEqual(cost)
+  })
+
+  it("carry the subagents mark on a run's row by its session, and none on a run with no session yet", async () => {
+    const ref = '00000000-0000-4000-8000-0000000000fe'
+    const run = createRun(db, { instruction: 'Run the gate', provider: 'claude', model: 'm', effort: null, permissionProfile: 'auto', folder: root })
+    const fresh = createRun(db, { instruction: 'Tidy it', provider: 'claude', model: 'm', effort: null, permissionProfile: 'auto', folder: root })
+    db.prepare('UPDATE runs SET native_ref = ?, last_event_at = ?, started_at = ? WHERE id = ?').run(ref, NOW - 1_000, NOW - 1_000, run.id)
+    const path = join(root, `${ref}.jsonl`)
+    writeFileSync(path, message(1, 1_000, 100))
+    mkdirSync(join(root, ref, 'subagents'), { recursive: true })
+    writeFileSync(join(root, ref, 'subagents', 'agent-a1.jsonl'), message(2, 20, 2))
+    const paths = new Map([[ref, path]])
+    await scanSessionUsage(db, recordSources(paths, { subRecords: subagentRecords }), { now: () => NOW })
+    const rows = runRows(db, root, recordSources(paths))
+    expect(rows.find((r) => r.id === run.id)?.subagents).toBe(true)
+    expect(rows.find((r) => r.id === fresh.id)?.subagents).toBeUndefined()
   })
 
   it("carry a run's cost by its session", async () => {
