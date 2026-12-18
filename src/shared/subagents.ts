@@ -1,7 +1,7 @@
 import type { ConversationPage } from './pages'
 import { backgroundFresh } from './status'
 import type { ThreadItem } from './thread'
-import type { SessionStep } from './types'
+import type { BackgroundJob, SessionStep } from './types'
 
 /**
  * Where a subagent stands, only as far as its records say (docs/feasibility.md, TOOL-688): at work; finished; stopped
@@ -42,4 +42,20 @@ export const SUBAGENT_PAGE_ITEMS = 80
 export function subagentAtWork(lastActiveAt: string | null, sessionActiveAt: string | null, now: number): boolean {
   const at = Math.max(lastActiveAt ? Date.parse(lastActiveAt) || 0 : 0, sessionActiveAt ? Date.parse(sessionActiveAt) || 0 : 0)
   return at > 0 && backgroundFresh(at, now)
+}
+
+/** How often an open session's subagents, and an open running subagent's conversation, are read again. */
+export const SUBAGENTS_POLL_MS = 3_000
+
+/** How often an open session's subagents are read while none works, to see a new one start. */
+export const SUBAGENTS_IDLE_POLL_MS = 15_000
+
+/**
+ * The subagents a background job (the task list's row) is: an agent job is the subagent of its id; a workflow job is
+ * its run's agents, newest started first (as the list gives them). Empty for a shell or a loop, or one not read yet.
+ */
+export function subagentsOfJob(agents: readonly Subagent[], job: Pick<BackgroundJob, 'id' | 'kind' | 'runId'>): Subagent[] {
+  if (job.kind === 'agent') return agents.filter((s) => s.id === job.id)
+  if (job.kind === 'workflow' && job.runId) return agents.filter((s) => s.workflowRunId === job.runId)
+  return []
 }

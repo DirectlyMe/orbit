@@ -39,6 +39,8 @@ describe('orbit:// links in the renderer', () => {
     const { bridge, fire } = setup('board')
     render(<App bridge={bridge} />)
     await screen.findByRole('region', { name: 'Working' })
+    // The board can show before the app subscribes to links; a link fired before then has no one to tell.
+    await waitFor(() => expect(bridge.onNavigate).toHaveBeenCalled())
     await fire('run:l1')
     expect(await screen.findByRole('heading', { name: 'Rename the billing webhook handlers' })).toBeInTheDocument()
     expect(await bridge.settings.get('ui.selected')).toBe('session:run:l1')

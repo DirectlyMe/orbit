@@ -270,6 +270,8 @@ export interface ReadOnlyConversationViewProps extends Pick<ConversationViewProp
   read(cursor: string | null): Promise<ConversationPage<ThreadItem>>
   /** How often its newest page is read again while it can be seen; the usual poll when absent. */
   everyMs?: number
+  /** Its newest page is read again at once whenever this changes (a status, say), whatever the pace. */
+  readAgainOn?: unknown
   /** A line at its end saying it is at work; absent: none. */
   live?: ReactNode
 }
@@ -278,7 +280,13 @@ export interface ReadOnlyConversationViewProps extends Pick<ConversationViewProp
  * A conversation that cannot be answered from Orbit, read through the caller's reader: no message box, no controls
  * that act on it, and nothing said of any service the caller does not name.
  */
-export function ReadOnlyConversationView({ read, everyMs, ...view }: ReadOnlyConversationViewProps) {
+export function ReadOnlyConversationView({ read, everyMs, readAgainOn, ...view }: ReadOnlyConversationViewProps) {
   const pages = useConversationPages(read, ITEM_RULES, { everyMs })
+  const { readNow } = pages
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) first.current = false
+    else void readNow().catch(() => {})
+  }, [readAgainOn]) // eslint-disable-line react-hooks/exhaustive-deps
   return <ConversationView {...view} items={pages.pages?.messages ?? null} pages={pages} />
 }

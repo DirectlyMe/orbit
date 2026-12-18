@@ -19,6 +19,8 @@ export interface ProviderTraits {
   shell: boolean
   /** Takes slash commands and skills. */
   commands: boolean
+  /** Orbit reads the subagents its sessions start, to show beside them. */
+  subagents: boolean
 }
 
 const CLI: ProviderTraits = {
@@ -29,10 +31,11 @@ const CLI: ProviderTraits = {
   stoppable: true,
   shell: true,
   commands: true,
+  subagents: false,
 }
 
 export const PROVIDER_TRAITS: Record<Provider, ProviderTraits> = {
-  claude: CLI,
+  claude: { ...CLI, subagents: true },
   codex: CLI,
   // The Antigravity CLI takes no rename over ACP.
   gemini: { ...CLI, renameStaysInOrbit: 'Gemini takes no renames from Orbit' },
@@ -46,5 +49,6 @@ export const PROVIDER_TRAITS: Record<Provider, ProviderTraits> = {
     stoppable: false,
     shell: false,
     commands: false,
+    subagents: false,
   },
 }

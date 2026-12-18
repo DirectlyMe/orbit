@@ -3,8 +3,9 @@ import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_RETRY_MS } from '../../shared/
 import { useDocumentVisible } from './attended'
 import { useCovered } from './covered'
 
-type PollState = { read: () => Promise<void>; settledAt: number; failed: boolean; pending: Promise<void> | null }
-const fresh = (read: () => Promise<void>): PollState => ({ read, settledAt: -Infinity, failed: false, pending: null })
+type Read = (() => Promise<void>) | null
+type PollState = { read: Read; settledAt: number; failed: boolean; pending: Promise<void> | null }
+const fresh = (read: Read): PollState => ({ read, settledAt: -Infinity, failed: false, pending: null })
 
 /**
  * Runs `read` while the view can be seen (not covered by Settings, the window not hidden): at once, then
@@ -12,10 +13,10 @@ const fresh = (read: () => Promise<void>): PollState => ({ read, settledAt: -Inf
  * when a read settles, so a read that hangs until it times out is not followed straight away by another; and seen
  * again, a view reads only when a read is due, so hiding and showing it sends nothing extra. The poll waits for a read
  * under way. Returns a read now (a Try again): it starts at once, even while one is under way, and only the last one
- * started sets when the next is due. `read` should be stable: a new one starts over. `everyMs` changes the pace from the
+ * started sets when the next is due. `read` should be stable: a new one starts over; null polls nothing. `everyMs` changes the pace from the
  * next read on (a quicker one reads at once when that much has passed since the last).
  */
-export function usePollWhileShown(read: () => Promise<void>, everyMs: number = CLAUDE_PROJECTS_POLL_MS): () => Promise<void> {
+export function usePollWhileShown(read: Read, everyMs: number = CLAUDE_PROJECTS_POLL_MS): () => Promise<void> {
   // A new read starts over: nothing of the last one's timing or answer carries to it. Kept in a ref (a memo may be
   // dropped), made again when `read` changes.
   const held = useRef<PollState>(fresh(read))
@@ -26,6 +27,7 @@ export function usePollWhileShown(read: () => Promise<void>, everyMs: number = C
     const settle = (failed: boolean) => () => {
       if (state.pending === mine) Object.assign(state, { failed, settledAt: Date.now(), pending: null })
     }
+    if (!read) return Promise.resolve()
     const mine: Promise<void> = read().then(settle(false), settle(true))
     state.pending = mine
     return mine
@@ -35,7 +37,7 @@ export function usePollWhileShown(read: () => Promise<void>, everyMs: number = C
   const covered = useCovered()
   const shown = visible && !covered
   useEffect(() => {
-    if (!shown) return
+    if (!shown || !read) return
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const next = () => {
@@ -50,6 +52,6 @@ export function usePollWhileShown(read: () => Promise<void>, everyMs: number = C
       live = false
       clearTimeout(timer)
     }
-  }, [readNow, shown, state, everyMs])
+  }, [readNow, read, shown, state, everyMs])
   return readNow
 }
