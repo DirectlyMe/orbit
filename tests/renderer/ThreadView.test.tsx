@@ -1575,6 +1575,141 @@ describe('ThreadView', () => {
       })
     })
 
+    it.each(['bottom', 'history'])('follows a local reply sent from %s through composer resize and delayed output', async (from) => {
+      const t = thread()
+      const { view, fake, set, emit } = show(t)
+      const { scroller, size, grow, scrollTo } = layout(view)
+      const sent = deferred<SessionRef>()
+      fake.sessions.reply.mockReturnValueOnce(sent.promise)
+      const box = await screen.findByRole('combobox', { name: 'Message' })
+      if (from === 'history') scrollTo(1000)
+      const replyText = 'Review the changes.\nInclude a summary.'
+      fireEvent.change(box, { target: { value: replyText } })
+      size.clientHeight = 420
+      grow(0)
+      expect(size.scrollTop).toBe(from === 'history' ? 1000 : 2580)
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(fake.sessions.reply).toHaveBeenCalledExactlyOnceWith(RUN_REF, replyText, [])
+      expect(size.scrollTop).toBe(from === 'history' ? 1000 : 2580)
+
+      await act(async () => sent.resolve(RUN_REF))
+      expect(box).toHaveValue('')
+      expect(size.scrollTop).toBe(2580)
+      size.clientHeight = 500
+      size.scrollTop = 2500 // Chromium clamps the previous end when the composer clears.
+
+      const withReply: SessionThread = { ...t, thread: { items: [
+        ...t.thread!.items, { kind: 'user', id: 'sent', text: replyText, at: null },
+      ] } }
+      set(withReply)
+      act(() => emit({ kind: 'thread', key: 'run:r1' }))
+      await screen.findByText(/Include a summary\./)
+      size.scrollHeight += 180
+      fireEvent.scroll(scroller)
+      grow(0)
+      expect(size.scrollTop).toBe(2680)
+      await addItem(withReply, 'Reviewing the changes', set, emit)
+      size.scrollHeight += 140
+      // The event from the last placement can arrive after new output has changed the scroll range.
+      fireEvent.scroll(scroller)
+      grow(0)
+      expect(size.scrollTop).toBe(2820)
+
+      scrollTo(900)
+      grow(160)
+      expect(size.scrollTop).toBe(900)
+    })
+
+    it('reveals a reply that rendered before the send was acknowledged', async () => {
+      const t = thread()
+      const { view, fake, set, emit } = show(t)
+      const { scroller, size, grow, scrollTo } = layout(view)
+      const sent = deferred<SessionRef>()
+      fake.sessions.reply.mockReturnValueOnce(sent.promise)
+      const box = await screen.findByRole('combobox', { name: 'Message' })
+      scrollTo(1000)
+      expect(scroller).not.toHaveAttribute('data-follow-end')
+      fireEvent.change(box, { target: { value: 'Check the build.' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(scroller).toHaveAttribute('data-follow-end')
+      grow(90) // A thumbnail above the viewport finishes loading while the send is pending.
+      set({ ...t, thread: { items: [
+        ...t.thread!.items, { kind: 'user', id: 'sent', text: 'Check the build.', at: null },
+      ] } })
+      act(() => emit({ kind: 'thread', key: 'run:r1' }))
+      await screen.findByText('Check the build.')
+      grow(180)
+      expect(size.scrollTop).toBe(1000)
+      await act(async () => sent.resolve(RUN_REF))
+      expect(size.scrollTop).toBe(2770)
+    })
+
+    it.each(['history', 'approval', 'moved from approval'])('keeps the reader at %s when a reply is refused', async (from) => {
+      const t = thread(from === 'history' ? {} : { pending: [approval('p1', 'pwd')] })
+      const { view, fake } = show(t)
+      const { scroller, size, grow, scrollTo } = layout(view)
+      const sent = deferred<SessionRef>()
+      fake.sessions.reply.mockReturnValueOnce(sent.promise)
+      const box = await screen.findByRole('combobox', { name: 'Message' })
+      if (from === 'history') scrollTo(1000)
+      const before = from === 'history' ? 1000 : 2000
+      fireEvent.change(box, { target: { value: 'Check the build.' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(size.scrollTop).toBe(before)
+      if (from === 'moved from approval') scrollTo(900)
+      await act(async () => sent.reject(new Error('Reply refused')))
+      expect(await screen.findByText('Reply refused')).toBeInTheDocument()
+      expect(scroller).not.toHaveAttribute('data-follow-end')
+      expect(box).toHaveValue('Check the build.')
+      grow(180)
+      expect(size.scrollTop).toBe(from === 'approval' ? 2180 : from === 'history' ? 1000 : 900)
+    })
+
+    it.each([true, false])('keeps a scroll up before reply acknowledgement (scroll event delivered: %s)', async (delivered) => {
+      const t = thread()
+      const { view, fake, set, emit } = show(t)
+      const { size, grow, scrollTo } = layout(view)
+      const sent = deferred<SessionRef>()
+      fake.sessions.reply.mockReturnValueOnce(sent.promise)
+      const box = await screen.findByRole('combobox', { name: 'Message' })
+      fireEvent.change(box, { target: { value: 'Keep going.' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(fake.sessions.reply).toHaveBeenCalledOnce()
+      if (delivered) scrollTo(900)
+      else size.scrollTop = 900
+      await act(async () => sent.resolve(RUN_REF))
+      expect(box).toHaveValue('')
+      await addItem(t, 'The next response', set, emit)
+      grow(180)
+      expect(size.scrollTop).toBe(900)
+    })
+
+    it('follows a shorter transcript when carried shells disappear before the reply renders', async () => {
+      const shell = { id: 's1', command: 'pwd', stdout: '/work/project', stderr: '', exitCode: 0, signal: null, error: null, stopped: false, running: false }
+      const t = thread({ shells: [shell] })
+      const { view, set, emit } = show(t)
+      const { scroller, size, grow } = layout(view)
+      await screen.findByText('! pwd')
+      expect(size.scrollTop).toBe(2500)
+      size.scrollHeight = 2760
+      size.scrollTop = 2260 // Layout clamps the offset before delivering scroll or resize.
+      act(() => emit({ kind: 'shells', key: 'run:r1', shells: [] }))
+      expect(screen.queryByText('! pwd')).toBeNull()
+      await addItem({ ...t, shells: [] }, 'The next response', set, emit)
+      size.scrollHeight += 400
+      fireEvent.scroll(scroller)
+      grow(0)
+      expect(size.scrollTop).toBe(2660)
+
+      size.scrollHeight -= 180
+      size.scrollTop = 2480
+      fireEvent.scroll(scroller)
+      grow(0)
+      expect(size.scrollTop).toBe(2480)
+      grow(120)
+      expect(size.scrollTop).toBe(2600)
+    })
+
     it('once the approvals it opened on are answered, a later one does not take the view', async () => {
       const t = thread({ pending: [approval('p1', 'rm -rf build')] })
       const { view, emit, set } = show(t)
@@ -2461,9 +2596,11 @@ describe('ThreadView: where you left off', () => {
   it('what arrives while Chad is scrolled up is not seen until he scrolls back to the end', async () => {
     saveLeftOff('run:r1', AT_END)
     const { emit, set } = show(thread())
-    await screen.findByText('Done: the script now checks the tag first.')
-    const scroller = screen.getByRole('list', { name: 'Thread' }).parentElement!.parentElement!
+    const scroller = screen.getByRole('region', { name: 'Session transcript' })
     const size = stubScroller(scroller, { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 })
+    await screen.findByText('Done: the script now checks the tag first.')
+    expect(size.scrollTop).toBe(1500)
+    size.scrollTop = 0
     fireEvent.scroll(scroller)
     set(withItems(answer('a2', 'Tagged and pushed.')))
     act(() => emit({ kind: 'thread', key: 'run:r1' }))

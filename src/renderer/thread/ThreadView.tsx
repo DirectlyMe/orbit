@@ -290,9 +290,10 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
   const pendingRef = useRef<HTMLElement>(null)
   // Null until the first read places the view.
   const holdFirst = useRef<boolean | null>(null)
-  const followRequested = useRef(false)
   // Where the hold last put the view: a scroll that lands anywhere else is Chad's (a wheel, keys, find, VoiceOver).
   const heldAt = useRef<number | null>(null)
+  const followedAt = useRef<{ top: number; height: number } | null>(null)
+  const replyPosition = useRef<{ top: number } | null>(null)
   const place = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
@@ -303,13 +304,16 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       first.scrollIntoView({ block: 'start', container: 'nearest' } as ScrollIntoViewOptions)
       heldAt.current = el.scrollTop
       atBottom.current = nearEnd(el)
-    } else if (atBottom.current) el.scrollTop = el.scrollHeight
+    } else if (holdFirst.current === false && atBottom.current) {
+      el.toggleAttribute('data-follow-end', true)
+      const height = el.scrollHeight
+      el.scrollTop = height
+      followedAt.current = { top: el.scrollTop, height }
+    }
   }, [])
   useLayoutEffect(() => {
-    // The observer follows ordinary size changes. Only opening, holding an approval and sending need a placement
-    // even when nothing resized. Avoid forcing layout on every streamed snapshot.
-    if (!data || (holdFirst.current === false && !followRequested.current)) return
-    followRequested.current = false
+    // The observer follows ordinary size changes. Opening and holding an approval need a placement even without one.
+    if (!data || holdFirst.current === false) return
     if (holdFirst.current === null && visit?.scroll !== undefined && scrollRef.current) {
       holdFirst.current = false
       atBottom.current = false
@@ -318,6 +322,22 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
     holdFirst.current ??= pendingRef.current !== null
     place()
   }, [data, place, visit])
+  const shellCount = data?.shells.length ?? 0
+  const previousShellCount = useRef(0)
+  useLayoutEffect(() => {
+    const removed = shellCount < previousShellCount.current
+    previousShellCount.current = shellCount
+    const el = scrollRef.current
+    const end = followedAt.current
+    if (!removed || !el || !end) return
+    // Carried commands can disappear before the provider transcript shows the reply. Remember the shorter end
+    // before another commit grows it, when even a scroll event from the clamp can look like a move into history.
+    const height = el.scrollHeight
+    const top = el.scrollTop
+    if (height < end.height && top < end.top && Math.abs(top - Math.max(0, height - el.clientHeight)) <= 1) {
+      followedAt.current = { top, height }
+    }
+  }, [shellCount])
   // Save the offset with the layout it belongs to. Prepending at scrollTop zero resizes the
   // content without a scroll event. An approval placed by the app is not a reader position.
   const savePosition = useCallback(() => {
@@ -341,18 +361,36 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
     return () => observer.disconnect()
   }, [place, savePosition, history.fillViewport])
   // What Chad sends shows at the end: the view follows it there, leaving the approvals it opened on.
-  const followEnd = () => {
-    followRequested.current = true
+  const followEnd = useCallback(() => {
     holdFirst.current = false
     atBottom.current = true
-  }
+    place()
+    savePosition()
+  }, [place, savePosition])
   useEffect(noteSeen, [last?.id, lastSize, onScreen]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const trackScroll = (el: HTMLDivElement) => {
+    const top = el.scrollTop
+    const end = followedAt.current
+    // Scroll events may report an earlier placement after output has grown. A taller viewport can also have
+    // clamped that placement against the old content before the new output arrived.
+    const clamped = end ? Math.min(end.top, Math.max(0, end.height - el.clientHeight)) : top
+    if (!end || (top !== end.top && Math.abs(top - clamped) > 1)) {
+      atBottom.current = nearEnd(el)
+      const placedApproval = holdFirst.current && Math.abs(top - (heldAt.current ?? top)) <= 1
+      if (!placedApproval) {
+        if (holdFirst.current) holdFirst.current = false
+        if (replyPosition.current && Math.abs(top - replyPosition.current.top) > 1) replyPosition.current = null
+      }
+      const following = atBottom.current && holdFirst.current === false
+      followedAt.current = following ? { top, height: el.scrollHeight } : null
+      el.toggleAttribute('data-follow-end', following || replyPosition.current !== null)
+    }
+  }
+
   const onScroll = () => {
-    const el = scrollRef.current
-    if (!el) return
-    atBottom.current = nearEnd(el)
-    if (holdFirst.current && Math.abs(el.scrollTop - (heldAt.current ?? el.scrollTop)) > 1) holdFirst.current = false
+    if (!scrollRef.current) return
+    trackScroll(scrollRef.current)
     savePosition()
     noteSeen()
   }
@@ -431,7 +469,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       else await bridge.sessions.shell(sessionRef, command)
       followEnd()
     },
-    [bridge, key], // eslint-disable-line react-hooks/exhaustive-deps
+    [bridge, key, followEnd], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const agent = runAgent(data?.run, bridge.runs, useModels().shown)
 
@@ -439,12 +477,26 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
   const open = data?.pending.filter((p) => p.state === 'open') ?? []
   // The dock's composer: starting a session under the card while New Child Session is open, else replying to this one.
   const reply = async (text: string, images: Attachment[], command?: string) => {
-    const next = liveCodex
-      ? await bridge.sessions.reply(sessionRef, text, images, command, true)
-      : await (command === undefined ? bridge.sessions.reply(sessionRef, text, images) : bridge.sessions.reply(sessionRef, text, images, command))
-    followEnd()
-    // Main broadcasts `sessions` once the reply is sent, which re-reads this thread.
-    if (sessionKey(next) !== key) moveTo(next)
+    const start = { top: scrollRef.current?.scrollTop ?? 0 }
+    replyPosition.current = start
+    // An image loading above the reader must not turn browser anchoring into a scroll that cancels this send.
+    scrollRef.current?.toggleAttribute('data-follow-end', true)
+    try {
+      const next = liveCodex
+        ? await bridge.sessions.reply(sessionRef, text, images, command, true)
+        : await (command === undefined ? bridge.sessions.reply(sessionRef, text, images) : bridge.sessions.reply(sessionRef, text, images, command))
+      // The reply can already be rendered or arrive on a later read. Place at acceptance, unless the reader moved.
+      if (replyPosition.current === start && scrollRef.current) {
+        trackScroll(scrollRef.current)
+        if (replyPosition.current === start) followEnd()
+      }
+      if (sessionKey(next) !== key) moveTo(next)
+    } finally {
+      if (replyPosition.current === start) {
+        replyPosition.current = null
+        scrollRef.current?.toggleAttribute('data-follow-end', followedAt.current !== null)
+      }
+    }
   }
   const composerProps: SessionComposerProps | null = !data
     ? null

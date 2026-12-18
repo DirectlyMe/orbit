@@ -398,6 +398,11 @@
   overflow-anchor: none;
 }
 
+/* While following the end, keep Chromium from anchoring a row at the top of the viewport. */
+.scroll[data-follow-end] {
+  overflow-anchor: none;
+}
+
 /* An explicit load keeps the controls in view so keyboard readers can continue into the new rows. */
 .scroll:has(.history:focus-within) {
   overflow-anchor: none;
