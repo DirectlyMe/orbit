@@ -2,13 +2,17 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { expect, it, vi } from 'vitest'
 import { ManagedAgents } from '../../src/renderer/agents/ManagedAgents'
 import { REVIEWER, type PortableBridge, type AgentDraft } from '../../src/shared/portableAgents'
+import type { ManagedBridge, ManagedState } from '../../src/shared/managedRuns'
 import type { ChangeEvent } from '../../src/shared/types'
 
-function mount() {
-  let change!: (event: ChangeEvent) => void
+function mount(managed?: ManagedBridge) {
+  const listeners = new Set<(event: ChangeEvent) => void>()
+  const change = (event: ChangeEvent) => listeners.forEach((listener) => listener(event))
   const drafts: AgentDraft[] = []
+  const localSchedules: Record<string, string | null> = {}
   const api: PortableBridge = {
-    list: async () => ({ drafts: [...drafts], problems: [], model: 'test-model' }),
+    managed,
+    list: vi.fn(async () => ({ drafts: [...drafts], problems: [], model: 'test-model', localSchedules: { ...localSchedules } })),
     save: vi.fn(),
     history: vi.fn(),
     remove: vi.fn(),
@@ -21,20 +25,28 @@ function mount() {
       { actual: 'flag', reason: 'Unexpected' },
     ]),
   }
+  const openRun = vi.fn()
   render(
     <ManagedAgents
       api={api}
       onNew={vi.fn()}
+      openRun={openRun}
       onChange={(cb) => {
-        change = cb
-        return () => {}
+        listeners.add(cb)
+        return () => void listeners.delete(cb)
       }}
     />,
   )
   return {
     api,
-    async chatDraft() {
-      drafts.push({ id: 'a', revision: 1, definition: REVIEWER, updatedAt: '2026-12-17T00:00:00Z' })
+    openRun,
+    refresh: () => act(async () => change({ kind: 'managed' })),
+    async scheduleRow(time: string | null) {
+      localSchedules.a = time
+      await act(async () => change({ kind: 'portable' }))
+    },
+    async chatDraft(definition: AgentDraft['definition'] = REVIEWER, imported?: true) {
+      drafts.push({ id: drafts.length ? String(drafts.length + 1) : 'a', revision: 1, definition, imported, updatedAt: '2026-12-17T00:00:00Z' })
       await act(async () => change({ kind: 'portable' }))
     },
   }
@@ -77,6 +89,7 @@ it('keeps diff lines separate when editing an imported example', async () => {
   await waitFor(() => expect(api.save).toHaveBeenCalledWith(
     expect.objectContaining({ examples: [{ input: diff, expect: 'flag' }, REVIEWER.examples[1]] }),
     undefined,
+    true,
   ))
 })
 
@@ -95,7 +108,7 @@ it('edits and exports an interview draft without inventing a trigger, host or re
   await click('Save JSON file')
   await click('Save draft')
   expect(api.exportFile).toHaveBeenCalledWith({ ...plan, instructions })
-  expect(api.save).toHaveBeenCalledWith({ ...plan, instructions }, undefined)
+  expect(api.save).toHaveBeenCalledWith({ ...plan, instructions }, undefined, true)
 })
 
 it('preserves unsupported imports for inspection without preview or setup and asks before discarding', async () => {
@@ -112,4 +125,101 @@ it('preserves unsupported imports for inspection without preview or setup and as
   await click('Discard changes')
   expect(api.save).not.toHaveBeenCalled()
   expect(api.preview).not.toHaveBeenCalled()
+})
+
+const PLAN = { schemaVersion: 2 as const, name: 'Release watcher', instructions: 'Check upstream releases against the current integration.' }
+const CONFIG = { folder: '/fixture/project', provider: 'codex' as const, model: 'fixture-model', time: '09:30' }
+
+function localExecution() {
+  const state: ManagedState = {
+    binding: null, models: [{ provider: CONFIG.provider, id: CONFIG.model, label: 'Fixture Model' }],
+    nextAt: null, timeZone: 'America/New_York', runId: null, busy: false, canRun: false,
+    status: null, lastAt: null, error: null,
+  }
+  const managed: ManagedBridge = {
+    state: vi.fn(async () => ({ ...state })),
+    chooseFolder: vi.fn(async () => CONFIG.folder),
+    configure: vi.fn(async () => {}),
+    schedule: vi.fn(async () => {}),
+    runNow: vi.fn(async () => {}),
+    resetSession: vi.fn(async () => {}),
+  }
+  return { state, managed, ...mount(managed) }
+}
+
+it('approves a saved revision, enables and pauses explicitly, and opens the real session', async () => {
+  const { state, managed, chatDraft, refresh, openRun } = localExecution()
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  await screen.findByRole('region', { name: 'Local execution' })
+  expect(await screen.findByRole('button', { name: 'Approve revision 1' })).toBeDisabled()
+  await click('Choose project folder')
+  fireEvent.click(await screen.findByRole('button', { name: /Provider and model:/ }))
+  fireEvent.click(await screen.findByRole('option', { name: /Fixture Model/ }))
+  fireEvent.change(screen.getByLabelText('Daily time'), { target: { value: CONFIG.time } })
+  await click('Approve revision 1')
+  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith({ id: 'a', revision: 1 }, null, CONFIG))
+  expect(managed.runNow).not.toHaveBeenCalled()
+  expect(managed.schedule).not.toHaveBeenCalled()
+  state.binding = { ...CONFIG, token: 'approved', revision: 1, approved: true, enabled: false }
+  state.canRun = true
+  await refresh()
+  await click('Enable schedule')
+  expect(managed.schedule).toHaveBeenCalledWith({ id: 'a', revision: 1 }, 'approved', true)
+  state.binding = { ...state.binding, token: 'scheduled', enabled: true }
+  state.nextAt = Date.parse('2026-12-19T14:30:00Z')
+  await refresh()
+  await screen.findByText(/Next daily check/)
+  await click('Run now')
+  expect(managed.runNow).toHaveBeenCalledWith({ id: 'a', revision: 1 }, 'scheduled')
+  state.runId = 'real-run'
+  state.busy = true
+  state.canRun = false
+  state.status = 'Working'
+  await refresh()
+  expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
+  await click('Open session')
+  expect(openRun).toHaveBeenCalledWith('real-run')
+  await click('Pause schedule')
+  expect(managed.schedule).toHaveBeenCalledWith({ id: 'a', revision: 1 }, 'scheduled', false)
+})
+
+it('blocks unsaved and stale revisions and keeps imported v2 plans in reference mode', async () => {
+  const { state, managed, chatDraft, refresh } = localExecution()
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  state.binding = { ...CONFIG, token: 'approved', revision: 1, approved: true, enabled: true }
+  state.canRun = true
+  await refresh()
+  fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Working copy.' } })
+  expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Pause schedule' })).toBeEnabled()
+  expect(managed.runNow).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: PLAN.instructions } })
+  state.binding = { ...state.binding, approved: false, enabled: false }
+  state.canRun = false
+  state.error = 'Review and approve the saved revision.'
+  await refresh()
+  expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent(state.error)
+  await click('Close')
+  await chatDraft({ ...PLAN, name: 'Imported watcher' }, true)
+  await click('Imported watcher')
+  expect(screen.getByText('Revision 1 · Imported reference')).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Local execution' })).not.toBeInTheDocument()
+})
+
+it('shows active and paused schedule summaries from the list without reading each editor state', async () => {
+  const { api, managed, chatDraft, scheduleRow, refresh } = localExecution()
+  await chatDraft(PLAN)
+  const row = screen.getByRole('button', { name: /Release watcher/ })
+  expect(row).toHaveTextContent('Local draft · r1')
+  await scheduleRow('09:30')
+  expect(row).toHaveTextContent('Daily at 09:30 · r1')
+  await scheduleRow(null)
+  expect(row).toHaveTextContent('Schedule paused · r1')
+  const reads = vi.mocked(api.list).mock.calls.length
+  await refresh()
+  expect(api.list).toHaveBeenCalledTimes(reads)
+  expect(managed.state).not.toHaveBeenCalled()
 })

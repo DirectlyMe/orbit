@@ -21,18 +21,24 @@ import type { OrbitBridge } from '../../shared/types'
 import { ColumnHead } from '../board/status'
 import { useAction } from '../state/useAction'
 import styles from './ManagedAgents.module.css'
+import { ManagedRunControls } from './ManagedRunControls'
 
-type Editing = { definition: PortableDefinition; current?: AgentDraft }
+type Editing = { definition: PortableDefinition; current?: AgentDraft; imported?: true }
 type Panel = 'edit' | 'history' | 'export' | 'remove' | 'hosts'
+
+const scheduleLabel = (time: string | null | undefined) =>
+  time === undefined ? 'Local draft' : time === null ? 'Schedule paused' : 'Daily at ' + time
 
 export function ManagedAgents({
   api,
   onChange,
   onNew,
+  openRun,
 }: {
   api: PortableBridge
   onChange: OrbitBridge['onChange']
   onNew: (() => void) | undefined
+  openRun?: (id: string) => void
 }) {
   const [list, setList] = useState<DraftList>({ drafts: [], problems: [], model: null })
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -81,7 +87,7 @@ export function ManagedAgents({
                 onClick={() =>
                   void run(async () => {
                     const d = await api.importFile()
-                    if (d) setEditing({ definition: d })
+                    if (d) setEditing({ definition: d, imported: true })
                   })
                 }
               >
@@ -102,7 +108,7 @@ export function ManagedAgents({
         </Text>
       )}
       {editing ? (
-        <DraftEditor api={api} model={model} editing={editing} close={() => setEditing(null)} />
+        <DraftEditor api={api} model={model} editing={editing} onChange={onChange} openRun={openRun} close={() => setEditing(null)} />
       ) : (
         list.drafts.map((d) => (
           <button
@@ -116,7 +122,7 @@ export function ManagedAgents({
             {d.definition.schemaVersion === 1 && (
               <span>{d.definition.on[0].event === REVIEWER.on[0].event ? 'On PR open' : d.definition.on[0].event}</span>
             )}
-            <span>Local draft · r{d.revision}</span>
+            <span>{scheduleLabel(list.localSchedules?.[d.id])} · r{d.revision}</span>
           </button>
         ))
       )}
@@ -128,11 +134,15 @@ function DraftEditor({
   api,
   model,
   editing,
+  onChange,
+  openRun,
   close,
 }: {
   api: PortableBridge
   model: string | null
   editing: Editing
+  onChange: OrbitBridge['onChange']
+  openRun?: (id: string) => void
   close: () => void
 }) {
   const [d, set] = useState(editing.definition)
@@ -143,6 +153,7 @@ function DraftEditor({
   const [discard, setDiscard] = useState(false)
   const { busy, error, run } = useAction()
   const current = editing.current
+  const imported = editing.imported || current?.imported
   const previous = current && { id: current.id, revision: current.revision }
   const supported = d.schemaVersion === 1 && !unsupportedRequirements(d).length
   const changed = !current || JSON.stringify(d) !== JSON.stringify(editing.definition)
@@ -159,8 +170,8 @@ function DraftEditor({
       {panel === 'edit' ? (
         <>
           <span>
-            {current ? 'Revision ' + current.revision + ' · ' : ''}Local draft ·{' '}
-            {d.schemaVersion === 2 ? 'Instructions only · No deployment in Orbit' : 'Requests a private report and no external writes'}
+            {current ? 'Revision ' + current.revision + ' · ' : ''}{imported ? 'Imported reference' : 'Local draft'}
+            {d.schemaVersion === 1 && ' · Requests a private report and no external writes'}
           </span>
           <label>
             Name
@@ -251,7 +262,7 @@ function DraftEditor({
               disabled={!ready || (!!current && !changed)}
               onClick={() =>
                 void run(async () => {
-                  await api.save(d, previous)
+                  await api.save(d, previous, imported)
                   close()
                 })
               }
@@ -296,7 +307,7 @@ function DraftEditor({
                   disabled={!ready}
                   onClick={() =>
                     void run(async () => {
-                      await api.save({ ...d, name: d.name.slice(0, 93) + ' (copy)' })
+                      await api.save({ ...d, name: d.name.slice(0, 93) + ' (copy)' }, undefined, imported)
                       close()
                     })
                   }
@@ -312,6 +323,9 @@ function DraftEditor({
               {discard ? 'Discard changes' : changed ? 'Cancel' : 'Close'}
             </Button>
           </div>
+          {current && current.definition.schemaVersion === 2 && !imported && api.managed && (
+            <ManagedRunControls api={api.managed} id={current.id} revision={current.revision} changed={changed} onChange={onChange} openRun={openRun} />
+          )}
         </>
       ) : (
         <>
@@ -363,8 +377,7 @@ function DraftEditor({
           {panel === 'remove' && previous && (
             <>
               <span>
-                Forget all local revisions? Older versions remain on this Mac until you do. Anything created at a provider may still be
-                running.
+                Forget all local revisions? This removes the local schedule. An existing session stays in Orbit.
               </span>
               <Button
                 size="xs"

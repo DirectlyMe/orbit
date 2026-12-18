@@ -321,7 +321,7 @@ export async function startSession(
   /** Told the run's row exists (written, its CLI not yet started); nothing is when the start refuses before that. */
   onCreated?: (run: Run) => void,
   workerSignal?: AbortSignal,
-  beforeFirstWrite?: () => void,
+  beforeFirstWrite?: DeliveryGuard,
 ): Promise<Run> {
   const s = parseNewSession(input)
   if (s.agentInterview && (s.parent || s.command || PROVIDER_TRAITS[s.provider].oneConversation))

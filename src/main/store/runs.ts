@@ -426,6 +426,7 @@ function lastUserEvent(db: DatabaseSync, runId: string, uptoSeq: number): Extrac
 /** What Orbit stored about a run's last turn (StoredTurn), with that last user message's sequence number (null: none). */
 export interface StoredUserTurn extends StoredTurn {
   lastUserSeq: number | null
+  requiresFreshInputs?: true
 }
 
 /**
@@ -457,6 +458,7 @@ export function lastUserTurn(db: DatabaseSync, runId: string): StoredUserTurn {
     hasLaterEvent: later !== undefined,
     isFirst: earlier === undefined,
     lastUserSeq: Number(row.seq),
+    ...(e.type === 'message' && e.requiresFreshInputs && { requiresFreshInputs: true }),
   }
 }
 

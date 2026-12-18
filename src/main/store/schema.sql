@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT
 );
 
+-- Local execution authorization and its delivery claim stay outside the settings bridge and portable drafts.
+CREATE TABLE IF NOT EXISTS managed_runs (
+  agent_id TEXT PRIMARY KEY,
+  binding TEXT NOT NULL CHECK (json_valid(binding))
+);
+
 CREATE TABLE IF NOT EXISTS for_you_session (
   provider TEXT NOT NULL,
   model TEXT NOT NULL,

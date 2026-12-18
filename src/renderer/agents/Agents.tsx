@@ -97,13 +97,13 @@ export function Agents({ bridge, onNew, standing, errors, running, now, onRefres
           />
         </HoverTooltip>
       </div>
-      {bridge?.portable && <ManagedAgents onNew={onNew} api={bridge.portable} onChange={bridge.onChange} />}
+      {bridge?.portable && <ManagedAgents onNew={onNew} api={bridge.portable} onChange={bridge.onChange} openRun={(id) => onGoTo({ ref: { type: 'run', id } })} />}
       {errors.map((error) => (
         <Text key={error} variant="body-sm" tone="system-destructive" role="alert">
           {error}
         </Text>
       ))}
-      {empty && (
+      {empty && !bridge?.portable?.managed && (
         <Text variant="body-sm" tone="tertiary">
           Nothing is scheduled or running.
         </Text>

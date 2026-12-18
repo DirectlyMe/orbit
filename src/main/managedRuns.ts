@@ -1,0 +1,455 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
+import { AGENT_DEFAULT_KEY, AGENT_PREFERRED_KEY, parseAgentDefault } from '../shared/agents'
+import { todayLocal } from '../shared/dates'
+import { errorMessage } from '../shared/errors'
+import { isRecord } from '../shared/guards'
+import type { ManagedBinding, ManagedConfig, ManagedState } from '../shared/managedRuns'
+import { effectiveModelVisibility, listedModels, MODELS_SHOWN_KEY, parseShown } from '../shared/models'
+import { isObserved } from '../shared/outside'
+import type { AgentDraft, AgentPlan, Revision } from '../shared/portableAgents'
+import { runHeader } from '../shared/runs'
+import { isTime, nextWorkdayStart, previousWorkdayStart } from '../shared/schedule'
+import { runWorking } from '../shared/status'
+import { CLI_PROVIDERS, isCliProvider, type Run } from '../shared/types'
+import { directoryIdentity } from './paths'
+import type { PortableAgents } from './portableAgents'
+import { DeliveryCancelledError, type DeliveryGuard } from './providers/types'
+import { sessionRefKey } from './outside/file'
+import { liveUnder } from './sessionTools/tools'
+import { heldElsewhere, sendInOrbit, startSession, type SessionsDeps } from './sessions'
+import { stmt } from './store/db'
+import { getRun, listOpenPendingForRun, openDeliveryMessage } from './store/runs'
+import { getSetting } from './store/settings'
+
+const POLL_MS = 15_000
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]
+
+interface Attempt {
+  at: number
+  state: 'preparing' | 'sent' | 'failed'
+  error?: string
+}
+
+interface LocalRun extends ManagedConfig {
+  /** Older local bindings had only a path and must be approved again. */
+  folderId?: string
+  token: string
+  revision: number
+  digest: string
+  enabledAt: number | null
+  lastDay: string | null
+  runId: string | null
+  last: Attempt | null
+}
+
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+const digest = (plan: AgentPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex')
+const scheduleFor = (time: string, zone: string) => ({ start: time, end: time, days: EVERY_DAY, timeZone: zone })
+
+function configOf(raw: unknown): ManagedConfig {
+  if (!isRecord(raw) || typeof raw.folder !== 'string' || !isAbsolute(raw.folder) || raw.folder.includes('\0') ||
+      !isCliProvider(raw.provider) || typeof raw.model !== 'string' || !raw.model || (raw.time !== null && !isTime(raw.time)))
+    throw new Error('Choose a project folder and an available model. Daily time must be valid or empty.')
+  return { folder: raw.folder, provider: raw.provider, model: raw.model, time: raw.time }
+}
+
+function decode(raw: string): LocalRun {
+  const v = JSON.parse(raw) as LocalRun
+  configOf(v)
+  if ((v.folderId !== undefined && (typeof v.folderId !== 'string' || !v.folderId)) ||
+      typeof v.token !== 'string' || !Number.isSafeInteger(v.revision) || typeof v.digest !== 'string' ||
+      (v.enabledAt !== null && !Number.isFinite(v.enabledAt)) ||
+      (v.lastDay !== null && (typeof v.lastDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v.lastDay))) ||
+      (v.runId !== null && typeof v.runId !== 'string') ||
+      (v.last !== null && (!isRecord(v.last) || !Number.isFinite(v.last.at) ||
+        !['preparing', 'sent', 'failed'].includes(v.last.state) ||
+        (v.last.error !== undefined && typeof v.last.error !== 'string'))))
+    throw new Error('Could not read this agent’s local run settings.')
+  return v
+}
+
+function projectFolder(selection: string) {
+  try {
+    const folder = realpathSync(selection)
+    const folderId = directoryIdentity(folder)
+    if (folderId !== null) return { folder, folderId }
+  } catch {
+    // A path that disappeared or became inaccessible needs the same action as a non-directory.
+  }
+  throw new Error('Project folder is unavailable. Choose an accessible folder.')
+}
+
+class ProjectFolderChanged extends Error {}
+
+function checkProjectFolder(binding: LocalRun) {
+  if (!binding.folderId) throw new ProjectFolderChanged('Approve the project folder again to start a new session.')
+  const current = projectFolder(binding.folder)
+  if (current.folder !== binding.folder || current.folderId !== binding.folderId)
+    throw new ProjectFolderChanged('The project folder changed. Approve it again to start a new session.')
+}
+
+type ScheduledTrigger = { day: string; time: string; zone: string }
+
+function approved(binding: LocalRun, ref: Revision, plan: AgentPlan) {
+  return binding.revision === ref.revision && binding.digest === digest(plan)
+}
+
+/** Each scheduled date is claimed before any delivery work. An interrupted claim is never replayed. */
+export class ManagedRuns {
+  private readonly preparing = new Set<string>()
+  private timer: ReturnType<typeof setInterval> | undefined
+  private stopped = false
+
+  constructor(
+    private readonly agents: PortableAgents,
+    private readonly sessions: SessionsDeps,
+    private readonly changed: (kind: 'managed' | 'portable') => void,
+    private readonly quitting: () => boolean,
+    private readonly now = Date.now,
+  ) {}
+
+  start() {
+    if (this.timer || this.stopped) return
+    this.timer = setInterval(() => void this.tick(), POLL_MS)
+    this.timer.unref()
+    void this.tick()
+  }
+
+  dispose() {
+    this.stopped = true
+    clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  private models(): ManagedState['models'] {
+    const { db, providerShown } = this.sessions
+    const available = (provider: ManagedConfig['provider']) => providerShown?.(provider) ?? false
+    const geminiDefault = getSetting(db, AGENT_PREFERRED_KEY) === 'gemini' ? parseAgentDefault(getSetting(db, AGENT_DEFAULT_KEY))?.model : undefined
+    const shown = effectiveModelVisibility(parseShown(getSetting(db, MODELS_SHOWN_KEY)), !available('claude'), !available('gemini'), geminiDefault)
+    return CLI_PROVIDERS.filter(available).flatMap((provider) =>
+      listedModels(provider, shown).filter((model) => !model.route).map(({ id, label }) => ({ provider, id, label })),
+    )
+  }
+
+  private read(id: string) {
+    const row = stmt(this.sessions.db, 'SELECT binding FROM managed_runs WHERE agent_id = ?').get(id) as { binding: string } | undefined
+    return row ? decode(row.binding) : null
+  }
+
+  private write(id: string, binding: LocalRun) {
+    stmt(this.sessions.db, `INSERT INTO managed_runs (agent_id, binding) VALUES (?, ?)
+      ON CONFLICT(agent_id) DO UPDATE SET binding = excluded.binding`).run(id, JSON.stringify(binding))
+  }
+
+  localSchedules(drafts: AgentDraft[]): Record<string, string | null> {
+    const rows = stmt(this.sessions.db, 'SELECT agent_id, binding FROM managed_runs').all() as { agent_id: string; binding: string }[]
+    const byId = new Map(rows.map((row) => [row.agent_id, row.binding]))
+    const schedules: Record<string, string | null> = {}
+    for (const draft of drafts) {
+      const raw = byId.get(draft.id)
+      if (!raw || draft.definition.schemaVersion !== 2 || draft.imported) continue
+      schedules[draft.id] = null
+      try {
+        const b = decode(raw)
+        if (b.enabledAt !== null && b.folderId && approved(b, draft, draft.definition)) schedules[draft.id] = b.time
+      } catch {
+        // A damaged binding stays paused in the list. Its editor reports the read error.
+      }
+    }
+    return schedules
+  }
+
+  draftSaved(id: string) {
+    stmt(this.sessions.db, `UPDATE managed_runs SET binding = json_set(binding, '$.enabledAt', NULL, '$.token', ?)
+      WHERE agent_id = ? AND json_extract(binding, '$.enabledAt') IS NOT NULL`).run(randomUUID(), id)
+  }
+
+  remove(id: string) {
+    stmt(this.sessions.db, 'DELETE FROM managed_runs WHERE agent_id = ?').run(id)
+  }
+
+  private draft(ref: Revision) {
+    const draft = this.agents.current(ref)
+    if (draft.definition.schemaVersion !== 2 || draft.imported) throw new Error('This draft is for reference only.')
+    return draft.definition
+  }
+
+  private checked(ref: Revision, token: unknown) {
+    const plan = this.draft(ref)
+    const binding = this.read(ref.id)
+    if (!binding || binding.token !== token || !approved(binding, ref, plan))
+      throw new DeliveryCancelledError('Run settings or instructions changed. Review and approve the saved revision again.')
+    return { binding, plan }
+  }
+
+  private checkModel(config: ManagedConfig) {
+    if (!this.models().some((m) => m.provider === config.provider && m.id === config.model))
+      throw new Error('The selected provider or model is unavailable. Review run settings.')
+  }
+
+  private target(binding: LocalRun) {
+    if (!binding.runId) return null
+    const run = getRun(this.sessions.db, binding.runId)
+    if (!run?.nativeRef) throw new Error('The managed session is unavailable. Check it or choose a new session.')
+    this.checkSessionSettings(run, binding)
+    if (isObserved(run) || heldElsewhere(this.sessions, run))
+      throw new Error('The managed session is open elsewhere. Return it to Orbit or choose a new session.')
+    if (listOpenPendingForRun(this.sessions.db, run.id).length || openDeliveryMessage(this.sessions.db, run.id) ||
+        this.sessions.approvals?.forSession(run.provider, run.nativeRef).length)
+      throw new Error('The managed session needs attention. Open it before running again.')
+    return run
+  }
+
+  private checkSessionSettings(run: Run, binding: LocalRun) {
+    if (run.origin !== 'orbit' || run.provider !== binding.provider || run.model !== binding.model || run.folder !== binding.folder)
+      throw new Error('The managed session settings changed. Open it or choose a new session.')
+    if (run.permissionProfile !== 'auto' || run.extraFolders.length || run.extraFoldersError)
+      throw new Error('The managed session has unexpected permissions or folders. Restore its settings or choose a new session.')
+  }
+
+  configure(ref: Revision, token: unknown, raw: unknown) {
+    const plan = this.draft(ref)
+    const prior = this.read(ref.id)
+    if ((prior?.token ?? null) !== token) throw new Error('Run settings changed. Review them again.')
+    const config = configOf(raw)
+    this.checkModel(config)
+    const project = projectFolder(config.folder)
+    const sameSession = prior?.folder === project.folder && prior.folderId === project.folderId &&
+      prior.provider === config.provider && prior.model === config.model
+    if (!sameSession) this.assertIdle(ref.id, prior?.runId)
+    this.write(ref.id, {
+      ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt: null,
+      lastDay: prior?.lastDay ?? null, runId: sameSession ? prior.runId : null, last: sameSession ? prior.last : null,
+    })
+    this.changed('portable')
+  }
+
+  schedule(ref: Revision, token: unknown, enabled: unknown) {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid schedule state.')
+    // Pausing also works when the binding is stale or its provider is unavailable.
+    const plan = this.draft(ref)
+    const binding = this.read(ref.id)
+    if (!binding || binding.token !== token) throw new Error('Run settings changed. Review them again.')
+    if (enabled) {
+      if (!approved(binding, ref, plan)) throw new Error('Approve this saved revision before enabling the schedule.')
+      this.checkModel(binding)
+      checkProjectFolder(binding)
+      if (!binding.time) throw new Error('Set a daily time before enabling the schedule.')
+    }
+    if (enabled === (binding.enabledAt !== null)) return
+    this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: enabled ? this.now() : null })
+    this.changed('portable')
+  }
+
+  resetSession(ref: Revision, token: unknown) {
+    const { binding } = this.checked(ref, token)
+    this.assertIdle(ref.id, binding.runId)
+    this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: null, runId: null, last: null })
+    this.changed('portable')
+  }
+
+  private assertIdle(id: string, runId: string | null | undefined) {
+    if (this.preparing.has(id)) throw new Error('A managed run is already starting.')
+    const run = runId ? getRun(this.sessions.db, runId) : null
+    if (run) this.assertRunIdle(run)
+  }
+
+  private sideSessionsWorking(run: Pick<Run, 'provider' | 'nativeRef'>) {
+    return run.nativeRef !== null && liveUnder(this.sessions.db, sessionRefKey(run.provider, run.nativeRef)).length > 0
+  }
+
+  private working(run: Run, now: number) {
+    return runWorking(run, now) || !!run.stopping || !!run.stopUnfinished || this.sideSessionsWorking(run)
+  }
+
+  private assertRunIdle(run: Run) {
+    if (this.working(run, this.now()) || this.sessions.supervisor.folderChangeBusy?.(run.id))
+      throw new Error('The managed session is busy. Open it and wait for the work to finish.')
+  }
+
+  state(ref: Revision): ManagedState {
+    const models = this.models()
+    const zone = timeZone()
+    const result: ManagedState = {
+      models, timeZone: zone, binding: null, nextAt: null, runId: null, busy: false, canRun: false, status: null, lastAt: null, error: null,
+    }
+    try {
+      const plan = this.draft(ref)
+      const b = this.read(ref.id)
+      if (!b) return result
+      let isApproved = approved(b, ref, plan)
+      let folderError: string | undefined
+      if (isApproved) {
+        try {
+          checkProjectFolder(b)
+        } catch (err) {
+          folderError = errorMessage(err)
+          if (err instanceof ProjectFolderChanged) isApproved = false
+        }
+      }
+      const enabled = b.enabledAt !== null && isApproved
+      const binding: ManagedBinding = { ...configOf(b), token: b.token, revision: b.revision, approved: isApproved, enabled }
+      const run = b.runId ? getRun(this.sessions.db, b.runId) : null
+      const pending = run ? listOpenPendingForRun(this.sessions.db, run.id) : []
+      const now = this.now()
+      const preparing = this.preparing.has(ref.id)
+      const working = run !== null && this.working(run, now)
+      let status = run ? runHeader(run, pending.map((p) => p.kind), now).text : null
+      if (working && !runWorking(run, now) && !run.stopping && !pending.length) status = 'Working in side sessions'
+      if (preparing) status = 'Starting'
+      const lastError = b.last?.state === 'preparing' && !preparing ? 'Orbit closed before confirming the handoff. Check the session before running again.' : b.last?.error
+      Object.assign(result, {
+        binding, runId: run?.id ?? null, busy: preparing || working, lastAt: b.last?.at ?? null, status,
+        error: folderError ?? lastError ?? run?.error ?? null,
+      })
+      if (!isApproved) return { ...result, error: folderError ?? 'Approve this saved revision to run it. Its schedule is paused.' }
+      if (enabled && b.time) {
+        const schedule = scheduleFor(b.time, zone)
+        const due = previousWorkdayStart(schedule, now)
+        const [year, month, date] = (b.lastDay ?? todayLocal(now)).split('-').map(Number)
+        // A clock change can place the last claimed local day ahead of the clock.
+        const afterClaim = b.lastDay ? new Date(year!, month! - 1, date! + 1).getTime() - 1 : now
+        result.nextAt = this.dueDay(b, due, now) ? due : nextWorkdayStart(schedule, Math.max(now, afterClaim))
+      }
+      if (!preparing && !folderError) {
+        this.target(b)
+        this.checkModel(b)
+        result.canRun = !working
+      }
+      return result
+    } catch (err) {
+      return { ...result, error: result.error ?? errorMessage(err) }
+    }
+  }
+
+  private dueDay(b: LocalRun, due: number | null, now: number) {
+    const day = todayLocal(now)
+    return due !== null && b.enabledAt !== null && due > b.enabledAt && todayLocal(due) === day &&
+      (b.lastDay === null || day > b.lastDay) ? day : null
+  }
+
+  async tick() {
+    if (this.stopped || this.quitting()) return
+    const log = this.sessions.log ?? console.warn
+    try {
+      const now = this.now()
+      const zone = timeZone()
+      const rows = stmt(this.sessions.db, `SELECT agent_id, binding FROM managed_runs
+        WHERE json_extract(binding, '$.enabledAt') IS NOT NULL`).all() as { agent_id: string; binding: string }[]
+      await Promise.all(rows.map(async ({ agent_id: id, binding }) => {
+        try {
+          if (this.preparing.has(id)) return
+          const b = decode(binding)
+          if (!b.time) return
+          const day = this.dueDay(b, previousWorkdayStart(scheduleFor(b.time, zone), now), now)
+          if (day) await this.execute({ id, revision: b.revision }, b.token, { day, time: b.time, zone })
+        } catch (err) {
+          log('[orbit] managed run: ' + errorMessage(err))
+        }
+      }))
+    } catch (err) {
+      log('[orbit] managed scheduler: ' + errorMessage(err))
+    }
+  }
+
+  runNow(ref: Revision, token: unknown) {
+    return this.execute(ref, token, null)
+  }
+
+  private async execute(ref: Revision, token: unknown, trigger: ScheduledTrigger | null) {
+    const day = trigger?.day
+    let checked: ReturnType<ManagedRuns['checked']>
+    try {
+      checked = this.checked(ref, token)
+    } catch (err) {
+      // Saved edits, removed drafts, and imported drafts cannot claim a scheduled date.
+      if (day) return
+      throw err
+    }
+    const { binding, plan } = checked
+    if (day && binding.lastDay !== null && binding.lastDay >= day) return
+    if (this.stopped || this.quitting()) throw new Error('Orbit is closing.')
+    if (this.preparing.has(ref.id)) throw new Error('A managed run is already starting.')
+    const at = this.now()
+    let first: { runId: string; delivery: 'pending' | 'prevented' | 'started' } | undefined
+    let paused = false
+    const writeAttempt = (last: Attempt, folderChanged = false) => {
+      // A pause or re-approval can replace the settings while a send is preparing, and deletion must stay final.
+      const current = this.read(ref.id)
+      if (!current) return
+      paused = folderChanged && current.enabledAt !== null && current.token === token
+      const firstWasRefused = last.state === 'failed' && first?.delivery === 'prevented' && current.runId === first.runId
+      const runId = firstWasRefused ? null : current.runId
+      this.write(ref.id, { ...current, runId, last, ...(paused && { enabledAt: null, token: randomUUID() }) })
+    }
+    // Commit the date and attempt together, before the first await. Manual runs do not claim the daily slot.
+    const attempt: LocalRun = { ...binding, lastDay: day ?? binding.lastDay, last: { at, state: 'preparing' } }
+    this.write(ref.id, attempt)
+    this.preparing.add(ref.id)
+    this.changed('managed')
+    try {
+      const verify = () => {
+        if (this.stopped || this.quitting()) throw new Error('Orbit is closing.')
+        if (day && todayLocal(this.now()) !== day) throw new Error('The scheduled day ended before the handoff.')
+        this.checked(ref, token)
+        this.checkModel(binding)
+        checkProjectFolder(binding)
+      }
+      verify()
+      const run = this.target(binding)
+      if (run) this.assertRunIdle(run)
+
+      const text = [
+        'Orbit Managed check for “' + plan.name + '” (revision ' + ref.revision + ').',
+        trigger ? `This is a scheduled daily check set for ${trigger.time} (${trigger.zone}).` : 'This check was started manually with Run now.',
+        run ? 'This check continues the same managed session.' : 'This check starts a new managed session.',
+        'Perform this check using the saved instructions below. Use earlier checks and child sessions as context when relevant. If approval is needed, stop and ask in this session.',
+        plan.instructions,
+      ].join('\n\n')
+      if (run) {
+        const guard: DeliveryGuard = (dispatch) => {
+          verify()
+          const current = this.target(binding)
+          if (!current || current.nativeRef !== run.nativeRef) throw new Error('The managed session changed during handoff.')
+          if (dispatch && this.sideSessionsWorking(current)) throw new Error('A managed side session is working. Open the parent and wait for it to finish.')
+        }
+        guard.beforeResume = verify
+        guard.existingSessionOnly = true
+        guard.requiresFreshInputs = true
+        await sendInOrbit(this.sessions, run, { text, images: [] }, guard)
+      } else {
+        const guard: DeliveryGuard = (dispatch) => {
+          try {
+            verify()
+            if (first) {
+              const created = getRun(this.sessions.db, first.runId)
+              if (!created) throw new Error('The managed session was removed during handoff.')
+              this.checkSessionSettings(created, binding)
+              if (dispatch) first.delivery = 'started'
+            }
+          } catch (err) {
+            // Only a guard refusal proves this first prompt was withheld, even if a native thread already exists.
+            if (first?.delivery === 'pending') first.delivery = 'prevented'
+            throw err
+          }
+        }
+        guard.requiresFreshInputs = true
+        await startSession(this.sessions, {
+          provider: binding.provider, model: binding.model, folder: binding.folder, fast: false, permissionProfile: 'auto', text,
+        }, undefined, (created) => {
+          first = { runId: created.id, delivery: 'pending' }
+          this.write(ref.id, { ...attempt, runId: created.id })
+        }, undefined, guard)
+      }
+      writeAttempt({ at, state: 'sent' })
+    } catch (err) {
+      writeAttempt({ at, state: 'failed', error: errorMessage(err) }, err instanceof ProjectFolderChanged)
+      if (!day) throw err
+    } finally {
+      this.preparing.delete(ref.id)
+      this.changed(paused ? 'portable' : 'managed')
+    }
+  }
+}

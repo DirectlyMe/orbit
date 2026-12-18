@@ -625,6 +625,21 @@ describe('ClaudeAdapter', { timeout: 30_000 }, () => {
     await expect(adapter.send('run-1', msg('more'))).rejects.toThrow(/run-1/)
   })
 
+  it('rechecks managed access after preparing skills and before spawning a resumed child', async () => {
+    let allowed = true
+    const { adapter, spawned } = setup([], {}, {}, {
+      injectSkills: async () => {
+        allowed = false
+        return noSkills()
+      },
+    })
+    const run = { ...cfg({ endsWithOrbit: true }), nativeRef: SESSION }
+    await expect(adapter.resume(run, undefined, () => {
+      if (!allowed) throw new Error('Project replaced')
+    })).rejects.toThrow('Project replaced')
+    expect(spawned).toHaveLength(0)
+  })
+
   it('exit while idle does not fail the run; the next send resumes the session in a new process', async () => {
     const { adapter, spawned, events, types, waitFor } = setup('two-turns')
     await adapter.start(cfg(), msg('Remember PLUM. Reply OK.'))

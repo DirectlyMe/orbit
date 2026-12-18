@@ -578,7 +578,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (this.sessions.get(runId) !== session) throw new Error(`No live Claude session for run ${runId}`)
     if (session.proc) this.markBlind(session, session.proc, skills)
     await this.dropStaleIdle(session)
-    if (!session.proc) await this.respawn(session, skills, signal)
+    if (!session.proc) await this.respawn(session, skills, signal, message.beforeCreate)
     else if (!session.proc.blind) await this.reloadSkills(session, session.proc, skills)
     const proc = session.proc
     if (this.sessions.get(runId) !== session || !proc) throw new Error(`No live Claude session for run ${runId}`)
@@ -658,7 +658,7 @@ export class ClaudeAdapter implements ProviderAdapter {
    * keeper runs and another client holds it, rejects with ProcessAwayError, changing nothing. A run that ends with
    * Orbit never has a keeper.
    */
-  async resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<void> {
+  async resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     const live = this.sessions.get(cfg.runId)
     // The run's current extra folders, which the live process may not have: a child at another list is stopped once
     // that is safe, as after a speed change (relaunchAt).
@@ -672,25 +672,26 @@ export class ClaudeAdapter implements ProviderAdapter {
     // A Stop meanwhile reads the session's record through it (interrupt).
     this.resuming.set(cfg.runId, cfg)
     try {
-      await this.resumeSession(cfg, signal)
+      await this.resumeSession(cfg, signal, beforeResume)
     } finally {
       if (this.resuming.get(cfg.runId) === cfg) this.resuming.delete(cfg.runId)
     }
   }
 
-  private async resumeSession(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<void> {
+  private async resumeSession(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     await this.takeBackKept(cfg)
     if (this.sessions.get(cfg.runId)?.proc) return
     const existing = this.sessions.get(cfg.runId)
-    if (existing) return this.respawn(existing, undefined, signal)
+    if (existing) return this.respawn(existing, undefined, signal, beforeResume)
     await this.exiting.get(cfg.runId)
     const bin = await this.bin.get()
     const fastGap = await this.fastNeeds(cfg)
     const skills = await this.inject(cfg)
     // Synchronous from here: a concurrent resume that got here first stands.
     const raced = this.sessions.get(cfg.runId)
-    if (raced) return raced.proc ? undefined : this.respawn(raced, skills, signal)
+    if (raced) return raced.proc ? undefined : this.respawn(raced, skills, signal, beforeResume)
     this.assertNoStopSince(cfg.runId, signal)
+    beforeResume?.()
     const session = this.newSession(this.fastSlowed(cfg, fastGap))
     this.spawnProc(session, true, bin, skills)
     this.sessions.set(cfg.runId, session)
@@ -994,7 +995,7 @@ export class ClaudeAdapter implements ProviderAdapter {
    * already). Concurrent callers share the one spawn: whoever finds a child after the awaits uses it. A Stop since the
    * caller's send began (`signal` aborted), or the restricted child of one still running, refuses it (assertNoStopSince).
    */
-  private async respawn(session: Session, skills?: Injected | null, signal?: AbortSignal): Promise<void> {
+  private async respawn(session: Session, skills?: Injected | null, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     await this.exiting.get(session.cfg.runId)
     const bin = await this.bin.get()
     let asked = session.cfg
@@ -1004,6 +1005,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     while (session.cfg.fast !== asked.fast || session.cfg.model !== asked.model) fastGap = await this.fastNeeds((asked = session.cfg))
     if (session.proc || this.sessions.get(session.cfg.runId) !== session) return
     this.assertNoStopSince(session.cfg.runId, signal)
+    beforeResume?.()
     session.cfg = this.fastSlowed(session.cfg, fastGap)
     this.spawnProc(session, true, bin, skills)
   }

@@ -78,3 +78,23 @@
 .editor summary {
   cursor: pointer;
 }
+
+.execution {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  border-top: 1px solid var(--border-disabled);
+  padding-top: var(--padding-lg);
+}
+
+.executionSettings {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--gap-md);
+}
+.executionSettings > button,
+.executionSettings > div,
+.executionSettings > span {
+  margin-bottom: var(--gap-xs);
+}

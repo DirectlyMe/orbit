@@ -108,6 +108,7 @@ export type ChangeEvent =
   /** A standing agent changed (a schedule, a run, a cloud fetch); standing.list() reads them. */
   | { kind: 'standing' }
   | { kind: 'portable' }
+  | { kind: 'managed' }
   /** A published site changed (a session published or updated one, a ChatGPT Sites fetch); sites.list() reads them. */
   | { kind: 'sites' }
   /** Chad's groups of sites changed (sites.layout); the list itself did not. */
@@ -1213,6 +1214,8 @@ export type NormalizedEvent = (
       steer?: true
       /** A guarded worker correction must not be included in a later fresh start. */
       automaticCorrection?: true
+      /** An automated send needs fresh authorization and cannot be replayed from its recorded text. */
+      requiresFreshInputs?: true
       /** The slash command a user message called, as Chad typed it (Send again sends it the same way). */
       command?: SlashCall
       /**

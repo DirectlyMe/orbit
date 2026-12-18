@@ -1,3 +1,4 @@
+import { ManagedRuns } from './managedRuns'
 import { PortableAgents, readAgentJson } from './portableAgents'
 import { generateReviewer, previewModel, reviewer, testReviewer } from './reviewer'
 import { MANAGED_AGENTS_LABEL, parsePortableDefinition, type Revision } from '../shared/portableAgents'
@@ -306,7 +307,7 @@ export interface RemoteControlService {
 
 export interface IpcOptions {
   /** Agent detection: the launch one, and Check again. */
-  agents: Pick<Agents, 'detect'>
+  agents: Pick<Agents, 'detect'> & Partial<Pick<Agents, 'current'>>
   /** The terminal's environment is in (PATH included): agent detection waits for this alone, not for `ready`. */
   env?: Promise<unknown>
   /** The launch's start (see registerIpc). Without one nothing waits, and no window is told anything at its end. */
@@ -322,6 +323,8 @@ export interface IpcOptions {
   /** Where the approval hooks live, once the launch knows (its start); null in a launch that does not manage them. */
   hookPaths?: () => ApprovalHookPaths | null
   held?: HeldReplies
+  /** Whether a new Managed turn may start as the app closes. */
+  quitting?: () => boolean
   /** Whether a provider can take a held reply now (SessionsDeps.providerShown). */
   providerShown?: (provider: Provider) => boolean
   approvals?: Pick<ApprovalServer, 'answer' | 'full' | 'forSession' | 'waiting'> | null
@@ -427,6 +430,7 @@ export function registerIpc(
     hookPaths = () => null,
     held,
     providerShown,
+    quitting = () => false,
     approvals = null,
     sessionTools,
     showNotice,
@@ -454,7 +458,7 @@ export function registerIpc(
       throw new Error('Orbit cannot open sessions from links here')
     },
   }: IpcOptions,
-): void {
+): ManagedRuns {
   // A session with a tool approval open in Orbit shows Needs you on the board.
   const approvalFor = approvals ? (provider: Provider, ref: string) => approvals.forSession(provider, ref)[0] : undefined
   // Every board read: open approvals, the dot's tasks while it is connected, and every task id it named this launch, the
@@ -960,8 +964,21 @@ export function registerIpc(
     ...outside.replies,
   }
   const portable = new PortableAgents(orbitHome)
-  const saveAgent = (raw: unknown, previous?: Revision) => {
-    const draft = portable.save(raw, previous)
+  const managed = new ManagedRuns(
+    portable,
+    { ...sessions, providerShown: (provider) => isCliProvider(provider) && !!agents.current?.() && providerShown?.(provider) === true },
+    (kind) => broadcast({ kind }),
+    quitting,
+  )
+  handle('orbit:managed:state', (_e, ref: Revision) => managed.state(ref))
+  handle('orbit:managed:folder', (e) => chooseFolder(e, { title: 'Choose a project folder', properties: ['openDirectory'] }))
+  handle('orbit:managed:configure', (_e, ref: Revision, token: unknown, config: unknown) => managed.configure(ref, token, config))
+  handle('orbit:managed:schedule', (_e, ref: Revision, token: unknown, enabled: unknown) => managed.schedule(ref, token, enabled))
+  handle('orbit:managed:run', (_e, ref: Revision, token: unknown) => managed.runNow(ref, token))
+  handle('orbit:managed:reset', (_e, ref: Revision, token: unknown) => managed.resetSession(ref, token))
+  const saveAgent = (raw: unknown, previous?: Revision, imported = false) => {
+    const draft = portable.save(raw, previous, imported)
+    if (previous) managed.draftSaved(draft.id)
     broadcast({ kind: 'portable' })
     return draft
   }
@@ -975,11 +992,15 @@ export function registerIpc(
       if (!hk || !model || hk.modelFor?.(task) !== model) throw new Error('Preview model changed or unavailable. Reopen Agents.')
       return fn(hk)
     })
-  handle('orbit:portable:list', () => ({ ...portable.list(), model: previewModel(jobs.housekeeper()) }))
-  handle('orbit:portable:save', (_e, raw: unknown, previous?: Revision) => saveAgent(raw, previous))
+  handle('orbit:portable:list', () => {
+    const list = portable.list()
+    return { ...list, model: previewModel(jobs.housekeeper()), localSchedules: managed.localSchedules(list.drafts) }
+  })
+  handle('orbit:portable:save', (_e, raw: unknown, previous?: Revision, imported?: unknown) => saveAgent(raw, previous, imported === true))
   handle('orbit:portable:history', (_e, id: string) => portable.history(id))
   handle('orbit:portable:remove', (_e, previous: Revision) => {
     portable.remove(previous)
+    managed.remove(previous.id)
     broadcast({ kind: 'portable' })
   })
   handle('orbit:portable:generate', (_e, request: unknown, model: unknown) =>
@@ -1400,6 +1421,7 @@ export function registerIpc(
     onClaudeVersion?.(version)
     return version
   })
+  return managed
 }
 
 /**

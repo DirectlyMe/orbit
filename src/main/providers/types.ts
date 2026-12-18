@@ -9,10 +9,15 @@ export type { NormalizedEvent, Provider, RequestAnswer }
 // Recheck at preparation boundaries. Reserve the one allowed correction only on dispatch.
 export interface DeliveryGuard {
   (dispatch?: boolean): void
-  /** A refused file handoff must be sent anew. Replaying its prompt alone loses the staged inputs. */
+  /** Replaying recorded text would lose required staged inputs or authorization. */
   requiresFreshInputs?: boolean
   existingSessionOnly?: boolean
+  /** Revalidate project access after preparation, before launching a provider in the folder. */
+  beforeResume?: () => void
 }
+
+/** An explicit withdrawal of authorization before dispatch. The recorded message must stay unsent. */
+export class DeliveryCancelledError extends Error {}
 
 // Only the provider receives this hook. Call after asynchronous preparation, immediately before dispatch.
 export interface OutgoingMessage extends UserMessage {
@@ -300,7 +305,7 @@ export interface ProviderAdapter {
    * (for example after interrupt(), when the CLI process is still alive). `signal` is the send's it resumes for (as
    * for send): an adapter that starts a process for the session refuses (StoppedBeforeSendError) once it aborted.
    */
-  resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<void>
+  resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void>
   /** The live session's speed when its provider can identify it as Fast or Standard. */
   reportedFast?(runId: string): boolean | undefined
   /**

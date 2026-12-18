@@ -218,8 +218,8 @@ const SERVER_STEPS: CodexServerSteps = {
 /** Turns per thread/turns/list page in a history read; without their items each is a few hundred bytes. */
 const TURNS_PAGE = 500
 /**
- * Items per thread/items/list page in a history read. Measured 2026-12-04 on Chad's threads: a whole history reached
- * 215 MiB and one turn 49 MiB, while no item passed 2 MiB, so 50 stay well under the WebSocket's message limit.
+ * Items per thread/items/list page in a history read. A single long turn can exceed the WebSocket's message limit,
+ * so page its items in smaller groups.
  */
 const ITEMS_PAGE = 50
 /** How many times a history read starts over when a turn starts or ends while it reads (threadTurns). */
@@ -1706,7 +1706,7 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   /** Reuse a live session on the current server, and share any resume already in progress. */
-  async resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<void> {
+  async resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     this.refreshServer(signal)
     const live = this.sessions.get(cfg.runId)
     if (live) {
@@ -1731,18 +1731,18 @@ export class CodexAdapter implements ProviderAdapter {
       }
       return
     }
-    const resumed = this.resumeThread(cfg, signal).finally(() => this.resuming.delete(cfg.runId))
+    const resumed = this.resumeThread(cfg, signal, beforeResume).finally(() => this.resuming.delete(cfg.runId))
     this.resuming.set(cfg.runId, resumed)
     return resumed
   }
 
-  private async resumeThread(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<void> {
+  private async resumeThread(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     // A thread a reattach let go of is taken again: what it sends right behind the answer is this run's.
     this.abandoned.delete(cfg.nativeRef)
     const res = await this.beforeSession(
       signal,
       async () => {
-        const resumed = await this.call<ThreadResumeResponse>('thread/resume', await this.resumeParams(cfg, true, true))
+        const resumed = await this.call<ThreadResumeResponse>('thread/resume', await this.resumeParams(cfg, true, true), beforeResume)
         await this.alignEffort(cfg, resumed.reasoningEffort)
         return resumed
       },

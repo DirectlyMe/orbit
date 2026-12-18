@@ -171,7 +171,15 @@ const orbit: OrbitBridge = {
   },
   portable: {
     list: () => ipcRenderer.invoke('orbit:portable:list'),
-    save: (d, previous) => ipcRenderer.invoke('orbit:portable:save', d, previous),
+    save: (d, previous, imported) => ipcRenderer.invoke('orbit:portable:save', d, previous, imported),
+    managed: {
+      state: (ref) => ipcRenderer.invoke('orbit:managed:state', ref),
+      chooseFolder: () => ipcRenderer.invoke('orbit:managed:folder'),
+      configure: (ref, token, config) => ipcRenderer.invoke('orbit:managed:configure', ref, token, config),
+      schedule: (ref, token, enabled) => ipcRenderer.invoke('orbit:managed:schedule', ref, token, enabled),
+      runNow: (ref, token) => ipcRenderer.invoke('orbit:managed:run', ref, token),
+      resetSession: (ref, token) => ipcRenderer.invoke('orbit:managed:reset', ref, token),
+    },
     history: (id) => ipcRenderer.invoke('orbit:portable:history', id),
     remove: (previous) => ipcRenderer.invoke('orbit:portable:remove', previous),
     generate: (request, model) => ipcRenderer.invoke('orbit:portable:generate', request, model),

@@ -20,7 +20,7 @@ import { usableExtraFolders, validateExtraFolders } from './extraFolders'
 import { FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { markRecorded } from './attachments'
 import { discardKeeper, listKeepers } from './keeper/client'
-import { assertNotStopped, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestChangedError, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError, type DeliveryGuard } from './providers/types'
+import { assertNotStopped, DeliveryCancelledError, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestChangedError, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError, type DeliveryGuard } from './providers/types'
 import type { NormalizedEvent, ProviderAdapter, ProviderHistory, RequestAnswer, RunConfig, StopOutcome, TerminalLaunch } from './providers/types'
 import { applyRecord, UNKNOWN_HOLD, type OrbitHold } from './outside/observe'
 import { connectedWithin, readHistoryCapped, reconcileRun, type Reconciled } from './recovery'
@@ -94,7 +94,7 @@ export interface StartOptions {
    */
   onCreated?: (run: Run) => void
   workerSignal?: AbortSignal
-  beforeFirstWrite?: () => void
+  beforeFirstWrite?: DeliveryGuard
 }
 
 /** Whether `path` is a folder that is there now. */
@@ -888,7 +888,7 @@ export class RunSupervisor {
     if (outcome.kind === 'delivery_uncertain') {
       // The run's first message is sent again as a fresh start; a later one needs the session holding the turns
       // before it, so with no record it cannot be sent again at all.
-      const resend = stored.isFirst ? 'fresh' : record === 'missing' ? 'none' : undefined
+      const resend = stored.requiresFreshInputs || (!stored.isFirst && record === 'missing') ? 'none' : stored.isFirst ? 'fresh' : undefined
       // An uncertain delivery is of the stored last user message, so there is one.
       this.recordUncertain(run.id, outcome.text, { resend, messageSeq: stored.lastUserSeq! })
     }
@@ -1201,6 +1201,8 @@ export class RunSupervisor {
     // A model its provider cannot start now (OpenRouter's with no key) is refused before the run is written.
     await this.adapters[provider].checkModel?.(model)
     this.assertOpen()
+    const guard = opts.beforeFirstWrite
+    guard?.()
     const firstMessage = withRequestId(provider, { ...message, text: opts.firstMessage ?? instruction })
     const run = transaction(this.db, () => {
       const created = createRun(this.db, {
@@ -1226,6 +1228,7 @@ export class RunSupervisor {
       text: firstMessage.text,
       final: true,
       ...withImages(message.images),
+      ...(guard?.requiresFreshInputs && { requiresFreshInputs: true }),
       ...(opts.forkFrom ? { forkedFrom: opts.forkFrom.nativeRef } : {}),
       ...withCommand(message),
       ...requestIdField(firstMessage),
@@ -1236,8 +1239,7 @@ export class RunSupervisor {
     // explicit write in launch covers adapters that do not.
     const cfg = { ...this.configFor(run), ...(opts.forkFrom ? { forkFrom: opts.forkFrom.nativeRef } : {}) }
     const workerGuard = workerStartGuard(this.db, run, this.opts, opts.workerSignal)
-    const guard = opts.beforeFirstWrite
-    await this.launch(run, cfg, firstMessage, seq, guard ? () => { workerGuard?.(); guard() } : workerGuard, guard)
+    await this.launch(run, cfg, firstMessage, seq, guard ? () => { workerGuard?.(); guard(true) } : workerGuard, guard, guard?.requiresFreshInputs)
     return getRun(this.db, run.id)!
   }
 
@@ -1246,7 +1248,7 @@ export class RunSupervisor {
    * that calls a command is on its way like a direct one (sendEntry): what is sent while the run starts waits behind
    * it, and goes once the run is idle (a failed start, or one a Stop came to, drops it).
    */
-  private async launch(run: Run, cfg: RunConfig, message: UserMessage, seq: number, beforeWrite?: () => void, beforeCreate?: () => void): Promise<void> {
+  private async launch(run: Run, cfg: RunConfig, message: UserMessage, seq: number, beforeWrite?: () => void, beforeCreate?: () => void, requiresFreshInputs = false): Promise<void> {
     const entry = message.command ? this.outbox.push(run.id, message, { stored: false }) : undefined
     const handle = this.outbox.sendSignal(run.id, entry)
     let ended: TurnEnd | null = null
@@ -1259,7 +1261,7 @@ export class RunSupervisor {
       const now = this.requireRun(run.id)
       if (now.status === 'starting') this.transition(now, 'running')
     } catch (err) {
-      ended = this.startFailed(run.id, message.text, seq, err)
+      ended = this.startFailed(run.id, message.text, seq, err, requiresFreshInputs)
       if (beforeWrite) {
         this.broadcast()
         this.announce(ended)
@@ -1282,9 +1284,10 @@ export class RunSupervisor {
    * as recorded, event `seq`) from the session. Then nothing reached it, and the log says so with an uncertain delivery that Send
    * again starts fresh; the Stop settles the run, or, when none is under way, the run is interrupted here.
    */
-  private startFailed(runId: string, text: string, seq: number, err: unknown): TurnEnd | null {
+  private startFailed(runId: string, text: string, seq: number, err: unknown, requiresFreshInputs: boolean): TurnEnd | null {
+    if (requiresFreshInputs) this.recordUncertain(runId, text, { resend: 'none', messageSeq: seq })
     if (!(err instanceof StoppedBeforeSendError)) return this.fail(this.requireRun(runId), err)
-    this.recordUncertain(runId, text, { resend: 'fresh', messageSeq: seq })
+    if (!requiresFreshInputs) this.recordUncertain(runId, text, { resend: 'fresh', messageSeq: seq })
     const now = this.requireRun(runId)
     return !this.outbox.stopping(runId) && isActive(now.status) ? this.transition(now, 'interrupted') : null
   }
@@ -1497,6 +1500,7 @@ export class RunSupervisor {
       // from behind a command is the Stop's to drop with the rest, in order, once it resolves (sendEntry).
       this.assertOpen()
       if (signal.aborted) throw new StopUnderWayError()
+      beforeDelivery?.()
     } catch (err) {
       undoTakeover()
       this.broadcast()
@@ -1531,6 +1535,7 @@ export class RunSupervisor {
         text: message.text,
         final: true,
         ...withImages(message.images),
+        ...(beforeDelivery?.requiresFreshInputs && { requiresFreshInputs: true }),
         ...(steer ? { steer: true as const } : {}),
         ...withCommand(message),
         ...requestIdField(posted),
@@ -1556,7 +1561,7 @@ export class RunSupervisor {
       // dead child an idle run has no live session in the adapter even though the database says idle.
       if (run.nativeRef) {
         const cfg = { ...this.configFor(run), nativeRef: run.nativeRef }
-        await adapter.resume(cfg, signal)
+        await adapter.resume(cfg, signal, beforeDelivery?.beforeResume)
         await this.syncLaunch(run.id, cfg)
       }
       // A Stop begun while the session was resumed (under way or done by now): the message must not reach the session.
@@ -1572,14 +1577,18 @@ export class RunSupervisor {
           beforeDelivery?.(true)
           dispatched = true
         }
-        await adapter.send(runId, beforeDelivery ? { ...outgoing, beforeWrite } : outgoing, signal)
+        await adapter.send(runId, beforeDelivery ? { ...outgoing, beforeWrite, beforeCreate: beforeDelivery.beforeResume } : outgoing, signal)
       }
       if (run.nativeRef) this.appHeld.delete(run.nativeRef)
       remote?.settle()
     } catch (err) {
       if (beforeDelivery && !dispatched && !signal.aborted && !(err instanceof WriterHeldError)) {
-        restoreRun(this.db, runId, run, { unmovedSince: recordedSeq })
-        this.recordUncertain(runId, message.text, { messageSeq: recordedSeq, resend: 'none' })
+        transaction(this.db, () => {
+          restoreRun(this.db, runId, run, { unmovedSince: recordedSeq })
+          this.recordUncertain(runId, message.text, { messageSeq: recordedSeq, resend: 'none' })
+          // A withdrawn approval proves this turn was withheld. Keep its unsent marker without asking for a resend decision.
+          if (err instanceof DeliveryCancelledError) appendEvent(this.db, runId, { type: 'delivery.resolved' })
+        })
         undoTakeover()
         this.broadcast()
         throw markRecorded(err)
@@ -1854,7 +1863,7 @@ export class RunSupervisor {
     // A fresh start that failed too carried the earlier messages already: only its message and what came after count.
     const lastStart = events.findLastIndex((e) => e.type === 'run.started')
     const from = events.slice(0, lastStart < 0 ? 0 : lastStart).findLastIndex(isUserEvent)
-    return events.slice(Math.max(from, 0)).filter(isUserEvent)
+    return events.slice(Math.max(from, 0)).filter(isUserEvent).filter((e) => !e.requiresFreshInputs)
   }
 
   private assertResumable(run: Run): void {

@@ -44,7 +44,7 @@ export class PortableAgents {
       typeof raw.updatedAt !== 'string'
     )
       throw new Error('Invalid local revision.')
-    return { id, revision: raw.revision, updatedAt: raw.updatedAt, definition: parsePortableDefinition(raw.definition) }
+    return { id, revision: raw.revision, updatedAt: raw.updatedAt, definition: parsePortableDefinition(raw.definition), ...(raw.imported === true && { imported: true }) }
   }
 
   list() {
@@ -68,19 +68,22 @@ export class PortableAgents {
     return { drafts, problems }
   }
 
-  private current(previous: Revision) {
+  current(previous: Revision) {
     const draft = this.read(previous.id)
-    if (draft.revision !== previous.revision) throw new Error('This agent changed. Reopen it before saving or removing it.')
+    if (draft.revision !== previous.revision) throw new Error('This agent changed. Reopen it before continuing.')
     return draft
   }
 
-  save(raw: unknown, previous?: Revision): AgentDraft {
+  save(raw: unknown, previous?: Revision, imported = false): AgentDraft {
     const definition = parsePortableDefinition(raw)
     const prior = previous === undefined ? null : this.current(previous)
     const id = prior?.id ?? randomUUID()
     const dir = this.folder(id, !prior)
     if (prior) writePrivateJson(join(dir, prior.revision + '.json'), prior)
-    const draft = { id, definition, revision: (prior?.revision ?? 0) + 1, updatedAt: new Date().toISOString() }
+    const draft: AgentDraft = {
+      id, definition, revision: (prior?.revision ?? 0) + 1, updatedAt: new Date().toISOString(),
+      ...((prior?.imported || imported) && { imported: true }),
+    }
     writePrivateJson(join(dir, 'definition.json'), draft)
     return draft
   }

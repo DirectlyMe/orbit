@@ -248,6 +248,7 @@ let stopDotListening: (() => void) | undefined
 /** Reloads the board's rows on a todos change, and the six-hourly sweep of stale checks: both end with Orbit. */
 let stopTodoRows: (() => void) | undefined
 let stopCheckSweep: (() => void) | undefined
+let stopManagedRuns: (() => void) | undefined
 
 /**
  * One session's open approvals changed: its thread views re-read and the board shows it once. A session Orbit has
@@ -953,7 +954,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     shown: () => getSetting(db, UPDATE_SHOWN_KEY),
     markShown: (version) => setSetting(db, UPDATE_SHOWN_KEY, version),
   })
-  registerIpc(db, supervisor, jobs, {
+  const managed = registerIpc(db, supervisor, jobs, {
+    quitting: () => quitGuard.quitting,
     agents,
     agentRuns,
     env: envAdopted,
@@ -1027,6 +1029,17 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     routerAvailable,
     shifts: { runner: shifts, changed: shiftsChanged },
   })
+  const wakeManaged = () => void managed.tick()
+  stopManagedRuns = () => {
+    powerMonitor.off('resume', wakeManaged)
+    managed.dispose()
+  }
+  void Promise.all([ready, providersKnown]).then(() => {
+    if (quitGuard.quitting || SMOKE) return
+    managed.start()
+    powerMonitor.on('resume', wakeManaged)
+    broadcast({ kind: 'managed' })
+  }, () => {})
   registerUsageIpc(usageService, hours, ready)
   registerModelsIpc(modelService)
   // Voice: live on Codex runs through Orbit's own app-server, on-device transcription for every other session.
@@ -1358,6 +1371,7 @@ app.on('before-quit', (event) => {
   stopDotListening?.()
   stopTodoRows?.()
   stopCheckSweep?.()
+  stopManagedRuns?.()
   dotWiring?.dispose()
   // Stops following Orbit's Codex server; the server keeps its phone connection while it runs turns past the quit.
   codexRemote?.dispose()

@@ -85,7 +85,7 @@ interface PermissionToolCall {
 /** The orbit server's instructions as agy takes an addition to a session's system prompt (sessionParams). */
 const ORBIT_INSTRUCTIONS_META = { antigravity: { systemPrompt: { append: INSTRUCTIONS } } }
 
-/** agy's names for the Orbit server's tools, every one it lists: `mcp_<server>_<tool>` (seen live, DEMO-46). */
+/** agy's names for the Orbit server's tools, every one it lists: `mcp_<server>_<tool>` (seen live). */
 const ORBIT_TOOLS = new Set(TOOL_NAMES.map((tool) => `mcp_${SESSION_TOOLS_SERVER}_${tool}`))
 
 /** Whether a permission request's tool call is one of Orbit's own session tools. */
@@ -382,15 +382,15 @@ export class GeminiAdapter implements ProviderAdapter {
    * resumes with the run's saved list before every send): see leaveStale. One waited on may have opened the session
    * with an older list than `cfg`'s, so once it is done this resume is judged again, and moves the session if so.
    */
-  async resume(cfg: RunConfig & { nativeRef: string }): Promise<void> {
+  async resume(cfg: RunConfig & { nativeRef: string }, _signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     this.leaveStale(cfg.runId, cfg.nativeRef, cfg)
     if (this.sessions.has(cfg.runId)) return
     const pending = this.resuming.get(cfg.runId)
     if (pending) {
       await pending
-      return this.resume(cfg)
+      return this.resume(cfg, _signal, beforeResume)
     }
-    const resumed = this.resumeSession(cfg).finally(() => this.resuming.delete(cfg.runId))
+    const resumed = this.resumeSession(cfg, beforeResume).finally(() => this.resuming.delete(cfg.runId))
     this.resuming.set(cfg.runId, resumed)
     return resumed
   }
@@ -433,7 +433,7 @@ export class GeminiAdapter implements ProviderAdapter {
    * Opens the run's session in the current child. One retired while this was out (another run's folder change) would
    * end with the session as it is released, so the resume is made again in the child that serves now.
    */
-  private async resumeSession(cfg: RunConfig & { nativeRef: string }): Promise<void> {
+  private async resumeSession(cfg: RunConfig & { nativeRef: string }, beforeResume?: () => void): Promise<void> {
     for (;;) {
       const conn = await this.holdChild(kindOf(cfg))
       try {
@@ -443,6 +443,7 @@ export class GeminiAdapter implements ProviderAdapter {
           conn.guards.set(cfg.nativeRef, new ToollessGuard(TOOLLESS_MESSAGES))
         }
         const params = await this.sessionParams(cfg)
+        beforeResume?.()
         // Written before the call: agy may load the session with this list even when the answer fails or times out, so
         // a later list without one of these folders moves the session to a new child (leaveStale).
         conn.loaded.set(cfg.nativeRef, cfg.extraFolders ?? [])
