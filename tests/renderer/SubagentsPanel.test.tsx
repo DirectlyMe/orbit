@@ -259,6 +259,28 @@ describe('SessionSubagents', () => {
       await vi.waitFor(() => expect(within(panel).getByRole('button', { name: /^Side survey/ })).toBeInTheDocument())
     })
 
+    it('side sessions keep the order they were first listed in as the board reorders them by activity; a resting one shows no stale step', async () => {
+      const { bridge } = bridgeWith(() => [])
+      const working = (id: string, title: string, over: Partial<Placement> = {}) => ({
+        row: outsideRow({ id, title, parentId: 'o1', step: { tool: { name: 'Read', summary: `${id}.ts` }, text: null } }),
+        placement: place('working', over),
+      })
+      const view = (sides: typeof SIDES) => (
+        <SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude" sides={sides}>
+          {SessionView(JOB)}
+        </SessionSubagents>
+      )
+      const [a, b] = [working('w1', 'First one'), working('w2', 'Second one', { background: 1 })]
+      const { rerender } = render(view([a, b]))
+      const panel = await screen.findByRole('complementary', { name: 'Side sessions' })
+      expect(groupRows(panel, 'Working')).toEqual([expect.stringMatching(/^First one/), expect.stringMatching(/^Second one/)])
+      rerender(view([b, a]))
+      expect(groupRows(panel, 'Working')).toEqual([expect.stringMatching(/^First one/), expect.stringMatching(/^Second one/)])
+      // Its turn over, only a background job left: no step from the turn that ended.
+      expect(within(panel).getByRole('button', { name: /^First one/ })).toHaveTextContent('w1.ts')
+      expect(within(panel).getByRole('button', { name: /^Second one/ })).not.toHaveTextContent('w2.ts')
+    })
+
     it('a side session just started shows as working until it is listed, then by its own row', async () => {
       const { bridge } = bridgeWith(() => [])
       const view = (sides: typeof SIDES) => (

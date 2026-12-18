@@ -727,7 +727,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           {/* Its card's side sessions and its subagents beside it, as a project shows its threads; a session with
                               neither shows its view alone. One panel per card, so moving among its sessions keeps it. */}
                           <SessionSubagents
-                            key={family ? family.row.id : viewKey(view)}
+                            // The family's top session, as its own view's key, so a session the board first lists keeps its panel and view.
+                            key={family ? viewKey(sessionView({ type: family.row.kind, id: family.row.id })) : viewKey(view)}
                             bridge={bridge}
                             session={view.ref}
                             sessionTitle={sessionTitle}

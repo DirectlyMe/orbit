@@ -1,7 +1,7 @@
 import { Button, Text } from '@orbit/design-system'
 import { PanelRightClose, PanelRightOpen, Split } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { activityAt, rowTitle, type Placement, type SessionFamily } from '../../shared/outside'
+import { activityAt, isLive, rowTitle, type Placement, type SessionFamily } from '../../shared/outside'
 import { subagentsOfJob, SUBAGENTS_IDLE_POLL_MS, SUBAGENTS_POLL_MS, type Subagent, type SubagentStatus } from '../../shared/subagents'
 import type { SessionRef } from '../../shared/thread'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
@@ -43,13 +43,13 @@ function sideLook({ column, unseen, done }: Pick<Placement, 'column' | 'unseen' 
   return unseen ? 'ready_to_review' : 'ready'
 }
 
-/** A side session as a panel row: its status, name, age and, while it works, its latest step; marked as a side session. */
+/** A side session as a panel row: its status, name, age and, while its turn runs, its latest step; marked as a side session. */
 const sideRow = ({ row, placement }: SessionFamily['children'][number]): PanelRow => ({
   id: SIDE + row.id,
   title: rowTitle(row),
   look: sideLook(placement),
   lastActivityAt: activityAt(row),
-  latestLine: placement.column === 'working' ? (stepLine(row.provider, row.step ?? null, true)?.line ?? null) : null,
+  latestLine: isLive(placement) ? (stepLine(row.provider, row.step ?? null, true)?.line ?? null) : null,
   mark: SIDE_MARK,
 })
 
@@ -63,7 +63,7 @@ const rowOf = (provider: Provider) => (s: Subagent): PanelRow => ({
 
 /**
  * A session's subagents, read again while its view can be seen (quickly while one works); null until first read, and
- * while `reads` is off (nothing is polled then). Its caller is keyed by session, so one instance reads one session.
+ * while `reads` is off (nothing is polled then). A new session's are read afresh, never shown with another's.
  */
 function useSubagents(bridge: OrbitBridge, session: SessionRef, reads: boolean): Subagent[] | null {
   const { type, id } = session
@@ -148,10 +148,15 @@ export function SessionSubagents({
   if (!sawWorking && agents?.some((s) => s.status === 'working')) setSawWorking(true)
   const hasSides = sides.length > 0 || pending !== null
   const hasAgents = !!agents && agents.length > 0
+  // Side sessions keep the order they were first listed in (the board lists them by activity), so rows do not swap
+  // places under the pointer as sessions work.
+  const firstSeen = useRef(new Map<string, number>())
   const groups = useMemo((): PanelGroup[] | null => {
     if (!hasSides && (!agents || !provider)) return null
     const row = provider ? rowOf(provider) : null
-    const side = sides.map(sideRow)
+    const seen = firstSeen.current
+    for (const c of sides) if (!seen.has(c.row.id)) seen.set(c.row.id, seen.size)
+    const side = sides.toSorted((a, b) => seen.get(a.row.id)! - seen.get(b.row.id)!).map(sideRow)
     // The one just started, until its own row is listed.
     if (pending && !sides.some((c) => c.row.id === pending.id)) {
       side.push({ id: SIDE + pending.id, title: pending.title, look: 'working', lastActivityAt: null, latestLine: null, mark: SIDE_MARK })
