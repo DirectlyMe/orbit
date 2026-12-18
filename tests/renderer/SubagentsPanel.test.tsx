@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Subagent } from '../../src/shared/subagents'
 import type { SessionRef, ThreadItem } from '../../src/shared/thread'
 import type { BackgroundJob, OrbitBridge } from '../../src/shared/types'
 import { SessionSubagents } from '../../src/renderer/thread/SubagentsPanel'
+import type { Crumb } from '../../src/renderer/tabs/Breadcrumb'
 import type { JobOpener } from '../../src/renderer/thread/TaskList'
 import { useCovered } from '../../src/renderer/state/covered'
 import type { Placement } from '../../src/shared/outside'
@@ -55,7 +57,7 @@ const JOB: BackgroundJob = { id: 'a1', kind: 'agent', name: 'Survey', startedAt:
 describe('SessionSubagents', () => {
   it('shows the session alone, with no panel, when it started no subagent', async () => {
     const { bridge } = bridgeWith(() => [])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
     await vi.waitFor(() => expect(bridge.sessions.subagents).toHaveBeenCalled())
     expect(screen.queryByRole('complementary', { name: 'Subagents' })).toBeNull()
     expect(screen.getByRole('textbox', { name: 'Reply' })).toBeInTheDocument()
@@ -69,7 +71,7 @@ describe('SessionSubagents', () => {
       agent('wf/a3', 'Plan step', 'finished', { workflowRunId: 'wf' }),
       agent('a4', 'Slow path', 'stopped'),
     ])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
     const panel = await screen.findByRole('complementary', { name: 'Subagents' })
     expect(within(panel).getByText('Survey')).toBeInTheDocument()
     expect(within(panel).getByText('Read a.ts')).toBeInTheDocument()
@@ -82,7 +84,8 @@ describe('SessionSubagents', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'half typed' } })
     fireEvent.click(within(panel).getByText('Survey'))
     expect(await screen.findByText('Answer of a1')).toBeInTheDocument()
-    expect(screen.getByText(/A subagent of Fix login\. It can't be answered from here\./)).toBeInTheDocument()
+    // The note no longer names the session: the breadcrumb does.
+    expect(screen.getByText("It can't be answered from here.")).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull()
     expect(screen.getByTestId('covered')).toHaveTextContent('true')
 
@@ -97,7 +100,7 @@ describe('SessionSubagents', () => {
     const { bridge } = bridgeWith(() => list)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
       await vi.waitFor(() => expect(bridge.sessions.subagents).toHaveBeenCalled())
       fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'half typed' } })
       list = [agent('a1', 'Survey', 'working')]
@@ -111,7 +114,7 @@ describe('SessionSubagents', () => {
 
   it("shows a Codex session's sub-agents the same way, their steps in Codex's words", async () => {
     const { bridge } = bridgeWith(() => [agent('t1', 'Euler', 'working', { step: { tool: { name: 'exec_command', summary: 'pnpm test' }, text: null } })])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="codex">{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} provider="codex">{SessionView(JOB)}</SessionSubagents>)
     const panel = await screen.findByRole('complementary', { name: 'Subagents' })
     expect(within(panel).getByText('Euler')).toBeInTheDocument()
     expect(within(panel).getByText(/pnpm test/)).toBeInTheDocument()
@@ -119,7 +122,7 @@ describe('SessionSubagents', () => {
 
   it("reads nothing for a provider whose subagents Orbit does not read", async () => {
     const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working')])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="gemini">{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} provider="gemini">{SessionView(JOB)}</SessionSubagents>)
     await new Promise((r) => setTimeout(r, 20))
     expect(bridge.sessions.subagents).not.toHaveBeenCalled()
     expect(screen.queryByRole('complementary', { name: 'Subagents' })).toBeNull()
@@ -127,7 +130,7 @@ describe('SessionSubagents', () => {
 
   it("offers no opening for a job whose subagent has not been read", async () => {
     const { bridge } = bridgeWith(() => [agent('a2', 'Check layout', 'working')])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
     await screen.findByRole('complementary', { name: 'Subagents' })
     expect(screen.queryByRole('button', { name: 'Open job' })).toBeNull()
   })
@@ -143,7 +146,7 @@ describe('SessionSubagents', () => {
     }))
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
       fireEvent.click(await screen.findByRole('button', { name: 'Open job' }))
       await screen.findByText('Answer of a1')
       done = true
@@ -160,7 +163,7 @@ describe('SessionSubagents', () => {
 
   it("opens a running job's subagent from the session's jobs list", async () => {
     const { bridge, page } = bridgeWith(() => [agent('a1', 'Survey', 'working'), agent('a2', 'Check layout', 'finished')])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
     fireEvent.click(await screen.findByRole('button', { name: 'Open job' }))
     expect(await screen.findByText('Answer of a1')).toBeInTheDocument()
     expect(page).toHaveBeenCalledWith(SESSION, 'a1', null)
@@ -171,7 +174,7 @@ describe('SessionSubagents', () => {
     const { bridge } = bridgeWith(() => [agent('a1', 'Survey', status), agent('a2', 'Check layout', 'finished')])
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
       const panel = await screen.findByRole('complementary', { name: 'Subagents' })
       expect(within(panel).getByText('Working')).toBeInTheDocument()
       status = 'finished'
@@ -197,7 +200,7 @@ describe('SessionSubagents', () => {
 
     it('lists them with subagents in one panel: Needs you, Working, Idle, then Finished folded, each side session marked', async () => {
       const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working'), agent('a2', 'Check layout', 'finished')])
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude" sides={SIDES}>{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude" sides={SIDES}>{SessionView(JOB)}</SessionSubagents>)
       const panel = await screen.findByRole('complementary', { name: 'Side sessions and subagents' })
       await vi.waitFor(() => expect(within(panel).getByRole('button', { name: /^Survey/ })).toBeInTheDocument())
       expect(groupRows(panel, 'Needs you')).toEqual([expect.stringMatching(/^Asks a question/)])
@@ -215,7 +218,7 @@ describe('SessionSubagents', () => {
       const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working')])
       const onShowSession = vi.fn()
       const view = (activeSideId: string | null) => (
-        <SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude" sides={SIDES} activeSideId={activeSideId} onShowSession={onShowSession}>
+        <SessionSubagents bridge={bridge} session={SESSION} provider="claude" sides={SIDES} activeSideId={activeSideId} onShowSession={onShowSession}>
           {SessionView(JOB)}
         </SessionSubagents>
       )
@@ -245,7 +248,7 @@ describe('SessionSubagents', () => {
         sessions: { subagents: vi.fn(async (ref: SessionRef) => bySession[ref.id] ?? []), subagentPage: vi.fn(async () => ({ messages: [], earlier: null })) },
       } as unknown as OrbitBridge
       const view = (ref: SessionRef, activeSideId: string | null) => (
-        <SessionSubagents bridge={bridge} session={ref} sessionTitle="Either" provider="claude" sides={SIDES} activeSideId={activeSideId}>
+        <SessionSubagents bridge={bridge} session={ref} provider="claude" sides={SIDES} activeSideId={activeSideId}>
           {SessionView(JOB)}
         </SessionSubagents>
       )
@@ -266,7 +269,7 @@ describe('SessionSubagents', () => {
         placement: place('working', over),
       })
       const view = (sides: typeof SIDES) => (
-        <SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude" sides={sides}>
+        <SessionSubagents bridge={bridge} session={SESSION} provider="claude" sides={sides}>
           {SessionView(JOB)}
         </SessionSubagents>
       )
@@ -284,7 +287,7 @@ describe('SessionSubagents', () => {
     it('a side session just started shows as working until it is listed, then by its own row', async () => {
       const { bridge } = bridgeWith(() => [])
       const view = (sides: typeof SIDES) => (
-        <SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude" sides={sides} pending={{ id: 'c9', title: 'Just started' }} activeSideId="c9">
+        <SessionSubagents bridge={bridge} session={SESSION} provider="claude" sides={sides} pending={{ id: 'c9', title: 'Just started' }} activeSideId="c9">
           {SessionView(JOB)}
         </SessionSubagents>
       )
@@ -298,7 +301,7 @@ describe('SessionSubagents', () => {
 
     it('shows the panel for side sessions of a provider whose subagents Orbit does not read, and reads none', async () => {
       const { bridge } = bridgeWith(() => [])
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider={null} sides={SIDES}>{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider={null} sides={SIDES}>{SessionView(JOB)}</SessionSubagents>)
       const panel = await screen.findByRole('complementary', { name: 'Side sessions' })
       expect(within(panel).getAllByRole('img', { name: 'Side session' })).toHaveLength(3)
       expect(bridge.sessions.subagents).not.toHaveBeenCalled()
@@ -307,6 +310,75 @@ describe('SessionSubagents', () => {
       expect(screen.queryByRole('complementary', { name: 'Side sessions' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Show side sessions' }))
       expect(screen.getByRole('complementary', { name: 'Side sessions' })).toBeInTheDocument()
+    })
+  })
+
+  describe('its breadcrumb', () => {
+    /** Where the caller puts the breadcrumb (App's pinned row), beside the view. */
+    function WithSlot({ children }: { children(into: HTMLElement | null): ReactNode }) {
+      const [into, setInto] = useState<HTMLDivElement | null>(null)
+      return (
+        <>
+          <div ref={setInto} />
+          {children(into)}
+        </>
+      )
+    }
+    const crumbs = () => Array.from(screen.getByRole('navigation', { name: 'Breadcrumb' }).querySelectorAll('button, [aria-current]')).map((el) => el.textContent)
+    const nav = () => screen.getByRole('navigation', { name: 'Breadcrumb' })
+    const SIDES = [{ row: outsideRow({ id: 'c2', title: 'Runs the tests', parentId: 'o1' }), placement: { column: 'working' as const, unseen: false, done: false, background: 0 } }]
+
+    it('a subagent open over the session is its last level; the session before it closes it, the draft as left', async () => {
+      const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working')])
+      const home = vi.fn()
+      const levels: Crumb[] = [{ label: 'Home', onOpen: home }, { label: 'Fix login' }]
+      render(
+        <WithSlot>
+          {(into) => (
+            <SessionSubagents bridge={bridge} session={SESSION} provider="claude" breadcrumb={{ levels, into }}>
+              {SessionView(JOB)}
+            </SessionSubagents>
+          )}
+        </WithSlot>,
+      )
+      const panel = await screen.findByRole('complementary', { name: 'Subagents' })
+      expect(crumbs()).toEqual(['Home', 'Fix login'])
+      expect(within(nav()).getByText('Fix login')).toHaveAttribute('aria-current', 'page')
+      fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'half typed' } })
+      fireEvent.click(within(panel).getByText('Survey'))
+      expect(await screen.findByRole('region', { name: 'Subagent Survey' })).toBeInTheDocument()
+      expect(crumbs()).toEqual(['Home', 'Fix login', 'Survey'])
+      expect(within(nav()).getByText('Survey')).toHaveAttribute('aria-current', 'page')
+      fireEvent.click(within(nav()).getByRole('button', { name: 'Fix login' }))
+      expect(screen.queryByRole('region', { name: 'Subagent Survey' })).toBeNull()
+      expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('half typed')
+      expect(crumbs()).toEqual(['Home', 'Fix login'])
+      fireEvent.click(within(nav()).getByRole('button', { name: 'Home' }))
+      expect(home).toHaveBeenCalledOnce()
+    })
+
+    it('over a side session it is four levels: Home, the top session, the side session that closes it, then the subagent', async () => {
+      const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working')])
+      const top = vi.fn()
+      const levels: Crumb[] = [{ label: 'Home', onOpen: vi.fn() }, { label: 'Fix login', onOpen: top }, { label: 'Runs the tests' }]
+      render(
+        <WithSlot>
+          {(into) => (
+            <SessionSubagents bridge={bridge} session={{ type: 'outside', id: 'c2' }} provider="claude" sides={SIDES} activeSideId="c2" breadcrumb={{ levels, into }}>
+              {SessionView(JOB)}
+            </SessionSubagents>
+          )}
+        </WithSlot>,
+      )
+      const panel = await screen.findByRole('complementary', { name: 'Side sessions and subagents' })
+      expect(crumbs()).toEqual(['Home', 'Fix login', 'Runs the tests'])
+      await waitFor(() => fireEvent.click(within(panel).getByRole('button', { name: /^Survey/ })))
+      await waitFor(() => expect(crumbs()).toEqual(['Home', 'Fix login', 'Runs the tests', 'Survey']))
+      fireEvent.click(within(nav()).getByRole('button', { name: 'Runs the tests' }))
+      expect(screen.queryByRole('region', { name: 'Subagent Survey' })).toBeNull()
+      expect(crumbs()).toEqual(['Home', 'Fix login', 'Runs the tests'])
+      fireEvent.click(within(nav()).getByRole('button', { name: 'Fix login' }))
+      expect(top).toHaveBeenCalledOnce()
     })
   })
 })

@@ -1,5 +1,5 @@
 import { Button, HoverTooltip, Input, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/errors'
 import { modelRoute } from '../../shared/models'
@@ -67,10 +67,6 @@ export interface ThreadViewProps {
   bridge: OrbitBridge
   visit?: Visit
   sessionRef: SessionRef
-  /** Back to the board, or to the page that opened it. */
-  onBack(): void
-  /** Where Back goes, as its button names it: Home (the board) unless another page opened this thread. */
-  backTo?: string
   /** Shows another session: the run a reply continues in (an outside session Orbit now drives). */
   onShow(ref: SessionRef): void
   /** The top session of the board card this one sits on, which New Child Session starts under; null (no button) when on none. */
@@ -137,7 +133,7 @@ interface ThreadCard {
  * New Child Session turns the composer into one that starts a session under the card's top session (fresh or forked), and
  * the view moves to it once started.
  */
-export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null, onOpenJob }: ThreadViewProps) {
+export function ThreadView({ bridge, visit, sessionRef, onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null, onOpenJob }: ThreadViewProps) {
   const key = sessionKey(sessionRef)
   const draft = useMemo(() => drafts && draftFor(drafts, key), [drafts, key])
   const [data, setData] = useState<SessionThread | null>(null)
@@ -479,9 +475,6 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       <div className={styles.bar}>
         <div className={styles.measure}>
           <div className={styles.topRow}>
-            <Button hierarchy="ghost" size="xs" startIcon={<ArrowLeft />} onClick={onBack}>
-              {backTo}
-            </Button>
             {parent && (
               <HoverTooltip content="New child session" focusable={false}>
                 <Button

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed, withClaudeProjectsPreview } from '../../src/renderer/fixtures/orbit.fixture'
-import { ProjectBreadcrumb } from '../../src/renderer/tabs/ProjectBreadcrumb'
+import { ProjectBreadcrumb } from '../../src/renderer/tabs/Breadcrumb'
 
 /** The app opened on a stored view, over the Claude Projects preview (project "Ship the billing page" and its threads). */
 function renderAt(selected: string) {

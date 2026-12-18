@@ -26,7 +26,7 @@ import { ForYou } from './foryou/ForYou'
 import { Agents } from './agents/Agents'
 import { liveRunningAgents, runningNow, shiftWorkers } from './agents/running'
 import { Shifts } from './shifts/Shifts'
-import { defaultShiftFolder, useShiftsState } from './shifts/useShifts'
+import { defaultShiftFolder, findRun, useShiftsState } from './shifts/useShifts'
 import { Sites } from './sites/Sites'
 import type { SiteSession } from '../shared/sites'
 import { SearchBar } from './search/Search'
@@ -48,7 +48,7 @@ import { HistoryButtons } from './tabs/HistoryButtons'
 import { useSignals, Signals } from './state/signals'
 import { NavTabs } from './tabs/NavTabs'
 import { PinnedRow } from './tabs/PinnedRow'
-import { ProjectBreadcrumb } from './tabs/ProjectBreadcrumb'
+import { type Crumb, ProjectBreadcrumb } from './tabs/Breadcrumb'
 import { pinnedTabs } from './tabs/pinnedTabs'
 import { readHomeFolder, readPermission, SessionComposer } from './composer/SessionComposer'
 import type { ComposerMode, ShiftTarget } from './composer/SessionComposer'
@@ -156,6 +156,8 @@ function StartDock({
 
 function Shell({ bridge }: { bridge: OrbitBridge }) {
   const [voiceBar, setVoiceBar] = useState<HTMLDivElement | null>(null)
+  // Where a session view puts its breadcrumb (its subagent's level is its own), beside back and forward.
+  const [sessionCrumbs, setSessionCrumbs] = useState<HTMLDivElement | null>(null)
   // The Settings section showing; null while Settings is closed. The gear opens General, the bell's All release notes
   // and the menu bar's release notifications Release notes.
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
@@ -397,6 +399,17 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   useEffect(() => {
     if (openedFrom && !backToShift) setOpenedFrom(null)
   }, [openedFrom, backToShift])
+  // A session's place: where it was opened from (the shift run whose brief opened it, under its name, else Home), then its
+  // card's top session, then the side session on screen.
+  const sessionLevels = (): Crumb[] => {
+    const from = backToShift
+      ? { label: findRun(shifts, backToShift)?.name ?? 'Shift', onOpen: () => void orbit.select(shiftRunView(backToShift)) }
+      : { label: 'Home', onOpen: () => void orbit.select(BOARD) }
+    const here = { label: sessionTitle ?? 'Session' }
+    if (!family || viewedId === family.row.id) return [from, here]
+    const top = family.row
+    return [from, { label: rowTitle(top), onOpen: () => viewRow(top) }, here]
+  }
   // An item's session (always a run Orbit drives) from its run's line or brief.
   const openShiftSession = (shiftRunId: string, runId: string) => {
     setOpenedFrom({ shiftRunId, sessionId: runId })
@@ -552,6 +565,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         onOpenProjectChat={() => openProjectConversation(null)}
                       />
                     )}
+                    {view.kind === 'session' && !covered && <div ref={setSessionCrumbs} className={styles.crumbSlot} />}
                   </>
                 }
                 pins={pins}
@@ -731,8 +745,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             key={family ? viewKey(sessionView({ type: family.row.kind, id: family.row.id })) : viewKey(view)}
                             bridge={bridge}
                             session={view.ref}
-                            sessionTitle={sessionTitle}
                             provider={viewedRow?.provider ?? null}
+                            breadcrumb={{ levels: sessionLevels(), into: sessionCrumbs }}
                             sides={family?.children}
                             pending={pending}
                             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
@@ -758,8 +772,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                               onOpenShifts: () => void orbit.select(SHIFTS),
                             }}
                             wideDefault={orbit.threadWidth === 'wide'}
-                            onBack={() => void orbit.select(backToShift ? shiftRunView(backToShift) : BOARD)}
-                            {...(backToShift ? { backTo: 'Shift' } : {})}
                             onShow={(ref) => void orbit.select(sessionView(ref), null, view.ref)}
                             // New Child Session starts under the card's top session, so it joins this card's panel. A card
                             // whose top keeps one conversation of its own (the dot) takes none: no button, no `/clear`.

@@ -71,7 +71,7 @@ describe('voice in the thread view', () => {
     } as unknown as OrbitBridge
     render(
       <VoiceDepsProvider value={env.deps}>
-        <ThreadView bridge={bridge} sessionRef={REF} onBack={() => {}} onShow={() => {}} />
+        <ThreadView bridge={bridge} sessionRef={REF} onShow={() => {}} />
       </VoiceDepsProvider>,
     )
     const mic = await screen.findByRole('button', { name: /^(Start voice|End voice)$/ })
@@ -171,7 +171,6 @@ function moving(
           key={sessionKey(ref)}
           bridge={bridge}
           sessionRef={ref}
-          onBack={() => show(null)}
           onShow={(next) => show(next)}
           onStarted={(next, _title, voice) => show(next, voice ?? null)}
           parent={ref}
@@ -206,7 +205,7 @@ function moving(
       })
     },
     /** The view moves to another session the way a family tab does: no reply behind it. */
-    async go(ref: SessionRef) {
+    async go(ref: SessionRef | null) {
       await act(async () => go(ref))
     },
     /** Chad says `words` and pauses. */
@@ -293,11 +292,11 @@ describe('voice across thread views', () => {
   })
 
   it('back to the board ends voice', async () => {
-    const { env, show } = moving()
+    const { env, show, go } = moving()
     await show(OUTSIDE, outsideThread)
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: /^(Start voice|End voice)$/ })))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Listening$/))
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Home' })))
+    await go(null)
     expect(env.micStop).toHaveBeenCalledTimes(1)
   })
 
