@@ -746,7 +746,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             bridge={bridge}
                             session={view.ref}
                             sessionTitle={sessionTitle}
-                            reads={viewedRow ? PROVIDER_TRAITS[viewedRow.provider].subagents : false}
+                            provider={viewedRow?.provider ?? null}
                           >
                             {(openJob) => (
                           <ThreadView

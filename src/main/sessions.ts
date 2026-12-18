@@ -8,6 +8,7 @@ import { checkMessageFiles, parseFileLines, fileNames, mentioned, withCommand, t
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
 import type { Subagent, SubagentPage } from '../shared/subagents'
+import { warnOnce } from './skills/common'
 import { folderList, FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { TERMINAL_HOLDS } from '../shared/terminal'
 import { guardedPath } from '../shared/folderAccess'
@@ -624,28 +625,34 @@ function recordRef(db: DatabaseSync, ref: SessionRef): { provider: Provider; nat
 
 /**
  * Read only, for one session the person has open: every subagent it started, running or finished; [] when its provider
- * reads none, it has none, or the read failed (logged). Rejects an unknown session. The board's scan never calls it.
+ * reads none or it has none; null when the read failed (logged once), which says nothing of them, so the view keeps
+ * what it showed. Rejects an unknown session. The board's scan never calls it.
  */
-export const sessionSubagents = (deps: SessionsDeps, ref: SessionRef): Promise<Subagent[]> =>
-  readSubagents(deps, ref, [], 'subagents', (source, nativeRef) => source.subagents?.(nativeRef, (deps.now ?? Date.now)()))
+export const sessionSubagents = (deps: SessionsDeps, ref: SessionRef): Promise<Subagent[] | null> =>
+  readSubagents(deps, ref, [], null, 'subagents', (source, nativeRef) => source.subagents?.(nativeRef, (deps.now ?? Date.now)()))
 
 /**
  * Read only: a page of one of a session's subagents' conversation, from its newest back (`cursor` null for the newest);
  * null when it has none or the read failed (logged). Rejects an unknown session.
  */
 export const sessionSubagentPage = (deps: SessionsDeps, ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null> =>
-  readSubagents(deps, ref, null, 'subagent', (source, nativeRef) => source.subagentPage?.(nativeRef, id, cursor))
+  readSubagents(deps, ref, null, null, 'subagent', (source, nativeRef) => source.subagentPage?.(nativeRef, id, cursor))
 
-/** A subagent read through the session's source; `none` when the session has no record, the source reads none, or it failed (logged). */
-async function readSubagents<T>(deps: SessionsDeps, ref: SessionRef, none: T, what: string, read: (source: SessionSource, nativeRef: string) => Promise<T> | undefined): Promise<T> {
+/**
+ * A subagent read through the session's source; `none` when the session has no record or the source reads none,
+ * `failed` when the read failed (logged once per session and error).
+ */
+async function readSubagents<T, F>(deps: SessionsDeps, ref: SessionRef, none: T, failed: F, what: string, read: (source: SessionSource, nativeRef: string) => Promise<T> | undefined): Promise<T | F> {
   const at = recordRef(deps.db, ref)
   const source = at && sourceOf(deps.sources, at.provider)
   if (!at || !source) return none
   try {
     return (await read(source, at.nativeRef)) ?? none
   } catch (err) {
-    ;(deps.log ?? console.warn)(`[orbit] ${what} read failed for ${at.provider} session ${at.nativeRef}: ${errorMessage(err)}`)
-    return none
+    // The view polls: one that keeps failing logs once, not on every read.
+    const message = `${what} read failed for ${at.provider} session ${at.nativeRef}: ${errorMessage(err)}`
+    warnOnce(message, message, deps.log ?? console.warn)
+    return failed
   }
 }
 

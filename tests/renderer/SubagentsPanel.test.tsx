@@ -53,7 +53,7 @@ const JOB: BackgroundJob = { id: 'a1', kind: 'agent', name: 'Survey', startedAt:
 describe('SessionSubagents', () => {
   it('shows the session alone, with no panel, when it started no subagent', async () => {
     const { bridge } = bridgeWith(() => [])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
     await vi.waitFor(() => expect(bridge.sessions.subagents).toHaveBeenCalled())
     expect(screen.queryByRole('complementary', { name: 'Subagents' })).toBeNull()
     expect(screen.getByRole('textbox', { name: 'Reply' })).toBeInTheDocument()
@@ -67,7 +67,7 @@ describe('SessionSubagents', () => {
       agent('wf/a3', 'Plan step', 'finished', { workflowRunId: 'wf' }),
       agent('a4', 'Slow path', 'stopped'),
     ])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
     const panel = await screen.findByRole('complementary', { name: 'Subagents' })
     expect(within(panel).getByText('Survey')).toBeInTheDocument()
     expect(within(panel).getByText('Read a.ts')).toBeInTheDocument()
@@ -95,7 +95,7 @@ describe('SessionSubagents', () => {
     const { bridge } = bridgeWith(() => list)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
       await vi.waitFor(() => expect(bridge.sessions.subagents).toHaveBeenCalled())
       fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'half typed' } })
       list = [agent('a1', 'Survey', 'working')]
@@ -107,9 +107,17 @@ describe('SessionSubagents', () => {
     }
   })
 
+  it("shows a Codex session's sub-agents the same way, their steps in Codex's words", async () => {
+    const { bridge } = bridgeWith(() => [agent('t1', 'Euler', 'working', { step: { tool: { name: 'exec_command', summary: 'pnpm test' }, text: null } })])
+    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="codex">{SessionView(JOB)}</SessionSubagents>)
+    const panel = await screen.findByRole('complementary', { name: 'Subagents' })
+    expect(within(panel).getByText('Euler')).toBeInTheDocument()
+    expect(within(panel).getByText(/pnpm test/)).toBeInTheDocument()
+  })
+
   it("reads nothing for a provider whose subagents Orbit does not read", async () => {
     const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working')])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads={false}>{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="gemini">{SessionView(JOB)}</SessionSubagents>)
     await new Promise((r) => setTimeout(r, 20))
     expect(bridge.sessions.subagents).not.toHaveBeenCalled()
     expect(screen.queryByRole('complementary', { name: 'Subagents' })).toBeNull()
@@ -117,7 +125,7 @@ describe('SessionSubagents', () => {
 
   it("offers no opening for a job whose subagent has not been read", async () => {
     const { bridge } = bridgeWith(() => [agent('a2', 'Check layout', 'working')])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
     await screen.findByRole('complementary', { name: 'Subagents' })
     expect(screen.queryByRole('button', { name: 'Open job' })).toBeNull()
   })
@@ -133,7 +141,7 @@ describe('SessionSubagents', () => {
     }))
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
       fireEvent.click(await screen.findByRole('button', { name: 'Open job' }))
       await screen.findByText('Answer of a1')
       done = true
@@ -150,7 +158,7 @@ describe('SessionSubagents', () => {
 
   it("opens a running job's subagent from the session's jobs list", async () => {
     const { bridge, page } = bridgeWith(() => [agent('a1', 'Survey', 'working'), agent('a2', 'Check layout', 'finished')])
-    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+    render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
     fireEvent.click(await screen.findByRole('button', { name: 'Open job' }))
     expect(await screen.findByText('Answer of a1')).toBeInTheDocument()
     expect(page).toHaveBeenCalledWith(SESSION, 'a1', null)
@@ -161,7 +169,7 @@ describe('SessionSubagents', () => {
     const { bridge } = bridgeWith(() => [agent('a1', 'Survey', status), agent('a2', 'Check layout', 'finished')])
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" reads>{SessionView(JOB)}</SessionSubagents>)
+      render(<SessionSubagents bridge={bridge} session={SESSION} sessionTitle="Fix login" provider="claude">{SessionView(JOB)}</SessionSubagents>)
       const panel = await screen.findByRole('complementary', { name: 'Subagents' })
       expect(within(panel).getByText('Working')).toBeInTheDocument()
       status = 'finished'

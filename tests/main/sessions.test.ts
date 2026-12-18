@@ -2823,16 +2823,19 @@ describe('sessionSubagents and sessionSubagentPage', () => {
     expect(subagentPage).toHaveBeenCalledWith('claude-ref', 'a1', 'cursor')
   })
 
-  it("reads none for a provider whose source reads none, and none, logged, when the read fails; rejects a session it doesn't know", async () => {
+  it("reads none for a provider whose source reads none, and null, logged once, when the read fails; rejects a session it doesn't know", async () => {
     expect(await sessionSubagents(deps, { type: 'outside', id: outsideSession('codex', 'codex-ref') })).toEqual([])
     const log = vi.fn()
     deps.log = log
-    subagents.mockRejectedValueOnce(new Error('disk gone'))
+    subagents.mockRejectedValue(new Error('disk gone'))
     subagentPage.mockRejectedValueOnce(new Error('disk gone'))
     const id = outsideSession('claude', 'claude-ref')
-    expect(await sessionSubagents(deps, { type: 'outside', id })).toEqual([])
+    // A failed read says nothing of the subagents: null, not none, so the view keeps what it showed.
+    expect(await sessionSubagents(deps, { type: 'outside', id })).toBeNull()
+    expect(await sessionSubagents(deps, { type: 'outside', id })).toBeNull()
     expect(await sessionSubagentPage(deps, { type: 'outside', id }, 'a1', null)).toBeNull()
     expect(log).toHaveBeenCalledTimes(2)
+    subagents.mockReset()
     await expect(sessionSubagents(deps, { type: 'outside', id: 'no-such-session' })).rejects.toThrow('Unknown outside session')
   })
 })

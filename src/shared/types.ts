@@ -804,10 +804,11 @@ export interface OrbitBridge {
      */
     thread(ref: SessionRef, opts?: { opened?: boolean }): Promise<SessionThread>
     /**
-     * Read only: every subagent the session started, running or finished, newest started first; [] when it has none or
-     * they cannot be read. Only the session view asks, for the session it shows. Rejects when the session is unknown.
+     * Read only: every subagent the session started, running or finished, newest started first; [] when it has none;
+     * null when they could not be read this time (the view keeps what it showed). Only the session view asks, for the
+     * session it shows. Rejects when the session is unknown.
      */
-    subagents(ref: SessionRef): Promise<Subagent[]>
+    subagents(ref: SessionRef): Promise<Subagent[] | null>
     /** Read only: a page of one subagent's conversation from its newest back (`cursor` null: the newest); null when it has none. */
     subagentPage(ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null>
     /** An explicit visit clears this session's existing bell entries, including ones already marked read. */

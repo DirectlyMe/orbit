@@ -3,7 +3,8 @@ import { PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { subagentsOfJob, SUBAGENTS_IDLE_POLL_MS, SUBAGENTS_POLL_MS, type Subagent, type SubagentStatus } from '../../shared/subagents'
 import type { SessionRef } from '../../shared/thread'
-import type { BackgroundJob, OrbitBridge, StatusKind } from '../../shared/types'
+import { PROVIDER_TRAITS } from '../../shared/providerTraits'
+import type { BackgroundJob, OrbitBridge, Provider, StatusKind } from '../../shared/types'
 import { inertWhen } from '../inert'
 import { Covered, useCovered } from '../state/covered'
 import { usePollWhileShown } from '../state/usePollWhileShown'
@@ -27,12 +28,12 @@ const LOOK: Record<SubagentStatus, { look: StatusKind; line: string | null }> = 
   unfinished: { look: 'ready', line: "Didn't finish" },
 }
 
-const rowOf = (s: Subagent): PanelRow => ({
+const rowOf = (provider: Provider) => (s: Subagent): PanelRow => ({
   id: s.id,
   title: s.workflowRunId ? `${s.workflowRunId}: ${s.name}` : s.name,
   look: LOOK[s.status].look,
   lastActivityAt: s.lastActiveAt,
-  latestLine: s.status === 'working' ? (stepLine('claude', s.step, true)?.line ?? null) : LOOK[s.status].line,
+  latestLine: s.status === 'working' ? (stepLine(provider, s.step, true)?.line ?? null) : LOOK[s.status].line,
 })
 
 /**
@@ -45,7 +46,8 @@ function useSubagents(bridge: OrbitBridge, session: SessionRef, reads: boolean):
   // A new object for the same session is no new read; a read that finds nothing new changes nothing.
   const read = useCallback(async () => {
     const next = await bridge.sessions.subagents({ type, id } as SessionRef)
-    setAgents((last) => keep(last ?? undefined, next))
+    // A read that failed says nothing of them: what was shown stays.
+    if (next) setAgents((last) => keep(last ?? undefined, next))
   }, [bridge, type, id])
   const working = !!agents?.some((s) => s.status === 'working')
   usePollWhileShown(reads ? read : null, working ? SUBAGENTS_POLL_MS : SUBAGENTS_IDLE_POLL_MS)
@@ -57,8 +59,8 @@ export interface SessionSubagentsProps {
   session: SessionRef
   /** The session's name, as its tab shows it; the open subagent's note names it. */
   sessionTitle: string | undefined
-  /** Whether Orbit reads this session's provider's subagents; off: the view shows alone and nothing is read. */
-  reads: boolean
+  /** The session's agent, once known; one whose subagents Orbit does not read (PROVIDER_TRAITS) shows its view alone and nothing is read. */
+  provider: Provider | null
   /**
    * The session's own view, given a way to open a background job's subagent here (TaskList's rows). It stays mounted
    * while a subagent is open, so its composer keeps what was typed and it keeps its place.
@@ -67,14 +69,14 @@ export interface SessionSubagentsProps {
 }
 
 /**
- * A Claude session's view with its subagents beside it, laid out as a Claude Project is: the session pinned on top of
+ * A session's view with its subagents beside it, laid out as a Claude Project is: the session pinned on top of
  * a panel of the subagents it started, grouped Working then Finished (folded), each opening read only where the
  * session's conversation was. A session that started none shows its view alone, as it always has. The panel shows
  * once a subagent works (or one is open) and stays as they finish, until the person hides or shows it. The session's
  * view keeps one place in the tree throughout, so subagents appearing never remount it.
  */
-export function SessionSubagents({ bridge, session, sessionTitle, reads, children }: SessionSubagentsProps) {
-  const agents = useSubagents(bridge, session, reads)
+export function SessionSubagents({ bridge, session, sessionTitle, provider, children }: SessionSubagentsProps) {
+  const agents = useSubagents(bridge, session, provider !== null && PROVIDER_TRAITS[provider].subagents)
   const covered = useCovered()
   const [openId, setOpenId] = useState<string | null>(null)
   // null: follow the subagents (shown once any has worked while the view is open); true or false: what the person chose.
@@ -82,14 +84,14 @@ export function SessionSubagents({ bridge, session, sessionTitle, reads, childre
   // Once shown for a working subagent, the panel stays as its subagents finish, so a row does not vanish as it is read.
   const [sawWorking, setSawWorking] = useState(false)
   if (!sawWorking && agents?.some((s) => s.status === 'working')) setSawWorking(true)
-  const groups = useMemo(
-    (): PanelGroup[] | null =>
-      agents && [
-        { label: 'Working', folded: false, rows: agents.filter((s) => s.status === 'working').map(rowOf) },
-        { label: 'Finished', folded: true, rows: agents.filter((s) => s.status !== 'working').map(rowOf) },
-      ],
-    [agents],
-  )
+  const groups = useMemo((): PanelGroup[] | null => {
+    if (!agents || !provider) return null
+    const row = rowOf(provider)
+    return [
+      { label: 'Working', folded: false, rows: agents.filter((s) => s.status === 'working').map(row) },
+      { label: 'Finished', folded: true, rows: agents.filter((s) => s.status !== 'working').map(row) },
+    ]
+  }, [agents, provider])
   const open = openId !== null ? agents?.find((s) => s.id === openId) : undefined
   const any = !!agents && agents.length > 0
   // A job's row opens only once its subagent has been read. Read through a ref, so a new read does not re-render the
@@ -120,9 +122,9 @@ export function SessionSubagents({ bridge, session, sessionTitle, reads, childre
         <div ref={sessionRef} className={styles.session} hidden={open !== undefined} {...inertWhen(open !== undefined)}>
           <Covered.Provider value={covered || open !== undefined}>{children(any ? openJob : undefined)}</Covered.Provider>
         </div>
-        {open && (
+        {open && provider && (
           <div ref={subagentRef} tabIndex={-1} className={styles.subagent} aria-label={`Subagent ${open.name}`} role="region">
-            <SubagentConversation key={open.id} bridge={bridge} session={session} sessionTitle={sessionTitle} agent={open} />
+            <SubagentConversation key={open.id} provider={provider} bridge={bridge} session={session} sessionTitle={sessionTitle} agent={open} />
           </div>
         )}
       </div>
@@ -166,6 +168,7 @@ function SubagentsList(props: Omit<ConversationPanelProps, 'now'>) {
 }
 
 interface SubagentConversationProps {
+  provider: Provider
   bridge: OrbitBridge
   session: SessionRef
   sessionTitle: string | undefined
@@ -173,7 +176,7 @@ interface SubagentConversationProps {
 }
 
 /** A subagent's conversation, read only, with a note naming its session and saying it cannot be answered from here. */
-function SubagentConversation({ bridge, session, sessionTitle, agent }: SubagentConversationProps) {
+function SubagentConversation({ provider, bridge, session, sessionTitle, agent }: SubagentConversationProps) {
   const { id } = agent
   const { type, id: sessionId } = session
   const read = useCallback(
@@ -190,7 +193,7 @@ function SubagentConversation({ bridge, session, sessionTitle, agent }: Subagent
       readAgainOn={agent.status}
       title={agent.name}
       meta={agent.workflowRunId ? `Subagent in workflow ${agent.workflowRunId}` : 'Subagent'}
-      live={working && <LiveStatus provider="claude" step={agent.step ?? { tool: null, text: null }} />}
+      live={working && <LiveStatus provider={provider} step={agent.step ?? { tool: null, text: null }} />}
       note={
         <Text variant="body-sm" tone="tertiary" as="p" className={styles.note}>
           {sessionTitle ? `A subagent of ${sessionTitle}.` : 'A subagent of this session.'} It can't be answered from here.
