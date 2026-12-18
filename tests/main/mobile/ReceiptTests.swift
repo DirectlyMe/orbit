@@ -1,8 +1,10 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 @main struct ReceiptTests {
     @MainActor static func main() async throws {
         try checkThemes()
+        try checkHomeCardPalettes()
         let session = Session()
         let page = ResultPage(status: "ok", session: "session", title: "Test", folder: "/tmp",
                               messages: [], roles: [], attachments: true)
@@ -75,6 +77,116 @@ import Foundation
         try device.session.apply(legacy, mode: .pilot)
         precondition(resolved().colors?["canvas"] == 0x181818ff && resolved().colors?["accent"] == 0x339cffff)
         precondition(resolved("light").scheme == .light, "Test pairings can still use the iPhone’s theme preference")
+    }
+
+    @MainActor private static func checkHomeCardPalettes() throws {
+        func family(in section: String) throws -> HomeStack {
+            let parent = HomeCard(session: "family", title: "Pinned parent", folder: "Orbit", section: section,
+                                  detail: "", pinned: true, group: nil, parent: nil, parentTitle: nil,
+                                  sideSession: nil, differentFolder: nil)
+            let children = (1...24).map {
+                HomeCard(session: "child-\($0)", title: "Side session \($0)", folder: "Orbit", section: "Recent · Idle",
+                         detail: "", pinned: true, group: nil, parent: parent.session, parentTitle: parent.title,
+                         sideSession: true, differentFolder: nil)
+            }
+            let page = try HomePage(ResultPage(status: "ok", cards: [parent] + children, projects: [], models: [],
+                                               permissions: "Auto", revision: "1"))
+            return page.stacks()[0]
+        }
+
+        let working = try family(in: "Working")
+        let idle = try family(in: "Recent · Idle")
+        precondition(idle.id == working.id && idle.section != working.section && idle.children.count == 24)
+
+        func content(_ stack: HomeStack, _ theme: MobileTheme, expanded: Bool) -> some View {
+            let wrongTheme = MobileTheme.resolve(override: theme.scheme == .light ? "default" : "light", mac: nil)
+            return HomeFamilyCard(stack: stack, theme: theme, expanded: expanded, showToggle: true,
+                                  openDisabled: false, draftStatus: { _ in nil },
+                                  open: { _ in }, toggle: {})
+                .frame(width: 340)
+                .environment(\.orbitTheme, wrongTheme)
+                .environment(\.colorScheme, wrongTheme.scheme)
+                .foregroundStyle(Color(red: 1, green: 0, blue: 1))
+        }
+        let dark = MobileTheme.resolve(override: "", mac: MobileTheme(id: "default"))
+        let light = MobileTheme.resolve(override: "light", mac: dark)
+        let renderer = ImageRenderer(content: content(working, dark, expanded: false))
+        renderer.scale = 2
+        func render(_ stack: HomeStack, _ theme: MobileTheme, expanded: Bool = false) -> NSBitmapImageRep {
+            renderer.content = content(stack, theme, expanded: expanded)
+            guard let image = renderer.cgImage, image.bitsPerComponent == 8 else {
+                preconditionFailure("Could not render the Home family as 8-bit RGB")
+            }
+            return NSBitmapImageRep(cgImage: image)
+        }
+
+        func pixel(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> (red: Int, green: Int, blue: Int) {
+            var channels = [Int](repeating: 0, count: image.samplesPerPixel)
+            image.getPixel(&channels, atX: x, y: y)
+            let red = image.bitmapFormat.contains(.alphaFirst) ? 1 : 0
+            return (channels[red], channels[red + 1], channels[red + 2])
+        }
+
+        let darkWorkingHeader = pixel(render(working, dark), 440, 30)
+        precondition(darkWorkingHeader.blue > darkWorkingHeader.green + 8,
+                     "Working in the Mac's dark theme should have a blue header")
+        let lightWorking = render(working, light)
+        let moved = render(idle, light)
+        let workingHeader = pixel(lightWorking, 440, 30)
+        let idleHeader = pixel(moved, 440, 30)
+        precondition(workingHeader.blue > workingHeader.green + 10 && workingHeader.red > 210,
+                     "Working in the light theme should have a light blue header")
+        precondition(idleHeader.green > idleHeader.red + 10 && idleHeader.green > idleHeader.blue + 7 && idleHeader.red > 210,
+                     "Moving to Idle in the same light theme should give the card a light green header")
+        precondition(pixel(lightWorking, 440, lightWorking.pixelsHigh - 40) == (255, 255, 255) &&
+                     pixel(moved, 440, moved.pixelsHigh - 40) == (255, 255, 255),
+                     "The card surface should stay white across a light-theme lane change")
+
+        // Both renders keep the same theme ID, light appearance and collapsed state.
+        var file = MobileTheme(id: "file", light: true, colors: light.colors)
+        file.colors?["surface"] = 0xffe4c0ff
+        let beforeEdit = render(idle, .resolve(override: "", mac: file))
+        file.colors?["surface"] = 0xf4ffe4ff
+        file.colors?["primary"] = 0x500080ff
+        file.colors?["secondary"] = 0x007040ff
+        let editedTheme = MobileTheme.resolve(override: "", mac: file)
+        let afterEdit = render(idle, editedTheme)
+        let fileHeader = pixel(afterEdit, 440, 30)
+        precondition(beforeEdit.pixelsHigh == afterEdit.pixelsHigh &&
+                     pixel(beforeEdit, 440, 30) == (255, 228, 192) &&
+                     pixel(beforeEdit, 440, beforeEdit.pixelsHigh - 40) == (255, 228, 192) &&
+                     fileHeader == (244, 255, 228) && fileHeader == pixel(afterEdit, 440, afterEdit.pixelsHigh - 40),
+                     "Editing a file theme updates both surfaces of the collapsed card without a lane tint")
+
+        func contains(_ image: NSBitmapImageRep, _ rgb: (Int, Int, Int), x: Range<Int>, y: Range<Int>) -> Bool {
+            y.contains { row in
+                x.contains { column in
+                    let sample = pixel(image, column, row)
+                    return abs(sample.red - rgb.0) < 8
+                        && abs(sample.green - rgb.1) < 8
+                        && abs(sample.blue - rgb.2) < 8
+                }
+            }
+        }
+
+        let primary = (80, 0, 128)
+        let secondary = (0, 112, 64)
+        let summary = (afterEdit.pixelsHigh - 84)..<(afterEdit.pixelsHigh - 4)
+        precondition(contains(afterEdit, primary, x: 66..<250, y: summary), "The side-session count uses the new primary color")
+        precondition(contains(afterEdit, primary, x: 28..<64, y: summary), "The stack icon uses the new primary color")
+        precondition(contains(afterEdit, secondary, x: 620..<656, y: summary), "The collapsed chevron uses the new secondary color")
+
+        let expanded = render(idle, editedTheme, expanded: true)
+        precondition(expanded.pixelsHigh > afterEdit.pixelsHigh, "Showing side sessions grows the card")
+        let backToDark = render(idle, .resolve(override: dark.id, mac: file), expanded: true)
+        precondition(backToDark.pixelsHigh == expanded.pixelsHigh &&
+                     pixel(backToDark, 440, backToDark.pixelsHigh - 40) == (33, 33, 33),
+                     "The expanded card should keep its size when returning to dark")
+        for band in [0..<80, (expanded.pixelsHigh - 86)..<expanded.pixelsHigh] {
+            precondition(contains(expanded, primary, x: 30..<250, y: band), "Title uses the current primary color")
+            precondition(contains(expanded, primary, x: 560..<630, y: band), "Pin uses the current primary color")
+            precondition(contains(expanded, secondary, x: 620..<656, y: band), "Chevron uses the current secondary color")
+        }
     }
 
     private static func checkHomeStacks() throws {

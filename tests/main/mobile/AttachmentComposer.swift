@@ -233,6 +233,7 @@ struct MessageComposer: View {
                           text: Binding(get: { draft.text }, set: { draft.text = $0 }), axis: .vertical)
                     .lineLimit(1...(type.isAccessibilitySize || height == .compact ? 2 : 4))
                     .textFieldStyle(.plain)
+                    .foregroundStyle(theme.primary)
                     .focused(editing)
                     .disabled(locked)
                     .padding(.leading, supportsAttachments ? 0 : 10)
@@ -312,7 +313,9 @@ struct MessageComposer: View {
                         .accessibilityLabel("Remove \(item.file.name)")
                         .disabled(locked)
                     }
-                    .padding(.leading, 6).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(theme.primary)
+                    .padding(.leading, 6).background(theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(theme.border).allowsHitTesting(false) }
                 }
             }
         }
@@ -323,19 +326,25 @@ struct MessageComposer: View {
         NavigationStack {
             List {
                 Button("Photos", systemImage: "photo.on.rectangle") { choose(.photos) }
+                    .listRowBackground(theme.surface)
                 Button("Files", systemImage: "folder") { choose(.files) }
+                    .listRowBackground(theme.surface)
                 PasteButton(supportedContentTypes: [.image, .fileURL]) { items in
                     let sources = items.map(AttachmentSource.pasted)
                     showingOptions = false
                     Task { await draft.add(sources) }
-                }
+                }.listRowBackground(theme.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(theme.canvas)
             .buttonStyle(.automatic)
             .disabled(!supportsAttachments || !canAdd)
             .navigationTitle("Add attachment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Cancel") { showingOptions = false } }
         }
+        .tint(theme.accent)
+        .preferredColorScheme(theme.scheme)
         .presentationDetents([.medium, .large])
     }
 

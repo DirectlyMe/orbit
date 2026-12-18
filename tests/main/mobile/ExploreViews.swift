@@ -2,6 +2,7 @@ import ImageIO
 import SwiftUI
 
 private struct ExploreContent<Value: Decodable, Content: View, Legacy: View>: View {
+    @Environment(\.orbitTheme) private var theme
     let state: ExploreRead<Value>.State
     let retry: () -> Void
     var filterLocally = false
@@ -17,7 +18,7 @@ private struct ExploreContent<Value: Decodable, Content: View, Legacy: View>: Vi
         case .locked:
             if filterLocally {
                 Text("Searching Home. For full history, enable controls in Settings → Mobile on your Mac.")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                    .font(.footnote).foregroundStyle(theme.secondary).padding(.horizontal)
                 legacy()
             } else {
                 ContentUnavailableView("Mobile access is limited", systemImage: "lock",
@@ -235,6 +236,7 @@ struct ExploreThread: View {
             }
         }
         .foregroundStyle(theme.primary).tint(theme.accent)
+        .preferredColorScheme(theme.scheme)
         .onChange(of: tab) {
             history.invalidate()
             activity.invalidate()
@@ -416,6 +418,7 @@ private struct ExploreFilePreview: View {
             .toolbar { Button("Done") { dismiss() } }
         }
         .foregroundStyle(theme.primary).tint(theme.accent)
+        .preferredColorScheme(theme.scheme)
         .task(id: revision) {
             await read.load(current: { device.online && device.threadID.map { Data($0.utf8) } == route.id }) {
                 try await device.mobileRead(Request(action: "explore", session: route.session, text: "preview",

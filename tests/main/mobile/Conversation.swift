@@ -263,6 +263,7 @@ struct Conversation: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(theme.primary)
         .background { theme.canvas.ignoresSafeArea(.container, edges: .bottom) }
         .alert("Stop this turn?", isPresented: $confirmStop, presenting: stopTarget) { target in
             Button("Stop turn", role: .destructive) { submit("stop", target) }

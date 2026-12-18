@@ -290,28 +290,44 @@ struct AlertSettings: View {
     @Bindable var alerts: OrbitAlerts
 
     var body: some View {
+        let canChangeAlerts = alerts.pushAvailable || alerts.notify
         NavigationStack {
             Form {
                 Section {
-                    Toggle(isOn: Binding(get: { alerts.live }, set: { alerts.setLive($0, device: device) })) { Label("Live Activity", systemImage: "waveform") }
+                    Toggle(isOn: Binding(get: { alerts.live }, set: { alerts.setLive($0, device: device) })) {
+                        Label("Live Activity", systemImage: "waveform").foregroundStyle(theme.primary)
+                    }
+                    .listRowBackground(theme.surface)
                 } footer: {
                     Text(alerts.pushAvailable ? "Show session counts on your Lock Screen and Dynamic Island." :
                          "Show counts from your last visit on the Lock Screen and Dynamic Island. Open Orbit to refresh them.")
+                        .foregroundStyle(theme.secondary)
                 }
                 Section {
                     Toggle(isOn: Binding(get: { alerts.notify }, set: { enabled in
                         Task { await alerts.setNotifications(enabled, device: device) }
-                    })) { Label("Session alerts", systemImage: "bell") }.disabled(!alerts.pushAvailable && !alerts.notify)
+                    })) {
+                        Label("Session alerts", systemImage: "bell")
+                            .foregroundStyle(canChangeAlerts ? theme.primary : theme.secondary)
+                    }
+                    .disabled(!canChangeAlerts)
+                    .listRowBackground(theme.surface)
                 } footer: {
                     Text(alerts.pushAvailable ? "Get notified when sessions finish, stop unexpectedly or need you. Tap an alert to open the session. Only counts and generic alerts go through Apple." :
                          "Background alerts require a push-enabled build, session controls and Apple Push Notifications configured on the Mac.")
+                        .foregroundStyle(theme.secondary)
                 }
-                if !alerts.note.isEmpty { Text(alerts.note).foregroundStyle(theme.warning) }
+                if !alerts.note.isEmpty {
+                    Text(alerts.note).foregroundStyle(theme.warning).listRowBackground(theme.surface)
+                }
             }
-            .tint(theme.accent)
+            .scrollContentBackground(.hidden)
+            .background(theme.canvas)
             .navigationTitle("Updates").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+        .tint(theme.accent)
+        .preferredColorScheme(theme.scheme)
     }
 }
 #endif

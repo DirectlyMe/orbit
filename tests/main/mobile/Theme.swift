@@ -2,7 +2,7 @@ import SwiftUI
 
 // BuiltIns.swift is generated from Orbit's desktop color themes by build.sh.
 // The Mac sends just an ID for those themes and resolved RGBA for a file theme.
-struct MobileTheme: Codable, Sendable, Identifiable, Equatable {
+struct MobileTheme: Codable, Sendable, Identifiable, Hashable {
     let id: String
     var label: String?
     var light: Bool?
