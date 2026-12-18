@@ -1,5 +1,5 @@
-import { Button, HStack, HoverTooltip, Input, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
+import { Button, HStack, HoverTooltip, Input, Text, useHoverTooltip } from '@orbit/design-system'
+import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { errorMessage } from '../../shared/errors'
@@ -62,6 +62,7 @@ import type { ShiftLink } from '../../shared/shifts'
 import { ShiftStrip } from '../shifts/ShiftLinks'
 import { useThreadHistory } from './useThreadHistory'
 import { isTextField } from '../textField'
+import type { ThreadDestination } from './useThreadNavigation'
 
 
 /** Within this many pixels of the end counts as at the bottom: new messages keep the view pinned there. */
@@ -95,6 +96,8 @@ export interface ThreadViewProps {
    * load ask main to check a guarded folder Orbit holds no grant for (sessions.thread's `opened`). Reloads never do.
    */
   opened?: boolean
+  /** Neighbouring sessions on Home's board, reached directly from the transcript. */
+  navigation?: { previous?: ThreadDestination; next?: ThreadDestination }
   /**
    * Each session's reply draft (its text and attached files), held by what outlives this view, so a session's reply box
    * finds it again after another session, card or page was open. Not the New Child Session box's: that box closes with
@@ -140,7 +143,7 @@ interface ThreadCard {
  * New Child Session turns the composer into one that starts a session under the card's top session (fresh or forked), and
  * the view moves to it once started.
  */
-export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
+export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, navigation, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
   const key = sessionKey(sessionRef)
   const draft = useMemo(() => drafts && draftFor(drafts, key), [drafts, key])
   const [snapshot, setSnapshot] = useState<{ data: SessionThread; revision: number } | null>(null)
@@ -610,7 +613,8 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
 
   const view = (
     // The viewer steps through every mounted image on the page: the thread's, and those in the cards waiting on Chad.
-    <div className={styles.view} data-image-scope="" data-wide={wide || undefined}>
+    <div className={styles.view} data-image-scope="" data-wide={wide || undefined}
+      data-session-navigation={Boolean(navigation?.previous || navigation?.next) || undefined}>
       <div className={styles.bar}>
         <div className={styles.measure}>
           <div className={styles.topRow}>
@@ -688,6 +692,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
           )}
         </div>
       </div>
+      {navigation?.previous && <SessionArrow side="previous" destination={navigation.previous} covered={covered} />}
       <div ref={scrollRef} className={styles.scroll} data-partial-history={history.from > 0 || undefined} onScroll={onScroll}
         tabIndex={history.from > 0 ? 0 : -1} role="region" aria-label="Session transcript">
         <div ref={contentRef} className={styles.measure}>
@@ -851,6 +856,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
           )}
         </div>
       </div>
+      {navigation?.next && <SessionArrow side="next" destination={navigation.next} covered={covered} />}
       {composerProps && (
         <div className={styles.dock}>
           <div className={styles.measure}>
@@ -901,6 +907,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       {terminalOpen && terminalReady && data && (
         <TerminalPanel
           key={panelKey}
+          className={styles.terminal}
           attach={attach}
           bridge={bridge}
           sessionRef={sessionRef}
@@ -912,6 +919,27 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
     </div>
   )
   return <ShowAllImageHistory.Provider value={history.from > 0 ? history.showAll : undefined}>{view}</ShowAllImageHistory.Provider>
+}
+
+function SessionArrow({ side, destination, covered }: { side: 'previous' | 'next'; destination: ThreadDestination; covered: boolean }) {
+  const label = `${side === 'previous' ? 'Previous' : 'Next'} session: ${destination.title}`
+  const { trigger, tooltip } = useHoverTooltip<HTMLButtonElement>(covered ? null : destination.title, { describes: false })
+  return (
+    <>
+      <Button
+        {...trigger}
+        className={styles.sessionArrow}
+        data-side={side}
+        hierarchy="ghost"
+        iconOnly
+        startIcon={side === 'previous' ? <ChevronLeft /> : <ChevronRight />}
+        aria-label={label}
+        autoFocus={destination.focus}
+        onClick={(event) => destination.open(event.detail === 0 && event.currentTarget === document.activeElement)}
+      />
+      {tooltip}
+    </>
+  )
 }
 
 /** The sessions whose terminal panel is open in this window, so it stays open across leaving and coming back. */

@@ -3,15 +3,42 @@
   /* The reading measure. The board's composer (App.module.css) and the usage corner's gutter (UsageCorner) are sized
      to the same 800px by hand: change them together. */
   --measure: 800px;
-  display: flex;
-  flex-direction: column;
+  --session-nav-gutter: 0px;
+  display: grid;
+  grid-template-areas:
+    'bar bar bar'
+    'previous transcript next'
+    'dock dock dock'
+    'terminal terminal terminal';
+  grid-template-columns: var(--session-nav-gutter) minmax(0, 1fr) var(--session-nav-gutter);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   height: 100%;
   min-height: 0;
 }
 
+/* Gutters sit beside the transcript's scrollport and end above the reply dock. */
+.view[data-session-navigation] {
+  --session-nav-gutter: 44px;
+}
+
+.sessionArrow {
+  place-self: center;
+  --fg-primary: var(--fg-secondary);
+  /* The icon box has a 1px inset on each edge, leaving a 26px glyph in the 36px button. */
+  --size-height-contained-sm: 28px;
+}
+
+.sessionArrow[data-side='previous'] {
+  grid-area: previous;
+}
+
+.sessionArrow[data-side='next'] {
+  grid-area: next;
+}
+
 .scroll {
   position: relative;
-  flex: 1;
+  grid-area: transcript;
   min-height: 0;
   overflow-y: auto;
   /* A classic scrollbar's room is kept whether or not the thread overflows, as the bar above keeps it, so the two
@@ -46,7 +73,8 @@
 
 /* Back to the board, New Child Session and Mark done, above the scrolling thread so they stay in view however long it runs. */
 .bar {
-  flex: none;
+  grid-area: bar;
+  margin-inline: var(--session-nav-gutter);
   /* The scroller's gutter (.scroll), so the bar's measure is the thread's below it. */
   overflow: hidden;
   scrollbar-gutter: stable;
@@ -280,9 +308,13 @@
 }
 
 .dock {
-  flex: none;
+  grid-area: dock;
   padding: var(--padding-md) 0 var(--padding-xl);
   background: var(--bg-base);
+}
+
+.terminal {
+  grid-area: terminal;
 }
 
 @media (prefers-reduced-motion: reduce) {
