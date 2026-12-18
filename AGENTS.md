@@ -3,7 +3,7 @@
 Orbit is Chad's macOS Electron app that drives the Claude Code, Codex and Gemini (Antigravity) CLIs, open source
 under the MIT license. This file is the guidance shared by every coding agent that works here.
 
-`main` is the integration branch, and the main checkout is `/Users/example/Documents/github/orbit`. Its `origin`
+`main` is the integration branch, and the first entry in `git worktree list` is the main checkout. Its `origin`
 is the public `Jinkxed/orbit` on GitHub. There are no PRs and no CI on
 it: changes merge locally through the lifecycle below.
 
@@ -17,6 +17,20 @@ is not a ship's merge). The last commit on `main` that was published is kept in 
 that is never pushed (never delete it: without it, publishing falls back to finding origin's tree on `main`, which a
 revert can fool, and says so). When no commit on `main`'s first-parent line has origin's tree, it publishes `main` as
 one commit with that summary and says so.
+
+## Local workflow and publication privacy
+
+Read the main checkout's local instructions at `$(git rev-parse --path-format=absolute --git-common-dir)/orbit-local.md`
+when present. Keep private tracker details, real session captures and organization names out of tracked files.
+Use invented examples for test data and demos.
+
+Use one matching fetch and push URL for a protected mirror. Before publishing to the official mirror,
+install Gitleaks and provision `orbit-public.json` in the common Git
+directory from the maintainer's private copy. Forks can opt in with their own file. Its `patterns` are case-insensitive
+regular expressions for private names, paths and ticket identifiers. Its `reviewed` list contains Git blob IDs of
+manually checked binary assets and JSONL recordings, and `fixtureIds` lists approved synthetic UUIDs. Review new captures and replace
+real identifiers before adding entries. Never copy the policy into a commit. Ship checks the candidate tree before
+merging, and publication checks every outgoing tree and message before pushing, including retries.
 
 ## Commands
 
@@ -100,7 +114,7 @@ itself from `Jinkxed/orbit`'s own GitHub Releases (`publish` in `electron-builde
   nothing). Merges that land while a release runs go out together in the next one, and a run that never got a macOS
   runner is started again when it ends (GitHub ends such a run after about 15 minutes). A run cancelled by hand starts
   no tick, so cancelling stops releases until the next push (or a scheduled tick). Nothing depends on its
-  10-minute schedule, which GitHub never fired here (DEMO-308; the workflow's header has the evidence). No one needs to ask Chad first, and there is nothing to run by
+  10-minute schedule, which GitHub never fired here (see the workflow header). No one needs to ask Chad first, and there is nothing to run by
   hand: if a change is not released within half an hour of its ship, read the tick's and the Release workflow's runs
   (`gh run list -R Jinkxed/orbit`). After three build failures on one head, fix it on `main` (the new head starts
   again) or run `pnpm release`. Minor and major bumps (`pnpm release minor|major`) follow Chad's word.
