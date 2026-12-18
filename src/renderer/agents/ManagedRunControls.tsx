@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
-import { ArrowUpRight, FolderOpen } from 'lucide-react'
+import { ArrowUpRight, CalendarClock, FolderOpen } from 'lucide-react'
 import { errorMessage } from '../../shared/errors'
 import type { ManagedBridge, ManagedState } from '../../shared/managedRuns'
 import type { Revision } from '../../shared/portableAgents'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import type { OrbitBridge } from '../../shared/types'
 import { useAction } from '../state/useAction'
+import boardStyles from '../board/Board.module.css'
 import styles from './ManagedAgents.module.css'
 
 const modelKey = (provider: string, id: string) => provider + '/' + id
@@ -71,7 +72,10 @@ export function ManagedRunControls({
   const ready = !dirty && !changed && !stale && !readError
   return (
     <section aria-label="Local execution" className={styles.execution}>
-      <strong>Local execution</strong>
+      <strong className={boardStyles.band}>
+        <CalendarClock size={15} color="var(--status-working)" aria-hidden />
+        Local execution
+      </strong>
       {state && <>
         <div className={styles.actions}>
           <Button hierarchy="secondary" size="xs" startIcon={<FolderOpen />} disabled={settings.busy} onClick={() => void settings.run(async () => {

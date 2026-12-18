@@ -78,6 +78,16 @@ describe('Agents', () => {
     expect(within(region('Running now')).getByText('2')).toBeInTheDocument()
   })
 
+  it('keeps the full title and a text status on narrow cards, with an independent action to open the agent', () => {
+    const name = 'Daily review of outstanding requests across all workspaces'
+    const paused = agent({ key: 'a', name, state: 'paused', enabled: false })
+    renderAgents({ standing: { agents: [paused], problems: [] } })
+    const card = within(screen.getByRole('listitem', { name }))
+    expect(card.getByTitle(name)).toHaveTextContent(name)
+    expect(card.getByText('Paused')).toBeVisible()
+    expect(card.getByRole('button', { name: 'Open ' + name })).toBeEnabled()
+  })
+
   it('places a row by its source, so a one-time desktop task, which has no schedule, shows under Scheduled', () => {
     const standing: StandingList = {
       agents: [
