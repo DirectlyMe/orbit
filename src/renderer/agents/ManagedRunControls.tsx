@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
 import { ArrowUpRight, CalendarClock, FolderOpen } from 'lucide-react'
-import { errorMessage } from '../../shared/errors'
-import type { ManagedBridge, ManagedState } from '../../shared/managedRuns'
+import type { ManagedBridge, ManagedCadence } from '../../shared/managedRuns'
 import type { Revision } from '../../shared/portableAgents'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import type { OrbitBridge } from '../../shared/types'
 import { useAction } from '../state/useAction'
 import boardStyles from '../board/Board.module.css'
 import styles from './ManagedAgents.module.css'
+import { useManagedState } from './useManagedState'
 
 const modelKey = (provider: string, id: string) => provider + '/' + id
-const dateLabel = (at: number, timeZone: string) =>
+const managedDateLabel = (at: number, timeZone: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(at)
 
 export function ManagedRunControls({
@@ -22,36 +22,11 @@ export function ManagedRunControls({
   onChange: OrbitBridge['onChange']
   openRun?: (id: string) => void
 }) {
-  const [state, setState] = useState<ManagedState | null>(null)
-  const [readError, setReadError] = useState<string | null>(null)
-  const [form, setForm] = useState<{ token: string | null; folder: string; model: string; time: string }>()
+  const { state, readError } = useManagedState(api, { id, revision }, onChange)
+  const [form, setForm] = useState<{ token: string | null; folder: string; model: string; time: string; cadence: ManagedCadence }>()
   const [confirmReset, setConfirmReset] = useState(false)
   const settings = useAction()
   const launch = useAction()
-  useEffect(() => {
-    let generation = 0
-    let hasSession = false
-    const refresh = () => {
-      const n = ++generation
-      void api.state({ id, revision }).then((next) => {
-        if (n !== generation) return
-        hasSession = next.runId !== null
-        setState(next)
-        setReadError(null)
-      }, (err) => {
-        if (n === generation) setReadError(errorMessage(err))
-      })
-    }
-    const off = onChange((event) => {
-      if (event.kind === 'managed' || event.kind === 'portable' || event.kind === 'settings' || event.kind === 'models' ||
-          (hasSession && (event.kind === 'outside' || (event.kind === 'sessions' && !event.heartbeatIds)))) refresh()
-    })
-    refresh()
-    return () => {
-      ++generation
-      off()
-    }
-  }, [api, id, revision, onChange])
   const ref = { id, revision }
   const saved = state?.binding
   const token = saved?.token ?? null
@@ -59,15 +34,16 @@ export function ManagedRunControls({
   const folder = form?.folder ?? saved?.folder ?? ''
   const model = form?.model ?? savedModel
   const time = form?.time ?? saved?.time ?? ''
+  const cadence = form?.cadence ?? saved?.cadence ?? 'daily'
   const options = state?.models.map((m) => ({ value: modelKey(m.provider, m.id), label: PROVIDER_NAME[m.provider] + ' · ' + m.label })) ?? []
   const selected = state?.models.find((m) => modelKey(m.provider, m.id) === model)
   options.unshift({ value: '', label: 'Choose a model' })
   if (model && !selected && saved) options.push({ value: model, label: PROVIDER_NAME[saved.provider] + ' · ' + saved.model + ' (unavailable)' })
-  const dirty = folder !== (saved?.folder ?? '') || model !== savedModel || time !== (saved?.time ?? '')
+  const dirty = folder !== (saved?.folder ?? '') || model !== savedModel || time !== (saved?.time ?? '') || cadence !== (saved?.cadence ?? 'daily')
   const stale = !saved?.approved
   const formStale = !!form && form.token !== token
-  const edit = (patch: Partial<Pick<NonNullable<typeof form>, 'folder' | 'model' | 'time'>>) =>
-    setForm({ token: form ? form.token : token, folder, model, time, ...patch })
+  const edit = (patch: Partial<Pick<NonNullable<typeof form>, 'folder' | 'model' | 'time' | 'cadence'>>) =>
+    setForm({ token: form ? form.token : token, folder, model, time, cadence, ...patch })
   const error = readError ?? settings.error ?? state?.error ?? launch.error
   const ready = !dirty && !changed && !stale && !readError
   return (
@@ -97,13 +73,22 @@ export function ManagedRunControls({
             disabled={!state.models.length || settings.busy}
           />
           <label>
-            Daily time
+            Schedule time
             <Input type="time" value={time} onChange={(e) => edit({ time: e.target.value })} disabled={settings.busy} />
           </label>
+          <DropdownSelect
+            name="Repeat"
+            options={[{ value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }]}
+            value={cadence}
+            onValueChange={(value) => edit({ cadence: value === 'weekdays' ? 'weekdays' : 'daily' })}
+            hierarchy="secondary"
+            size="xs"
+            disabled={settings.busy}
+          />
           <span>{state.timeZone}</span>
         </div>
         <Text variant="body-sm" tone="tertiary">
-          Uses Auto permissions. Daily checks run while Orbit is open, with one catch-up for today.
+          Uses Auto permissions. Scheduled checks run while Orbit is open, with one catch-up on a scheduled day.
         </Text>
         {changed && <span>Save your draft changes before approving this revision. {saved?.enabled && 'The approved revision remains scheduled until you save or pause.'}</span>}
         {formStale && <span>Run settings changed while you were editing. <Button hierarchy="ghost" size="xs" onClick={() => setForm(undefined)}>Reload settings</Button></span>}
@@ -112,7 +97,7 @@ export function ManagedRunControls({
           {(!saved || stale || dirty) && (
             <Button size="xs" hierarchy="secondary" disabled={changed || !selected || !folder || settings.busy || formStale || !!readError}
               onClick={() => selected && void settings.run(async () => {
-                await api.configure(ref, token, { folder, provider: selected.provider, model: selected.id, time: time || null })
+                await api.configure(ref, token, { folder, provider: selected.provider, model: selected.id, time: time || null, cadence })
                 setForm(undefined)
               })}>
               Approve revision {revision}
@@ -131,15 +116,15 @@ export function ManagedRunControls({
               onClick={() => void launch.run(() => api.runNow(ref, saved.token))}>Run now</Button>
           )}
         </div>
-        {saved && (
-          <div role="status">
-            {saved.approved && `Approved revision ${saved.revision} · `}
-            {saved.enabled && state.nextAt !== null ? 'Next daily check · ' + dateLabel(state.nextAt, state.timeZone) : 'Schedule paused'}
-            {state.lastAt !== null && ' · Last attempt ' + dateLabel(state.lastAt, state.timeZone)}
-            {state.status && ' · ' + state.status}
-            {dirty && ' · Saved folder: ' + saved.folder}
-          </div>
-        )}
+        <div role="status">
+          {saved?.approved ? `Approved revision ${saved.revision}` : 'Awaiting approval'}
+          {saved?.enabled && state.nextAt !== null ? ' · Next run ' + managedDateLabel(state.nextAt, state.timeZone)
+            : saved?.time ? ' · Schedule paused' : ' · No schedule'}
+          {state.lastAt !== null && ' · Last attempt ' + managedDateLabel(state.lastAt, state.timeZone)}
+          {state.lastAttempt && ' · ' + (state.lastAttempt === 'sent' ? 'Sent to session' : state.lastAttempt)}
+          {state.status && ' · ' + state.status}
+          {dirty && saved && ' · Saved folder: ' + saved.folder}
+        </div>
         {state.runId && (
           <div className={styles.actions}>
             {openRun && <Button size="xs" hierarchy="ghost" endIcon={<ArrowUpRight />} onClick={() => openRun(state.runId!)}>Open session</Button>}

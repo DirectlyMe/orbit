@@ -46,6 +46,7 @@ export function ReplyComposer({ mode, ...shell }: ShellProps & { mode: ReplyComp
         filesVersion: folders.extras.join('\n'),
         orbit: onClear ? [{ command: ORBIT_COMMANDS.clear, run: onClear }] : [],
       }}
+      canDraftSchedule={mode.canDraftSchedule}
       onSend={mode.onReply}
       onShell={mode.onShell}
       warmShell={mode.warmShell}

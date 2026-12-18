@@ -109,6 +109,7 @@ export type ChangeEvent =
   | { kind: 'standing' }
   | { kind: 'portable' }
   | { kind: 'managed' }
+  | { kind: 'managed-request'; runId: string }
   /** A published site changed (a session published or updated one, a ChatGPT Sites fetch); sites.list() reads them. */
   | { kind: 'sites' }
   /** Chad's groups of sites changed (sites.layout); the list itself did not. */

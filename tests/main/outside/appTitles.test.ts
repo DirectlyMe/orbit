@@ -17,6 +17,7 @@ import { createRun, setNativeRef } from '../../../src/main/store/runs'
 import { renameInOrbit, setSync, tellTitleChanges, titleOf } from '../../../src/main/store/sessionTitles'
 import { getSetting, setSetting } from '../../../src/main/store/settings'
 import type { ChangeEvent, Provider } from '../../../src/shared/types'
+import { waitUntil } from '../../processes'
 
 const NOW = Date.parse('2026-12-01T12:00:00Z')
 const FOLDER = '/Users/placeholder/fixture/rename'
@@ -351,16 +352,28 @@ describe('app titles reach Orbit (Codex session index)', () => {
     let codexLists = 0
     const [claude, codex] = sources()
     const counted: SessionSource = { ...codex!, list: async (since, ctx) => (codexLists++, codex!.list(since, ctx)) }
-    const { w } = watcher({ sources: [claude!, counted], watch: () => ({ close: () => {} }) })
+    let queued = false
+    const { w } = watcher({
+      sources: [claude!, counted],
+      watch: () => ({ close: () => {} }),
+      setTimeout: (scan, ms) => {
+        queued = true
+        return setTimeout(scan, ms)
+      },
+    })
     w.watchFolders()
     try {
       // Another file in $CODEX_HOME (its logs, databases) changing scans nothing.
       writeFileSync(join(root, 'codex-home', 'logs_2.sqlite'), 'placeholder')
       await new Promise((r) => setTimeout(r, 600))
+      expect(queued).toBe(false)
       expect(codexLists).toBe(0)
-      // The index created after the watch started is followed.
-      writeFileSync(index(), naming(CODEX_REF, 'Watched'))
-      await vi.waitFor(() => expect(codexLists).toBeGreaterThanOrEqual(1), { timeout: 3_000 })
+      // macOS can still be registering the folder watch. Retry writes until it reports one, then leave the
+      // debounce alone so repeated writes do not postpone the scan we are waiting for.
+      await waitUntil(() => {
+        if (!queued) writeFileSync(index(), naming(CODEX_REF, 'Watched'))
+        expect(codexLists).toBeGreaterThanOrEqual(1)
+      })
     } finally {
       w.stop()
     }

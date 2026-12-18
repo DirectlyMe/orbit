@@ -28,8 +28,9 @@ import { ManagedRunControls } from './ManagedRunControls'
 type Editing = { definition: PortableDefinition; current?: AgentDraft; imported?: true }
 type Panel = 'edit' | 'history' | 'export' | 'remove' | 'hosts'
 
-const scheduleLabel = (time: string | null | undefined) =>
-  time === undefined ? 'Local draft' : time === null ? 'Schedule paused' : 'Daily at ' + time
+const scheduleLabel = (schedule: NonNullable<DraftList['localSchedules']>[string] | undefined) =>
+  schedule === undefined ? 'Local draft' : schedule === null ? 'Schedule paused'
+    : (schedule.cadence === 'weekdays' ? 'Weekdays at ' : 'Daily at ') + schedule.time
 
 export function ManagedAgents({
   api,

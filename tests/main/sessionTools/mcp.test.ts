@@ -43,7 +43,8 @@ describe('the orbit MCP server', () => {
     const res = (await ask({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as {
       result: { tools: { name: string; description: string; inputSchema: Record<string, unknown>; annotations: Record<string, unknown> }[] }
     }
-    expect(res.result.tools.map((t) => t.name)).toEqual([START_TOOL, SEND_TOOL, WAIT_TOOL, READ_TOOL, LIST_TOOL, COST_TOOL, NOTIFY_TOOL, 'draft_pr_reviewer', 'draft_agent'])
+    expect(res.result.tools.map((t) => t.name)).toEqual([START_TOOL, SEND_TOOL, WAIT_TOOL, READ_TOOL, LIST_TOOL, COST_TOOL, NOTIFY_TOOL, 'draft_pr_reviewer', 'draft_agent',
+      'list_managed_agents', 'read_managed_agent', 'verify_managed_agent', 'request_managed_agent_action'])
     const [start, send, wait, read, list, cost, notify] = res.result.tools
     expect(send!.inputSchema['required']).toEqual(['session', 'prompt'])
     expect(Object.keys(send!.inputSchema['properties'] as object)).toEqual(['session', 'prompt', 'inputs', 'wait'])
@@ -86,6 +87,21 @@ describe('the orbit MCP server', () => {
     await ask({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'draft_agent', arguments: plan } }, tools)
     expect(tools.draft).toHaveBeenCalledWith('run-1', plan, 'plan')
     expect(tools.start).not.toHaveBeenCalled()
+  })
+
+  it('routes managed reads and proposals to the originating run, without an answer tool', async () => {
+    const tools = handlers({ managed: vi.fn(async () => 'Managed response') })
+    const args = { id: 'fixture', revision: 1 }
+    for (const [name, operation] of [
+      ['list_managed_agents', 'list'], ['read_managed_agent', 'read'],
+      ['verify_managed_agent', 'verify'], ['request_managed_agent_action', 'request'],
+    ]) {
+      const reply = await ask({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, tools)
+      expect(reply).toMatchObject({ result: { content: [{ text: 'Managed response' }] } })
+      expect(tools.managed).toHaveBeenLastCalledWith('run-1', operation, args)
+    }
+    await ask({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'answer_managed_agent_action', arguments: args } }, tools)
+    expect(tools.managed).toHaveBeenCalledTimes(4)
   })
 
   it('a tools/call goes to its tool for the calling run and answers its text', async () => {

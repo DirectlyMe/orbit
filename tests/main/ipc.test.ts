@@ -136,6 +136,9 @@ describe('registerIpc before the launch check finishes', () => {
     await expect(call('orbit:portable:list')).resolves.toMatchObject({
       drafts: expect.arrayContaining([expect.objectContaining({ definition: { schemaVersion: 2, ...plan } })]),
     })
+    await expect(call('orbit:managed:conversation', session.id)).resolves.toMatchObject({
+      drafts: [{ revision: 1, definition: { schemaVersion: 2, ...plan } }], request: null,
+    })
     await expect(bound.draft!(session.id, { ...plan, token: 'private' }, 'plan')).rejects.toThrow()
     await expect(bound.draft!(session.id, { ...plan, instructions: 'Bearer ' + 'x'.repeat(20) }, 'plan')).rejects.toThrow()
   })

@@ -5,10 +5,10 @@ import { AGENT_DEFAULT_KEY, AGENT_PREFERRED_KEY, parseAgentDefault } from '../sh
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
 import { isRecord } from '../shared/guards'
-import type { ManagedBinding, ManagedConfig, ManagedState } from '../shared/managedRuns'
+import { isManagedCadence, type ManagedBinding, type ManagedCadence, type ManagedConfig, type ManagedProject, type ManagedState } from '../shared/managedRuns'
 import { effectiveModelVisibility, listedModels, MODELS_SHOWN_KEY, parseShown } from '../shared/models'
 import { isObserved } from '../shared/outside'
-import type { AgentDraft, AgentPlan, Revision } from '../shared/portableAgents'
+import type { AgentDraft, AgentPlan, DraftList, Revision } from '../shared/portableAgents'
 import { runHeader } from '../shared/runs'
 import { isTime, nextWorkdayStart, previousWorkdayStart } from '../shared/schedule'
 import { runWorking } from '../shared/status'
@@ -46,13 +46,17 @@ interface LocalRun extends ManagedConfig {
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 const digest = (plan: AgentPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex')
-const scheduleFor = (time: string, zone: string) => ({ start: time, end: time, days: EVERY_DAY, timeZone: zone })
+const WEEKDAYS = [1, 2, 3, 4, 5]
+const scheduleFor = (time: string, cadence: ManagedCadence | undefined, zone: string) => ({
+  start: time, end: time, days: cadence === 'weekdays' ? WEEKDAYS : EVERY_DAY, timeZone: zone,
+})
 
 function configOf(raw: unknown): ManagedConfig {
   if (!isRecord(raw) || typeof raw.folder !== 'string' || !isAbsolute(raw.folder) || raw.folder.includes('\0') ||
-      !isCliProvider(raw.provider) || typeof raw.model !== 'string' || !raw.model || (raw.time !== null && !isTime(raw.time)))
-    throw new Error('Choose a project folder and an available model. Daily time must be valid or empty.')
-  return { folder: raw.folder, provider: raw.provider, model: raw.model, time: raw.time }
+      !isCliProvider(raw.provider) || typeof raw.model !== 'string' || !raw.model || (raw.time !== null && !isTime(raw.time)) ||
+      (raw.cadence !== undefined && !isManagedCadence(raw.cadence)))
+    throw new Error('Choose a project folder and an available model. Schedule time must be valid or empty.')
+  return { folder: raw.folder, provider: raw.provider, model: raw.model, time: raw.time, cadence: raw.cadence ?? 'daily' }
 }
 
 function decode(raw: string): LocalRun {
@@ -70,7 +74,7 @@ function decode(raw: string): LocalRun {
   return v
 }
 
-function projectFolder(selection: string) {
+export function projectFolder(selection: string): ManagedProject {
   try {
     const folder = realpathSync(selection)
     const folderId = directoryIdentity(folder)
@@ -143,17 +147,24 @@ export class ManagedRuns {
       ON CONFLICT(agent_id) DO UPDATE SET binding = excluded.binding`).run(id, JSON.stringify(binding))
   }
 
-  localSchedules(drafts: AgentDraft[]): Record<string, string | null> {
+  /** Conversation discovery may check scope without opening sessions or reading run status. */
+  bindingFolder(id: string): { folder: string; folderId?: string } | null {
+    const binding = this.read(id)
+    return binding && { folder: binding.folder, folderId: binding.folderId }
+  }
+
+  localSchedules(drafts: AgentDraft[]) {
     const rows = stmt(this.sessions.db, 'SELECT agent_id, binding FROM managed_runs').all() as { agent_id: string; binding: string }[]
     const byId = new Map(rows.map((row) => [row.agent_id, row.binding]))
-    const schedules: Record<string, string | null> = {}
+    const schedules: NonNullable<DraftList['localSchedules']> = {}
     for (const draft of drafts) {
       const raw = byId.get(draft.id)
       if (!raw || draft.definition.schemaVersion !== 2 || draft.imported) continue
       schedules[draft.id] = null
       try {
         const b = decode(raw)
-        if (b.enabledAt !== null && b.folderId && approved(b, draft, draft.definition)) schedules[draft.id] = b.time
+        if (b.time && b.enabledAt !== null && b.folderId && approved(b, draft, draft.definition))
+          schedules[draft.id] = { time: b.time, cadence: b.cadence ?? 'daily' }
       } catch {
         // A damaged binding stays paused in the list. Its editor reports the read error.
       }
@@ -209,13 +220,15 @@ export class ManagedRuns {
       throw new Error('The managed session has unexpected permissions or folders. Restore its settings or choose a new session.')
   }
 
-  configure(ref: Revision, token: unknown, raw: unknown) {
+  configure(ref: Revision, token: unknown, raw: unknown, expectedProject?: ManagedProject) {
     const plan = this.draft(ref)
     const prior = this.read(ref.id)
     if ((prior?.token ?? null) !== token) throw new Error('Run settings changed. Review them again.')
     const config = configOf(raw)
     this.checkModel(config)
     const project = projectFolder(config.folder)
+    if (expectedProject && (project.folder !== expectedProject.folder || project.folderId !== expectedProject.folderId))
+      throw new Error('The project folder changed. Review it again.')
     const sameSession = prior?.folder === project.folder && prior.folderId === project.folderId &&
       prior.provider === config.provider && prior.model === config.model
     if (!sameSession) this.assertIdle(ref.id, prior?.runId)
@@ -236,7 +249,7 @@ export class ManagedRuns {
       if (!approved(binding, ref, plan)) throw new Error('Approve this saved revision before enabling the schedule.')
       this.checkModel(binding)
       checkProjectFolder(binding)
-      if (!binding.time) throw new Error('Set a daily time before enabling the schedule.')
+      if (!binding.time) throw new Error('Set a schedule time before enabling the schedule.')
     }
     if (enabled === (binding.enabledAt !== null)) return
     this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: enabled ? this.now() : null })
@@ -273,7 +286,7 @@ export class ManagedRuns {
     const models = this.models()
     const zone = timeZone()
     const result: ManagedState = {
-      models, timeZone: zone, binding: null, nextAt: null, runId: null, busy: false, canRun: false, status: null, lastAt: null, error: null,
+      models, timeZone: zone, binding: null, nextAt: null, runId: null, busy: false, canRun: false, status: null, lastAt: null, lastAttempt: null, error: null,
     }
     try {
       const plan = this.draft(ref)
@@ -299,14 +312,16 @@ export class ManagedRuns {
       let status = run ? runHeader(run, pending.map((p) => p.kind), now).text : null
       if (working && !runWorking(run, now) && !run.stopping && !pending.length) status = 'Working in side sessions'
       if (preparing) status = 'Starting'
-      const lastError = b.last?.state === 'preparing' && !preparing ? 'Orbit closed before confirming the handoff. Check the session before running again.' : b.last?.error
+      const interrupted = b.last?.state === 'preparing' && !preparing
+      const lastError = interrupted ? 'Orbit closed before confirming the handoff. Check the session before running again.' : b.last?.error
       Object.assign(result, {
         binding, runId: run?.id ?? null, busy: preparing || working, lastAt: b.last?.at ?? null, status,
+        lastAttempt: interrupted ? 'interrupted' : b.last?.state ?? null,
         error: folderError ?? lastError ?? run?.error ?? null,
       })
       if (!isApproved) return { ...result, error: folderError ?? 'Approve this saved revision to run it. Its schedule is paused.' }
       if (enabled && b.time) {
-        const schedule = scheduleFor(b.time, zone)
+        const schedule = scheduleFor(b.time, b.cadence, zone)
         const due = previousWorkdayStart(schedule, now)
         const [year, month, date] = (b.lastDay ?? todayLocal(now)).split('-').map(Number)
         // A clock change can place the last claimed local day ahead of the clock.
@@ -343,7 +358,7 @@ export class ManagedRuns {
           if (this.preparing.has(id)) return
           const b = decode(binding)
           if (!b.time) return
-          const day = this.dueDay(b, previousWorkdayStart(scheduleFor(b.time, zone), now), now)
+          const day = this.dueDay(b, previousWorkdayStart(scheduleFor(b.time, b.cadence, zone), now), now)
           if (day) await this.execute({ id, revision: b.revision }, b.token, { day, time: b.time, zone })
         } catch (err) {
           log('[orbit] managed run: ' + errorMessage(err))
@@ -403,7 +418,7 @@ export class ManagedRuns {
 
       const text = [
         'Orbit Managed check for “' + plan.name + '” (revision ' + ref.revision + ').',
-        trigger ? `This is a scheduled daily check set for ${trigger.time} (${trigger.zone}).` : 'This check was started manually with Run now.',
+        trigger ? `This is a scheduled ${binding.cadence === 'weekdays' ? 'weekday' : 'daily'} check set for ${trigger.time} (${trigger.zone}).` : 'This check was started manually with Run now.',
         run ? 'This check continues the same managed session.' : 'This check starts a new managed session.',
         'Perform this check using the saved instructions below. Use earlier checks and child sessions as context when relevant. If approval is needed, stop and ask in this session.',
         plan.instructions,

@@ -173,9 +173,12 @@ const orbit: OrbitBridge = {
     list: () => ipcRenderer.invoke('orbit:portable:list'),
     save: (d, previous, imported) => ipcRenderer.invoke('orbit:portable:save', d, previous, imported),
     managed: {
+      conversation: (id) => ipcRenderer.invoke('orbit:managed:conversation', id),
+      answer: (id, request, accept) => ipcRenderer.invoke('orbit:managed:answer', id, request, accept),
       state: (ref) => ipcRenderer.invoke('orbit:managed:state', ref),
       chooseFolder: () => ipcRenderer.invoke('orbit:managed:folder'),
-      configure: (ref, token, config) => ipcRenderer.invoke('orbit:managed:configure', ref, token, config),
+      reviewFolder: (folder) => ipcRenderer.invoke('orbit:managed:reviewFolder', folder),
+      configure: (ref, token, config, expectedProject) => ipcRenderer.invoke('orbit:managed:configure', ref, token, config, expectedProject),
       schedule: (ref, token, enabled) => ipcRenderer.invoke('orbit:managed:schedule', ref, token, enabled),
       runNow: (ref, token) => ipcRenderer.invoke('orbit:managed:run', ref, token),
       resetSession: (ref, token) => ipcRenderer.invoke('orbit:managed:reset', ref, token),

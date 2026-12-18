@@ -28,6 +28,7 @@ import { Previews } from './Previews'
 import { StatusLines } from '../state/signals'
 import { draftFor, updateDraft, moveDraft, type Drafts } from '../composer/drafts'
 import { threadPrompts } from '../composer/promptHistory'
+import { ManagedScheduleCard } from '../composer/ManagedScheduleCard'
 import { SessionComposer } from '../composer/SessionComposer'
 import type { SessionComposerProps } from '../composer/SessionComposer'
 import { opensStarted, PROVIDER_LABEL } from '../composer/send'
@@ -575,6 +576,8 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
                   },
                 }
               : {}),
+            canDraftSchedule: !!bridge.portable?.managed && data.run?.origin === 'orbit' &&
+              !!data.run.nativeRef && isCliProvider(data.run.provider),
             ...(parent ? { onClear: () => openChild(parent) } : {}),
             ...(shiftTarget && data.run ? { shift: { ...shiftTarget, folder: data.run.folder, sourceRunId: data.run.id } } : {}),
           },
@@ -911,6 +914,10 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
                 </Button>
                 <Text variant="body-sm" tone="tertiary">Both windows share one prompt. Finish typing in one before switching.</Text>
               </HStack>
+            )}
+            {!child && data?.run?.origin === 'orbit' && bridge.portable?.managed && (
+              <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={bridge.portable.managed}
+                onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
             )}
             {(!shared || !terminalReady || child || draft?.text || !!draft?.files.length) && (
               <SessionComposer key={child ? `${key}:new` : key} {...composerProps} voice={bridge} />

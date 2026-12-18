@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { ManagedAgents } from '../../src/renderer/agents/ManagedAgents'
-import { REVIEWER, type PortableBridge, type AgentDraft } from '../../src/shared/portableAgents'
+import { REVIEWER, type PortableBridge, type AgentDraft, type DraftList } from '../../src/shared/portableAgents'
 import type { ManagedBridge, ManagedState } from '../../src/shared/managedRuns'
 import type { ChangeEvent } from '../../src/shared/types'
 
@@ -9,7 +9,7 @@ function mount(managed?: ManagedBridge) {
   const listeners = new Set<(event: ChangeEvent) => void>()
   const change = (event: ChangeEvent) => listeners.forEach((listener) => listener(event))
   const drafts: AgentDraft[] = []
-  const localSchedules: Record<string, string | null> = {}
+  const localSchedules: NonNullable<DraftList['localSchedules']> = {}
   const api: PortableBridge = {
     managed,
     list: vi.fn(async () => ({ drafts: [...drafts], problems: [], model: 'test-model', localSchedules: { ...localSchedules } })),
@@ -42,7 +42,7 @@ function mount(managed?: ManagedBridge) {
     openRun,
     refresh: () => act(async () => change({ kind: 'managed' })),
     async scheduleRow(time: string | null) {
-      localSchedules.a = time
+      localSchedules.a = time === null ? null : { time, cadence: 'daily' }
       await act(async () => change({ kind: 'portable' }))
     },
     async chatDraft(definition: AgentDraft['definition'] = REVIEWER, imported?: true) {
@@ -134,11 +134,14 @@ function localExecution() {
   const state: ManagedState = {
     binding: null, models: [{ provider: CONFIG.provider, id: CONFIG.model, label: 'Fixture Model' }],
     nextAt: null, timeZone: 'America/New_York', runId: null, busy: false, canRun: false,
-    status: null, lastAt: null, error: null,
+    status: null, lastAttempt: null, lastAt: null, error: null,
   }
   const managed: ManagedBridge = {
+    conversation: vi.fn(),
+    answer: vi.fn(),
     state: vi.fn(async () => ({ ...state })),
     chooseFolder: vi.fn(async () => CONFIG.folder),
+    reviewFolder: vi.fn(),
     configure: vi.fn(async () => {}),
     schedule: vi.fn(async () => {}),
     runNow: vi.fn(async () => {}),
@@ -156,9 +159,9 @@ it('approves a saved revision, enables and pauses explicitly, and opens the real
   await click('Choose project folder')
   fireEvent.click(await screen.findByRole('button', { name: /Provider and model:/ }))
   fireEvent.click(await screen.findByRole('option', { name: /Fixture Model/ }))
-  fireEvent.change(screen.getByLabelText('Daily time'), { target: { value: CONFIG.time } })
+  fireEvent.change(screen.getByLabelText('Schedule time'), { target: { value: CONFIG.time } })
   await click('Approve revision 1')
-  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith({ id: 'a', revision: 1 }, null, CONFIG))
+  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith({ id: 'a', revision: 1 }, null, { ...CONFIG, cadence: 'daily' }))
   expect(managed.runNow).not.toHaveBeenCalled()
   expect(managed.schedule).not.toHaveBeenCalled()
   state.binding = { ...CONFIG, token: 'approved', revision: 1, approved: true, enabled: false }
@@ -169,7 +172,7 @@ it('approves a saved revision, enables and pauses explicitly, and opens the real
   state.binding = { ...state.binding, token: 'scheduled', enabled: true }
   state.nextAt = Date.parse('2026-12-19T14:30:00Z')
   await refresh()
-  await screen.findByText(/Next daily check/)
+  await screen.findByText(/Next run/)
   await click('Run now')
   expect(managed.runNow).toHaveBeenCalledWith({ id: 'a', revision: 1 }, 'scheduled')
   state.runId = 'real-run'

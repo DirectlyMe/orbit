@@ -4,13 +4,14 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ManagedRuns } from '../../src/main/managedRuns'
+import { ManagedRuns, projectFolder } from '../../src/main/managedRuns'
 import { PortableAgents } from '../../src/main/portableAgents'
 import type { ProviderAdapter } from '../../src/main/providers/types'
 import { FakeAdapter } from '../../src/main/providers/fake'
 import { startSession } from '../../src/main/sessions'
-import { getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunExtraFolders } from '../../src/main/store/runs'
+import { createRun, getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunExtraFolders } from '../../src/main/store/runs'
 import { macOSBlocks } from '../../src/main/folderGrant'
+import { ManagedAgentConversation } from '../../src/main/sessionTools/managedAgents'
 import { openDb } from '../../src/main/store/db'
 import { RunSupervisor } from '../../src/main/supervisor'
 import type { ManagedConfig } from '../../src/shared/managedRuns'
@@ -75,6 +76,7 @@ const token = (draft: ReturnType<typeof approve>) => managed.state(draft).bindin
 
 it('claims today once across concurrent ticks and restart, then continues in the same parent at the next local slot', async () => {
   const draft = approve(true)
+  db.prepare("UPDATE managed_runs SET binding = json_remove(binding, '$.cadence') WHERE agent_id = ?").run(draft.id)
   expect(managed.state(draft).nextAt).toBe(local(18, 9, 15))
   await managed.tick()
   expect(provider.calls).toEqual([])
@@ -325,7 +327,7 @@ it('requires reapproval and a fresh parent if a path-only local binding is upgra
 
 it('refuses a different directory at the same path during handoff, pauses, and starts a fresh session after reapproval', async () => {
   const draft = approve(true)
-  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: '09:15' })
+  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: { time: '09:15', cadence: 'daily' } })
   await managed.runNow(draft, token(draft))
   const id = managed.state(draft).runId!
   provider.emit(id, { type: 'turn.completed' })
@@ -447,4 +449,154 @@ it('rechecks directory identity before resuming the provider after asynchronous 
   })
   await expect(managed.runNow(draft, token(draft))).rejects.toThrow(/project folder changed/)
   expect(provider.callsOf('send')).toHaveLength(0)
+})
+
+it('skips weekends on weekday schedules, with no catch-up for Friday on Saturday', async () => {
+  const draft = agents.save(PLAN)
+  managed.configure(draft, null, { ...config, cadence: 'weekdays' })
+  managed.schedule(draft, token(draft), true)
+  expect(managed.state(draft).nextAt).toBe(local(18, 9, 15)) // Friday
+  clock = local(19, 12)
+  await managed.tick()
+  expect(provider.calls).toEqual([])
+  expect(managed.state(draft).nextAt).toBe(local(21, 9, 15))
+  clock = local(21, 12)
+  await Promise.all([managed.tick(), managed.tick()])
+  expect(provider.callsOf('start')).toHaveLength(1)
+  expect(provider.callsOf('start')[0]?.firstMessage).toContain('scheduled weekday check')
+})
+
+function managedChat(folder = config.folder) {
+  const run = createRun(db, {
+    provider: 'claude', model: MODEL, effort: null, folder, permissionProfile: 'auto', nativeRef: randomUUID(),
+    instruction: 'Discuss a managed agent', status: 'idle',
+  })
+  return run.id
+}
+
+it('discovers scoped plans and applies configure, enable, pause and run only through one-shot native requests', async () => {
+  const caller = managedChat()
+  const peer = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const draft = agents.save(PLAN, undefined, false, caller)
+  const ref = { id: draft.id, revision: draft.revision }
+  const list = (run: string) => JSON.parse(chat.call(run, 'list', {}))
+  const verify = () => JSON.parse(chat.call(caller, 'verify', ref))
+  const request = (action: string, args = {}) => {
+    chat.call(caller, 'request', { ...ref, bindingVersion: verify().bindingVersion, action, ...args })
+    return chat.conversation(caller).request!.id
+  }
+  expect(list(caller)).toEqual([{ ...ref, name: PLAN.name }])
+  expect(list(peer)).toEqual([])
+  expect(chat.conversation(caller).drafts).toMatchObject([{ ...ref, definition: PLAN }])
+  expect(JSON.parse(chat.call(caller, 'read', ref))).toMatchObject({ binding: null, instructions: PLAN.instructions })
+  const { folder, ...settings } = config
+  expect(() => request('configure', { ...settings, folder })).toThrow('Unexpected managed agent argument')
+  const configure = request('configure', { ...settings, cadence: 'weekdays' })
+  expect(verify()).toMatchObject({ binding: null, lastAttempt: null })
+  expect(() => request('configure', settings)).toThrow(/already has a request/)
+  await expect(chat.answer(peer, configure, true)).rejects.toThrow(/expired or was already answered/)
+  await chat.answer(caller, configure, true)
+  expect(verify()).toMatchObject({ binding: { ...config, cadence: 'weekdays', approved: true, enabled: false } })
+  expect(list(peer)).toEqual([{ ...ref, name: PLAN.name }])
+  await expect(chat.answer(caller, configure, true)).rejects.toThrow(/expired or was already answered/)
+  await chat.answer(caller, request('enable'), true)
+  expect(verify()).toMatchObject({ binding: { enabled: true }, nextAt: local(18, 9, 15) })
+  await chat.answer(caller, request('pause'), false)
+  expect(verify().binding.enabled).toBe(true)
+  await chat.answer(caller, request('pause'), true)
+  expect(verify()).toMatchObject({ binding: { enabled: false }, nextAt: null })
+  expect(provider.calls).toEqual([])
+  await chat.answer(caller, request('run_now'), true)
+  expect(provider.callsOf('start')).toHaveLength(1)
+  expect(verify()).toMatchObject({ lastAttempt: 'sent', runId: expect.any(String), status: 'Working' })
+})
+
+it('refuses cross-project access and proposals stale by binding, model availability, revision or folder replacement', async () => {
+  const caller = managedChat()
+  const otherFolder = join(root, 'other')
+  mkdirSync(otherFolder)
+  const outsider = managedChat(otherFolder)
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const draft = approve()
+  const ref = { id: draft.id, revision: draft.revision }
+  expect(JSON.parse(chat.call(outsider, 'list', {}))).toEqual([])
+  expect(() => chat.call(outsider, 'verify', ref)).toThrow(/unavailable in the session’s scope/)
+  const propose = (action: string) => {
+    chat.call(caller, 'request', { ...ref, action, bindingVersion: token(draft) })
+    return chat.conversation(caller).request!.id
+  }
+  const enable = propose('enable')
+  const oldVersion = token(draft)
+  managed.configure(draft, oldVersion, { ...config, time: '10:00' })
+  await expect(chat.answer(caller, enable, true)).rejects.toThrow(/settings changed/)
+  expect(() => chat.call(caller, 'request', { ...ref, action: 'enable', bindingVersion: oldVersion })).toThrow(/settings changed/)
+  const pending = propose('enable')
+  providerAvailable = false
+  await expect(chat.answer(caller, pending, true)).rejects.toThrow(/provider or model is unavailable/)
+  providerAvailable = true
+  const run = propose('run_now')
+  renameSync(config.folder, join(root, 'previous'))
+  mkdirSync(config.folder)
+  await expect(chat.answer(caller, run, true)).rejects.toThrow(/project or agent changed/)
+  expect(provider.calls).toEqual([])
+
+  const sourced = agents.save(PLAN, undefined, false, caller)
+  const { folder: _folder, ...settings } = config
+  chat.call(caller, 'request', { id: sourced.id, revision: 1, action: 'configure', bindingVersion: null, ...settings })
+  const stale = chat.conversation(caller).request!.id
+  const edited = agents.save({ ...PLAN, instructions: 'Review the new release.' }, sourced)
+  await expect(chat.answer(caller, stale, true)).rejects.toThrow(/agent changed/)
+  expect(managed.state(edited).binding).toBeNull()
+})
+
+it.each(['directory replacement', 'symlink retarget'])('rejects native approval after %s and allows a fresh review', (change) => {
+  const draft = agents.save(PLAN)
+  const other = join(root, 'other')
+  mkdirSync(other)
+  const folder = change === 'symlink retarget' ? join(root, 'shortcut') : config.folder
+  if (change === 'symlink retarget') symlinkSync(config.folder, folder)
+  const reviewed = projectFolder(folder)
+  expect(reviewed.folder).toBe(config.folder)
+  if (change === 'symlink retarget') {
+    rmSync(folder)
+    symlinkSync(other, folder)
+  } else {
+    renameSync(folder, join(root, 'original'))
+    mkdirSync(folder)
+  }
+  const input = { ...config, folder }
+  expect(() => managed.configure(draft, null, input, reviewed)).toThrow(/project folder changed/)
+  expect(managed.state(draft).binding).toBeNull()
+  managed.configure(draft, null, input, projectFolder(folder))
+  expect(managed.state(draft).binding?.folder).toBe(realpathSync(folder))
+})
+
+it('broadcasts idle request expiry and an old deadline cannot clear a replacement', async () => {
+  vi.useFakeTimers()
+  try {
+    const caller = managedChat()
+    const draft = approve()
+    const changed = vi.fn()
+    const chat = new ManagedAgentConversation(db, agents, managed, root, changed)
+    const propose = () => {
+      chat.call(caller, 'request', { id: draft.id, revision: draft.revision, action: 'enable', bindingVersion: token(draft) })
+      return chat.conversation(caller).request!.id
+    }
+    const first = propose()
+    vi.advanceTimersByTime(10 * 60_000)
+    await chat.answer(caller, first, false)
+    const replacement = propose()
+    changed.mockClear()
+    vi.advanceTimersByTime(20 * 60_000)
+    expect(changed).not.toHaveBeenCalled()
+    expect(chat.conversation(caller).request?.id).toBe(replacement)
+    vi.advanceTimersByTime(10 * 60_000)
+    expect(changed).toHaveBeenCalledExactlyOnceWith(caller)
+    expect(chat.conversation(caller).request).toBeNull()
+    await expect(chat.answer(caller, replacement, true)).rejects.toThrow(/expired or was already answered/)
+    expect(managed.state(draft).binding?.enabled).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })

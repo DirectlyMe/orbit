@@ -1,4 +1,4 @@
-import { ManagedRuns } from './managedRuns'
+import { ManagedRuns, projectFolder } from './managedRuns'
 import { PortableAgents, readAgentJson } from './portableAgents'
 import { generateReviewer, previewModel, reviewer, testReviewer } from './reviewer'
 import { MANAGED_AGENTS_LABEL, parsePortableDefinition, type Revision } from '../shared/portableAgents'
@@ -66,6 +66,7 @@ import { listSessionFiles } from './files'
 import { checkResend, childDefaults, claudeHandoffRefusal, ownOutsideSession, parseSessionRef, pickedCommand, RecordedReplyError, recentFolders, refuseReplyEarly, replyToSession, resolveCommandTarget, resolveSession, sessionFolder, sessionThread, setSessionExtraFolders, shellKey, startSession, type TypedMessage } from './sessions'
 import { parseCommandTarget, type CommandCatalog } from './skills/catalog'
 import { oneDiscoveryPerAction } from './skills/discover'
+import { ManagedAgentConversation } from './sessionTools/managedAgents'
 import type { SessionToolsServer } from './sessionTools/server'
 import { type ReadUsage, sessionToolHandlers } from './sessionTools/tools'
 import type { TurnWaits } from './sessionTools/waits'
@@ -973,14 +974,31 @@ export function registerIpc(
     (kind) => broadcast({ kind }),
     quitting,
   )
+  const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, (runId) => broadcast({ kind: 'managed-request', runId }))
+  handle('orbit:managed:conversation', (_e, runId: string) => managedConversation.conversation(runId))
+  handle('orbit:managed:answer', (_e, runId: string, requestId: string, accept: unknown) => {
+    if (typeof accept !== 'boolean') throw new Error('Choose whether to apply this request.')
+    return managedConversation.answer(runId, requestId, accept)
+  })
   handle('orbit:managed:state', (_e, ref: Revision) => managed.state(ref))
   handle('orbit:managed:folder', (e) => chooseFolder(e, { title: 'Choose a project folder', properties: ['openDirectory'] }))
-  handle('orbit:managed:configure', (_e, ref: Revision, token: unknown, config: unknown) => managed.configure(ref, token, config))
+  handle('orbit:managed:reviewFolder', (_e, folder: unknown) => {
+    if (typeof folder !== 'string' || !isAbsolute(folder) || folder.includes('\0'))
+      throw new Error('Choose an accessible project folder.')
+    return projectFolder(folder)
+  })
+  handle('orbit:managed:configure', (_e, ref: Revision, token: unknown, config: unknown, project: unknown) => {
+    if (project === undefined) return managed.configure(ref, token, config)
+    if (!isRecord(project) || typeof project.folder !== 'string' || !isAbsolute(project.folder) ||
+        typeof project.folderId !== 'string' || !project.folderId)
+      throw new Error('Review the project folder again.')
+    return managed.configure(ref, token, config, { folder: project.folder, folderId: project.folderId })
+  })
   handle('orbit:managed:schedule', (_e, ref: Revision, token: unknown, enabled: unknown) => managed.schedule(ref, token, enabled))
   handle('orbit:managed:run', (_e, ref: Revision, token: unknown) => managed.runNow(ref, token))
   handle('orbit:managed:reset', (_e, ref: Revision, token: unknown) => managed.resetSession(ref, token))
-  const saveAgent = (raw: unknown, previous?: Revision, imported = false) => {
-    const draft = portable.save(raw, previous, imported)
+  const saveAgent = (raw: unknown, previous?: Revision, imported = false, sourceRunId?: string) => {
+    const draft = portable.save(raw, previous, imported, sourceRunId)
     if (previous) managed.draftSaved(draft.id)
     broadcast({ kind: 'portable' })
     return draft
@@ -1044,9 +1062,17 @@ export function registerIpc(
       draft: (runId, args, kind) =>
         ready.then(() => {
           if (!getRun(db, runId)) throw new Error('Unknown session.')
-          const draft = saveAgent(kind === 'plan' ? { ...args, schemaVersion: 2 } : reviewer(args))
-          return 'Saved local draft “' + draft.definition.name + '” in Agents → ' + MANAGED_AGENTS_LABEL + '. No deployment or subscription was created.'
+          const draft = kind === 'plan'
+            ? saveAgent({ ...args, schemaVersion: 2 }, undefined, false, runId)
+            : saveAgent(reviewer(args))
+          const saved = 'Saved local draft “' + draft.definition.name + '” in Agents → ' + MANAGED_AGENTS_LABEL +
+            '. No deployment or subscription was created.'
+          return kind === 'plan'
+            ? saved + ' Draft ID ' + draft.id + ', revision ' + draft.revision +
+              '. Open Orbit Managed beside the composer to review its instructions and set up a run or schedule.'
+            : saved
         }),
+      managed: (runId, tool, args) => ready.then(() => managedConversation.call(runId, tool, args)),
       notify: (runId, args) => ready.then(() => tools.notify(runId, args)),
     })
   }
