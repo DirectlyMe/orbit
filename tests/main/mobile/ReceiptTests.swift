@@ -43,7 +43,44 @@ import SwiftUI
         try checkStartDraft(file)
         try checkHomeStacks()
         try await checkHomeLoading()
-        print("Mobile theme, receipt, start draft, Home grouping and incremental loading checks passed")
+        try await checkPins()
+        print("Mobile theme, receipt, start draft, Home grouping, incremental loading and pin checks passed")
+    }
+
+    @MainActor private static func checkPins() async throws {
+        let json = #"""
+            {"status":"ok","projects":[],"models":[],"permissions":"Auto","revision":"models","pinnedOnly":true,
+             "cards":[{"session":"child","title":"Child","folder":"Orbit","section":"Working","detail":"",
+                       "parent":"parent","parentTitle":"Parent","pinned":true,
+                       "pin":{"generation":"pin-revision","pinned":true}}]}
+            """#
+        var result = try JSONDecoder().decode(ResultPage.self, from: Data(json.utf8))
+        let filtered = try HomePage(result)
+        let card = filtered.cards[0]
+        let request = card.pin!.request(session: card.session)
+        let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as! [String: Any]
+        precondition(Set(fields.keys) == ["action", "session", "pinned", "generation"])
+        precondition(fields["action"] as? String == "pin" && fields["pinned"] as? Bool == false)
+        precondition(fields["generation"] as? String == "pin-revision")
+        precondition(filtered.pinnedOnly && filtered.stacks().count == 1 && filtered.stacks()[0].primary == nil)
+        precondition(filtered.stacks()[0].children.map(\.id) == [card.id])
+
+        let device = Device()
+        device.applyHome(filtered)
+        let draft = device.startDraft!
+        draft.message.text = "Keep my draft"
+
+        // A legacy Home response has no filter capability or write affordance.
+        result.pinnedOnly = nil
+        result.cards?[0].pin = nil
+        let legacyCard = result.cards![0]
+        result.cards?.append(legacyCard)
+        let legacy = try HomePage(result)
+        device.applyHome(legacy)
+        precondition(legacy.pinFilter == nil && legacy.cards.count == 1 && legacy.cards[0].pin == nil)
+        precondition(device.startDraft === draft && draft.message.text == "Keep my draft")
+        await device.setPin(card)
+        precondition(device.home == legacy && device.startDraft === draft, "An offline tap must leave Home and drafts alone")
     }
 
     @MainActor private static func checkThemes() throws {
@@ -80,10 +117,10 @@ import SwiftUI
     }
 
     @MainActor private static func checkHomeCardPalettes() throws {
-        func family(in section: String) throws -> HomeStack {
+        func family(in section: String, pin: HomePin? = nil) throws -> HomeStack {
             let parent = HomeCard(session: "family", title: "Pinned parent", folder: "Orbit", section: section,
                                   detail: "", pinned: true, group: nil, parent: nil, parentTitle: nil,
-                                  sideSession: nil, differentFolder: nil)
+                                  sideSession: nil, differentFolder: nil, pin: pin)
             let children = (1...24).map {
                 HomeCard(session: "child-\($0)", title: "Side session \($0)", folder: "Orbit", section: "Recent · Idle",
                          detail: "", pinned: true, group: nil, parent: parent.session, parentTitle: parent.title,
@@ -102,7 +139,7 @@ import SwiftUI
             let wrongTheme = MobileTheme.resolve(override: theme.scheme == .light ? "default" : "light", mac: nil)
             return HomeFamilyCard(stack: stack, theme: theme, expanded: expanded, showToggle: true,
                                   openDisabled: false, draftStatus: { _ in nil },
-                                  open: { _ in }, toggle: {})
+                                  open: { _ in }, toggle: {}, setPin: { _ in })
                 .frame(width: 340)
                 .environment(\.orbitTheme, wrongTheme)
                 .environment(\.colorScheme, wrongTheme.scheme)
@@ -132,6 +169,10 @@ import SwiftUI
                      "Working in the Mac's dark theme should have a blue header")
         let lightWorking = render(working, light)
         let moved = render(idle, light)
+        let withPin = try family(in: "Working", pin: HomePin(generation: "pin", pinned: true, group: nil))
+        let withPinImage = render(withPin, light)
+        precondition(pixel(withPinImage, 660, 34) == pixel(withPinImage, 440, 34),
+                     "The working tint reaches behind the pin target")
         let workingHeader = pixel(lightWorking, 440, 30)
         let idleHeader = pixel(moved, 440, 30)
         precondition(workingHeader.blue > workingHeader.green + 10 && workingHeader.red > 210,

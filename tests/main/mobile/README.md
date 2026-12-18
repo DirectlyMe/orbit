@@ -8,6 +8,18 @@ Home shows active and recent single-folder Auto sessions started in Orbit with C
 
 With standard access, tap **Search** in the bottom row to search Home by title, project, group or status. Search loads more sessions automatically and shows matches as they arrive. Matching side sessions appear with the list open. Searching for an eligible parent’s title also finds its side sessions. Tap **Close search** or **Home** to clear the filter. The bottom row reappears when you dismiss the keyboard. Tap a section heading to collapse it. Pull down to refresh. From a conversation, tap **Latest** to catch up after scrolling back. Board drafts stay in the bar across refreshes and when you return from a conversation. When a draft has a message or attachments, tap the trash button by its options to discard it. A start awaiting a delivery check keeps its recovery controls.
 
+### Pinned sessions
+
+Tap **Pinned** beside **Home** to find pinned sessions, including side sessions, across all pages of the mobile board. The same eligibility rules apply as on Home. Update Orbit on your Mac if the tab is missing.
+
+To change pins on iPhone, enable controls on the Mac as described below. Tap the pin beside a card to pin or unpin it on both devices. A group pin applies to its desktop group. Expand a card to pin an individual side session. Changes from the Mac appear on refresh. Pull down to check immediately.
+
+### Dictate a draft
+
+Tap the microphone on Home or in a conversation. Grant Speech Recognition and microphone access when prompted, then tap the microphone again to start. Tap **Stop recording** to review your words. Choose **Use text** to append them to your draft or **Cancel dictation** to discard them. Edit the message and tap the arrow when ready.
+
+Orbit requires on-device recognition for your current language. If unavailable, you can still type. Orbit sends the edited message to your Mac when you submit it. The recording stays on the phone.
+
 ### Additional Home features
 
 On the Mac, choose **Settings → Mobile → Enable controls** and review the access change. Your existing pairing works. Choose **Disable controls** to return to standard access.

@@ -7,9 +7,9 @@ import { familyMembers, rowTitle } from '../../shared/outside'
 import { isActive, runWaitingReason } from '../../shared/status'
 import { isScratchName, SCRATCH } from '../../shared/thread'
 import { CLI_PROVIDERS, type Provider, type Run } from '../../shared/types'
-import { boardRunTitle, firstLine, runRows } from '../outside/file'
+import { boardRows, boardRunTitle, firstLine, runRows } from '../outside/file'
 import { heldOnBoard, startSession } from '../sessions'
-import { boardLayout } from '../store/board'
+import { boardLayout, boardRevision, setPinned } from '../store/board'
 import { stmt } from '../store/db'
 import { externalSessionsOfRuns } from '../store/external'
 import { getRun, listBoardRuns, listOpenPendingForRun, type BoardRun } from '../store/runs'
@@ -142,54 +142,104 @@ function searchSessions(entries: BoardRun[]) {
   })
 }
 
-function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false) {
-  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return denied
-  const runs = eligible(deps)
+function homeCards(deps: MobileDeps, runs: BoardRun[]) {
   const byId = new Map(runs.map(entry => [entry.run.id, entry]))
   const layout = boardLayout(deps.db)
   const rows = runRows(deps.db, deps.home, deps.sources, { placementOnly: true }, runs)
-  const families = boardFamilies(rows, layout, Date.now())
+  const now = Date.now()
+  const families = boardFamilies(rows, layout, now)
+  // Only a grouped side session whose parent is absent on the phone needs
+  // desktop placement. A folded row must never change its former group's pin.
+  let folded: Set<string> | undefined
+  function foldedOnMac(key: string) {
+    folded ??= new Set(boardFamilies(boardRows(deps.db, deps.sources, { placementOnly: true }), layout, now)
+      .flatMap(family => family.children.map(child => child.row.cardKey)))
+    return folded.has(key)
+  }
   const lanes = Object.values(sections)
-  const cards = arrangeBoard(families, layout)
+  const pins = new Set(layout.pinned)
+  const version = deps.interactive?.() ? [boardRevision(deps.db), deps.controlRevision?.()] : undefined
+  return arrangeBoard(families, layout)
     .flatMap(card => {
       const first = sessionToOpen(card)
       const members = card.kind === 'session' ? [card.family] : card.members
-      const group = card.kind === 'group' ? card.group.label : undefined
+      const groupLabel = card.kind === 'group' ? card.group.label : undefined
       return members.flatMap(family => {
         // Only link to a root that survived mobile eligibility and board placement.
-        const root = byId.get(family.row.id)!.run
+        const { run: root, parentRef } = byId.get(family.row.id)!
+        const foldedGroup = !!parentRef && card.kind === 'group' && foldedOnMac(family.row.cardKey)
+        const group = foldedGroup ? undefined : groupLabel
+        const familyPinned = !foldedGroup && pins.has(card.key)
         const rootId = cardId(root)
         const rootTitle = boardLabel(rowTitle(family.row), 140)
-        return familyMembers(family).map(member => ({ ...member, root, rootId, rootTitle }))
+        return familyMembers(family).map(member => ({ ...member, root, rootId, rootTitle, group, familyPinned }))
       }).sort((a, b) => Number(b.row === first) - Number(a.row === first))
-        .map(({ row, placement, root, rootId, rootTitle }) => {
+        .map(({ row, placement, root, rootId, rootTitle, group, familyPinned }) => {
           const { run, parentRef } = byId.get(row.id)!
           const isRoot = run === root
           const parentTitle = isRoot ? undefined : rootTitle
-          const groupLabel = group ?? parentTitle
-          return {
-            session: isRoot ? rootId : cardId(run), parent: isRoot ? undefined : rootId,
+          const label = group ?? parentTitle
+          const session = isRoot ? rootId : cardId(run)
+          const direct = childPinKey(row.cardKey)
+          // A side session can be a top-level row on the phone. Keep its direct pin
+          // even when its parent disappears, and honor existing card or group pins.
+          const key = !isRoot || pins.has(direct) || (parentRef && group === undefined) ? direct : card.key
+          const pin = version && {
+            generation: digest([version, session, key, card.key, isRoot]),
+            pinned: pins.has(key),
+            ...(key === card.key && group !== undefined ? { group } : {}),
+          }
+          const wire = {
+            session, parent: isRoot ? undefined : rootId,
             parentTitle, sideSession: parentRef ? true : undefined,
             differentFolder: run.folder !== root.folder ? true : undefined,
-            section: sections[placement.column], pinned: card.pinned || layout.pinned.includes(childPinKey(row.cardKey)),
+            section: sections[placement.column], pinned: familyPinned || pins.has(direct), pin,
             title: isRoot ? rootTitle : boardLabel(rowTitle(row), 140),
             folder: isScratchName(basename(run.folder)) ? 'Scratch' : boardLabel(basename(run.folder), 80),
-            group: groupLabel === undefined ? undefined : boardLabel(groupLabel, 80),
+            group: label === undefined ? undefined : boardLabel(label, 80),
             detail: placement.reason ? (placement.reason === 'approval' ? 'Approval' : 'Question') : '',
           }
+          return { key, wire, includedInPins: (isRoot && familyPinned) || pins.has(direct) }
         })
     })
-    .sort((a, b) => lanes.indexOf(a.section) - lanes.indexOf(b.section) || Number(b.pinned) - Number(a.pinned))
+    .sort((a, b) => lanes.indexOf(a.wire.section) - lanes.indexOf(b.wire.section) || Number(b.wire.pinned) - Number(a.wire.pinned))
+}
+
+function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false, pinnedOnly = false) {
+  if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return denied
+  const runs = eligible(deps)
+  const cards = homeCards(deps, runs).filter(card => !pinnedOnly || card.includedInPins).map(card => card.wire)
   const { models, revision } = choices(deps)
   const available = projects(deps, runs.map(({ run }) => run)).map(({ id, label }) => ({ id, label }))
   const page = { status: 'ok', ...mobileAttachmentSupport, theme: mobileTheme(deps.db), projects: available, models, revision,
-    permissions, cards: cards.slice(offset, offset + 30), more: false, boardDigest: trackBoard ? digest(cards) : undefined }
+    permissions, pinnedOnly, cards: cards.slice(offset, offset + 30), more: false, boardDigest: trackBoard ? digest(cards) : undefined }
   while (Buffer.byteLength(JSON.stringify(page)) > 64_000) {
     if (page.cards.length < 2) return unavailable
     page.cards.pop()
   }
   page.more = offset + page.cards.length < cards.length
   return page
+}
+
+// Compare and write synchronously against the same projection used by Home reads.
+function pin(deps: MobileDeps, raw: Record<string, unknown>) {
+  if (!deps.interactive?.()) return denied
+  const { session, generation, pinned } = raw
+  if (typeof session !== 'string' || session.length > 256 ||
+      typeof generation !== 'string' || generation.length !== 43 || typeof pinned !== 'boolean' ||
+      Object.keys(raw).some(key => !['action', 'session', 'generation', 'pinned'].includes(key))) return denied
+  try {
+    const card = homeCards(deps, eligible(deps)).find(card => card.wire.session === session)
+    if (!card) return unavailable
+    if (!card.wire.pin || generation !== card.wire.pin.generation) return { status: 'stale' }
+    if (card.wire.pin.pinned !== pinned) {
+      setPinned(deps.db, card.key, pinned)
+      deps.boardChanged?.()
+    }
+    return { status: 'ok' }
+  } catch {
+    return { status: 'failed' }
+  }
 }
 
 function startReceipt(deps: MobileDeps, id: string, hash?: string) {
@@ -251,6 +301,7 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
   return async (sender: string, raw: unknown) => {
     if (!active() || sender !== peer || !isRecord(raw)) return denied
     const { action, session, id } = raw
+    if (action === 'pin') return pin(deps, raw)
     if (action === 'search' || action === 'explore') {
       if (!exploreRequest(raw) || (action === 'search' ? session !== undefined : typeof session !== 'string')) return denied
       if (!deps.interactive?.()) return exploreLocked
@@ -270,7 +321,7 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
       return !active() ? denied : interactive ? response : exploreLocked
     }
     if (session === undefined) {
-      if (action === 'read') return board(deps, raw.offset, raw.trackBoard === true)
+      if (action === 'read') return board(deps, raw.offset, raw.trackBoard === true, raw.pinnedOnly === true)
       if (typeof id !== 'string' || !id || id.length > 80) return denied
       if (action === 'start') return start(deps, raw, id, active)
       if (action === 'receipt') return startReceipt(deps, id) ?? { status: 'missing' }

@@ -512,16 +512,19 @@ struct StartSubmission {
         return result
     }
 
-    private func readHomeBatch(at offset: Int, via phone: Phone) async throws -> HomePage {
-        let result = try await send(Request(action: "read", offset: offset == 0 ? nil : offset, trackBoard: true), via: phone)
+    private func readHomeBatch(at offset: Int, via phone: Phone, pinnedOnly: Bool) async throws -> HomePage {
+        let result = try await send(Request(action: "read", offset: offset == 0 ? nil : offset,
+                                            trackBoard: true, pinnedOnly: pinnedOnly ? true : nil), via: phone)
         try Task.checkCancellation()
         return try HomePage(result)
     }
 
     private func readHome(via phone: Phone) async throws {
-        let first = try await readHomeBatch(at: 0, via: phone)
+        let first = try await readHomeBatch(at: 0, via: phone, pinnedOnly: home?.pinnedOnly == true)
         do {
-            let refreshed = try await first.restoring(interruptedHome ?? home) { try await readHomeBatch(at: $0, via: phone) }
+            let refreshed = try await first.restoring(interruptedHome ?? home) {
+                try await readHomeBatch(at: $0, via: phone, pinnedOnly: first.pinnedOnly)
+            }
             try Task.checkCancellation()
             guard permits(phone) else { throw PilotError.inactive }
             if interruptedHome != nil { homeLoadFailed = false }
@@ -743,7 +746,9 @@ struct StartSubmission {
             self.loadingMoreHome = true
             defer { self.loadingMoreHome = false }
             do {
-                let updated = try await home.loadingMore { try await self.readHomeBatch(at: $0, via: phone) }
+                let updated = try await home.loadingMore {
+                    try await self.readHomeBatch(at: $0, via: phone, pinnedOnly: home.pinnedOnly)
+                }
                 try Task.checkCancellation()
                 guard self.permits(phone) else { return }
                 self.applyHome(updated)
@@ -752,6 +757,59 @@ struct StartSubmission {
                 guard !Task.isCancelled, self.permits(phone) else { return }
                 self.homeLoadFailed = true
             }
+        }
+    }
+
+    @discardableResult func showPinned(_ pinnedOnly: Bool) async -> Bool {
+        guard let home, home.pinFilter != nil else { return !pinnedOnly }
+        if home.pinnedOnly == pinnedOnly { return true }
+        guard mode == .home, online, !connecting, !session.busy, threadID == nil,
+              let phone = session.phone, permits(phone) else { return false }
+        session.busy = true
+        defer { session.busy = false }
+        poll?.cancel()
+        await poll?.value
+        guard online, permits(phone) else { return false }
+        do {
+            let page = try await readHomeBatch(at: 0, via: phone, pinnedOnly: pinnedOnly)
+            homeLoadFailed = false
+            applyHome(page)
+            homeNotice = page.pinnedOnly == pinnedOnly ? "" : "The Pinned filter is unavailable on this Mac."
+            return page.pinnedOnly == pinnedOnly
+        } catch {
+            guard permits(phone) else { return false }
+            homeNotice = "Couldn’t load sessions from your Mac. Try again."
+            return false
+        }
+    }
+
+    func setPin(_ card: HomeCard) async {
+        guard mode == .home, online, !connecting, !session.busy, threadID == nil,
+              let pin = card.pin, let phone = session.phone, permits(phone) else { return }
+        session.busy = true
+        defer { session.busy = false }
+        poll?.cancel()
+        await poll?.value
+        guard online, permits(phone) else { return }
+
+        // An interrupted acknowledgement may have followed a committed write.
+        // Read current Mac state before offering another action.
+        let result = try? await send(pin.request(session: card.session), via: phone)
+        guard permits(phone) else { return }
+        do {
+            try await readHome(via: phone)
+            switch result?.status {
+            case "ok": homeNotice = ""
+            case "stale": homeNotice = "Pins were refreshed. Review the current pin before trying again."
+            case "denied": homeNotice = "Enable interactive controls in Orbit’s Mobile settings on your Mac."
+            case "unavailable": homeNotice = "This session is unavailable."
+            case nil: homeNotice = "Couldn’t confirm the change. Pins were refreshed from your Mac."
+            default: homeNotice = "Couldn’t change the pin. Try again."
+            }
+        } catch {
+            guard permits(phone) else { return }
+            disconnect()
+            self.error = "Reconnect to check pins on your Mac."
         }
     }
 
@@ -1159,6 +1217,7 @@ struct DeviceView: View {
             #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .disabled(showFollowUpRecovery)
         .safeAreaInset(edge: .bottom) {
             if phase == .active, device.followUpRecovery != nil {
                 Button("Recover follow-up draft") { showFollowUpRecovery = true }

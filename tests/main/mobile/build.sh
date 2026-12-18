@@ -25,6 +25,9 @@ xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library "$he
 node "$here/themes.mjs" "$out/BuiltIns.swift"
 common=("$here/Theme.swift" "$out/BuiltIns.swift" -swift-version 6 -parse-as-library -I "$out/include" swift/Sources/TailcatKit/*.swift "$here/Phone.swift" -framework CoreFoundation -framework Security -lresolv)
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$out/mac.a" "$here/Driver.swift" -o "$out/phone"
+xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$here/AttachmentComposer.swift" \
+  "$here/MobileDictation.swift" "$here/MobileDictationTests.swift" "$out/mac.a" -o "$out/dictation-tests"
+"$out/dictation-tests"
 make -s -C swift ios
 xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library \
   "$here/TranscriptLayout.swift" "$here/TranscriptTests.swift" -o "$out/transcript-tests"

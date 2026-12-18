@@ -256,6 +256,7 @@ struct Conversation: View {
                 transcript(page, target: target)
                     .id(page.session.map { Data($0.utf8) })
                 dock(page, target: target)
+                    .disabled(confirmStop)
                     .layoutPriority(1)
             } else {
                 ProgressView("Opening session…")

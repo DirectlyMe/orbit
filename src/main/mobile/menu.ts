@@ -54,7 +54,7 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
     if (state === 'paired' && host.target === 'home') {
       if (action === 'disableControls') return host.setControls(false)
       if (action === 'enableControls' && !host.interactive) {
-        const detail = 'Your paired iPhone can steer and stop active sessions, queue messages, answer questions and approve supported actions once. It can search message history, view recorded previews and opt into private status updates. Approvals can let agents change files or run commands.'
+        const detail = 'Your paired iPhone can pin and unpin cards on this Mac, steer and stop active sessions, queue messages, answer questions and approve supported actions once. It can search message history, view recorded previews and opt into private status updates. Approvals can let agents change files or run commands.'
         if (await confirm(shown, 'Allow session controls on this iPhone?', detail, 'Allow controls')) await host.setControls(true)
       }
     }

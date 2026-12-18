@@ -16,6 +16,8 @@ struct Request: Codable, Sendable {
     var images: [MobileAttachment]?
     var answers: [MobileChoice]?
     var confirmed: Bool?
+    var pinned: Bool?
+    var pinnedOnly: Bool?
 
     var isControl: Bool { ["queue", "steer", "stop", "allowOnce", "denyRequest", "answer"].contains(action) }
 }
@@ -76,6 +78,16 @@ enum HomeDraftStatus: String, CaseIterable {
     case draft = "Draft"
 }
 
+struct HomePin: Codable, Equatable, Sendable {
+    let generation: String
+    let pinned: Bool
+    let group: String?
+
+    func request(session: String) -> Request {
+        Request(action: "pin", session: session, generation: generation, pinned: !pinned)
+    }
+}
+
 struct HomeCard: Codable, Equatable, Identifiable, Sendable {
     let session: String
     let title: String
@@ -88,6 +100,7 @@ struct HomeCard: Codable, Equatable, Identifiable, Sendable {
     let parentTitle: String?
     let sideSession: Bool?
     let differentFolder: Bool?
+    var pin: HomePin?
 
     var id: Data { Data(session.utf8) }
 
@@ -146,6 +159,8 @@ struct HomePage: Equatable {
     let theme: MobileTheme?
     private(set) var cards: [HomeCard]
     let startOptions: StartOptions
+    let pinFilter: Bool?
+    var pinnedOnly: Bool { pinFilter == true }
     private let boardDigest: String?
     private var readCount: Int
     private var more: Bool
@@ -163,6 +178,7 @@ struct HomePage: Equatable {
         self.cards = cards.filter { seen.insert($0.id).inserted }
         self.startOptions = StartOptions(projects: projects, models: models, permissions: permissions,
                                          revision: revision, attachments: result.attachments == true)
+        self.pinFilter = result.pinnedOnly
         self.boardDigest = result.boardDigest
         self.readCount = cards.count
         self.more = result.more == true && !cards.isEmpty
@@ -171,7 +187,7 @@ struct HomePage: Equatable {
     // A fresh first batch always has current connection options. Reuse the
     // rest on an identical board, or rebuild the loaded window from offset zero.
     @MainActor func restoring(_ previous: HomePage?, read: (Int) async throws -> HomePage) async throws -> HomePage {
-        guard let previous, readCount < previous.readCount else { return self }
+        guard let previous, pinFilter == previous.pinFilter, readCount < previous.readCount else { return self }
         if let boardDigest, boardDigest == previous.boardDigest {
             var refreshed = self
             refreshed.cards = previous.cards
@@ -218,7 +234,7 @@ struct HomePage: Equatable {
     }
 
     private func appending(_ batch: HomePage) throws -> HomePage {
-        guard boardDigest == batch.boardDigest else { throw ReadError.boardChanged }
+        guard pinFilter == batch.pinFilter, boardDigest == batch.boardDigest else { throw ReadError.boardChanged }
         var combined = batch
         var seen = Set(cards.map(\.id))
         combined.cards = cards + batch.cards.filter { seen.insert($0.id).inserted }
@@ -270,6 +286,7 @@ struct ResultPage: Codable, Sendable {
     var revision: String?
     var more: Bool?
     var boardDigest: String?
+    var pinnedOnly: Bool?
     var theme: MobileTheme?
 }
 

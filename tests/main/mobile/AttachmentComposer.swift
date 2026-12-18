@@ -11,6 +11,7 @@ import SwiftUI
     var text: String
     private(set) var items: [Item]
     private(set) var loading = false
+    var isDictating = false
     var problem: String?
 
     init(text: String = "", items: [Item] = []) {
@@ -30,7 +31,7 @@ import SwiftUI
         return nil
     }
 
-    var canSend: Bool { hasContent && !loading && textWarning == nil }
+    var canSend: Bool { hasContent && !loading && !isDictating && textWarning == nil }
     var images: [MobileAttachment]? { items.isEmpty ? nil : items.map(\.file) }
 
     func remove(_ id: UUID) {
@@ -201,6 +202,10 @@ struct MessageComposer: View {
     let send: () -> Void
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var dictation = MobileDictation(source: OnDeviceSpeech())
     @State private var showingOptions = false
     @State private var nextPicker: Picker?
     @State private var pickingFiles = false
@@ -208,7 +213,7 @@ struct MessageComposer: View {
     @State private var photos: [PhotosPickerItem] = []
 
     private var canAdd: Bool {
-        !locked && !draft.loading && draft.items.count < MobileAttachment.countLimit
+        !locked && !draft.isDictating && !draft.loading && draft.items.count < MobileAttachment.countLimit
     }
 
     private var canSend: Bool {
@@ -218,6 +223,7 @@ struct MessageComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !draft.items.isEmpty { previews }
+            dictationStatus
             HStack(alignment: .bottom, spacing: 2) {
                 if supportsAttachments {
                     Button {
@@ -240,7 +246,10 @@ struct MessageComposer: View {
                     .padding(.vertical, 10)
                     .frame(minHeight: 44)
                     .accessibilityLabel("Message")
+                microphone
                 Button {
+                    guard canSend else { return }
+                    dictation.cancel()
                     editing.wrappedValue = false
                     send()
                 } label: {
@@ -266,6 +275,27 @@ struct MessageComposer: View {
             }
         }
         .buttonStyle(.plain)
+        .onDisappear { dictation.cancel() }
+        .onChange(of: ObjectIdentifier(draft)) { _, _ in dictation.cancel() }
+        // Sheets can cover this view without unmounting it or deactivating the scene.
+        .onChange(of: locked || !isEnabled) { _, blocked in
+            if blocked { dictation.cancel() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Permission alerts may make the scene inactive while access is being requested.
+            if phase == .background { dictation.cancel() }
+            else if phase == .inactive { dictation.interrupt() }
+        }
+        .onChange(of: dictation.phase) { _, phase in
+            switch phase {
+            case .recording: AccessibilityNotification.Announcement("Recording").post()
+            case .review: AccessibilityNotification.Announcement("Dictation ready to use").post()
+            default: break
+            }
+        }
+        .onChange(of: dictation.notice) { _, notice in
+            if let notice { AccessibilityNotification.Announcement(notice.message).post() }
+        }
         .sheet(isPresented: $showingOptions, onDismiss: openPicker) { options }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
@@ -281,6 +311,99 @@ struct MessageComposer: View {
             photos = []
             Task { await draft.add(selection.map(AttachmentSource.photo)) }
         }
+    }
+
+    private var microphone: some View {
+        let recording = dictation.phase == .recording
+        let enabled = !locked && scenePhase == .active && (recording || !draft.isDictating)
+        let foreground = enabled ? theme.primary : theme.secondary
+        return Button {
+            guard enabled else { return }
+            if recording {
+                dictation.stop(for: draft)
+            } else {
+                editing.wrappedValue = false
+                dictation.start(for: draft)
+            }
+        } label: {
+            circle(recording ? "stop.fill" : "mic", foreground: recording ? .white : foreground,
+                   background: recording ? .red : theme.surface)
+        }
+        .accessibilityLabel(recording ? "Stop recording" : "Dictate message")
+        .accessibilityIdentifier(recording ? "composer.voice.stop" : "composer.voice.mic")
+        .disabled(!enabled)
+    }
+
+    @ViewBuilder private var dictationStatus: some View {
+        if dictation.phase != .idle {
+            VStack(alignment: .leading, spacing: 2) {
+                Group {
+                    switch dictation.phase {
+                    case .recording:
+                        Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
+                    case .requesting: ProgressView("Requesting access…")
+                    case .finishing: ProgressView("Transcribing on iPhone…")
+                    case .review: Text("Dictated text").fontWeight(.semibold)
+                    case .idle: EmptyView()
+                    }
+                }
+                .accessibilityIdentifier("composer.voice.status")
+                if dictation.phase == .review {
+                    ScrollView {
+                        Text(verbatim: dictation.transcript)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("composer.voice.transcript")
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: 100)
+                }
+                let actions = type.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 18))
+                actions {
+                    if dictation.phase == .review {
+                        Button {
+                            guard !locked, scenePhase == .active else { return }
+                            dictation.useText(in: draft)
+                        } label: {
+                            voiceAction("Use text", color: theme.accent)
+                        }
+                        .accessibilityIdentifier("composer.voice.use")
+                        .disabled(locked || scenePhase != .active)
+                    }
+                    Button { dictation.cancel() } label: {
+                        voiceAction("Cancel dictation", color: theme.secondary)
+                    }
+                    .accessibilityIdentifier("composer.voice.cancel")
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
+        } else if let notice = dictation.notice {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: notice.message)
+                    .foregroundStyle(notice == .ready ? theme.secondary : theme.warning)
+                    .accessibilityIdentifier("composer.voice.notice")
+                if notice.opensSettings {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        voiceAction("Open Settings", color: theme.accent)
+                    }
+                    .accessibilityIdentifier("composer.voice.settings")
+                }
+            }
+            .font(.footnote)
+            .padding(.horizontal, 10)
+        }
+    }
+
+    private func voiceAction(_ title: LocalizedStringKey, color: Color) -> some View {
+        Text(title).fontWeight(.semibold).foregroundStyle(color)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
 
     private func circle(_ symbol: String, foreground: Color, background: Color) -> some View {
