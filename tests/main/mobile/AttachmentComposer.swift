@@ -188,6 +188,7 @@ private func thumbnail(from source: CGImageSource, maxPixels: Int) -> CGImage? {
 }
 
 struct MessageComposer: View {
+    @Environment(\.orbitTheme) private var theme
     private enum Picker { case photos, files }
 
     let draft: MobileDraft
@@ -223,7 +224,7 @@ struct MessageComposer: View {
                         editing.wrappedValue = false
                         showingOptions = true
                     } label: {
-                        circle("plus", foreground: canAdd ? .primary : .secondary, background: surface)
+                        circle("plus", foreground: canAdd ? theme.primary : theme.secondary, background: theme.surface)
                     }
                     .accessibilityLabel("Add attachment")
                     .disabled(!canAdd)
@@ -242,25 +243,25 @@ struct MessageComposer: View {
                     editing.wrappedValue = false
                     send()
                 } label: {
-                    circle("arrow.up", foreground: canSend ? canvas : .secondary, background: canSend ? accent : surface)
+                    circle("arrow.up", foreground: canSend ? theme.canvas : theme.secondary, background: canSend ? theme.accent : theme.surface)
                 }
                 .accessibilityLabel(sendLabel)
                 .disabled(!canSend)
             }
             .padding(3)
-            .background(surface, in: RoundedRectangle(cornerRadius: 24))
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 24))
             .overlay {
                 RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(editing.wrappedValue ? accent.opacity(0.55) : .white.opacity(0.18))
+                    .strokeBorder(editing.wrappedValue ? theme.accent.opacity(0.55) : theme.border)
                     .allowsHitTesting(false)
             }
             if draft.loading { ProgressView("Reading attachments…").font(.footnote) }
             if let problem = draft.problem {
-                Text(verbatim: problem).font(.footnote).foregroundStyle(.orange)
+                Text(verbatim: problem).font(.footnote).foregroundStyle(theme.warning)
             }
             if let warning = !supportsAttachments && !draft.items.isEmpty
                 ? "Update Orbit on your Mac to send attachments." : draft.textWarning {
-                Text(verbatim: warning).font(.footnote).foregroundStyle(.orange)
+                Text(verbatim: warning).font(.footnote).foregroundStyle(theme.warning)
             }
         }
         .buttonStyle(.plain)

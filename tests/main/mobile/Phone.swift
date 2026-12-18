@@ -103,6 +103,7 @@ struct HomePage {
         let attachments: Bool
     }
 
+    let theme: MobileTheme?
     let cards: [HomeCard]
     let startOptions: StartOptions
     let more: Bool
@@ -111,6 +112,7 @@ struct HomePage {
         guard result.status == "ok", let cards = result.cards, let projects = result.projects,
               let models = result.models, let permissions = result.permissions,
               let revision = result.revision else { throw PilotError.missingResponse }
+        self.theme = result.theme
         self.cards = cards
         self.startOptions = StartOptions(projects: projects, models: models, permissions: permissions,
                                          revision: revision, attachments: result.attachments == true)
@@ -157,6 +159,7 @@ struct ResultPage: Codable, Sendable {
     var permissions: String?
     var revision: String?
     var more: Bool?
+    var theme: MobileTheme?
 }
 
 struct MessageDetail: Codable, Equatable, Sendable {

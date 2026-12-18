@@ -9,6 +9,7 @@ extension ResultPage {
 
 #if os(iOS)
 struct PhoneTranscript<Row: Equatable, Content: View>: View {
+    @Environment(\.orbitTheme) private var theme
     private typealias Layout = TranscriptLayout<WriteTarget>
 
     let incoming: TranscriptHistory<Row>
@@ -76,11 +77,11 @@ struct PhoneTranscript<Row: Equatable, Content: View>: View {
                                 .font(.footnote.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 44)
-                                .background { Capsule().fill(canvas).overlay { Capsule().fill(surface) } }
-                                .overlay { Capsule().strokeBorder(.white.opacity(0.14)) }
+                                .background { Capsule().fill(theme.canvas).overlay { Capsule().fill(theme.surface) } }
+                                .overlay { Capsule().strokeBorder(theme.border) }
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(accent)
+                        .foregroundStyle(theme.accent)
                         .accessibilityLabel("Jump to latest message")
                         .padding([.trailing, .bottom], 12)
                     }
@@ -137,6 +138,7 @@ private struct MarkdownBlocks: View {
 }
 
 private struct MarkdownBlockView: View {
+    @Environment(\.orbitTheme) private var theme
     let block: MarkdownBlock
     @State private var expanded = false
 
@@ -149,7 +151,7 @@ private struct MarkdownBlockView: View {
         case "code":
             VStack(alignment: .leading, spacing: 6) {
                 if let language = block.lang, !language.isEmpty {
-                    Text(verbatim: language).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: language).font(.caption).foregroundStyle(theme.secondary)
                 }
                 ScrollView(.horizontal) {
                     Text(verbatim: block.v ?? "")
@@ -167,14 +169,14 @@ private struct MarkdownBlockView: View {
                 ForEach(Array((block.items ?? []).enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .top, spacing: 8) {
                         Text(block.ordered == true ? "\((block.start ?? 1) + index)." : "•")
-                            .monospacedDigit().foregroundStyle(.secondary)
+                            .monospacedDigit().foregroundStyle(theme.secondary)
                         MarkdownBlocks(blocks: item)
                     }
                 }
             }
         case "quote":
             MarkdownBlocks(blocks: block.c ?? [])
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondary)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(.tertiary).frame(width: 3) }
         case "hr":
@@ -215,7 +217,7 @@ private struct MarkdownBlockView: View {
                             (align == "center" ? .center : .leading))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(8)
-                    .background(header ? Color.primary.opacity(0.08) : .clear)
+                    .background(header ? theme.primary.opacity(0.08) : .clear)
             }
         }
     }

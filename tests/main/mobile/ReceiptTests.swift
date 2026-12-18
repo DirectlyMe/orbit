@@ -2,6 +2,7 @@ import Foundation
 
 @main struct ReceiptTests {
     @MainActor static func main() throws {
+        try checkThemes()
         let session = Session()
         let page = ResultPage(status: "ok", session: "session", title: "Test", folder: "/tmp",
                               messages: [], roles: [], attachments: true)
@@ -40,6 +41,31 @@ import Foundation
         try checkStartDraft(file)
         try checkHomeStacks()
         print("Mobile receipt, start draft and Home grouping checks passed")
+    }
+
+    @MainActor private static func checkThemes() throws {
+        let device = Device()
+        let home = ResultPage(status: "ok", cards: [], projects: [], models: [], permissions: "Auto",
+                              revision: "1", theme: MobileTheme(id: "light"))
+        device.applyHome(try HomePage(home))
+        func resolved(_ choice: String = "") -> MobileTheme {
+            .resolve(override: choice, mac: device.session.macTheme)
+        }
+        precondition(resolved().scheme == .light && resolved().colors?["canvas"] == 0xffffffff)
+        for theme in MobileTheme.builtIns { precondition(resolved(theme.id) == theme) }
+        let page = ResultPage(status: "ok", session: "one", title: "Test", folder: "/tmp",
+                              messages: [], roles: [], theme: MobileTheme(id: "nord"))
+        try device.session.apply(page, mode: .home, requestedSession: "one")
+        precondition(resolved("light").id == "light" && resolved().id == "nord")
+        precondition(resolved("removed") == resolved())
+        let custom = MobileTheme(id: "file", light: false, colors: MobileTheme.builtIns[0].colors)
+        device.session.macTheme = custom
+        precondition(resolved() == custom)
+        device.session.macTheme = MobileTheme(id: "unknown")
+        precondition(resolved().id == "default")
+        let legacy = try JSONDecoder().decode(ResultPage.self, from: Data(#"{"status":"ok"}"#.utf8))
+        try device.session.apply(legacy, mode: .pilot)
+        precondition(resolved().colors?["canvas"] == 0x181818ff && resolved().colors?["accent"] == 0x339cffff)
     }
 
     private static func checkHomeStacks() throws {

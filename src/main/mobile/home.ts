@@ -14,6 +14,7 @@ import { externalSessionsOfRuns } from '../store/external'
 import { getRun, listBoardRuns } from '../store/runs'
 import { getSetting } from '../store/settings'
 import { attachmentHashInput, mobileAttachmentSupport, mobileMessage } from './message'
+import { mobileTheme } from './theme'
 import { type MobileDeps, mobileRun, selected, targetOf } from './run'
 
 const sections = { needs_you: 'Needs you', working: 'Working', recent: 'Recent · Idle', previous: 'Previous work' }
@@ -121,7 +122,7 @@ function board(deps: MobileDeps, offset: unknown = 0) {
     .sort((a, b) => lanes.indexOf(a.section) - lanes.indexOf(b.section) || Number(b.pinned) - Number(a.pinned))
   const { models, revision } = choices(deps)
   const available = projects(deps, runs.map(({ run }) => run)).map(({ id, label }) => ({ id, label }))
-  const page = { status: 'ok', ...mobileAttachmentSupport, projects: available, models, revision, permissions, cards: cards.slice(offset, offset + 30), more: false }
+  const page = { status: 'ok', ...mobileAttachmentSupport, theme: mobileTheme(deps.db), projects: available, models, revision, permissions, cards: cards.slice(offset, offset + 30), more: false }
   while (Buffer.byteLength(JSON.stringify(page)) > 64_000) {
     if (page.cards.length < 2) return unavailable
     page.cards.pop()

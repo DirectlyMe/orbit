@@ -20,7 +20,8 @@ CGO_CFLAGS=-mmacosx-version-min=14.0 CGO_LDFLAGS=-mmacosx-version-min=14.0 MACOS
 mkdir -p "$out/transport"
 cp "$here/transport_test.go" "$here/../../../native/mobile/gateway.go" "$out/transport/"
 go test -c -tags ts_omit_portmapper,ts_omit_captiveportal -o "$out/gateway" "$out"/transport/*.go
-common=(-swift-version 6 -parse-as-library -I "$out/include" swift/Sources/TailcatKit/*.swift "$here/Phone.swift" -framework CoreFoundation -framework Security -lresolv)
+node "$here/themes.mjs" "$out/BuiltIns.swift"
+common=("$here/Theme.swift" "$out/BuiltIns.swift" -swift-version 6 -parse-as-library -I "$out/include" swift/Sources/TailcatKit/*.swift "$here/Phone.swift" -framework CoreFoundation -framework Security -lresolv)
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$out/mac.a" "$here/Driver.swift" -o "$out/phone"
 make -s -C swift ios
 xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library \
@@ -35,7 +36,7 @@ xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library "$he
 app="$out/iPhone"
 mkdir -p "$app/Sources" "$app/OrbitMobile.xcodeproj"
 cp "$here/project.pbxproj" "$app/OrbitMobile.xcodeproj/"
-cp "$here"/{Device,Conversation,Phone,MobileViews,AttachmentComposer,Transcript,TranscriptLayout}.swift swift/Sources/TailcatKit/*.swift "$app/Sources/"
+cp "$out/BuiltIns.swift" "$here"/{Theme,Device,Conversation,Phone,MobileViews,AttachmentComposer,Transcript,TranscriptLayout}.swift swift/Sources/TailcatKit/*.swift "$app/Sources/"
 cp -R "$here/Assets.xcassets" "$app/Sources/"
 cp -R "$out/include" "$app/"
 cp swift/build/libtailcat_ios.a LICENSE "$app/"

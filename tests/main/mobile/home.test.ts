@@ -2,6 +2,8 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { setSetting } from '../../../src/main/store/settings'
+import { APPEARANCE_KEY, mobileColors, WINDOW_GROUND_KEY } from '../../../src/shared/themes'
 import { mobileHome } from '../../../src/main/mobile/home'
 import { makeGroup, setPinned } from '../../../src/main/store/board'
 import { getRun, listBoardRuns, setNativeRef } from '../../../src/main/store/runs'
@@ -12,6 +14,7 @@ import type { CliProvider } from '../../../src/shared/types'
 import { pilot } from './host'
 
 type Board = {
+  theme: { id: string }
   status: string
   models: { id: string; effort: string }[]
   projects: { id: string; label: string }[]
@@ -45,6 +48,34 @@ async function setup(provider: CliProvider = 'claude') {
     model: page.models[0]!.id, effort: page.models[0]!.effort, id: 'first' }
   return { ...h, deps, start, hidden, connect, handle, send, board, page, revoke: () => { active = false } }
 }
+
+it('follows only the Mac color choice on board, open conversation and reconnect reads', async () => {
+  const h = await setup()
+  const { db } = h.deps
+  const read = { action: 'read', session: h.page.cards[0]!.session }
+  expect(h.page).toMatchObject({ theme: { id: 'default' } })
+  setSetting(db, APPEARANCE_KEY, '{"color":"nord","text":"paper","icon":"seti"}')
+  expect((await h.board()).theme).toEqual({ id: 'nord' })
+  setSetting(db, APPEARANCE_KEY, '{"color":"light"}')
+  expect(await h.send(read)).toMatchObject({ theme: { id: 'light' } })
+  expect(await h.connect()('phone', { action: 'read' })).toMatchObject({ theme: { id: 'light' } })
+  for (const value of ['broken', '{"color":"bad id"}', '{}']) {
+    setSetting(db, APPEARANCE_KEY, value)
+    expect(await h.send(read)).toMatchObject({ status: 'ok', theme: { id: 'default' } })
+  }
+})
+
+it('sends only bounded resolved colors for the active file theme', async () => {
+  const h = await setup()
+  const colors = mobileColors(() => [255, 255, 255, 255])!
+  const customTheme = { id: 'custom', colors: { ...colors, extra: 'private' }, file: 'private.json' }
+  const { db } = h.deps
+  setSetting(db, WINDOW_GROUND_KEY, JSON.stringify({ kind: 'light', background: '#fff', customTheme }))
+  setSetting(db, APPEARANCE_KEY, '{"color":"custom"}')
+  expect((await h.board()).theme).toEqual({ id: 'custom', light: true, colors })
+  setSetting(db, APPEARANCE_KEY, '{"color":"slate"}')
+  expect((await h.board()).theme).toEqual({ id: 'slate' })
+})
 
 it.each(['claude', 'codex', 'gemini'] as const)('starts and continues one %s card across reconnects', async provider => {
   const h = await setup(provider)

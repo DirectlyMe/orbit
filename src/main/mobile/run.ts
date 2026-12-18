@@ -10,6 +10,7 @@ import { stmt } from '../store/db'
 import { getRun, listOpenPendingForRun, openDelivery } from '../store/runs'
 import type { RunSupervisor } from '../supervisor'
 import { attachmentHashInput, messageDetail, messageExcerpt, mobileAttachmentSupport, mobileMessage, type MessageDetail } from './message'
+import { mobileTheme } from './theme'
 
 export interface Target {
   id: string
@@ -66,7 +67,7 @@ function snapshot(db: DatabaseSync, run: Run, session: string, ask: ReturnType<t
   const details: (MessageDetail | null)[] = []
   const page = {
     status: 'ok' as const, session, title: mobileTitle(run), messages, roles, details,
-    lastMessage: null as string | null, ...mobileAttachmentSupport,
+    lastMessage: null as string | null, ...mobileAttachmentSupport, theme: mobileTheme(db),
     folder: ask?.path ? run.folder + '\nRequested path: ' + ask.path : run.folder,
     ...(ask ? { command: ask.command, generation: ask.generation }
       : ask === undefined ? { blocked: 'Review this request on your Mac.' }

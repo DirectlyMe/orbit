@@ -497,6 +497,7 @@ struct StartSubmission {
 
     func applyHome(_ page: HomePage) {
         home = page
+        session.macTheme = page.theme
         if let startDraft {
             startDraft.updateChoices(page.startOptions)
         } else {
@@ -948,6 +949,7 @@ struct StartSubmission {
         threadStates.removeAll()
         threadID = nil
         home = nil
+        session.macTheme = nil
         homeOffsets = [0]
         homeNotice = ""
         startDraft = nil
@@ -980,21 +982,24 @@ struct DeviceView: View {
     @State private var device = Device()
     #if os(iOS)
     @State private var browsing = HomeBrowsing()
+    @AppStorage("colorTheme") private var colorTheme = ""
+    private var theme: MobileTheme { .resolve(override: colorTheme, mac: device.session.macTheme) }
     #endif
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
             #if os(iOS)
-            if phase == .active { MobileRoot(device: device, browsing: $browsing) }
+            if phase == .active { MobileRoot(device: device, browsing: $browsing, colorTheme: $colorTheme) }
             else { Color.black.ignoresSafeArea().accessibilityHidden(true) }
             #else
             content
             #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .preferredColorScheme(.dark)
         #if os(iOS)
+        .environment(\.orbitTheme, theme)
+        .preferredColorScheme(theme.scheme)
         .onChange(of: phase, initial: true) { _, phase in device.sceneChanged(phase) }
         .sheet(isPresented: Binding(get: { device.scanID != nil }, set: { if !$0 { device.scanID = nil } })) {
             if phase == .active, let id = device.scanID {
@@ -1015,6 +1020,8 @@ struct DeviceView: View {
             }
         }
         .privacySensitive()
+        #else
+        .preferredColorScheme(.dark)
         #endif
         .task {
             await device.start()

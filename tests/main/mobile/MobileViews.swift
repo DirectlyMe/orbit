@@ -1,36 +1,34 @@
 import SwiftUI
 import AVFoundation
 
-let canvas = Color(red: 0.075, green: 0.079, blue: 0.094)
-let accent = Color(red: 0.49, green: 0.76, blue: 1)
-let surface = Color.white.opacity(0.065)
-
 private struct OrbitMark: View {
+    @Environment(\.orbitTheme) private var theme
     var body: some View {
         Canvas { context, size in
             let unit = size.width / 44
             context.translateBy(x: size.width / 2, y: size.height / 2)
             context.scaleBy(x: unit, y: unit)
             context.rotate(by: .degrees(-18))
-            for (radius, angle, color) in [(21.0, 2.1, Color.pink), (16, 4.1, Color.purple), (11, 0.38, accent)] {
+            for (radius, angle, color) in [(21.0, 2.1, Color.pink), (16, 4.1, Color.purple), (11, 0.38, theme.accent)] {
                 let height = radius * 0.4
                 let ring = CGRect(x: -radius, y: -height, width: radius * 2, height: height * 2)
-                context.stroke(Path(ellipseIn: ring), with: .color(.white.opacity(0.52)), lineWidth: 0.9)
+                context.stroke(Path(ellipseIn: ring), with: .color(theme.primary.opacity(0.52)), lineWidth: 0.9)
                 let dot = CGRect(x: radius * cos(angle) - 2.5, y: height * sin(angle) - 2.5, width: 5, height: 5)
                 context.fill(Path(ellipseIn: dot), with: .color(color))
             }
-            context.fill(Path(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10)), with: .color(.white))
+            context.fill(Path(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10)), with: .color(theme.primary))
         }.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
     }
 }
 
 private struct PrimaryAction: ButtonStyle {
+    @Environment(\.orbitTheme) private var theme
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).foregroundStyle(canvas)
+        configuration.label.font(.headline).foregroundStyle(theme.canvas)
             .padding(.horizontal, 18).padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(accent, in: RoundedRectangle(cornerRadius: 17))
+            .background(theme.accent, in: RoundedRectangle(cornerRadius: 17))
             .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -43,10 +41,12 @@ struct HomeBrowsing {
 }
 
 struct MobileRoot: View {
+    @Environment(\.orbitTheme) private var theme
     let device: Device
     @State private var confirmingForget = false
     @State private var confirmingDiscard = false
     @Binding var browsing: HomeBrowsing
+    @Binding var colorTheme: String
 
     var body: some View {
         VStack(spacing: 0) {
@@ -79,8 +79,9 @@ struct MobileRoot: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(canvas.ignoresSafeArea())
-        .tint(accent)
+        .foregroundStyle(theme.primary)
+        .background(theme.canvas.ignoresSafeArea())
+        .tint(theme.accent)
         .confirmationDialog("Forget this Mac?", isPresented: $confirmingForget, titleVisibility: .visible) {
             Button("Forget Mac", role: .destructive) {
                 device.forget()
@@ -103,6 +104,14 @@ struct MobileRoot: View {
     private var connection: some View {
         Menu {
             Text("Connected to Mac · " + device.session.route)
+            Menu("Color theme", systemImage: "paintpalette") {
+                Picker("Color theme", selection: $colorTheme) {
+                    Text("Follow Mac").tag("")
+                    ForEach(MobileTheme.builtIns) { choice in
+                        Text(verbatim: choice.label ?? choice.id).tag(choice.id)
+                    }
+                }
+            }
             if device.mode == .home, device.threadID == nil, device.pendingStart == nil,
                device.startDraft?.message.hasContent == true {
                 Button("Discard draft", systemImage: "trash", role: .destructive) { confirmingDiscard = true }
@@ -125,8 +134,8 @@ struct MobileRoot: View {
                         Text("Confirm on your Mac").font(.title.bold())
                         Text(verbatim: device.code).font(.system(size: 42, weight: .semibold, design: .monospaced))
                             .tracking(5).minimumScaleFactor(0.65).lineLimit(1).padding(18)
-                            .background(surface, in: RoundedRectangle(cornerRadius: 18))
-                        Text("Enter these six digits in Orbit on your Mac, then choose Allow access.").foregroundStyle(.secondary)
+                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                        Text("Enter these six digits in Orbit on your Mac, then choose Allow access.").foregroundStyle(theme.secondary)
                     } else if device.connecting {
                         ProgressView("Connecting to Mac…")
                     } else {
@@ -148,21 +157,21 @@ struct MobileRoot: View {
         } else if pending {
             Text("Finish pairing").font(.title.bold())
             Text("If Orbit on your Mac shows **iPhone paired**, try the connection again. Otherwise, scan a new code.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondary)
         } else if device.mode.isLive {
             Text("Connect to your Mac").font(.title.bold())
         } else {
             Text(test ? "Pair with Orbit Home" : "Pair with your Mac").font(.title.bold())
             if test {
                 Text("Your iPhone is paired with a test session. Scan a new code to switch to your Orbit cards.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondary)
             }
             Text("On your Mac, open Orbit and go to **Settings** → **Mobile**. Choose **Pair iPhone**, then **Show QR code**.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondary)
         }
-        if !device.error.isEmpty { Text(verbatim: device.error).foregroundStyle(.orange) }
+        if !device.error.isEmpty { Text(verbatim: device.error).foregroundStyle(theme.warning) }
         if !device.startNotice.isEmpty {
-            Text(verbatim: device.startNotice).foregroundStyle(.orange)
+            Text(verbatim: device.startNotice).foregroundStyle(theme.warning)
         }
         if device.loadingFailed {
             Button("Try again") { device.loadConnection() }.buttonStyle(PrimaryAction())
@@ -200,17 +209,18 @@ struct MobileRoot: View {
 private struct Lane {
     let title: String
     var stacks: [HomeStack]
-    var style: (symbol: String, tint: Color) {
+    func style(_ theme: MobileTheme) -> (symbol: String, tint: Color) {
         switch title {
-        case "Needs you": ("exclamationmark.triangle", .yellow)
-        case "Working": ("circle.dotted", accent)
-        case "Recent · Idle": ("dot.circle", .mint)
-        default: ("clock", .secondary)
+        case "Needs you": ("exclamationmark.triangle", theme.needsYou)
+        case "Working": ("circle.dotted", theme.working)
+        case "Recent · Idle": ("dot.circle", theme.recent)
+        default: ("clock", theme.ready)
         }
     }
 }
 
 private struct Board<Connection: View>: View {
+    @Environment(\.orbitTheme) private var theme
     let device: Device
     let page: HomePage
     @Binding var search: String
@@ -250,7 +260,7 @@ private struct Board<Connection: View>: View {
     private var cards: some View {
         ScrollView {
             VStack(spacing: 9) {
-                if !device.homeNotice.isEmpty { Text(verbatim: device.homeNotice).foregroundStyle(.orange) }
+                if !device.homeNotice.isEmpty { Text(verbatim: device.homeNotice).foregroundStyle(theme.warning) }
                 let groups = lanes
                 if groups.isEmpty {
                     ContentUnavailableView {
@@ -263,12 +273,12 @@ private struct Board<Connection: View>: View {
                 ForEach(groups, id: \.title) { lane in
                     let hidden = query.isEmpty && collapsed.contains(lane.title)
                     let header = HStack(spacing: 8) {
-                        Image(systemName: lane.style.symbol).foregroundStyle(lane.style.tint)
+                        Image(systemName: lane.style(theme).symbol).foregroundStyle(lane.style(theme).tint)
                         Text(verbatim: lane.title).font(.headline)
-                        Text(String(lane.stacks.count)).foregroundStyle(.secondary).monospacedDigit()
+                        Text(String(lane.stacks.count)).foregroundStyle(theme.secondary).monospacedDigit()
                         Spacer()
                         if query.isEmpty {
-                            Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+                            Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption.bold()).foregroundStyle(theme.secondary)
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle()).accessibilityAddTraits(.isHeader)
                     if query.isEmpty {
@@ -290,7 +300,7 @@ private struct Board<Connection: View>: View {
                         Button("Previous", systemImage: "chevron.left") { changePage(false) }
                             .disabled(device.homeOffsets.count == 1)
                         Spacer()
-                        Text("Page \(device.homeOffsets.count)").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Page \(device.homeOffsets.count)").font(.subheadline).foregroundStyle(theme.secondary)
                         Spacer()
                         Button("Next", systemImage: "chevron.right") { changePage(true) }
                             .disabled(!page.more)
@@ -333,9 +343,9 @@ private struct Board<Connection: View>: View {
                 }
             }
         }
-        .background(Color.white.opacity(0.032))
+        .background(theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(.white.opacity(0.1)).allowsHitTesting(false))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(theme.border).allowsHitTesting(false))
     }
 
     private func offPageHeader(_ stack: HomeStack) -> some View {
@@ -352,7 +362,7 @@ private struct Board<Connection: View>: View {
                 }
             }
         } icon: { Image(systemName: "square.stack") }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(theme.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14).padding(.top, 9).padding(.bottom, 3)
         .accessibilityAddTraits(.isHeader)
@@ -366,14 +376,14 @@ private struct Board<Connection: View>: View {
                 Image(systemName: "square.stack").accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(stack.children.count == 1 ? "1 side session" : "\(stack.children.count) side sessions")
-                    if let needsYou = stack.needsYouSummary { Text(verbatim: needsYou).font(.caption).foregroundStyle(.yellow) }
+                    if let needsYou = stack.needsYouSummary { Text(verbatim: needsYou).font(.caption).foregroundStyle(theme.needsYou) }
                     let working = stack.children.count { $0.section == "Working" }
-                    if working > 0 { Text("\(working) working").font(.caption).foregroundStyle(accent) }
+                    if working > 0 { Text("\(working) working").font(.caption).foregroundStyle(theme.accent) }
                     if !expanded {
                         let statuses = stack.childDraftStatuses(device.draftStatus(for:))
                         if !statuses.isEmpty {
                             Text(verbatim: statuses.map(\.rawValue).joined(separator: " · "))
-                                .font(.caption).foregroundStyle(accent)
+                                .font(.caption).foregroundStyle(theme.accent)
                         }
                     }
                 }
@@ -399,7 +409,7 @@ private struct Board<Connection: View>: View {
         HStack(spacing: 2) {
             if searchOpen || !search.isEmpty {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Image(systemName: "magnifyingglass").foregroundStyle(theme.secondary).accessibilityHidden(true)
                     TextField(paged ? "Search this page" : "Search sessions", text: $search)
                         .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
                         .submitLabel(.search).onSubmit { searching = false }
@@ -413,7 +423,7 @@ private struct Board<Connection: View>: View {
                             .contentShape(Rectangle())
                     }.accessibilityLabel("Close search")
                 }.padding(.leading, 12).frame(minHeight: 44)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 14))
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 14))
             } else {
                 Spacer()
                 Button { searchOpen = true } label: {
@@ -436,6 +446,7 @@ private struct Board<Connection: View>: View {
 }
 
 private struct CardRow: View {
+    @Environment(\.orbitTheme) private var theme
     let card: HomeCard
     let status: HomeDraftStatus?
     let lane: Lane
@@ -448,30 +459,31 @@ private struct CardRow: View {
                     .lineLimit(type.isAccessibilitySize ? nil : 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if card.pinned { Image(systemName: "pin.fill").font(.caption).accessibilityLabel("Pinned") }
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(theme.secondary).accessibilityHidden(true)
             }.padding(.horizontal, 14).padding(.vertical, 11)
-                .background(lane.style.tint.opacity(0.14))
+                .background(theme.tinted(lane.style(theme).tint))
             VStack(alignment: .leading, spacing: 5) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { metadata }.fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 5) { metadata }
                 }
-                if card.section != lane.title { Text(verbatim: card.section).foregroundStyle(.secondary) }
+                if card.section != lane.title { Text(verbatim: card.section).foregroundStyle(theme.secondary) }
                 if let group = card.group, !group.isEmpty {
-                    Label(group, systemImage: "square.stack").foregroundStyle(.secondary)
+                    Label(group, systemImage: "square.stack").foregroundStyle(theme.secondary)
                 }
             }.font(.subheadline).padding(.horizontal, 14).padding(.vertical, 9)
         }
     }
 
     @ViewBuilder private var metadata: some View {
-        if let status { Text(verbatim: status.rawValue).foregroundStyle(accent) }
-        if !card.detail.isEmpty { Text(verbatim: card.detail).foregroundStyle(.orange) }
-        if !card.folder.isEmpty { Label(card.folder, systemImage: "folder").foregroundStyle(.secondary) }
+        if let status { Text(verbatim: status.rawValue).foregroundStyle(theme.accent) }
+        if !card.detail.isEmpty { Text(verbatim: card.detail).foregroundStyle(theme.warning) }
+        if !card.folder.isEmpty { Label(card.folder, systemImage: "folder").foregroundStyle(theme.secondary) }
     }
 }
 
 private struct ChildRow: View {
+    @Environment(\.orbitTheme) private var theme
     let card: HomeCard
     let status: HomeDraftStatus?
     let parentFolder: String?
@@ -487,18 +499,19 @@ private struct ChildRow: View {
                     .filter { !$0.isEmpty }
                 Text(verbatim: labels.joined(separator: " · "))
                     .font(.caption)
-                    .foregroundStyle(card.section == "Needs you" ? .yellow : card.section == "Working" ? accent : .secondary)
+                    .foregroundStyle(card.section == "Needs you" ? theme.needsYou : card.section == "Working" ? theme.working : theme.secondary)
                 if let folder = card.folderLabel(relativeTo: parentFolder) {
-                    Label(folder, systemImage: "folder").font(.caption).foregroundStyle(.secondary)
+                    Label(folder, systemImage: "folder").font(.caption).foregroundStyle(theme.secondary)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if card.pinned { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
-            Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: "chevron.right").foregroundStyle(theme.secondary).accessibilityHidden(true)
         }.font(.caption).padding(.leading, 22).padding(.trailing, 14).padding(.vertical, 6).frame(minHeight: 44)
     }
 }
 
 private struct StartComposer: View {
+    @Environment(\.orbitTheme) private var theme
     let device: Device
     let draft: StartDraft
     @FocusState private var editing: Bool
@@ -521,7 +534,7 @@ private struct StartComposer: View {
         .defaultScrollAnchor(.bottom)
         .scrollBounceBehavior(.basedOnSize, axes: .vertical)
         .frame(maxHeight: contentHeight)
-        .background { canvas.ignoresSafeArea(.container, edges: .bottom) }
+        .background { theme.canvas.ignoresSafeArea(.container, edges: .bottom) }
         .onChange(of: editing) { _, focused in
             // Native menus and sheets can take focus during target review.
             if focused { reviewingTarget = true }
@@ -537,7 +550,7 @@ private struct StartComposer: View {
                 targetDetails
             }
             if !device.startNotice.isEmpty {
-                Text(verbatim: device.startNotice).font(.footnote).foregroundStyle(.orange)
+                Text(verbatim: device.startNotice).font(.footnote).foregroundStyle(theme.warning)
             }
             if device.pendingStart != nil {
                 recovery
@@ -545,7 +558,7 @@ private struct StartComposer: View {
                 Text(draft.choices.projects.isEmpty || draft.choices.models.isEmpty
                      ? "No projects or models available. Check Orbit on your Mac."
                      : "Review the project, model and effort before starting.")
-                    .font(.footnote).foregroundStyle(.orange)
+                    .font(.footnote).foregroundStyle(theme.warning)
             }
             MessageComposer(draft: draft.message, prompt: "Start a session", sendLabel: "Start session",
                             editing: $editing, locked: locked, supportsAttachments: draft.choices.attachments,
@@ -590,13 +603,13 @@ private struct StartComposer: View {
                 Text(verbatim: pending?.permissions ?? draft.choices.permissions)
             } icon: {
                 Image(systemName: "shield.lefthalf.filled")
-            }.font(.caption).foregroundStyle(.secondary)
+            }.font(.caption).foregroundStyle(theme.secondary)
         }
     }
 
     private func targetLabel(_ name: String, symbol: String, value: String) -> some View {
         Label(value, systemImage: symbol)
-            .font(.subheadline).foregroundStyle(.secondary)
+            .font(.subheadline).foregroundStyle(theme.secondary)
             .accessibilityLabel(name).accessibilityValue(value)
     }
 
@@ -666,7 +679,7 @@ private struct StartComposer: View {
                     HStack {
                         Text(verbatim: project.label).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if project.id == draft.project { Image(systemName: "checkmark").foregroundStyle(accent) }
+                        if project.id == draft.project { Image(systemName: "checkmark").foregroundStyle(theme.accent) }
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(project.id == draft.project ? .isSelected : [])
             }
@@ -686,7 +699,7 @@ private struct StartComposer: View {
                 .lineLimit(1)
             Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
         }
-        .font(.subheadline).foregroundStyle(accent)
+        .font(.subheadline).foregroundStyle(theme.accent)
         .frame(minHeight: 44).contentShape(Rectangle())
         .accessibilityLabel(name).accessibilityValue(value ?? "Choose")
     }
@@ -705,7 +718,7 @@ private struct StartComposer: View {
                         Task { await device.startSession(draft, revision: revision, retryID: id) }
                     }
                 } else {
-                    Text("Edit the draft to review the Mac’s current options.").font(.footnote).foregroundStyle(.orange)
+                    Text("Edit the draft to review the Mac’s current options.").font(.footnote).foregroundStyle(theme.warning)
                 }
                 recoveryButton("Edit draft") { device.resumeStartEditing() }
             }
@@ -716,6 +729,6 @@ private struct StartComposer: View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(accent)
+        }.buttonStyle(.plain).foregroundStyle(theme.accent)
     }
 }

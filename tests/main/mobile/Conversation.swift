@@ -68,6 +68,7 @@ struct PendingWrite {
         var refreshNeeded = false
     }
 
+    var macTheme: MobileTheme?
     var page: ResultPage?
     var thread = ThreadState()
     var draft: String {
@@ -147,11 +148,13 @@ struct PendingWrite {
         }
         if decided != WriteTarget(result) { decided = nil }
         refreshNeeded = false
+        macTheme = result.theme
         page = result
     }
 }
 
 struct Conversation: View {
+    @Environment(\.orbitTheme) private var theme
     @Bindable var session: Session
     let mode: SessionMode
     let checking: Bool
@@ -177,9 +180,7 @@ struct Conversation: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { canvas.ignoresSafeArea(.container, edges: .bottom) }
-        .tint(accent)
-        .preferredColorScheme(.dark)
+        .background { theme.canvas.ignoresSafeArea(.container, edges: .bottom) }
     }
 
     private func header(_ page: ResultPage) -> some View {
@@ -191,12 +192,12 @@ struct Conversation: View {
             if mode == .pilot {
                 Text("Pilot · Simulated agent · No commands run")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondary)
             }
             if let folder = page.folder, !folder.isEmpty {
                 Text(verbatim: folder)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
@@ -224,12 +225,12 @@ struct Conversation: View {
             if let command = page.command {
                 approval(command, page: page, target: target)
                     .padding(16)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 16))
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16))
                     .padding(.bottom, 20)
                 if !visibleRows.isEmpty {
                     Text("Conversation history")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondary)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.bottom, 16)
                 }
@@ -255,7 +256,7 @@ struct Conversation: View {
                !(mode.isLive && page.blocked != nil) {
                 Text("Send a message to start the conversation.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondary)
             }
         }
         .multilineTextAlignment(.center)
@@ -269,7 +270,7 @@ struct Conversation: View {
                 TranscriptContent(message: message, detail: detail)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 17))
+                    .background(theme.tinted(theme.accent), in: RoundedRectangle(cornerRadius: 17))
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("You")
             }
@@ -278,7 +279,7 @@ struct Conversation: View {
                 HStack {
                     Text("Assistant")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondary)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     CopyMessageButton(message: message)
@@ -292,6 +293,7 @@ struct Conversation: View {
     }
 
     private struct CopyMessageButton: View {
+        @Environment(\.orbitTheme) private var theme
         let message: String
         @State private var copyEvent: UUID?
 
@@ -303,7 +305,7 @@ struct Conversation: View {
             } label: {
                 Image(systemName: copyEvent == nil ? "doc.on.doc" : "checkmark")
                     .font(.subheadline.weight(copyEvent == nil ? .regular : .semibold))
-                    .foregroundStyle(copyEvent == nil ? .secondary : accent)
+                    .foregroundStyle(copyEvent == nil ? theme.secondary : theme.accent)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -329,27 +331,27 @@ struct Conversation: View {
             if !session.notice.isEmpty {
                 Text(verbatim: session.notice)
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.warning)
                     .textSelection(.enabled)
             }
             if let blocked = page.blocked, mode.isLive {
                 Text(verbatim: blocked.isEmpty ? "The Mac is blocking new messages." : blocked)
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.warning)
                     .textSelection(.enabled)
             }
             if session.refreshNeeded {
                 if session.notice.isEmpty && !session.busy {
                     Text("Could not refresh the session.")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(theme.warning)
                 }
                 dockAction("Refresh session") { submit("refresh", nil) }
             } else if let pending = session.pending, !pending.isDecision {
                 if session.notice.isEmpty && !session.busy {
                     Text("Waiting for confirmation from the Mac.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondary)
                 }
                 if mode.isLive {
                     dockAction("Check delivery") { submit("check", nil) }
@@ -382,7 +384,7 @@ struct Conversation: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(controlsDisabled ? .secondary : accent)
+        .foregroundStyle(controlsDisabled ? theme.secondary : theme.accent)
         .disabled(controlsDisabled)
     }
 
@@ -418,8 +420,8 @@ struct Conversation: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(highlighted ? canvas : (controlsDisabled ? .secondary : .primary))
-                .background(highlighted ? accent : surface, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(highlighted ? theme.canvas : (controlsDisabled ? theme.secondary : theme.primary))
+                .background(highlighted ? theme.accent : theme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -543,18 +545,18 @@ struct Conversation: View {
 
     private func approval(_ command: String, page: ResultPage, target: WriteTarget) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Current approval", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            Label("Current approval", systemImage: "exclamationmark.triangle").foregroundStyle(theme.warning)
                 .accessibilityAddTraits(.isHeader)
             if mode.isLive {
-                Text("Target").font(.caption).foregroundStyle(.secondary)
+                Text("Target").font(.caption).foregroundStyle(theme.secondary)
                 exactText(page.title ?? "")
                 exactText(page.folder ?? "")
                 exactText(page.session ?? "").font(.caption)
-                Text("Command").font(.caption).foregroundStyle(.secondary)
+                Text("Command").font(.caption).foregroundStyle(theme.secondary)
             }
             exactText(command).monospaced()
             if session.decided == target {
-                Text("Waiting for the Mac to update this approval.").foregroundStyle(.secondary)
+                Text("Waiting for the Mac to update this approval.").foregroundStyle(theme.secondary)
             } else if !session.refreshNeeded {
                 if let pending = session.pending {
                     if pending.isDecision && pending.target == target {
