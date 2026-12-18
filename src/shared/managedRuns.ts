@@ -1,18 +1,46 @@
+import { isDays, isTime } from './schedule'
 import type { AgentPlan, Revision } from './portableAgents'
 import type { CliProvider } from './types'
 
-export const MANAGED_CADENCES = ['daily', 'weekdays'] as const
+export const MANAGED_CADENCES = ['daily', 'weekdays', 'custom'] as const
 export type ManagedCadence = (typeof MANAGED_CADENCES)[number]
 export const isManagedCadence = (value: unknown): value is ManagedCadence =>
   MANAGED_CADENCES.some((cadence) => cadence === value)
 
-export interface ManagedConfig {
-  folder: string
-  provider: CliProvider
-  model: string
+export interface ManagedTiming {
   /** Optional wall-clock time in this Mac's timezone. */
   time: string | null
   cadence?: ManagedCadence
+  /** Custom weekdays, 0 = Sunday through 6 = Saturday. */
+  days?: number[]
+}
+
+export function managedTiming({ time, cadence = 'daily', days }: Record<string, unknown>): ManagedTiming {
+  if (time !== null && !isTime(time)) throw new Error('Enter a valid local schedule time or leave it blank.')
+  if (!isManagedCadence(cadence)) throw new Error('Choose a schedule repeat option.')
+  if (cadence === 'custom') {
+    if (!Array.isArray(days) || !isDays([...days]) || !days.length || new Set(days).size !== days.length)
+      throw new Error('Choose one or more distinct days of the week.')
+    return { time, cadence, days: [...days].sort((a, b) => a - b) }
+  }
+  if (days !== undefined) throw new Error('Choose Specific days to set individual days.')
+  return { time, cadence }
+}
+
+export interface ManagedConfig extends ManagedTiming {
+  folder: string
+  provider: CliProvider
+  model: string
+}
+
+export type ManagedOutcome = 'starting' | 'handed_off' | 'completed' | 'failed' | 'interrupted'
+export interface ManagedAttempt {
+  id: string
+  at: number
+  trigger: 'manual' | 'scheduled'
+  outcome: ManagedOutcome
+  runId: string | null
+  sessionLink: string | null
 }
 
 export interface ManagedProject {
@@ -39,6 +67,7 @@ export interface ManagedState {
   lastAt: number | null
   lastAttempt: 'preparing' | 'sent' | 'failed' | 'interrupted' | null
   error: string | null
+  history: ManagedAttempt[]
 }
 
 export const MANAGED_ACTIONS = ['configure', 'approve', 'enable', 'pause', 'run_now'] as const
@@ -56,7 +85,7 @@ export type ManagedConversation = { drafts: ManagedDraft[]; request: ManagedRequ
 export interface ManagedBridge {
   conversation(runId: string): Promise<ManagedConversation>
   answer(runId: string, requestId: string, accept: boolean): Promise<void>
-  state(draft: Revision): Promise<ManagedState>
+  state(draft: Revision, conversationRunId?: string): Promise<ManagedState>
   chooseFolder(): Promise<string | null>
   reviewFolder(folder: string): Promise<ManagedProject>
   configure(draft: Revision, token: string | null, config: ManagedConfig, expectedProject?: ManagedProject): Promise<void>

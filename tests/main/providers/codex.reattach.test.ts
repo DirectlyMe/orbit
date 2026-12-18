@@ -140,7 +140,7 @@ describe('CodexAdapter.reattach', () => {
     expect(first.of('run-1')).toEqual(replayed([
       { type: 'message', role: 'assistant', text: 'Running it', final: false, itemId: 'msg-1' },
       { type: 'message', role: 'assistant', text: 'FINISHED', final: true, itemId: 'msg-2' },
-      { type: 'turn.completed', completedAt: '1970-01-01T00:00:02.000Z' } as NormalizedEvent,
+      { type: 'turn.completed', turnId: 'turn-1', completedAt: '1970-01-01T00:00:02.000Z' } as NormalizedEvent,
     ]))
     expect(first.adapter.activeThreads()).toEqual([])
     await first.adapter.dispose()
@@ -173,7 +173,7 @@ describe('CodexAdapter.reattach', () => {
     const fake = await control()
     const note = (method: string, item: unknown) => ({ method, params: { threadId: 't-run', turnId: 'turn-1', item } })
     await fake('fake/thread', {
-      thread: { id: 't-run', status: active(), turns: [turn('turn-1', 'inProgress', [user('item-1'), cmd('exec-1', 'inProgress')])] },
+      thread: { id: 't-run', status: active(), turns: [turn('turn-1', 'inProgress', [{ ...user('item-1'), clientId: 'prompt-1' }, cmd('exec-1', 'inProgress')])] },
       afterResume: [note('item/completed', cmd('exec-1')), note('item/started', cmd('exec-2', 'inProgress'))],
     })
     const { adapter, of } = launch()
@@ -187,7 +187,7 @@ describe('CodexAdapter.reattach', () => {
     await waitFor(() => of('run-2').some((e) => e.type === 'turn.completed'))
     expect(of('run-2').slice(2)).toEqual([
       { type: 'message', role: 'assistant', text: 'FINISHED', final: true, itemId: 'msg-9' },
-      { type: 'turn.completed' },
+      { type: 'turn.completed', turnId: 'turn-1', requestId: 'prompt-1' },
     ])
     expect(adapter.activeThreads()).toEqual([])
   })
@@ -291,8 +291,8 @@ describe('CodexAdapter.reattach', () => {
     await fake('fake/emit', { threadId: 't-streamed', message: end('t-streamed') })
     await fake('fake/emit', { threadId: 't-done-before', message: end('t-done-before') })
     await waitFor(() => of('run-s').length === 2 && of('run-d').length === 2)
-    expect(of('run-s')).toEqual([{ type: 'message', role: 'assistant', text: 'DONE', final: true, itemId: 'msg-3' }, { type: 'turn.completed' }])
-    expect(of('run-d')).toEqual([{ type: 'message', role: 'assistant', text: 'DON', final: true, itemId: 'msg-3' }, { type: 'turn.completed' }])
+    expect(of('run-s')).toEqual([{ type: 'message', role: 'assistant', text: 'DONE', final: true, itemId: 'msg-3' }, { type: 'turn.completed', turnId: 'turn-1' }])
+    expect(of('run-d')).toEqual([{ type: 'message', role: 'assistant', text: 'DON', final: true, itemId: 'msg-3' }, { type: 'turn.completed', turnId: 'turn-1' }])
   })
 
   it('a replayed approval leaves one open card, across resends and launches, and the answer goes to the current request id', async () => {
@@ -383,7 +383,7 @@ describe('CodexAdapter.reattach', () => {
     expect(next.of('run-d')).toEqual(replayed([
       { ...turnStarted('turn-1'), startedAt: '1970-01-01T00:00:01.000Z' } as NormalizedEvent,
       { type: 'message', role: 'assistant', text: 'Second answer', final: true, itemId: 'msg-1' },
-      { type: 'turn.completed', completedAt: '1970-01-01T00:00:02.000Z' } as NormalizedEvent,
+      { type: 'turn.completed', turnId: 'turn-1', completedAt: '1970-01-01T00:00:02.000Z' } as NormalizedEvent,
     ]))
   })
 
@@ -418,7 +418,7 @@ describe('CodexAdapter.reattach', () => {
     expect(next.of('run-s')).toEqual(replayed([
       { ...turnStarted('turn-1'), startedAt: new Date(Math.floor(second / 1000) * 1000).toISOString() } as NormalizedEvent,
       { type: 'message', role: 'assistant', text: 'Still green', final: true, itemId: 'msg-1' },
-      { type: 'turn.completed', completedAt: new Date(Math.floor(second / 1000) * 1000).toISOString() } as NormalizedEvent,
+      { type: 'turn.completed', turnId: 'turn-1', completedAt: new Date(Math.floor(second / 1000) * 1000).toISOString() } as NormalizedEvent,
     ]))
   })
 
@@ -433,8 +433,8 @@ describe('CodexAdapter.reattach', () => {
     await expect(adapter.reattach(cfg('run-c', 't-closed'))).resolves.toBe('replayed')
 
     expect(of('run-c').filter((e) => e.type === 'turn.completed' || e.type === 'run.failed')).toEqual(replayed([
-      { type: 'turn.completed', completedAt: '2026-11-26T18:01:37.000Z' },
-      { type: 'run.failed', message: 'boom', completedAt: '2026-11-26T18:01:45.000Z' },
+      { type: 'turn.completed', turnId: 'turn-1', completedAt: '2026-11-26T18:01:37.000Z' },
+      { type: 'run.failed', turnId: 'turn-2', message: 'boom', completedAt: '2026-11-26T18:01:45.000Z' },
     ]))
   })
 
@@ -466,7 +466,7 @@ describe('CodexAdapter.reattach', () => {
       ['message', true],
       ['turn.completed', true],
     ])
-    expect(of('run-u').at(-1)).toEqual({ type: 'turn.completed', replayed: true })
+    expect(of('run-u').at(-1)).toEqual({ type: 'turn.completed', turnId: 'turn-1', replayed: true })
   })
 
   it("a turn whose final answer Orbit stored but whose end it did not ends flagged as having had one, so the run keeps its output", async () => {
@@ -482,7 +482,7 @@ describe('CodexAdapter.reattach', () => {
     ]
     const { adapter, of } = launch({ 'run-f': stored })
     await expect(adapter.reattach(cfg('run-f', 't-final'))).resolves.toBe('replayed')
-    expect(of('run-f')).toEqual(replayed([{ type: 'turn.completed', hadFinal: true, completedAt: '1970-01-01T00:00:02.000Z' }]))
+    expect(of('run-f')).toEqual(replayed([{ type: 'turn.completed', turnId: 'turn-1', hadFinal: true, completedAt: '1970-01-01T00:00:02.000Z' }]))
   })
 
   it('a reattach that finds nothing to take back lets the thread go: no later message reaches the run, and the thread is unsubscribed', async () => {
@@ -532,4 +532,19 @@ describe('CodexAdapter.reattach', () => {
     expect(responses.filter((r) => r.id === ids[0])).toEqual([])
     expect(of('run-nobody')).toEqual([])
   })
+})
+
+it('carries a Codex interruption and its prompt identity without requiring a local Stop', async () => {
+  const fake = await control()
+  const initial = turn('turn-interruption', 'inProgress', [{ ...user('user-interruption'), clientId: 'client-interruption' }])
+  await fake('fake/thread', { thread: { id: 't-interruption', status: active(), turns: [initial] } })
+  const { adapter, of } = launch()
+  await expect(adapter.reattach(cfg('run-interruption', 't-interruption'))).resolves.toBe('attached')
+  await fake('fake/emit', {
+    threadId: 't-interruption',
+    message: { method: 'turn/completed', params: { threadId: 't-interruption', turn: { ...initial, status: 'interrupted' } } },
+  })
+  await waitUntil(() => expect(of('run-interruption').at(-1)).toEqual({
+    type: 'turn.completed', turnId: 'turn-interruption', requestId: 'client-interruption', interrupted: true,
+  }))
 })

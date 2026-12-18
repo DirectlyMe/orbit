@@ -4,9 +4,9 @@ import type { ManagedBridge, ManagedState } from '../../shared/managedRuns'
 import type { Revision } from '../../shared/portableAgents'
 import type { OrbitBridge } from '../../shared/types'
 
-export function useManagedState(api: ManagedBridge, draft: Revision, onChange: OrbitBridge['onChange']) {
+export function useManagedState(api: ManagedBridge, draft: Revision, onChange: OrbitBridge['onChange'], runId?: string) {
   const { id, revision } = draft
-  const key = id + ':' + revision
+  const key = id + ':' + revision + ':' + (runId ?? '')
   const [loaded, setLoaded] = useState<{ key: string; state: ManagedState }>()
   const [failure, setFailure] = useState<{ key: string; message: string }>()
   useEffect(() => {
@@ -14,7 +14,7 @@ export function useManagedState(api: ManagedBridge, draft: Revision, onChange: O
     let hasSession = false
     const refresh = () => {
       const n = ++generation
-      void api.state({ id, revision }).then((next) => {
+      void api.state({ id, revision }, runId).then((next) => {
         if (n !== generation) return
         hasSession = next.runId !== null
         setLoaded({ key, state: next })
@@ -32,7 +32,7 @@ export function useManagedState(api: ManagedBridge, draft: Revision, onChange: O
       ++generation
       off()
     }
-  }, [api, id, revision, key, onChange])
+  }, [api, id, revision, key, onChange, runId])
   return {
     state: loaded?.key === key ? loaded.state : null,
     readError: failure?.key === key ? failure.message : null,

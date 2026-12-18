@@ -14,6 +14,8 @@ export interface DeliveryGuard {
   existingSessionOnly?: boolean
   /** Revalidate project access after preparation, before launching a provider in the folder. */
   beforeResume?: () => void
+  /** Record which stored prompt this dispatch owns, after the guard accepts it. */
+  onDispatch?: (runId: string, messageSeq: number) => void
 }
 
 /** An explicit withdrawal of authorization before dispatch. The recorded message must stay unsent. */
@@ -100,6 +102,8 @@ export interface ProviderHistoryTurn {
    * window); absent for providers that do not read it.
    */
   turnId?: string | null
+  /** The client ID of the prompt that began the turn, when the provider reports it. */
+  requestId?: string
   /** The prompt; null when the record no longer shows it (outside the read window, or items not loaded). */
   userText: string | null
   /** Latest reply delivered into this already running turn, when recorded separately from its opening prompt. */

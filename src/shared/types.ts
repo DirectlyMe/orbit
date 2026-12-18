@@ -1257,9 +1257,9 @@ export type NormalizedEvent = (
    * week's agent hours end the turn there and not when Orbit stored it. A replayed end with no completedAt has no time
    * of its own: the turn ended at some point before the launch.
    */
-  | { type: 'turn.completed'; hadFinal?: true; completedAt?: string }
+  | { type: 'turn.completed'; hadFinal?: true; completedAt?: string; turnId?: string; requestId?: string; interrupted?: true }
   /** completedAt: as on turn.completed, for a failed turn's end. */
-  | { type: 'run.failed'; message: string; completedAt?: string }
+  | { type: 'run.failed'; message: string; completedAt?: string; turnId?: string; requestId?: string }
   /**
    * The run asked for fast mode and the CLI runs it at standard speed instead (usage credits off, an organization
    * that has not enabled it, a tier the account cannot use): the run is then recorded as standard speed. temporary:

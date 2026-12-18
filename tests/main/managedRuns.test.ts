@@ -29,6 +29,7 @@ let agents: PortableAgents
 let db: ReturnType<typeof openDb>
 let supervisor: RunSupervisor
 let provider: FakeAdapter
+let codex: FakeAdapter
 let managed: ManagedRuns
 let config: ManagedConfig
 let clock: number
@@ -44,7 +45,8 @@ const service = () => new ManagedRuns(agents, sessions(), vi.fn(), () => quittin
 function openEngine() {
   db = openDb(join(root, 'orbit.db'))
   provider = new FakeAdapter('claude')
-  supervisor = new RunSupervisor(db, { claude: provider, codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+  codex = new FakeAdapter('codex')
+  supervisor = new RunSupervisor(db, { claude: provider, codex, gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
   managed = service()
 }
 
@@ -599,4 +601,288 @@ it('broadcasts idle request expiry and an old deadline cannot clear a replacemen
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('runs on selected local dates, keeps the parent and child, and preserves per-attempt outcomes across restart', async () => {
+  const draft = agents.save(PLAN)
+  managed.configure(draft, null, { ...config, cadence: 'custom', days: [6, 1] }) // Saturday and Monday
+  managed.schedule(draft, token(draft), true)
+  expect(managed.state(draft)).toMatchObject({ nextAt: local(19, 9, 15), binding: { days: [1, 6] } })
+  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: { time: '09:15', cadence: 'custom', days: [1, 6] } })
+  clock = local(18, 12)
+  await managed.tick()
+  expect(provider.calls).toEqual([])
+
+  clock = local(19, 11)
+  await Promise.all([managed.tick(), managed.tick()])
+  const id = managed.state(draft).runId!
+  const first = managed.state(draft).history[0]!
+  expect(first).toMatchObject({ at: clock, trigger: 'scheduled', outcome: 'handed_off', runId: id })
+  const child = await startSession(sessions(), {
+    provider: 'claude', model: MODEL, folder: config.folder, permissionProfile: 'auto', fast: false, text: 'Inspect a synthetic release',
+    parent: { ref: { type: 'run', id }, fork: false },
+  })
+  provider.emit(child.id, { type: 'turn.completed' })
+  expect(managed.state(draft).history[0]).toEqual(first)
+  await supervisor.continueRun(id, { text: 'Child review is ready.', images: [] }) // A handoff into the same turn.
+  provider.emit(id, { type: 'turn.completed' })
+  const completed = { ...first, outcome: 'completed' }
+  expect(managed.state(draft).history).toEqual([completed])
+
+  managed.dispose()
+  db.close()
+  openEngine()
+  await managed.tick()
+  clock = local(20, 12)
+  await managed.tick()
+  expect(provider.calls).toEqual([])
+  expect(managed.state(draft)).toMatchObject({ nextAt: local(21, 9, 15), history: [completed] })
+
+  clock = local(21, 9, 15)
+  await managed.tick()
+  expect(provider.callsOf('start')).toHaveLength(0)
+  expect(provider.callsOf('send')).toEqual([expect.objectContaining({ runId: id, text: expect.stringContaining('same managed session') })])
+  expect(managed.state(draft).history).toEqual([
+    expect.objectContaining({ at: clock, trigger: 'scheduled', outcome: 'handed_off', runId: id, sessionLink: first.sessionLink }),
+    completed,
+  ])
+  await supervisor.interrupt(id)
+  expect(managed.state(draft).history[0]?.outcome).toBe('interrupted')
+  await supervisor.continueRun(id, { text: 'Separate conversation turn.', images: [] })
+  provider.emit(id, { type: 'turn.completed' })
+  expect(managed.state(draft).history.map((attempt) => attempt.outcome)).toEqual(['interrupted', 'completed'])
+  expect(db.prepare('SELECT parent_ref FROM runs WHERE id = ?').get(child.id)?.parent_ref).toContain(getRun(db, id)!.nativeRef)
+})
+
+it('keeps a bounded history across reset, isolates MCP history by project and removes attempts with the binding', async () => {
+  const draft = approve()
+  const caller = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const ref = { id: draft.id, revision: draft.revision }
+  for (let n = 0; n < 12; n++) {
+    await managed.runNow(draft, token(draft))
+    provider.emit(managed.state(draft).runId!, { type: 'turn.completed' })
+  }
+  const history = managed.state(draft).history
+  expect(history).toHaveLength(10)
+  expect(new Set(history.map(({ id }) => id)).size).toBe(10)
+  expect(JSON.parse(chat.call(caller, 'read', ref)).history).toEqual(history)
+  expect(JSON.parse(chat.call(caller, 'verify', ref)).history).toEqual(history)
+  managed.resetSession(draft, token(draft))
+  expect(managed.state(draft)).toMatchObject({ runId: null, history })
+
+  const folder = join(root, 'second project')
+  mkdirSync(folder)
+  managed.configure(draft, token(draft), { ...config, folder })
+  expect(() => chat.call(caller, 'read', ref)).toThrow(/unavailable in the session’s scope/)
+  const otherCaller = managedChat(folder)
+  expect(JSON.parse(chat.call(otherCaller, 'verify', ref)).history).toEqual([])
+  expect(managed.state(draft).history).toEqual(history)
+  managed.remove(draft.id)
+  expect(db.prepare('SELECT id FROM managed_attempts').all()).toEqual([])
+})
+
+it('keeps a failed handoff failed and counts a completion that arrives before the send resolves', async () => {
+  const draft = approve()
+  provider.beforeStartResolves = ({ runId }) => provider.emit(runId, { type: 'turn.completed' })
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  provider.beforeResume = () => { throw new Error('Synthetic resume failure') }
+  await expect(managed.runNow(draft, token(draft))).rejects.toThrow('Synthetic resume failure')
+  provider.beforeResume = undefined
+  await supervisor.continueRun(parent, { text: 'Separate reply after the refusal.', images: [] })
+  provider.emit(parent, { type: 'turn.completed' })
+  expect(managed.state(draft).history.map(({ outcome, trigger }) => [outcome, trigger]))
+    .toEqual([['failed', 'manual'], ['completed', 'manual']])
+})
+
+it('does not credit a later autonomous turn when the dispatched turn has no recorded end', async () => {
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  provider.emit(parent, { type: 'turn.started', turnId: 'initial-check' })
+  provider.emit(parent, { type: 'turn.started', turnId: 'later-check' })
+  provider.emit(parent, { type: 'turn.completed' })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+})
+
+it('validates custom days and proposes schedule changes through native MCP approval', async () => {
+  const caller = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const draft = agents.save(PLAN, undefined, false, caller)
+  const ref = { id: draft.id, revision: draft.revision }
+  const { folder: _folder, ...settings } = config
+  const request = (args: Record<string, unknown>) => chat.call(caller, 'request', {
+    ...ref, action: 'configure', bindingVersion: null, ...settings, cadence: 'custom', ...args,
+  })
+  for (const days of [undefined, [], [-1], [7], [1.5], ['3'], [3, 3], Array(1)]) {
+    expect(() => request({ days })).toThrow(/distinct days/)
+  }
+  expect(() => request({ cadence: 'weekdays', days: [1] })).toThrow(/Specific days/)
+  expect(() => request({ days: [0], time: '24:00' })).toThrow(/valid local schedule time/)
+  expect(() => managed.configure(draft, null, { ...config, cadence: 'custom', days: [] })).toThrow(/distinct days/)
+  request({ days: [6, 0, 2] })
+  const proposal = chat.conversation(caller).request!
+  expect(proposal.config).toMatchObject({ ...config, cadence: 'custom', days: [0, 2, 6] })
+  expect(managed.state(draft).binding).toBeNull()
+  await chat.answer(caller, proposal.id, true)
+  expect(JSON.parse(chat.call(caller, 'verify', ref))).toMatchObject({
+    binding: { cadence: 'custom', days: [0, 2, 6], approved: true, enabled: false },
+  })
+  managed.schedule(draft, token(draft), true)
+  expect(managed.state(draft).nextAt).toBe(local(19, 9, 15))
+  managed.schedule(draft, token(draft), false)
+  expect(managed.state(draft).nextAt).toBeNull()
+})
+
+it.each(['turn.completed', 'run.failed'] as const)('does not use a replayed %s that predates the managed prompt', async (type) => {
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  const oldEnd = { replayed: true as const, completedAt: new Date(0).toISOString() }
+  provider.emit(parent, type === 'run.failed' ? { type, message: 'Earlier failure', ...oldEnd } : { type, ...oldEnd })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+  await supervisor.continueRun(parent, { text: 'Separate reply after reattach.', images: [] })
+  provider.emit(parent, { type: 'turn.completed' })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+})
+
+it('accepts a matching Codex replay in the prompt’s second after unrelated and untimed ends', async () => {
+  config = { ...config, provider: 'codex', model: DEFAULT_MODEL.codex.model }
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  db.prepare("UPDATE events SET at = 1250 WHERE run_id = ? AND type = 'message'").run(parent)
+  codex.emit(parent, { type: 'turn.started', turnId: 'managed-turn' })
+  const completedAt = new Date(1000).toISOString()
+  codex.emit(parent, { type: 'run.failed', turnId: 'earlier-turn', message: 'Earlier failure', replayed: true, completedAt })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+  codex.emit(parent, { type: 'turn.completed', turnId: 'managed-turn', replayed: true })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+  codex.emit(parent, { type: 'turn.completed', turnId: 'managed-turn', replayed: true, completedAt: new Date(0).toISOString() })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+  codex.emit(parent, { type: 'turn.completed', turnId: 'managed-turn', replayed: true, completedAt })
+  expect(managed.state(draft).history[0]?.outcome).toBe('completed')
+})
+
+it('uses the client prompt ID when Orbit did not record a Codex turn start before closing', async () => {
+  config = { ...config, provider: 'codex', model: DEFAULT_MODEL.codex.model }
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  const sent = listEventsForRun(db, parent).find((e) => e.type === 'message' && e.role === 'user')
+  expect(sent).toMatchObject({ requestId: expect.any(String) })
+  const requestId = sent?.type === 'message' ? sent.requestId : undefined
+  db.prepare("UPDATE events SET at = 1250 WHERE run_id = ? AND type = 'message'").run(parent)
+  const completedAt = new Date(1000).toISOString()
+  codex.emit(parent, { type: 'turn.started', turnId: 'earlier-turn', replayed: true })
+  codex.emit(parent, { type: 'turn.completed', turnId: 'earlier-turn', requestId: 'earlier-prompt', replayed: true, completedAt })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+  codex.emit(parent, { type: 'turn.completed', turnId: 'managed-turn', requestId, replayed: true, completedAt })
+  expect(managed.state(draft).history[0]?.outcome).toBe('completed')
+})
+
+it('records a provider-reported interruption with no local Stop and leaves the session state as before', async () => {
+  config = { ...config, provider: 'codex', model: DEFAULT_MODEL.codex.model }
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  codex.emit(parent, { type: 'turn.started', turnId: 'managed-turn' })
+  codex.emit(parent, { type: 'turn.completed', turnId: 'managed-turn', interrupted: true })
+  expect(managed.state(draft).history[0]?.outcome).toBe('interrupted')
+  expect(getRun(db, parent)?.status).toBe('idle')
+  expect(getRun(db, parent)?.stopping).toBeFalsy()
+})
+
+it('recovers a managed completion after a prior launch could not read the provider history', async () => {
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  const text = provider.callsOf('start')[0]!.firstMessage
+  const nativeRef = getRun(db, parent)!.nativeRef!
+  const restart = () => {
+    managed.dispose()
+    db.close()
+    openEngine()
+  }
+  restart()
+  provider.historyError = new Error('Synthetic unreadable history')
+  await supervisor.reconcileAfterRestart()
+  expect(managed.state(draft).history[0]?.outcome).toBe('interrupted')
+
+  restart()
+  const endedAt = new Date(Date.now() + 1000).toISOString()
+  provider.history.set(nativeRef, {
+    turns: [{ turnId: 'claude-transcript-prompt', userText: text, assistantFinal: 'Synthetic result.', status: 'completed', startedAt: null, endedAt }],
+    lastActivityAt: endedAt,
+  })
+  await supervisor.reconcileAfterRestart()
+  expect(managed.state(draft).history).toEqual([expect.objectContaining({ runId: parent, outcome: 'completed' })])
+  expect(listEventsForRun(db, parent)).toContainEqual(expect.objectContaining({ recovered: true, role: 'assistant' }))
+})
+
+it('keeps legacy handoff details in their bound project even when the source draft is visible elsewhere', async () => {
+  const folder = join(root, 'other project')
+  mkdirSync(folder)
+  const source = managedChat(folder)
+  const caller = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const draft = agents.save(PLAN, undefined, false, source)
+  managed.configure(draft, null, config)
+  await managed.runNow(draft, token(draft))
+  // Pre-upgrade bindings carry their latest handoff without a managed-attempt row or trigger.
+  db.prepare('DELETE FROM managed_attempts').run()
+  const legacy = { lastAt: clock, lastAttempt: 'sent', history: [] }
+  const ref = { id: draft.id, revision: draft.revision }
+  expect(managed.state(ref)).toMatchObject(legacy)
+  expect(chat.conversationState(caller, ref)).toMatchObject(legacy)
+  expect(JSON.parse(chat.call(caller, 'verify', ref))).toMatchObject(legacy)
+  expect(chat.conversation(source).drafts).toMatchObject([ref])
+  expect(chat.conversationState(source, ref)).toMatchObject({
+    lastAt: null, lastAttempt: null, history: [], runId: null, status: null,
+  })
+  expect(chat.conversationState(caller, ref).runId).toBe(managed.state(ref).runId)
+  expect(() => chat.call(source, 'read', ref)).toThrow(/unavailable in the session’s scope/)
+})
+
+it('accepts an untimed replay only for the exact dispatched prompt', async () => {
+  config = { ...config, provider: 'codex', model: DEFAULT_MODEL.codex.model }
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  const prompt = listEventsForRun(db, parent).find((e) => e.type === 'message' && e.role === 'user')
+  const requestId = prompt?.type === 'message' ? prompt.requestId : undefined
+  expect(requestId).toEqual(expect.any(String))
+  const end = { type: 'turn.completed', turnId: 'resumed', replayed: true } as const
+  codex.emit(parent, { type: 'turn.started', turnId: 'resumed', replayed: true })
+  codex.emit(parent, { ...end, requestId: 'different' })
+  expect(managed.state(draft).history[0]?.outcome).toBe('handed_off')
+  codex.emit(parent, { ...end, requestId })
+  expect(managed.state(draft).history[0]?.outcome).toBe('completed')
+})
+
+it.each(['completed', 'failed'] as const)('recovers a %s managed turn after a steer', async (status) => {
+  config = { ...config, provider: 'codex', model: DEFAULT_MODEL.codex.model }
+  const draft = approve()
+  await managed.runNow(draft, token(draft))
+  const parent = managed.state(draft).runId!
+  const nativeRef = getRun(db, parent)!.nativeRef!
+  const prompt = listEventsForRun(db, parent).find((e) => e.type === 'message' && e.role === 'user')
+  const requestId = prompt?.type === 'message' ? prompt.requestId : undefined
+  const turnId = 'original'
+  codex.emit(parent, { type: 'turn.started', turnId })
+  const userText = 'Include the child review.'
+  await supervisor.continueRun(parent, { text: userText, images: [] })
+  expect(listEventsForRun(db, parent)).toContainEqual(expect.objectContaining({ text: userText, steer: true }))
+  managed.dispose()
+  db.close()
+  openEngine()
+  const endedAt = new Date(Date.now() + 1000).toISOString()
+  codex.history.set(nativeRef, {
+    turns: [{ turnId, requestId, userText, assistantFinal: status === 'completed' ? 'Reviewed.' : null,
+      status, startedAt: null, endedAt }],
+    lastActivityAt: endedAt,
+  })
+  await supervisor.reconcileAfterRestart()
+  expect(managed.state(draft).history[0]?.outcome).toBe(status)
 })

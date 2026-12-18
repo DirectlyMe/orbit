@@ -105,6 +105,13 @@ describe('CodexAdapter', () => {
     expect(turnStart['summary']).toBe('auto')
   })
 
+  it('passes a preassigned prompt ID through to Codex when starting a guarded turn', async () => {
+    const { adapter, server } = setup('simple')
+    const requestId = uuidV7()
+    await adapter.start(cfg(), { ...msg('Review a synthetic release'), requestId, beforeWrite: vi.fn() })
+    expect(server().sent('turn/start')[0]!['params']).toMatchObject({ clientUserMessageId: requestId })
+  })
+
   it('emits run.started before turn/start is sent', async () => {
     const { adapter, server, events } = setup('simple')
     let turnStartsAtRunStarted = -1

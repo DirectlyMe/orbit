@@ -980,7 +980,8 @@ export function registerIpc(
     if (typeof accept !== 'boolean') throw new Error('Choose whether to apply this request.')
     return managedConversation.answer(runId, requestId, accept)
   })
-  handle('orbit:managed:state', (_e, ref: Revision) => managed.state(ref))
+  handle('orbit:managed:state', (_e, ref: Revision, runId?: string) =>
+    runId === undefined ? managed.state(ref) : managedConversation.conversationState(runId, ref))
   handle('orbit:managed:folder', (e) => chooseFolder(e, { title: 'Choose a project folder', properties: ['openDirectory'] }))
   handle('orbit:managed:reviewFolder', (_e, folder: unknown) => {
     if (typeof folder !== 'string' || !isAbsolute(folder) || folder.includes('\0'))

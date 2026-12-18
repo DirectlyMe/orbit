@@ -5,12 +5,12 @@ import { AGENT_DEFAULT_KEY, AGENT_PREFERRED_KEY, parseAgentDefault } from '../sh
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
 import { isRecord } from '../shared/guards'
-import { isManagedCadence, type ManagedBinding, type ManagedCadence, type ManagedConfig, type ManagedProject, type ManagedState } from '../shared/managedRuns'
+import { managedTiming, type ManagedBinding, type ManagedConfig, type ManagedProject, type ManagedState } from '../shared/managedRuns'
 import { effectiveModelVisibility, listedModels, MODELS_SHOWN_KEY, parseShown } from '../shared/models'
 import { isObserved } from '../shared/outside'
 import type { AgentDraft, AgentPlan, DraftList, Revision } from '../shared/portableAgents'
 import { runHeader } from '../shared/runs'
-import { isTime, nextWorkdayStart, previousWorkdayStart } from '../shared/schedule'
+import { nextWorkdayStart, previousWorkdayStart } from '../shared/schedule'
 import { runWorking } from '../shared/status'
 import { CLI_PROVIDERS, isCliProvider, type Run } from '../shared/types'
 import { directoryIdentity } from './paths'
@@ -19,8 +19,9 @@ import { DeliveryCancelledError, type DeliveryGuard } from './providers/types'
 import { sessionRefKey } from './outside/file'
 import { liveUnder } from './sessionTools/tools'
 import { heldElsewhere, sendInOrbit, startSession, type SessionsDeps } from './sessions'
-import { stmt } from './store/db'
-import { getRun, listOpenPendingForRun, openDeliveryMessage } from './store/runs'
+import { stmt, transaction } from './store/db'
+import { attachManagedAttempt, claimManagedAttempt, dispatchManagedAttempt, managedHistory, settleManagedHandoff } from './store/managedAttempts'
+import { getRun, lastEventSeq, listOpenPendingForRun, openDeliveryMessage } from './store/runs'
 import { getSetting } from './store/settings'
 
 const POLL_MS = 15_000
@@ -47,16 +48,15 @@ interface LocalRun extends ManagedConfig {
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 const digest = (plan: AgentPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex')
 const WEEKDAYS = [1, 2, 3, 4, 5]
-const scheduleFor = (time: string, cadence: ManagedCadence | undefined, zone: string) => ({
-  start: time, end: time, days: cadence === 'weekdays' ? WEEKDAYS : EVERY_DAY, timeZone: zone,
+const scheduleFor = (time: string, binding: LocalRun, zone: string) => ({
+  start: time, end: time, days: binding.days ?? (binding.cadence === 'weekdays' ? WEEKDAYS : EVERY_DAY), timeZone: zone,
 })
 
 function configOf(raw: unknown): ManagedConfig {
   if (!isRecord(raw) || typeof raw.folder !== 'string' || !isAbsolute(raw.folder) || raw.folder.includes('\0') ||
-      !isCliProvider(raw.provider) || typeof raw.model !== 'string' || !raw.model || (raw.time !== null && !isTime(raw.time)) ||
-      (raw.cadence !== undefined && !isManagedCadence(raw.cadence)))
-    throw new Error('Choose a project folder and an available model. Schedule time must be valid or empty.')
-  return { folder: raw.folder, provider: raw.provider, model: raw.model, time: raw.time, cadence: raw.cadence ?? 'daily' }
+      !isCliProvider(raw.provider) || typeof raw.model !== 'string' || !raw.model)
+    throw new Error('Choose a project folder and an available model.')
+  return { folder: raw.folder, provider: raw.provider, model: raw.model, ...managedTiming(raw) }
 }
 
 function decode(raw: string): LocalRun {
@@ -102,7 +102,7 @@ function approved(binding: LocalRun, ref: Revision, plan: AgentPlan) {
 
 /** Each scheduled date is claimed before any delivery work. An interrupted claim is never replayed. */
 export class ManagedRuns {
-  private readonly preparing = new Set<string>()
+  private readonly preparing = new Map<string, string>()
   private timer: ReturnType<typeof setInterval> | undefined
   private stopped = false
 
@@ -164,7 +164,7 @@ export class ManagedRuns {
       try {
         const b = decode(raw)
         if (b.time && b.enabledAt !== null && b.folderId && approved(b, draft, draft.definition))
-          schedules[draft.id] = { time: b.time, cadence: b.cadence ?? 'daily' }
+          schedules[draft.id] = { time: b.time, cadence: b.cadence ?? 'daily', ...(b.days && { days: b.days }) }
       } catch {
         // A damaged binding stays paused in the list. Its editor reports the read error.
       }
@@ -282,11 +282,11 @@ export class ManagedRuns {
       throw new Error('The managed session is busy. Open it and wait for the work to finish.')
   }
 
-  state(ref: Revision): ManagedState {
+  state(ref: Revision, project?: ManagedProject | null): ManagedState {
     const models = this.models()
     const zone = timeZone()
     const result: ManagedState = {
-      models, timeZone: zone, binding: null, nextAt: null, runId: null, busy: false, canRun: false, status: null, lastAt: null, lastAttempt: null, error: null,
+      models, timeZone: zone, binding: null, nextAt: null, runId: null, busy: false, canRun: false, status: null, lastAt: null, lastAttempt: null, error: null, history: [],
     }
     try {
       const plan = this.draft(ref)
@@ -307,21 +307,26 @@ export class ManagedRuns {
       const run = b.runId ? getRun(this.sessions.db, b.runId) : null
       const pending = run ? listOpenPendingForRun(this.sessions.db, run.id) : []
       const now = this.now()
-      const preparing = this.preparing.has(ref.id)
+      const attemptId = this.preparing.get(ref.id)
+      const preparing = attemptId !== undefined
       const working = run !== null && this.working(run, now)
       let status = run ? runHeader(run, pending.map((p) => p.kind), now).text : null
       if (working && !runWorking(run, now) && !run.stopping && !pending.length) status = 'Working in side sessions'
       if (preparing) status = 'Starting'
-      const interrupted = b.last?.state === 'preparing' && !preparing
-      const lastError = interrupted ? 'Orbit closed before confirming the handoff. Check the session before running again.' : b.last?.error
+      const showLast = project === undefined || (project?.folder === b.folder && project.folderId === b.folderId)
+      const last = showLast ? b.last : null
+      const interrupted = last?.state === 'preparing' && !preparing
+      const lastError = interrupted ? 'Orbit closed before confirming the handoff. Check the session before running again.' : last?.error
       Object.assign(result, {
-        binding, runId: run?.id ?? null, busy: preparing || working, lastAt: b.last?.at ?? null, status,
-        lastAttempt: interrupted ? 'interrupted' : b.last?.state ?? null,
-        error: folderError ?? lastError ?? run?.error ?? null,
+        binding, runId: showLast ? run?.id ?? null : null, busy: preparing || working, lastAt: last?.at ?? null,
+        status: showLast ? status : null,
+        history: managedHistory(this.sessions.db, ref.id, attemptId, project),
+        lastAttempt: interrupted ? 'interrupted' : last?.state ?? null,
+        error: folderError ?? lastError ?? (showLast ? run?.error : null) ?? null,
       })
       if (!isApproved) return { ...result, error: folderError ?? 'Approve this saved revision to run it. Its schedule is paused.' }
       if (enabled && b.time) {
-        const schedule = scheduleFor(b.time, b.cadence, zone)
+        const schedule = scheduleFor(b.time, b, zone)
         const due = previousWorkdayStart(schedule, now)
         const [year, month, date] = (b.lastDay ?? todayLocal(now)).split('-').map(Number)
         // A clock change can place the last claimed local day ahead of the clock.
@@ -358,7 +363,7 @@ export class ManagedRuns {
           if (this.preparing.has(id)) return
           const b = decode(binding)
           if (!b.time) return
-          const day = this.dueDay(b, previousWorkdayStart(scheduleFor(b.time, b.cadence, zone), now), now)
+          const day = this.dueDay(b, previousWorkdayStart(scheduleFor(b.time, b, zone), now), now)
           if (day) await this.execute({ id, revision: b.revision }, b.token, { day, time: b.time, zone })
         } catch (err) {
           log('[orbit] managed run: ' + errorMessage(err))
@@ -388,21 +393,32 @@ export class ManagedRuns {
     if (this.stopped || this.quitting()) throw new Error('Orbit is closing.')
     if (this.preparing.has(ref.id)) throw new Error('A managed run is already starting.')
     const at = this.now()
+    const attemptId = randomUUID()
+    const onDispatch = (runId: string, seq: number) =>
+      dispatchManagedAttempt(this.sessions.db, attemptId, runId, seq, lastEventSeq(this.sessions.db, runId))
     let first: { runId: string; delivery: 'pending' | 'prevented' | 'started' } | undefined
     let paused = false
-    const writeAttempt = (last: Attempt, folderChanged = false) => {
+    const writeAttempt = (last: Attempt & { state: 'sent' | 'failed' }, folderChanged = false) => {
       // A pause or re-approval can replace the settings while a send is preparing, and deletion must stay final.
       const current = this.read(ref.id)
       if (!current) return
       paused = folderChanged && current.enabledAt !== null && current.token === token
       const firstWasRefused = last.state === 'failed' && first?.delivery === 'prevented' && current.runId === first.runId
       const runId = firstWasRefused ? null : current.runId
-      this.write(ref.id, { ...current, runId, last, ...(paused && { enabledAt: null, token: randomUUID() }) })
+      transaction(this.sessions.db, () => {
+        this.write(ref.id, { ...current, runId, last, ...(paused && { enabledAt: null, token: randomUUID() }) })
+        settleManagedHandoff(this.sessions.db, attemptId, last.state === 'sent' ? 'handed_off' : 'failed')
+      })
     }
     // Commit the date and attempt together, before the first await. Manual runs do not claim the daily slot.
     const attempt: LocalRun = { ...binding, lastDay: day ?? binding.lastDay, last: { at, state: 'preparing' } }
-    this.write(ref.id, attempt)
-    this.preparing.add(ref.id)
+    transaction(this.sessions.db, () => {
+      this.write(ref.id, attempt)
+      claimManagedAttempt(this.sessions.db, ref.id, binding.folder, binding.folderId, {
+        id: attemptId, at, trigger: trigger ? 'scheduled' : 'manual',
+      })
+    })
+    this.preparing.set(ref.id, attemptId)
     this.changed('managed')
     try {
       const verify = () => {
@@ -414,11 +430,14 @@ export class ManagedRuns {
       }
       verify()
       const run = this.target(binding)
-      if (run) this.assertRunIdle(run)
+      if (run) {
+        attachManagedAttempt(this.sessions.db, attemptId, run.id)
+        this.assertRunIdle(run)
+      }
 
       const text = [
         'Orbit Managed check for “' + plan.name + '” (revision ' + ref.revision + ').',
-        trigger ? `This is a scheduled ${binding.cadence === 'weekdays' ? 'weekday' : 'daily'} check set for ${trigger.time} (${trigger.zone}).` : 'This check was started manually with Run now.',
+        trigger ? `This is a scheduled ${binding.cadence === 'custom' ? '' : binding.cadence === 'weekdays' ? 'weekday ' : 'daily '}check set for ${trigger.time} (${trigger.zone}).` : 'This check was started manually with Run now.',
         run ? 'This check continues the same managed session.' : 'This check starts a new managed session.',
         'Perform this check using the saved instructions below. Use earlier checks and child sessions as context when relevant. If approval is needed, stop and ask in this session.',
         plan.instructions,
@@ -433,6 +452,7 @@ export class ManagedRuns {
         guard.beforeResume = verify
         guard.existingSessionOnly = true
         guard.requiresFreshInputs = true
+        guard.onDispatch = onDispatch
         await sendInOrbit(this.sessions, run, { text, images: [] }, guard)
       } else {
         const guard: DeliveryGuard = (dispatch) => {
@@ -451,11 +471,13 @@ export class ManagedRuns {
           }
         }
         guard.requiresFreshInputs = true
+        guard.onDispatch = onDispatch
         await startSession(this.sessions, {
           provider: binding.provider, model: binding.model, folder: binding.folder, fast: false, permissionProfile: 'auto', text,
         }, undefined, (created) => {
           first = { runId: created.id, delivery: 'pending' }
           this.write(ref.id, { ...attempt, runId: created.id })
+          attachManagedAttempt(this.sessions.db, attemptId, created.id)
         }, undefined, guard)
       }
       writeAttempt({ at, state: 'sent' })

@@ -175,7 +175,7 @@ const orbit: OrbitBridge = {
     managed: {
       conversation: (id) => ipcRenderer.invoke('orbit:managed:conversation', id),
       answer: (id, request, accept) => ipcRenderer.invoke('orbit:managed:answer', id, request, accept),
-      state: (ref) => ipcRenderer.invoke('orbit:managed:state', ref),
+      state: (ref, runId) => ipcRenderer.invoke('orbit:managed:state', ref, runId),
       chooseFolder: () => ipcRenderer.invoke('orbit:managed:folder'),
       reviewFolder: (folder) => ipcRenderer.invoke('orbit:managed:reviewFolder', folder),
       configure: (ref, token, config, expectedProject) => ipcRenderer.invoke('orbit:managed:configure', ref, token, config, expectedProject),

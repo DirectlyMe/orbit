@@ -93,6 +93,22 @@ CREATE TABLE IF NOT EXISTS managed_runs (
   binding TEXT NOT NULL CHECK (json_valid(binding))
 );
 
+-- Recent local attempts only. message_seq is set at dispatch and cleared when the associated turn settles.
+CREATE TABLE IF NOT EXISTS managed_attempts (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL REFERENCES managed_runs(agent_id) ON DELETE CASCADE,
+  folder TEXT NOT NULL,
+  folder_id TEXT,
+  at INTEGER NOT NULL,
+  trigger TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  run_id TEXT,
+  message_seq INTEGER,
+  after_seq INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_managed_attempts_agent ON managed_attempts(agent_id);
+CREATE INDEX IF NOT EXISTS idx_managed_attempts_pending ON managed_attempts(run_id) WHERE message_seq IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS for_you_session (
   provider TEXT NOT NULL,
   model TEXT NOT NULL,

@@ -2,21 +2,17 @@ import { Text } from '@orbit/design-system'
 import { modelLabel } from '../../shared/models'
 import type { ManagedConfig, ManagedDraft } from '../../shared/managedRuns'
 import { PROVIDER_NAME } from '../../shared/providerNames'
+import { managedDaysLabel } from '../agents/ManagedScheduleFields'
 import { folderName } from '../board/folders'
 import styles from './ManagedScheduleCard.module.css'
 
-export const CADENCES = [{ value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }]
-
-export function scheduleLabel({ time, cadence }: Pick<ManagedConfig, 'time' | 'cadence'>) {
+export function scheduleLabel(config: Pick<ManagedConfig, 'time' | 'cadence' | 'days'>) {
+  const { time } = config
   if (!time) return 'Manual runs only'
   const clock = new Date(`2000-01-01T${time}:00Z`).toLocaleTimeString(undefined, {
     hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
   })
-  return `${cadence === 'weekdays' ? 'Weekdays' : 'Every day'} at ${clock}`
-}
-
-export function managedDate(at: number, timeZone: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(at)
+  return `${managedDaysLabel(config)} at ${clock}`
 }
 
 export function ManagedInstructions({ draft }: { draft: ManagedDraft }) {

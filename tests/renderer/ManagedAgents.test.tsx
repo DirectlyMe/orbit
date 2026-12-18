@@ -134,7 +134,7 @@ function localExecution() {
   const state: ManagedState = {
     binding: null, models: [{ provider: CONFIG.provider, id: CONFIG.model, label: 'Fixture Model' }],
     nextAt: null, timeZone: 'America/New_York', runId: null, busy: false, canRun: false,
-    status: null, lastAttempt: null, lastAt: null, error: null,
+    status: null, history: [], lastAttempt: null, lastAt: null, error: null,
   }
   const managed: ManagedBridge = {
     conversation: vi.fn(),
@@ -238,4 +238,43 @@ it('shows active and paused schedule summaries from the list without reading eac
   await refresh()
   expect(api.list).toHaveBeenCalledTimes(reads)
   expect(managed.state).not.toHaveBeenCalled()
+})
+
+it('edits selected days and opens the session from an older attempt', async () => {
+  const { state, managed, chatDraft, openRun } = localExecution()
+  state.binding = { ...CONFIG, token: 'scheduled', revision: 1, approved: true, enabled: true }
+  state.history = [{
+    id: 'history', at: Date.parse('2026-12-19T14:30:00Z'), trigger: 'scheduled',
+    outcome: 'completed', runId: 'old-parent', sessionLink: null,
+  }]
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  fireEvent.click(await screen.findByRole('button', { name: /Repeat:/ }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Specific days' }))
+  const days = within(screen.getByRole('group', { name: 'Schedule days' }))
+  const approve = screen.getByRole('button', { name: 'Approve revision 1' })
+  expect(approve).toBeDisabled()
+  fireEvent.click(days.getByRole('button', { name: 'Sat' }))
+  fireEvent.click(days.getByRole('button', { name: 'Mon' }))
+  expect(days.getByRole('button', { name: 'Mon' })).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(approve)
+  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith(
+    { id: 'a', revision: 1 }, 'scheduled', { ...CONFIG, cadence: 'custom', days: [1, 6] },
+  ))
+  const history = within(screen.getByRole('region', { name: 'Recent runs' }))
+  expect(history.getByText('Scheduled · Parent turn completed')).toBeVisible()
+  fireEvent.click(history.getByRole('button', { name: /Open session for scheduled run/ }))
+  expect(openRun).toHaveBeenCalledWith('old-parent')
+})
+
+it('shows the saved legacy handoff when recent runs are empty', async () => {
+  const { state, chatDraft } = localExecution()
+  state.binding = { ...CONFIG, token: 'approved', revision: 1, approved: true, enabled: false }
+  state.lastAt = Date.parse('2026-12-19T14:30:00Z')
+  state.lastAttempt = 'sent'
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  const last = within(await screen.findByRole('region', { name: 'Last attempt' }))
+  expect(last.getByText(/Sent to session/)).toBeVisible()
+  expect(last.queryByText(/completed|manual|scheduled/i)).toBeNull()
 })

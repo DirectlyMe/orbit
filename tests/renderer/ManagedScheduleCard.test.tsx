@@ -21,7 +21,7 @@ function mount(drafts = [draft]) {
     binding: { ...config, token: 'saved', revision: 3, approved: true, enabled: true },
     models: [{ provider: config.provider, id: config.model, label: 'Fixture Model' }],
     nextAt: Date.parse('2026-12-21T14:30:00Z'), timeZone: 'America/New_York', runId: null,
-    busy: false, canRun: true, status: null, lastAt: null, lastAttempt: null, error: null,
+    busy: false, canRun: true, status: null, lastAt: null, history: [], lastAttempt: null, error: null,
   }
   const listeners = new Set<(event: ChangeEvent) => void>()
   const api: ManagedBridge = {
@@ -135,4 +135,36 @@ it('closes an expired request on the change event and restores Run now', async (
   expect(screen.queryByRole('button', { name: 'Review request' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled()
   expect(api.answer).not.toHaveBeenCalled()
+})
+
+it('reviews selected days and shows delivery evidence in the schedule editor', async () => {
+  const { api, state } = mount()
+  state.history = [{
+    id: 'history', at: Date.parse('2026-12-19T14:30:00Z'), trigger: 'manual',
+    outcome: 'handed_off', runId: 'parent', sessionLink: null,
+  }]
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Schedule settings' }))
+  expect(dialog.getByText('Manual · Handed off')).toBeVisible()
+  fireEvent.click(dialog.getByRole('button', { name: /Repeat:/ }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Specific days' }))
+  expect(dialog.getByRole('button', { name: 'Review changes' })).toBeDisabled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Sun' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Thu' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Review changes' }))
+  expect(await dialog.findByText(/Sun, Thu at/)).toBeVisible()
+  expect(api.configure).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve revision 3' }))
+  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(draft, 'saved', { ...config, cadence: 'custom', days: [0, 4] }, project))
+})
+
+it('shows a legacy handoff in the composer without implying completion or trigger', async () => {
+  const { state, api } = mount()
+  state.lastAt = Date.parse('2026-12-19T14:30:00Z')
+  state.lastAttempt = 'sent'
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  const last = within(await screen.findByRole('region', { name: 'Last attempt' }))
+  expect(last.getByText(/Sent to session/)).toBeVisible()
+  expect(last.queryByText(/completed|manual|scheduled/i)).toBeNull()
+  expect(api.state).toHaveBeenLastCalledWith({ id: draft.id, revision: draft.revision }, 'run')
 })

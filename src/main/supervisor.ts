@@ -20,6 +20,7 @@ import { usableExtraFolders, validateExtraFolders } from './extraFolders'
 import { FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { markRecorded } from './attachments'
 import { discardKeeper, listKeepers } from './keeper/client'
+import { uuidV7 } from './providers/codex/adapter'
 import { assertNotStopped, DeliveryCancelledError, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestChangedError, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError, type DeliveryGuard } from './providers/types'
 import type { NormalizedEvent, ProviderAdapter, ProviderHistory, RequestAnswer, RunConfig, StopOutcome, TerminalLaunch } from './providers/types'
 import { applyRecord, UNKNOWN_HOLD, type OrbitHold } from './outside/observe'
@@ -63,6 +64,7 @@ import {
   touch,
   type StoredUserTurn,
 } from './store/runs'
+import { finishManagedTurn } from './store/managedAttempts'
 import { realOrSelf } from './paths'
 import { afterCommit, stmt, transaction } from './store/db'
 import { unlessAborted, waitAtMost, withDeadline } from './timeout'
@@ -222,11 +224,12 @@ export class NotSentError extends Error {}
 class ExtraFoldersRefusal extends Error {}
 
 /**
- * `message` as a provider that runs nowhere on this Mac (the dot) is posted it, with its id (the post's idempotency
- * token): the one it first went with (Send again), else a new one. Unchanged for a provider that runs here.
+ * Persist the dot's idempotency token and the client ID needed to match a managed Codex prompt during replay.
  */
-const withRequestId = (provider: Provider, message: UserMessage): UserMessage =>
-  PROVIDER_TRAITS[provider].local ? message : { ...message, requestId: message.requestId ?? randomUUID() }
+function withRequestId(provider: Provider, message: UserMessage, guard?: DeliveryGuard): UserMessage {
+  if (provider === 'codex' && guard?.onDispatch) return { ...message, requestId: uuidV7() }
+  return PROVIDER_TRAITS[provider].local ? message : { ...message, requestId: message.requestId ?? randomUUID() }
+}
 
 /** A message event's `requestId` field: the id it was posted with (withRequestId), when it has one. */
 const requestIdField = (message: { requestId?: string }): { requestId?: string } => (message.requestId ? { requestId: message.requestId } : {})
@@ -880,6 +883,7 @@ export class RunSupervisor {
     if (outcome.kind === 'recovered') {
       // Read from the record at launch, not seen live: replayed, as observe.ts marks the answers it imports.
       appendEvent(this.db, run.id, { type: 'message', role: 'assistant', text: outcome.assistantFinal, final: true, recovered: true, replayed: true })
+      finishManagedTurn(this.db, run.id, 'completed', run.provider === 'codex' ? outcome : {})
       this.transition(run, 'idle', { error: null, hasOutput: true, allowTerminal: true })
       // The turn those requests belonged to is over, and the CLI that held them is gone: they can never be answered.
       expirePending(this.db, run.id)
@@ -892,8 +896,12 @@ export class RunSupervisor {
       // An uncertain delivery is of the stored last user message, so there is one.
       this.recordUncertain(run.id, outcome.text, { resend, messageSeq: stored.lastUserSeq! })
     }
+    // A temporary read failure can be recovered on a later launch. Keep the dispatched prompt eligible until then.
+    if (outcome.kind === 'interrupted' && outcome.failed)
+      finishManagedTurn(this.db, run.id, 'failed', run.provider === 'codex' ? outcome : {})
+    else finishManagedTurn(this.db, run.id, 'interrupted', {}, record === 'unreadable')
     // A run an earlier launch already interrupted keeps its status and error; its turn end was announced then.
-    return this.transition(run, 'interrupted', { error: CLOSED_WHILE_ACTIVE })
+    return this.transition(run, 'interrupted', { error: CLOSED_WHILE_ACTIVE }, false)
   }
 
   /**
@@ -1203,7 +1211,7 @@ export class RunSupervisor {
     this.assertOpen()
     const guard = opts.beforeFirstWrite
     guard?.()
-    const firstMessage = withRequestId(provider, { ...message, text: opts.firstMessage ?? instruction })
+    const firstMessage = withRequestId(provider, { ...message, text: opts.firstMessage ?? instruction }, guard)
     const run = transaction(this.db, () => {
       const created = createRun(this.db, {
         instruction,
@@ -1239,7 +1247,12 @@ export class RunSupervisor {
     // explicit write in launch covers adapters that do not.
     const cfg = { ...this.configFor(run), ...(opts.forkFrom ? { forkFrom: opts.forkFrom.nativeRef } : {}) }
     const workerGuard = workerStartGuard(this.db, run, this.opts, opts.workerSignal)
-    await this.launch(run, cfg, firstMessage, seq, guard ? () => { workerGuard?.(); guard(true) } : workerGuard, guard, guard?.requiresFreshInputs)
+    const beforeWrite = guard ? () => {
+      workerGuard?.()
+      guard(true)
+      guard.onDispatch?.(run.id, seq)
+    } : workerGuard
+    await this.launch(run, cfg, firstMessage, seq, beforeWrite, guard, guard?.requiresFreshInputs)
     return getRun(this.db, run.id)!
   }
 
@@ -1523,9 +1536,7 @@ export class RunSupervisor {
     }
     const steer = isActive(run.status)
     if (steer && beforeDelivery) throw new Error('The worker started another turn. Wait for it to finish.')
-    // A provider that runs nowhere on this Mac (the dot) posts it with an id of its own, stored with the message: the one
-    // it was first posted with when this is Send again, so a post that did land is never posted twice.
-    const posted = withRequestId(run.provider, message)
+    const posted = withRequestId(run.provider, message, beforeDelivery)
     // Sent while a turn runs, it is steered or queued into that turn rather than starting one (the card's step stays).
     // An entry's row goes in the same commit: a crash never leaves it both recorded and waiting to go again.
     const recordedSeq = transaction(this.db, () => {
@@ -1575,6 +1586,7 @@ export class RunSupervisor {
         const outgoing = !steer && prepare ? prepare() : posted
         const beforeWrite = () => {
           beforeDelivery?.(true)
+          beforeDelivery?.onDispatch?.(runId, recordedSeq)
           dispatched = true
         }
         await adapter.send(runId, beforeDelivery ? { ...outgoing, beforeWrite, beforeCreate: beforeDelivery.beforeResume } : outgoing, signal)
@@ -2353,12 +2365,16 @@ export class RunSupervisor {
   }
 
   /**
-   * Every status move goes through here. `run` is the run as it was before the move. Returns the turn the move
-   * ended (the run was active and no longer is; completed when it went idle), with the run's last event sequence,
-   * for `announce` once the writes commit; null when the status did not move or no turn ended.
+   * Every status move goes through here. Returns the turn it ended for announce, after the writes commit.
+   * Provider ends and restart reconciliation settle managed history separately using their own evidence.
    */
-  private transition(run: Run, status: RunStatus, opts: StatusOptions = {}): TurnEnd | null {
-    const moved = setRunStatus(this.db, run.id, status, opts)
+  private transition(run: Run, status: RunStatus, opts: StatusOptions = {}, settleManaged = true): TurnEnd | null {
+    const moved = transaction(this.db, () => {
+      const changed = setRunStatus(this.db, run.id, status, opts)
+      if (settleManaged && changed && isActive(run.status) && (status === 'failed' || status === 'interrupted'))
+        finishManagedTurn(this.db, run.id, status)
+      return changed
+    })
     if (!isActive(status)) this.finalSeen.delete(run.id)
     // A turn starting in Orbit: the jobs its record showed between turns are read again once it ends, never shown stale.
     else if (moved && !isActive(run.status)) clearDrivenJobs(this.db, run.id)
@@ -2543,6 +2559,12 @@ export class RunSupervisor {
   private record(run: Run, e: NormalizedEvent): TurnEnd | null {
     const runId = run.id
     appendEvent(this.db, runId, e)
+    // A replay can report several ends. An earlier unmatched end can move the session's status without settling this prompt.
+    if (e.type === 'turn.completed') {
+      finishManagedTurn(this.db, runId, e.interrupted || run.stopping ? 'interrupted' : 'completed', e)
+    } else if (e.type === 'run.failed') {
+      finishManagedTurn(this.db, runId, 'failed', e)
+    }
     // What a child the run has moved on from said: part of the log, but neither the current turn's nor its status.
     if ((e.type === 'message' || e.type === 'tool.started') && e.historical) return null
     // Whatever the status: the run is recorded at the speed it really has, so a resume stops asking for fast mode.
@@ -2561,7 +2583,7 @@ export class RunSupervisor {
     if (!isTerminal(run.status)) {
       switch (e.type) {
         case 'run.failed':
-          return this.fail(run, new Error(e.message))
+          return this.transition(run, 'failed', { error: e.message }, false)
         case 'run.started':
           this.transition(run, 'running')
           break

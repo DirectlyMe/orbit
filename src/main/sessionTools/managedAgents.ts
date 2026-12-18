@@ -4,11 +4,10 @@ import { sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isUuid } from '../../shared/guards'
 import {
-  isManagedCadence, MANAGED_ACTIONS, type ManagedAction, type ManagedConfig, type ManagedConversation,
+  managedTiming, MANAGED_ACTIONS, type ManagedAction, type ManagedConfig, type ManagedConversation,
   type ManagedDraft, type ManagedRequest,
 } from '../../shared/managedRuns'
-import type { AgentDraft } from '../../shared/portableAgents'
-import { isTime } from '../../shared/schedule'
+import type { AgentDraft, Revision } from '../../shared/portableAgents'
 import { isCliProvider } from '../../shared/types'
 import { tooBroad } from '../approvals/protocol'
 import { projectFolder, type ManagedRuns } from '../managedRuns'
@@ -109,6 +108,19 @@ export class ManagedAgentConversation {
     }
   }
 
+  conversationState(runId: string, draft: Revision) {
+    const run = getRun(this.db, runId)
+    let project: Project | null = null
+    if (run?.origin === 'orbit' && isCliProvider(run.provider)) {
+      try {
+        project = projectFolder(run.folder)
+      } catch {
+        // Native discovery still shows its source drafts; unavailable folders have no attempt history.
+      }
+    }
+    return this.managed.state(draft, project)
+  }
+
   call(runId: string, tool: Tool, args: Record<string, unknown>): string {
     const run = this.caller(runId)
     const project = this.project(run.folder)
@@ -116,7 +128,7 @@ export class ManagedAgentConversation {
       only(args, [])
       return JSON.stringify(this.drafts(runId, project).map(({ id, revision, definition }) => ({ id, revision, name: definition.name })))
     }
-    if (tool === 'request') only(args, ['id', 'revision', 'bindingVersion', 'action', 'provider', 'model', 'time', 'cadence'])
+    if (tool === 'request') only(args, ['id', 'revision', 'bindingVersion', 'action', 'provider', 'model', 'time', 'cadence', 'days'])
     else only(args, ['id', 'revision'])
     if (!isUuid(args.id) || typeof args.revision !== 'number' || !Number.isSafeInteger(args.revision) || args.revision < 1)
       throw new Error('List managed agents and use a current agent ID and revision.')
@@ -130,7 +142,7 @@ export class ManagedAgentConversation {
     const draft = asManaged(record)
     if (!draft || !this.inScope(record, runId, project)) throw new Error(outsideScope)
     if (draft.revision !== args.revision) throw new Error('This agent changed. List managed agents again.')
-    const { models, binding, ...state } = this.managed.state(draft)
+    const { models, binding, ...state } = this.managed.state(draft, project)
     const bindingVersion = binding?.token ?? null
     if (tool !== 'request') {
       const { token: _token, ...settings } = binding ?? {}
@@ -165,15 +177,13 @@ export class ManagedAgentConversation {
   ): ManagedConfig {
     if (action === 'configure') {
       const model = models.find((m) => m.provider === args.provider && m.id === args.model)
-      if (!model || (args.time !== null && !isTime(args.time)) ||
-          (args.cadence !== undefined && !isManagedCadence(args.cadence)))
-        throw new Error('Choose an available provider and model and a valid time or null.')
-      return { folder: project.folder, provider: model.provider, model: model.id, time: args.time, cadence: args.cadence ?? 'daily' }
+      if (!model) throw new Error('Choose an available provider and model.')
+      return { folder: project.folder, provider: model.provider, model: model.id, ...managedTiming(args) }
     }
     only(args, ['id', 'revision', 'bindingVersion', 'action'])
     if (!binding) throw new Error('Configure this agent in Orbit first.')
-    const { folder, provider, model, time, cadence } = binding
-    return { folder, provider, model, time, cadence }
+    const { folder, provider, model, time, cadence, days } = binding
+    return { folder, provider, model, time, cadence, ...(days && { days }) }
   }
 
   async answer(runId: string, requestId: string, accept: boolean) {

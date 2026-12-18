@@ -102,7 +102,7 @@ describe('CodexAdapter live voice', () => {
       { type: 'turn.started', turnId: 'turn-d' },
       { type: 'message', role: 'user', text: 'List the files in this folder and count the text files', final: true, itemId: 'u1' },
       { type: 'message', role: 'assistant', text: 'There is one text file.', final: true, itemId: 'a1' },
-      { type: 'turn.completed' },
+      { type: 'turn.completed', turnId: 'turn-d' },
     ])
   })
 

@@ -23,6 +23,7 @@ import agentsStyles from './Agents.module.css'
 import { ColumnHead } from '../board/status'
 import { useAction } from '../state/useAction'
 import styles from './ManagedAgents.module.css'
+import { managedDaysLabel } from './ManagedScheduleFields'
 import { ManagedRunControls } from './ManagedRunControls'
 
 type Editing = { definition: PortableDefinition; current?: AgentDraft; imported?: true }
@@ -30,7 +31,7 @@ type Panel = 'edit' | 'history' | 'export' | 'remove' | 'hosts'
 
 const scheduleLabel = (schedule: NonNullable<DraftList['localSchedules']>[string] | undefined) =>
   schedule === undefined ? 'Local draft' : schedule === null ? 'Schedule paused'
-    : (schedule.cadence === 'weekdays' ? 'Weekdays at ' : 'Daily at ') + schedule.time
+    : (schedule.cadence === 'custom' || schedule.cadence === 'weekdays' ? managedDaysLabel(schedule) : 'Daily') + ' at ' + schedule.time
 
 export function ManagedAgents({
   api,

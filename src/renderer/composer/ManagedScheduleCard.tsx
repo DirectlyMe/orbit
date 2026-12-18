@@ -11,7 +11,8 @@ import { DialogPortal } from '../DialogPortal'
 import dialog from '../dialog.module.css'
 import { useAction } from '../state/useAction'
 import { ManagedScheduleEditor } from './ManagedScheduleEditor'
-import { managedDate, ManagedScheduleReview, scheduleLabel } from './ManagedScheduleReview'
+import { managedDate } from '../agents/ManagedScheduleFields'
+import { ManagedScheduleReview, scheduleLabel } from './ManagedScheduleReview'
 import styles from './ManagedScheduleCard.module.css'
 
 const REQUESTS: Record<ManagedAction, { action: string; effect: string }> = {
@@ -75,7 +76,7 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
   return (
     <section className={styles.card} aria-label={MANAGED_AGENTS_LABEL} ref={row} tabIndex={-1}>
       {draft ? (
-        <ScheduleSummary draft={draft} drafts={drafts} api={api} onChange={onChange}
+        <ScheduleSummary runId={runId} draft={draft} drafts={drafts} api={api} onChange={onChange}
           openRun={openRun} editing={draft.id === editorId} editAgent={editAgent} request={request} reviewButton={reviewButton} />
       ) : request && (
         <div className={styles.summary}>
@@ -105,7 +106,8 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
   )
 }
 
-function ScheduleSummary({ draft, drafts, api, onChange, openRun, editing, editAgent, request, reviewButton }: ScheduleBridge & {
+function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing, editAgent, request, reviewButton }: ScheduleBridge & {
+  runId: string
   draft: ManagedDraft
   drafts: ManagedDraft[]
   editing: boolean
@@ -113,7 +115,7 @@ function ScheduleSummary({ draft, drafts, api, onChange, openRun, editing, editA
   request: ManagedRequest | null | undefined
   reviewButton?: ReactNode
 }) {
-  const { state, readError } = useManagedState(api, draft, onChange)
+  const { state, readError } = useManagedState(api, draft, onChange, runId)
   const settings = useAction()
   const launch = useAction()
   const saved = state?.binding

@@ -374,6 +374,8 @@ interface Landing {
 }
 
 interface Session {
+  /** A resumed turn can complete without repeating the user item from the thread read. */
+  resumedPrompt?: { turnId: string; requestId?: string }
   /** One private listener for this live thread, created only when the thread view needs a terminal command. */
   externalRelay?: Promise<TerminalRelay | null>
   /** Terminal turns awaiting our notification, by id (null for a command answered without one) and deadline. */
@@ -1421,7 +1423,7 @@ export class CodexAdapter implements ProviderAdapter {
     return this.withRoots(skillsFolder(session), session.threadId, async (roots) => {
       const skills = await this.skillInputs(session.folder, message)
       // Only a new turn gets a new delegation budget, including a steer that lost the race with completion.
-      const begin = () => this.startTurn(session, [...skills, ...userInput(onNewTurn?.() ?? message)], signal, message.beforeWrite)
+      const begin = () => this.startTurn(session, [...skills, ...userInput(onNewTurn?.() ?? message)], signal, message.beforeWrite, message.requestId)
       // A Stop while the skills were prepared or the lock waited, or the session let go (stop): the message never
       // reaches the thread.
       this.assertStillSending(session, signal)
@@ -1945,6 +1947,7 @@ export class CodexAdapter implements ProviderAdapter {
         emitted ||= e !== null
       }
       if (running) {
+        session.resumedPrompt = turnIdentity(turn)
         this.setActiveTurn(session, turn.id)
         continue
       }
@@ -2369,8 +2372,9 @@ export class CodexAdapter implements ProviderAdapter {
    * the prompt is known as Orbit's whichever turn it lands in. A call that failed never lands: its id is dropped, unless
    * it only timed out (it may still land, landing).
    */
-  private async sendPrompt<T>(session: Session, method: 'turn/start' | 'turn/steer', params: TurnStartParams | TurnSteerParams, beforeWrite?: () => void): Promise<T> {
-    const clientUserMessageId = uuidV7()
+  private async sendPrompt<T>(session: Session, method: 'turn/start' | 'turn/steer', params: TurnStartParams | TurnSteerParams,
+    beforeWrite?: () => void, clientUserMessageId = uuidV7(),
+  ): Promise<T> {
     session.sentIds.set(clientUserMessageId, promptText(params.input))
     try {
       return await this.call<T>(method, { ...params, clientUserMessageId }, beforeWrite)
@@ -2520,7 +2524,7 @@ export class CodexAdapter implements ProviderAdapter {
     await this.call('thread/settings/update', { threadId, environments } satisfies ThreadSettingsUpdateParams)
   }
 
-  private async startTurn(session: Session, input: UserInput[], signal?: AbortSignal, beforeWrite?: () => void): Promise<void> {
+  private async startTurn(session: Session, input: UserInput[], signal?: AbortSignal, beforeWrite?: () => void, requestId?: string): Promise<void> {
     // A change of the folders being given to the thread lands first, so this turn runs with them; one chained while
     // this waited (another foldersChanged) too, so the turn never names roots an apply is sending at the same time.
     while (session.applying) await session.applying
@@ -2547,7 +2551,7 @@ export class CodexAdapter implements ProviderAdapter {
     session.starting++
     let turn: TurnStartResponse['turn']
     try {
-      ;({ turn } = await this.sendPrompt<TurnStartResponse>(session, 'turn/start', params, beforeWrite))
+      ;({ turn } = await this.sendPrompt<TurnStartResponse>(session, 'turn/start', params, beforeWrite, requestId))
     } catch (err) {
       // Not sent: the thread keeps its tier, and the change waits for the next turn. Its roots may have landed (a
       // turn/start that timed out), so they are named again whatever the run's list is by then.
@@ -2786,7 +2790,9 @@ export class CodexAdapter implements ProviderAdapter {
         if (live) this.applyRoots(live)
         if (!s || ended) return
         this.flushHeldAnswer(s)
-        this.emit(s.runId, turnEndEvent(turn))
+        const resumed = s.resumedPrompt?.turnId === turn.id ? s.resumedPrompt : undefined
+        if (resumed) delete s.resumedPrompt
+        this.emit(s.runId, { ...resumed, ...turnEndEvent(turn) })
         return
       }
       case 'item/started': {
@@ -2991,7 +2997,7 @@ function historyTurn(turn: Turn): ProviderHistoryTurn {
   }
   const status = HISTORY_STATUS[turn.status]
   return {
-    turnId: turn.id,
+    ...turnIdentity(turn),
     userText,
     status,
     assistantFinal: status === 'completed' ? answer : null,
@@ -3038,10 +3044,18 @@ const answerEvent = (item: AgentMessageItem): NormalizedEvent => ({ type: 'messa
  * caller marks the event itself replayed); absent or null when unknown.
  */
 function turnEndEvent(turn: Turn, hadFinal = false, completedAt?: string | null): NormalizedEvent {
+  const identity = turnIdentity(turn)
   const at = completedAt == null ? {} : { completedAt }
   return turn.status === 'failed'
-    ? { type: 'run.failed', message: turn.error?.message ?? 'Codex turn failed', ...at }
-    : { type: 'turn.completed', ...(hadFinal ? { hadFinal: true } : {}), ...at }
+    ? { type: 'run.failed', message: turn.error?.message ?? 'Codex turn failed', ...identity, ...at }
+    : { type: 'turn.completed', ...identity, ...at, ...(hadFinal && { hadFinal: true }),
+        ...(turn.status === 'interrupted' && { interrupted: true }) }
+}
+
+function turnIdentity(turn: Turn) {
+  // Live end notifications can omit the items that a thread read includes.
+  const requestId = turn.items?.find((item) => item.type === 'userMessage')?.clientId
+  return { turnId: turn.id, ...(requestId && { requestId }) }
 }
 
 /**

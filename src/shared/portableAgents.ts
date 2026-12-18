@@ -1,4 +1,4 @@
-import type { ManagedBridge, ManagedCadence } from './managedRuns'
+import type { ManagedBridge, ManagedTiming } from './managedRuns'
 import { isRecord, isStrings } from './guards'
 
 export const MANAGED_AGENTS_LABEL = 'Orbit Managed'
@@ -28,7 +28,7 @@ export type DraftList = {
   problems: string[]
   model: string | null
   /** An enabled local schedule, or null for a paused binding. Unconfigured drafts have no entry. */
-  localSchedules?: Record<string, { time: string; cadence: ManagedCadence } | null>
+  localSchedules?: Record<string, ManagedTiming & { time: string } | null>
 }
 export interface PortableBridge {
   managed?: ManagedBridge
