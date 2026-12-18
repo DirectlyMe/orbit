@@ -328,6 +328,23 @@ describe('subagent records', () => {
 })
 
 describe('board rows', () => {
+  it("carry the subagents mark once the usage scan lists a subagent's record, one that used nothing yet included", async () => {
+    const paths = new Map<string, string>()
+    const s = session()
+    const sources = recordSources(paths, { subRecords: subagentRecords })
+    const path = add(s, message(1, 100, 10), paths)
+    const rowOf = () => outsideRows(db, root, sources).find((r) => r.title === s.title)
+    await scanSessionUsage(db, sources, { now: () => NOW })
+    expect(rowOf()?.subagents).toBeUndefined()
+    // A subagent starts and has written nothing that used tokens: no usage changed, but its card now shows the mark.
+    const dir = join(path.replace(/\.jsonl$/, ''), 'subagents')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'agent-a1.jsonl'), userLine('Check the tests'))
+    moved(s, NOW + 500)
+    expect(await scanSessionUsage(db, sources, { now: () => NOW + 1_000 })).toBe(true)
+    expect(rowOf()?.subagents).toBe(true)
+  })
+
   it("carry the session's cost once its records were read, and nothing so far before", async () => {
     const paths = new Map<string, string>()
     const s = session()

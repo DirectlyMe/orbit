@@ -1,5 +1,5 @@
 import { Button, HoverTooltip, Input, Tag, Text, VisuallyHidden } from '@orbit/design-system'
-import { ArrowUpRight, ChevronRight, Cloud, Pencil } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, Cloud, Network, Pencil } from 'lucide-react'
 import { Fragment, useContext, useState } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { claudeProjectUrl } from '../../shared/claudeProjects'
@@ -35,6 +35,9 @@ import { ShiftLine } from '../shifts/ShiftLinks'
  * (spec item 5): new messages can take that long to show.
  */
 export const DOT_POLLING = 'Not live, checking every minute'
+
+/** What a card's subagents mark says, on hover and to a screen reader. */
+export const SUBAGENTS_MARK = 'Has subagents'
 
 /** The parts as one run of text, a middle dot between each, empty parts left out. */
 function dotted(parts: ReactNode[]): ReactNode {
@@ -274,6 +277,13 @@ export function SessionCard({
             </Tag>
           )}
           {row.worktree && <WorktreeBadge worktree={row.worktree} />}
+          {/* Beside the host mark as a Claude Project's cloud is: its session handed work to subagents. */}
+          {row.subagents && (
+            <HoverTooltip content={SUBAGENTS_MARK} focusable={false}>
+              <Network size={13} aria-hidden />
+              <VisuallyHidden>{SUBAGENTS_MARK}</VisuallyHidden>
+            </HoverTooltip>
+          )}
           {row.remote ? (
             <HoverTooltip content="Claude Project" focusable={false} data-host={host}>
               <Cloud size={13} aria-hidden />

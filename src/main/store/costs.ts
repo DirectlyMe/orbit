@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { sessionRefKey } from '../../shared/board'
 import type { SessionCost } from '../../shared/cost'
+import { CLAUDE_SUBAGENT_PATH_PART } from '../../shared/subagents'
 import type { CliProvider, Provider, Run } from '../../shared/types'
 import { sessionCost } from '../cost/prices'
 import { hasTokens, type Tokens, type UsageBucket } from '../cost/types'
@@ -11,6 +12,8 @@ import { groupBy, onRollback, stmt } from './db'
  * rows twice per broadcast, and pricing every session's buckets each time is waste while nothing was read.
  */
 const priced = new WeakMap<DatabaseSync, ReadonlyMap<string, SessionCost>>()
+/** Each database's sessions with subagents (sessionsWithSubagents), dropped with its priced costs. */
+const spawned = new WeakMap<DatabaseSync, ReadonlySet<string>>()
 
 /**
  * Drops the database's priced costs after its record_usage rows changed (here, or through a usage scan's cascade) or
@@ -18,8 +21,12 @@ const priced = new WeakMap<DatabaseSync, ReadonlyMap<string, SessionCost>>()
  * changed them rolls back, so costs read meanwhile never outlive the writes.
  */
 export function usageChanged(db: DatabaseSync): void {
-  priced.delete(db)
-  onRollback(db, () => priced.delete(db))
+  const drop = () => {
+    priced.delete(db)
+    spawned.delete(db)
+  }
+  drop()
+  onRollback(db, drop)
 }
 
 /**
@@ -89,6 +96,23 @@ export function costsBySession(db: DatabaseSync): ReadonlyMap<string, SessionCos
   )
   priced.set(db, costs)
   return costs
+}
+
+/**
+ * The Claude sessions that spawned subagents, keyed by sessionRefKey: those the usage scan found a subagent's record for
+ * beside their own (CLAUDE_SUBAGENT_PATH_PART), so the board knows it with no read of its own. Codex is left out: its
+ * usage scan lists every child thread (reviews, compactions) beside the sub-agents it spawned. Read once per change to
+ * the usage scans, like costsBySession.
+ */
+export function sessionsWithSubagents(db: DatabaseSync): ReadonlySet<string> {
+  const cached = spawned.get(db)
+  if (cached) return cached
+  const rows = stmt(db, "SELECT DISTINCT native_ref FROM usage_scans WHERE provider = 'claude' AND instr(path, ?) > 0").all(CLAUDE_SUBAGENT_PATH_PART) as {
+    native_ref: string
+  }[]
+  const refs = new Set(rows.map((r) => sessionRefKey('claude', r.native_ref)))
+  spawned.set(db, refs)
+  return refs
 }
 
 /**

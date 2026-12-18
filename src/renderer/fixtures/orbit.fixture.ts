@@ -3378,11 +3378,14 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
         parentId: 'o13',
         jobs: [FIXTURE_JOBS[0]!],
         cost: { usd: 1.6, unpriced: [], partial: false },
+        subagents: true,
       },
       // o16's turn ended while the review workflow it launched runs on, so the Agents tab's Running now lists it.
       {
         ...o('o16', 'claude', '~/work/orbit', 'Run the gate on the agents tab', 3),
         title: 'Orbit: agents tab gate',
+        // Its review workflow's agents: its card carries the subagents mark.
+        subagents: true,
         jobs: [{ id: 'wf_7c1d', kind: 'workflow', name: 'Gate review workflow', startedAt: ago(9), activity: null }],
         git: orbitGit,
       },

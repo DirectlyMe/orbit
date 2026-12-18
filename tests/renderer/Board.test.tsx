@@ -332,6 +332,18 @@ describe('Board tracks outside sessions', () => {
     expect(within(card).getByTitle('Working in background: 2 jobs: Build approval box, codex review')).toBeInTheDocument()
   })
 
+  it('a card whose session spawned subagents carries their mark beside its host mark, and one with none does not', () => {
+    render(
+      <BoardOf
+        now={NOW}
+        outside={[session({ id: 'spawned', firstMessage: 'Run the gate', subagents: true }), session({ id: 'plain', firstMessage: 'Tidy the docs' })]}
+      />,
+    )
+    const card = (name: string) => screen.getByRole('listitem', { name })
+    expect(within(card('Run the gate')).getByText('Has subagents')).toBeInTheDocument()
+    expect(within(card('Tidy the docs')).queryByText('Has subagents')).not.toBeInTheDocument()
+  })
+
   it("a Claude Project's card is read-only and says so: no Pin, Rename, Done or drag, a failed thread in red, its threads, and its out-arrows open claude.ai", async () => {
     const openExternal = vi.fn()
     const onViewSession = vi.fn()

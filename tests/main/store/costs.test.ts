@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { priceBucket } from '../../../src/main/cost/prices'
 import { NO_TOKENS, type Tokens, type UsageBucket } from '../../../src/main/cost/types'
-import { addRecordUsage, costOfSession, costsBySession, resetRecordUsage, rowCost } from '../../../src/main/store/costs'
+import { addRecordUsage, costOfSession, costsBySession, resetRecordUsage, rowCost, sessionsWithSubagents } from '../../../src/main/store/costs'
 import { openDb, transaction } from '../../../src/main/store/db'
 import { upsertExternalSession } from '../../../src/main/store/external'
 import { forgetScans, keepScans, pruneScans, scanCandidates, scansOf, setScan } from '../../../src/main/store/scans'
@@ -143,6 +143,35 @@ describe('session costs', () => {
     expect(costsBySession(db).get(`claude:${REF}`)?.partial).toBe(true)
     keepScans(db, 'usage_scans', 'claude', REF, NOW)
     expect(costsBySession(db).get(`claude:${REF}`)?.partial).toBe(false)
+  })
+})
+
+describe('sessionsWithSubagents', () => {
+  it("names a Claude session once the usage scan lists a subagent's record beside its own, and drops it with the scan", () => {
+    used('claude', OWN, [bucket(PRICED, { output: 1_000 })])
+    expect(sessionsWithSubagents(db).size).toBe(0)
+    // Listed before anything is read from it: a subagent that used nothing yet still counts.
+    setScan(db, 'usage_scans', 'claude', REF, AGENT, 0, 0)
+    expect(sessionsWithSubagents(db)).toEqual(new Set([`claude:${REF}`]))
+    // A workflow's agent counts the same way.
+    setScan(db, 'usage_scans', 'claude', '00000000-0000-4000-8000-000000000002', '/records/two/subagents/workflows/r1/agent-b2.jsonl', 0, 0)
+    expect(sessionsWithSubagents(db).has('claude:00000000-0000-4000-8000-000000000002')).toBe(true)
+    forgetScans(db, 'usage_scans', 'claude', REF, [OWN])
+    expect(sessionsWithSubagents(db).has(`claude:${REF}`)).toBe(false)
+  })
+
+  it("leaves out Codex, whose child records include its own reviews and compactions", () => {
+    setScan(db, 'usage_scans', 'codex', REF, '/sessions/rollout-own.jsonl', 10, NOW)
+    setScan(db, 'usage_scans', 'codex', REF, '/sessions/rollout-child.jsonl', 10, NOW)
+    expect(sessionsWithSubagents(db).size).toBe(0)
+  })
+
+  it('is read once per change to the usage scans', () => {
+    used('claude', OWN, [bucket(PRICED, { output: 1_000 })])
+    const first = sessionsWithSubagents(db)
+    expect(sessionsWithSubagents(db)).toBe(first)
+    setScan(db, 'usage_scans', 'claude', REF, AGENT, 0, 0)
+    expect(sessionsWithSubagents(db)).not.toBe(first)
   })
 })
 
