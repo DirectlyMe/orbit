@@ -31,7 +31,7 @@ const VoiceFollowContext = createContext<Follow>(noFollow)
 /**
  * Voice for the session on screen, held above the thread view so it outlives it: a reply that moves the view to the
  * run now driving an outside session remounts the thread view, and turn-by-turn voice carries on there (the reply
- * path says so with `useVoiceFollow`) and speaks that run's answer. Any other change of session (a family tab, say)
+ * path says so with `useVoiceFollow`) and speaks that run's answer. Any other change of session (a side session's row, say)
  * ends voice. The composer showing the session binds to it for the mic, the line and its spoken words; words finished
  * while none is bound (the moved-to thread view still loading) go to the next one, and are dropped when voice ends.
  * A session just started by voice (`startedBy`) starts its voice here. Leaving thread views unmounts it, which ends

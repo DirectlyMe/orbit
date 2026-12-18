@@ -56,7 +56,6 @@ import { sessionKey } from '../shared/thread'
 import { moveDraft, newDraft, updateDraft, useDrafts } from './composer/drafts'
 import { useStartingChoice } from './composer/send'
 import type { Draft } from './composer/drafts'
-import { familyPanelProps } from './thread/FamilyTabs'
 import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
 import { RemoteThreadView } from './thread/RemoteThreadView'
@@ -303,7 +302,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // The board rows with something unseen, as their cards say (read in Orbit counts: markSeen).
   const unseenRows = useMemo(() => new Set(claudeProjects.rows.filter((r) => r.seenAt === null).map((r) => r.id)), [claudeProjects.rows])
   const projectUnseen = (threadId: string | null) => projectRef !== null && unseenRows.has(claudeProjectRowId({ projectId: projectRef.projectId, threadId }))
-  // A session just started from a card's thread view, until the board lists it: the card's tabs show it as pending.
+  // A session just started from a card's thread view, until the board lists it: the card's panel shows it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const { family, pending } = useMemo(() => {
     const own = viewedId ? familyOf(families, viewedId) : null
@@ -321,8 +320,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
   // The open session as its card holds it; none while it is pending (just started, not listed yet).
   const viewedMember = family && viewedId ? familyMembers(family).find((m) => m.row.id === viewedId) : undefined
-  // Only a card with side sessions (or one about to join) shows tabs.
-  const tabbed = family !== null && (family.children.length > 0 || pending !== null)
   // A direct pin still points to the same child if its parent leaves the board or its own card joins a group.
   const directPinKey = viewedRow && childPinKey(viewedRow.cardKey)
   const pinKey = viewedRow && directPinKey && (viewedRow.parentId || viewedRow.dotTask || orbit.boardLayout.pinned.includes(directPinKey)
@@ -330,10 +327,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     : boardCardKey(orbit.boardLayout, viewedRow.cardKey))
   const pinGroup = orbit.boardLayout.groups.find((g) => groupCardKey(g.id) === pinKey)
 
-  // A group tab can remain selected alongside its member's family tabs, which stand in for any explicit child pins.
+  // The pin standing for what is on screen: a direct pin of the session itself, else the session or group pin it belongs to.
   const pins = useMemo(() => pinnedTabs(families, orbit.boardLayout), [families, orbit.boardLayout])
   const shownKey = viewKey(view)
-  const pinnedSelected = !tabbed && directPinKey && orbit.boardLayout.pinned.includes(directPinKey)
+  const pinnedSelected = directPinKey && orbit.boardLayout.pinned.includes(directPinKey)
     ? directPinKey
     : pins.find((p) => p.card.kind !== 'child' && p.selects.includes(shownKey))?.card.key ?? null
   // Settings covers the content area while the view under it stays mounted, hidden: an unsent draft, its attachments
@@ -391,7 +388,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     void orbit.select(shiftRunView(shiftRunId))
   }
   // The run whose brief opened the session on screen (an item's own). Its thread's Back returns to that brief while the
-  // view stays on that session's card, its family tabs included; any other view drops it.
+  // view stays on that session's card, any of its sessions included; any other view drops it.
   const [openedFrom, setOpenedFrom] = useState<{ shiftRunId: string; sessionId: string } | null>(null)
   const backToShift =
     openedFrom && view.kind === 'session' && (view.ref.id === openedFrom.sessionId || (family !== null && familyMembers(family).some((m) => m.row.id === openedFrom.sessionId)))
@@ -565,16 +562,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 onUnpin={(key) => void orbit.unpin(key)}
                 // The top strip holds search in the top layout; the rail has no room for it, so it stays here.
                 end={layout === 'left' && searchBar}
-                card={
-                  viewedId && tabbed && !settingsOpen
-                    ? {
-                        family,
-                        activeId: viewedId,
-                        onSelect: viewRow,
-                        pending,
-                      }
-                    : undefined
-                }
               />
               {/* Settings covers the thread while voice stays on. Keep its notice with the navigation. */}
               <div ref={setVoiceBar} aria-live="polite" />
@@ -728,10 +715,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     </div>
                   ) : view.kind === 'session' ? (
                     <div className={styles.threadView}>
-                      <div
-                        className={styles.threadBody}
-                        {...(tabbed ? familyPanelProps(view.ref.id) : {})}
-                      >
+                      <div className={styles.threadBody}>
                         {/* Voice talks to the session on screen and outlives its thread view, which remounts when a reply moves it. */}
                         <VoiceProvider
                           bridge={bridge}
@@ -740,16 +724,26 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           onStartedBy={orbit.consumeIntent}
                         >
                           {voiceBar && createPortal(<VoiceNotice />, voiceBar)}
-                          {/* Its subagents beside it, as a project shows its threads; a session with none shows its view alone. */}
+                          {/* Its card's side sessions and its subagents beside it, as a project shows its threads; a session with
+                              neither shows its view alone. One panel per card, so moving among its sessions keeps it. */}
                           <SessionSubagents
-                            key={viewKey(view)}
+                            key={family ? family.row.id : viewKey(view)}
                             bridge={bridge}
                             session={view.ref}
                             sessionTitle={sessionTitle}
                             provider={viewedRow?.provider ?? null}
+                            sides={family?.children}
+                            pending={pending}
+                            activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
+                            onShowSession={(id) => {
+                              const row = family && (id === null ? family.row : family.children.find((c) => c.row.id === id)?.row)
+                              if (row) viewRow(row)
+                            }}
                           >
                             {(openJob) => (
                           <ThreadView
+                            // Its own for each session the panel moves among.
+                            key={viewKey(view)}
                             onOpenJob={openJob}
                             bridge={bridge}
                             sessionRef={view.ref}
@@ -766,7 +760,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             onBack={() => void orbit.select(backToShift ? shiftRunView(backToShift) : BOARD)}
                             {...(backToShift ? { backTo: 'Shift' } : {})}
                             onShow={(ref) => void orbit.select(sessionView(ref), null, view.ref)}
-                            // New Child Session starts under the card's top session, so it joins this card's tabs. A card
+                            // New Child Session starts under the card's top session, so it joins this card's panel. A card
                             // whose top keeps one conversation of its own (the dot) takes none: no button, no `/clear`.
                             parent={family && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}
                             onStarted={(ref, title, voice) => {

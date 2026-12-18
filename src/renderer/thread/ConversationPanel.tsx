@@ -18,6 +18,8 @@ export interface PanelRow {
   latestLine: string | null
   /** A session on this Mac runs it (a Claude Project thread's). */
   runsHere?: boolean
+  /** What kind of conversation it is, when the panel lists more than one kind: an icon, named on hover and to a screen reader. */
+  mark?: { icon: ReactNode; label: string }
   /** It has something not yet seen. */
   unseen?: boolean
   /** Pull requests it opened, as chips that open outside Orbit. */
@@ -111,6 +113,15 @@ function RunsHere() {
   )
 }
 
+/** A row's kind (RowMark's `mark`), as RunsHere shows its laptop. */
+function RowMark({ icon, label }: { icon: ReactNode; label: string }) {
+  return (
+    <HoverTooltip content={label} inline focusable={false} role="img" aria-label={label} className={styles.runsHere}>
+      {icon}
+    </HoverTooltip>
+  )
+}
+
 /** A dot for something not yet seen, read out as "Unread". */
 function Unseen() {
   return (
@@ -187,6 +198,7 @@ function Row({ row, open, now, onOpen, onOpenExternal }: { row: PanelRow; open: 
             <Text variant="body-sm" as="span" tone="inherit" className={styles.title} data-unseen={row.unseen || undefined}>
               {row.title}
             </Text>
+            {row.mark && <RowMark {...row.mark} />}
             {row.runsHere && <RunsHere />}
             {row.unseen && <Unseen />}
             {row.lastActivityAt && (
