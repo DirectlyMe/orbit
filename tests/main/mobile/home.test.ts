@@ -29,6 +29,7 @@ type Board = {
     differentFolder?: boolean
   }[]
   revision: string
+  boardDigest?: string
 }
 
 async function setup(provider: CliProvider = 'claude') {
@@ -300,11 +301,13 @@ it('keeps Full sessions off Home and preserves card identities across pages', as
   const parent = getRun(h.deps.db, h.runId)!
   const child = await start('auto', sessionRefKey(parent.provider, parent.nativeRef!))
   for (let i = 1; i < 30; i++) await start('auto')
-  const first = await h.board()
+  const first = await h.send({ action: 'read', trackBoard: true }) as Board
   expect(first).toMatchObject({ more: true })
   expect(first.cards).toHaveLength(30)
-  const last = await h.send({ action: 'read', offset: 30 }) as Board
-  expect(last).toMatchObject({ more: false })
+  expect(first.boardDigest).toEqual(expect.any(String))
+  expect((await h.board()).boardDigest).toBeUndefined()
+  const last = await h.send({ action: 'read', offset: 30, trackBoard: true }) as Board
+  expect(last).toMatchObject({ more: false, boardDigest: first.boardDigest })
   expect(last.cards).toHaveLength(1)
   expect(new Set([...first.cards, ...last.cards].map(c => c.session)).size).toBe(31)
   expect(last.cards[0]!.session).toBe(h.page.cards[0]!.session)
@@ -312,4 +315,8 @@ it('keeps Full sessions off Home and preserves card identities across pages', as
   expect(side.session.split(':')[0]).toBe(child.id)
   expect(side).toMatchObject({ parentTitle: last.cards[0]!.title, sideSession: true })
   expect(await h.send({ action: 'read', session: side.session })).toMatchObject({ status: 'ok' })
+  renameInOrbit(h.deps.db, parent.provider, parent.nativeRef!, 'Renamed between reads')
+  const changed = await h.send({ action: 'read', offset: 30, trackBoard: true }) as Board
+  expect(changed.cards[0]!.title).toBe('Renamed between reads')
+  expect(changed.boardDigest).not.toBe(first.boardDigest)
 })

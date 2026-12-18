@@ -8,6 +8,7 @@ struct Request: Codable, Sendable {
     var text: String?
     var generation: String?
     var offset: Int?
+    var trackBoard: Bool?
     var project: String?
     var model: String?
     var effort: String?
@@ -36,7 +37,7 @@ enum HomeDraftStatus: String, CaseIterable {
     case draft = "Draft"
 }
 
-struct HomeCard: Codable, Identifiable, Sendable {
+struct HomeCard: Codable, Equatable, Identifiable, Sendable {
     let session: String
     let title: String
     let folder: String
@@ -94,7 +95,7 @@ struct HomeModel: Codable, Equatable, Sendable {
     let effort: String
 }
 
-struct HomePage {
+struct HomePage: Equatable {
     struct StartOptions: Equatable {
         let projects: [HomeProject]
         let models: [HomeModel]
@@ -104,19 +105,86 @@ struct HomePage {
     }
 
     let theme: MobileTheme?
-    let cards: [HomeCard]
+    private(set) var cards: [HomeCard]
     let startOptions: StartOptions
-    let more: Bool
+    private let boardDigest: String?
+    private var readCount: Int
+    private var more: Bool
+
+    var nextOffset: Int? { more ? readCount : nil }
+
+    private enum ReadError: Error { case boardChanged }
 
     init(_ result: ResultPage) throws {
         guard result.status == "ok", let cards = result.cards, let projects = result.projects,
               let models = result.models, let permissions = result.permissions,
               let revision = result.revision else { throw PilotError.missingResponse }
         self.theme = result.theme
-        self.cards = cards
+        var seen = Set<Data>()
+        self.cards = cards.filter { seen.insert($0.id).inserted }
         self.startOptions = StartOptions(projects: projects, models: models, permissions: permissions,
                                          revision: revision, attachments: result.attachments == true)
-        self.more = result.more == true
+        self.boardDigest = result.boardDigest
+        self.readCount = cards.count
+        self.more = result.more == true && !cards.isEmpty
+    }
+
+    // A fresh first batch always has current connection options. Reuse the
+    // rest on an identical board, or rebuild the loaded window from offset zero.
+    @MainActor func restoring(_ previous: HomePage?, read: (Int) async throws -> HomePage) async throws -> HomePage {
+        guard let previous, readCount < previous.readCount else { return self }
+        if let boardDigest, boardDigest == previous.boardDigest {
+            var refreshed = self
+            refreshed.cards = previous.cards
+            refreshed.readCount = previous.readCount
+            refreshed.more = previous.more
+            return refreshed
+        }
+        return try await filling(through: previous.readCount, read: read)
+    }
+
+    @MainActor func loadingMore(read: (Int) async throws -> HomePage) async throws -> HomePage {
+        guard let nextOffset else { return self }
+        let batch = try await read(nextOffset)
+        // An insertion or removal can shift cards across the offset. Older Macs
+        // lack a digest, so verify the loaded range before declaring it complete.
+        if boardDigest != batch.boardDigest || (boardDigest == nil && !batch.more) {
+            let first = try await read(0)
+            return try await first.filling(through: nextOffset + max(1, batch.readCount), read: read)
+        }
+        return try appending(batch)
+    }
+
+    @MainActor private func filling(through count: Int, read: (Int) async throws -> HomePage) async throws -> HomePage {
+        var page = self
+        while let offset = page.nextOffset, offset < count {
+            // Legacy reads have no revision. Check the boundary card so a removal
+            // during verification cannot silently move a match past the offset.
+            var batch: HomePage
+            if page.boardDigest == nil, let boundary = page.cards.last {
+                batch = try await read(offset - 1)
+                guard batch.cards.first?.id == boundary.id else { throw ReadError.boardChanged }
+                if batch.readCount == 1 && batch.more {
+                    // A large card can fill a whole response by itself.
+                    batch = try await read(offset)
+                } else {
+                    batch.readCount -= 1
+                }
+            } else {
+                batch = try await read(offset)
+            }
+            page = try page.appending(batch)
+        }
+        return page
+    }
+
+    private func appending(_ batch: HomePage) throws -> HomePage {
+        guard boardDigest == batch.boardDigest else { throw ReadError.boardChanged }
+        var combined = batch
+        var seen = Set(cards.map(\.id))
+        combined.cards = cards + batch.cards.filter { seen.insert($0.id).inserted }
+        combined.readCount += readCount
+        return combined
     }
 
     func stacks(query: String = "", draftStatus: (HomeCard) -> HomeDraftStatus? = { _ in nil }) -> [HomeStack] {
@@ -128,8 +196,8 @@ struct HomePage {
             return (parentID ?? card.id, card)
         }
         var families = Dictionary(grouping: matches, by: \.id)
-        // The first visible member sets the lane. Off-page siblings keep
-        // their family ID and show compact rows without a primary card.
+        // The first visible member sets the lane. Siblings whose parent has
+        // not loaded yet keep their family ID and show compact rows.
         return matches.compactMap { member in
             guard let family = families.removeValue(forKey: member.id) else { return nil }
             let children = family.map(\.card).filter { $0.id != member.id }
@@ -159,6 +227,7 @@ struct ResultPage: Codable, Sendable {
     var permissions: String?
     var revision: String?
     var more: Bool?
+    var boardDigest: String?
     var theme: MobileTheme?
 }
 

@@ -193,11 +193,13 @@ struct StartSubmission {
     var code = ""
     var error = ""
     var online = false
-    private(set) var poll: Task<Void, Never>?
+    private var poll: Task<Void, Never>?
     var checking: Bool { poll != nil }
 
     private(set) var home: HomePage?
-    private(set) var homeOffsets = [0]
+    private var interruptedHome: HomePage?
+    private(set) var loadingMoreHome = false
+    private(set) var homeLoadFailed = false
     private(set) var threadID: String?
     private(set) var homeNotice = ""
     private(set) var startDraft: StartDraft?
@@ -478,7 +480,7 @@ struct StartSubmission {
             selectThread(nil)
             homeNotice = "This session is unavailable."
         }
-        try await readHome(via: phone, offsets: homeOffsets)
+        try await readHome(via: phone)
     }
 
     private func send(_ request: Request, via phone: Phone) async throws -> ResultPage {
@@ -487,16 +489,36 @@ struct StartSubmission {
         return result
     }
 
-    private func readHome(via phone: Phone, offsets: [Int]) async throws {
-        let offset = offsets.last ?? 0
-        let result = try await send(Request(action: "read", offset: offset == 0 ? nil : offset), via: phone)
+    private func readHomeBatch(at offset: Int, via phone: Phone) async throws -> HomePage {
+        let result = try await send(Request(action: "read", offset: offset == 0 ? nil : offset, trackBoard: true), via: phone)
         try Task.checkCancellation()
-        applyHome(try HomePage(result))
-        homeOffsets = offsets
+        return try HomePage(result)
+    }
+
+    private func readHome(via phone: Phone) async throws {
+        let first = try await readHomeBatch(at: 0, via: phone)
+        do {
+            let refreshed = try await first.restoring(interruptedHome ?? home) { try await readHomeBatch(at: $0, via: phone) }
+            try Task.checkCancellation()
+            guard permits(phone) else { throw PilotError.inactive }
+            if interruptedHome != nil { homeLoadFailed = false }
+            applyHome(refreshed)
+        } catch {
+            try Task.checkCancellation()
+            guard permits(phone) else { throw PilotError.inactive }
+            // A failed later read must not hide changes to the Mac theme, choices
+            // or available sessions. Resume at the first unverified offset.
+            let previous = interruptedHome ?? home
+            applyHome(first)
+            interruptedHome = previous
+            homeLoadFailed = first.nextOffset != nil
+        }
     }
 
     func applyHome(_ page: HomePage) {
-        home = page
+        interruptedHome = nil
+        if home != page { home = page }
+        if page.nextOffset == nil { homeLoadFailed = false }
         session.macTheme = page.theme
         if let startDraft {
             startDraft.updateChoices(page.startOptions)
@@ -567,27 +589,36 @@ struct StartSubmission {
         #endif
         guard online, !navigating, pendingStart == nil, session.pending == nil, !session.refreshNeeded,
               let phone = session.phone, permits(phone) else { return }
-        // Navigation can wait for the current read without dimming or dropping taps every two seconds.
-        let read = Task {
-            defer { poll = nil }
+        // Track the read separately from writes so polling keeps the board controls usable.
+        await performRead {
             do {
-                try await refresh(phone)
+                try await self.refresh(phone)
             } catch {
-                guard !Task.isCancelled, permits(phone) else { return }
-                disconnect()
+                guard !Task.isCancelled, self.permits(phone) else { return }
+                self.disconnect()
                 self.error = "Connection lost. Reconnect to refresh the session."
             }
+        }
+    }
+
+    private func performRead(_ action: @escaping @MainActor () async -> Void) async {
+        guard poll == nil, !Task.isCancelled else { return }
+        let read = Task {
+            defer { poll = nil }
+            await action()
         }
         poll = read
         await withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }
     }
 
     func openThread(_ id: String) async {
-        guard mode == .home, online, !navigating, threadID == nil, pendingStart == nil,
-              home?.cards.contains(where: { $0.session.utf8.elementsEqual(id.utf8) }) == true,
+        guard mode == .home, online, !connecting, !session.busy, threadID == nil, pendingStart == nil,
               let phone = session.phone, permits(phone) else { return }
         session.busy = true
         defer { session.busy = false }
+        poll?.cancel()
+        await poll?.value
+        guard online, permits(phone), home?.cards.contains(where: { $0.session.utf8.elementsEqual(id.utf8) }) == true else { return }
         homeNotice = ""
         selectThread(id)
         do {
@@ -608,24 +639,24 @@ struct StartSubmission {
         homeNotice = ""
     }
 
-    func changeHomePage(next: Bool) async {
-        guard mode == .home, online, !navigating, threadID == nil, pendingStart == nil,
-              let home, let phone = session.phone, permits(phone) else { return }
-        let offsets: [Int]
-        if next {
-            guard home.more, !home.cards.isEmpty, let offset = homeOffsets.last else { return }
-            offsets = homeOffsets + [offset + home.cards.count]
-        } else {
-            guard homeOffsets.count > 1 else { return }
-            offsets = Array(homeOffsets.dropLast())
-        }
-        session.busy = true
-        defer { session.busy = false }
-        do {
-            try await readHome(via: phone, offsets: offsets)
-            homeNotice = ""
-        } catch {
-            connectionLost(phone)
+    func loadMoreHome(at offset: Int, retry: Bool = false) async {
+        while let poll, !Task.isCancelled { await poll.value }
+        guard !Task.isCancelled, mode == .home, online, !navigating, threadID == nil,
+              pendingStart == nil, session.pending == nil, !session.refreshNeeded, retry || !homeLoadFailed,
+              let home, home.nextOffset == offset, let phone = session.phone, permits(phone) else { return }
+        await performRead {
+            self.loadingMoreHome = true
+            defer { self.loadingMoreHome = false }
+            do {
+                let updated = try await home.loadingMore { try await self.readHomeBatch(at: $0, via: phone) }
+                try Task.checkCancellation()
+                guard self.permits(phone) else { return }
+                self.applyHome(updated)
+                self.homeLoadFailed = false
+            } catch {
+                guard !Task.isCancelled, self.permits(phone) else { return }
+                self.homeLoadFailed = true
+            }
         }
     }
 
@@ -949,8 +980,9 @@ struct StartSubmission {
         threadStates.removeAll()
         threadID = nil
         home = nil
+        interruptedHome = nil
         session.macTheme = nil
-        homeOffsets = [0]
+        homeLoadFailed = false
         homeNotice = ""
         startDraft = nil
         startNotice = ""

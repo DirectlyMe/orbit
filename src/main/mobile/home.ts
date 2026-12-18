@@ -82,7 +82,7 @@ function eligible(deps: MobileDeps, folder?: string) {
     targetOf(run, true) && visible.has(run.provider) && !heldOnBoard(deps, run, sessions.get(run.id) ?? null))
 }
 
-function board(deps: MobileDeps, offset: unknown = 0) {
+function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false) {
   if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return denied
   const runs = eligible(deps)
   const byId = new Map(runs.map(entry => [entry.run.id, entry]))
@@ -122,7 +122,8 @@ function board(deps: MobileDeps, offset: unknown = 0) {
     .sort((a, b) => lanes.indexOf(a.section) - lanes.indexOf(b.section) || Number(b.pinned) - Number(a.pinned))
   const { models, revision } = choices(deps)
   const available = projects(deps, runs.map(({ run }) => run)).map(({ id, label }) => ({ id, label }))
-  const page = { status: 'ok', ...mobileAttachmentSupport, theme: mobileTheme(deps.db), projects: available, models, revision, permissions, cards: cards.slice(offset, offset + 30), more: false }
+  const page = { status: 'ok', ...mobileAttachmentSupport, theme: mobileTheme(deps.db), projects: available, models, revision,
+    permissions, cards: cards.slice(offset, offset + 30), more: false, boardDigest: trackBoard ? digest(cards) : undefined }
   while (Buffer.byteLength(JSON.stringify(page)) > 64_000) {
     if (page.cards.length < 2) return unavailable
     page.cards.pop()
@@ -191,7 +192,7 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
     if (!active() || sender !== peer || !isRecord(raw)) return denied
     const { action, session, id } = raw
     if (session === undefined) {
-      if (action === 'read') return board(deps, raw.offset)
+      if (action === 'read') return board(deps, raw.offset, raw.trackBoard === true)
       if (typeof id !== 'string' || !id || id.length > 80) return denied
       if (action === 'start') return start(deps, raw, id, active)
       if (action === 'receipt') return startReceipt(deps, id) ?? { status: 'missing' }
