@@ -14,6 +14,45 @@ struct Request: Codable, Sendable {
     var effort: String?
     var revision: String?
     var images: [MobileAttachment]?
+    var answers: [MobileChoice]?
+    var confirmed: Bool?
+
+    var isControl: Bool { ["queue", "steer", "stop", "allowOnce", "denyRequest", "answer"].contains(action) }
+}
+
+struct MobileChoice: Codable, Sendable {
+    var choices: [Int] = []
+    var text = ""
+}
+
+struct TurnControls: Codable, Sendable {
+    let generation: String
+    let queue: Bool
+    let steer: Bool
+    let stop: Bool
+    let queued: Bool
+}
+
+struct MobilePrompt: Codable, Sendable {
+    struct Question: Codable, Sendable {
+        struct Option: Codable, Sendable {
+            let label: String
+            let description: String
+        }
+        let text: String
+        let header: String
+        let options: [Option]
+        let freeText: Bool
+        let multiSelect: Bool
+    }
+
+    let generation: String
+    let kind: String
+    var title: String?
+    var details: String?
+    var allow: Bool?
+    var deny: Bool?
+    var questions: [Question]?
 }
 
 struct MobileAttachment: Codable, Sendable {
@@ -207,6 +246,7 @@ struct HomePage: Equatable {
 }
 
 struct ResultPage: Codable, Sendable {
+    var explore: String? = nil
     let status: String
     var session: String?
     var title: String?
@@ -219,6 +259,8 @@ struct ResultPage: Codable, Sendable {
     var blocked: String?
     var generation: String?
     var command: String?
+    var controls: TurnControls?
+    var prompt: MobilePrompt?
     var code: String?
     var address: String?
     var cards: [HomeCard]?
@@ -272,7 +314,8 @@ actor Phone {
         let data = try encoder.encode(request)
         let uploading = request.images?.isEmpty == false
         let timeout: Duration = uploading ? .seconds(90) : .seconds(10)
-        guard data.count <= (uploading ? 14 * 1024 * 1024 : 8192) else { throw PilotError.oversized }
+        let fits = request.isControl ? !uploading && data.count < 8192 : data.count <= (uploading ? 14 * 1024 * 1024 : 8192)
+        guard fits else { throw PilotError.oversized }
         if let permitted, !(await permitted()) { throw PilotError.inactive }
         try Task.checkCancellation()
         let stream = try await client.connect(port: 8642)

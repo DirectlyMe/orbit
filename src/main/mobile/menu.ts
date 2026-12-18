@@ -19,7 +19,7 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
   function status(): MobileStatus {
     const { state, revision } = host
     if (state === 'connecting') return { state: host.hasGrant ? 'restoring' : 'pairing', revision }
-    if (state === 'paired') return { state: host.target === 'home' ? 'home' : 'session', revision }
+    if (state === 'paired') return host.target === 'home' ? { state: 'home', revision, interactive: host.interactive } : { state: 'session', revision }
     return { state, revision }
   }
 
@@ -50,6 +50,13 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
         network,
       ].join('\n\n')
       if (await confirm(shown, 'Give this iPhone access to Orbit Home?', detail, 'Show QR code')) host.start('home')
+    }
+    if (state === 'paired' && host.target === 'home') {
+      if (action === 'disableControls') return host.setControls(false)
+      if (action === 'enableControls' && !host.interactive) {
+        const detail = 'Your paired iPhone can steer and stop active sessions, queue messages, answer questions and approve supported actions once. It can search message history, view recorded previews and opt into background updates through Apple. Approvals can let agents change files or run commands.'
+        if (await confirm(shown, 'Allow session controls on this iPhone?', detail, 'Allow controls')) await host.setControls(true)
+      }
     }
     if (action === 'revoke' && (state === 'offline' || state === 'paired')) {
       const detail = 'This iPhone will lose access to Orbit on this Mac. To connect again, you’ll need a new pairing code.'

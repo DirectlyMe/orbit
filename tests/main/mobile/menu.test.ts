@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { MobileHost } from '../../../src/main/mobile/host'
 import { mobileMenu } from '../../../src/main/mobile/menu'
 import { deferred } from '../../deferred'
 import { pilot } from './host'
@@ -71,4 +72,37 @@ it('shares native consent and cancellation across Settings and the menu and igno
   await confirmed
   expect(saved.status().state).toBe('off')
   restore.reject(new Error('Cancelled'))
+})
+
+it('requires explicit native confirmation before adding controls to a paired Home phone', async () => {
+  const h = await pilot()
+  onTestFinished(h.dispose)
+  const bin = join(h.root, 'resources', 'bin')
+  mkdirSync(bin, { recursive: true })
+  for (const file of ['orbit-mobile', 'orbit-pairing']) writeFileSync(join(bin, file), '')
+  show.mockReset()
+  const launch = vi.spyOn(MobileHost.prototype, 'start').mockImplementation(function (this: MobileHost) {
+    this.target = 'home'
+  })
+  const state = vi.spyOn(MobileHost.prototype, 'state', 'get').mockReturnValue('paired')
+  const set = vi.spyOn(MobileHost.prototype, 'setControls').mockResolvedValue()
+  try {
+    const menu = mobileMenu({ ...h.deps, claude: { currentRequest: () => undefined } }, vi.fn())!
+    await menu.act('enableControls', 1)
+    expect(show).not.toHaveBeenCalled()
+    show.mockResolvedValueOnce({ response: 1 })
+    await menu.act('enableControls', 0)
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ buttons: ['Allow controls', 'Cancel'], defaultId: 1, cancelId: 1 }))
+    expect(set).not.toHaveBeenCalled()
+    show.mockResolvedValueOnce({ response: 0 })
+    await menu.act('enableControls', 0)
+    expect(set).toHaveBeenCalledWith(true)
+    await menu.act('disableControls', 0)
+    expect(set).toHaveBeenLastCalledWith(false)
+    expect(show).toHaveBeenCalledTimes(2)
+  } finally {
+    set.mockRestore()
+    state.mockRestore()
+    launch.mockRestore()
+  }
 })

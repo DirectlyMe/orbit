@@ -660,7 +660,8 @@ export function registerIpc(
   handle('orbit:mobile:act', (e, action: unknown, revision: unknown) => {
     const controller = mobileController(e)
     if (!controller) throw new Error('Orbit Mobile is unavailable in this build.')
-    if ((action !== 'pair' && action !== 'reconnect' && action !== 'cancel' && action !== 'revoke') ||
+    if ((action !== 'pair' && action !== 'reconnect' && action !== 'cancel' && action !== 'revoke' &&
+         action !== 'enableControls' && action !== 'disableControls') ||
         typeof revision !== 'number' || !Number.isSafeInteger(revision)) throw new Error('Invalid mobile action')
     return controller.act(action, revision)
   })

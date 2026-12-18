@@ -4,18 +4,21 @@ import { arrangeBoard, boardFamilies, childPinKey, sessionToOpen } from '../../s
 import { isRecord } from '../../shared/guards'
 import { defaultEffort, effectiveModelVisibility, effortsFor, listedModels, MODELS_SHOWN_KEY, parseShown, visibleChoice } from '../../shared/models'
 import { familyMembers, rowTitle } from '../../shared/outside'
+import { isActive, runWaitingReason } from '../../shared/status'
 import { isScratchName, SCRATCH } from '../../shared/thread'
 import { CLI_PROVIDERS, type Provider, type Run } from '../../shared/types'
-import { runRows } from '../outside/file'
+import { boardRunTitle, firstLine, runRows } from '../outside/file'
 import { heldOnBoard, startSession } from '../sessions'
 import { boardLayout } from '../store/board'
 import { stmt } from '../store/db'
 import { externalSessionsOfRuns } from '../store/external'
-import { getRun, listBoardRuns } from '../store/runs'
+import { getRun, listBoardRuns, listOpenPendingForRun, type BoardRun } from '../store/runs'
 import { getSetting } from '../store/settings'
+import { exploreLocked, exploreRequest, mobileExplore, mobileSearch, type MobileState } from './explore'
+import { excerpt, recordedText } from './exploreArtifacts'
 import { attachmentHashInput, mobileAttachmentSupport, mobileMessage } from './message'
 import { mobileTheme } from './theme'
-import { type MobileDeps, mobileRun, selected, targetOf } from './run'
+import { type MobileDeps, mobileHomeReceipt, mobileRun, selected, targetOf } from './run'
 
 const sections = { needs_you: 'Needs you', working: 'Working', recent: 'Recent · Idle', previous: 'Previous work' }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('base64url')
@@ -80,6 +83,30 @@ function eligible(deps: MobileDeps, folder?: string) {
   const sessions = externalSessionsOfRuns(db, ids)
   return listBoardRuns(db, ids).filter(({ run }) =>
     targetOf(run, true) && visible.has(run.provider) && !heldOnBoard(deps, run, sessions.get(run.id) ?? null))
+}
+
+function mobileState(run: Run, waiting: boolean): MobileState {
+  if (waiting) return 'needsYou'
+  if (isActive(run.status)) return 'working'
+  return run.status === 'failed' || run.status === 'interrupted' ? 'failed' : 'idle'
+}
+
+export function mobileSummary(deps: MobileDeps) {
+  return eligible(deps).map(({ run, waitingReason }) => ({
+    session: cardId(run), state: mobileState(run, !!waitingReason),
+  }))
+}
+
+function searchSessions(entries: BoardRun[]) {
+  return entries.map(({ run, instruction, waitingReason }) => {
+    const scratch = isScratchName(basename(run.folder))
+    return {
+      id: run.id, session: cardId(run), project: digest(scratch ? SCRATCH : run.folder),
+      title: excerpt(recordedText(boardRunTitle(run, firstLine(instruction))), 160),
+      folder: scratch ? 'Scratch' : excerpt(basename(run.folder), 100),
+      state: mobileState(run, !!waitingReason),
+    }
+  })
 }
 
 function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false) {
@@ -191,6 +218,24 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
   return async (sender: string, raw: unknown) => {
     if (!active() || sender !== peer || !isRecord(raw)) return denied
     const { action, session, id } = raw
+    if (action === 'search' || action === 'explore') {
+      if (!exploreRequest(raw) || (action === 'search' ? session !== undefined : typeof session !== 'string')) return denied
+      if (!deps.interactive?.()) return exploreLocked
+      if (!active()) return denied
+      let response
+      if (action === 'search') {
+        response = mobileSearch(deps, searchSessions(eligible(deps)), raw)
+      } else {
+        const card = session as string
+        const run = getRun(deps.db, card.split(':')[0]!)
+        const target = run && targetOf(run, true)
+        if (!run || !target || cardId(run) !== card || !selected(deps, target, run, true)) return unavailable
+        const waiting = runWaitingReason(run, listOpenPendingForRun(deps.db, run.id).map(request => request.kind))
+        response = mobileExplore(deps, run, card, mobileState(run, !!waiting), raw)
+      }
+      const interactive = deps.interactive?.()
+      return !active() ? denied : interactive ? response : exploreLocked
+    }
     if (session === undefined) {
       if (action === 'read') return board(deps, raw.offset, raw.trackBoard === true)
       if (typeof id !== 'string' || !id || id.length > 80) return denied
@@ -199,6 +244,7 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
       return denied
     }
     if (typeof session !== 'string') return denied
+    if (action === 'receipt') return mobileHomeReceipt(deps.db, session, id)
     const run = getRun(deps.db, session.split(':')[0]!)
     const target = run && targetOf(run, true)
     if (!target || !run || cardId(run) !== session || !selected(deps, target, run, true)) return unavailable

@@ -1451,7 +1451,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         if (revision !== mobile.revision) return
         const state = action === 'pair' ? 'pairing' : action === 'reconnect' ? 'restoring'
           : action === 'cancel' && mobile.state === 'restoring' ? 'offline' : 'off'
-        mobile = { state, revision: revision + 1 }
+        mobile = action === 'enableControls' || action === 'disableControls'
+          ? { ...mobile, interactive: action === 'enableControls', revision: revision + 1 }
+          : { state, revision: revision + 1 }
         emit({ kind: 'mobile' })
       },
     },

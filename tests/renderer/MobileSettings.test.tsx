@@ -30,3 +30,14 @@ it('explains a build without helpers and offers no inoperative buttons', async (
   expect(await screen.findByText('Pairing unavailable')).toBeInTheDocument()
   expect(screen.queryByRole('button')).toBeNull()
 })
+
+it('offers expanded controls only for Home and lets the user turn them back off', async () => {
+  const view = render(<MobileSettings bridge={createFixtureBridge({ mobile: 'session' })} />)
+  await button('Revoke access')
+  expect(screen.queryByRole('button', { name: 'Enable controls' })).toBeNull()
+  view.unmount()
+  render(<MobileSettings bridge={createFixtureBridge({ mobile: 'home' })} />)
+  fireEvent.click(await button('Enable controls'))
+  fireEvent.click(await button('Disable controls'))
+  expect(await button('Enable controls')).toBeEnabled()
+})

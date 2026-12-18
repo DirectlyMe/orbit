@@ -20,7 +20,7 @@ import { usableExtraFolders, validateExtraFolders } from './extraFolders'
 import { FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { markRecorded } from './attachments'
 import { discardKeeper, listKeepers } from './keeper/client'
-import { assertNotStopped, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError, type DeliveryGuard } from './providers/types'
+import { assertNotStopped, HISTORY_READ_TIMEOUT_MS, OLD_WATCHER_STOP_MS, ProcessAwayError, processAwayMessage, providerStartingMessage, QUIT_MS, RequestChangedError, RequestGoneError, STOP_UNDER_WAY, StoppedBeforeSendError, WriterHeldError, type DeliveryGuard } from './providers/types'
 import type { NormalizedEvent, ProviderAdapter, ProviderHistory, RequestAnswer, RunConfig, StopOutcome, TerminalLaunch } from './providers/types'
 import { applyRecord, UNKNOWN_HOLD, type OrbitHold } from './outside/observe'
 import { connectedWithin, readHistoryCapped, reconcileRun, type Reconciled } from './recovery'
@@ -249,6 +249,9 @@ const stopOutcome = (r: StopOutcome | string | void): StopOutcome => (typeof r =
 
 /** A stored user message event. */
 type UserEvent = Extract<NormalizedEvent, { type: 'message' }>
+
+type StopGuard = { turnId: string; current(): boolean }
+class StaleStopError extends Error {}
 const isUserEvent = (e: NormalizedEvent): e is UserEvent => e.type === 'message' && e.role === 'user'
 
 /**
@@ -1881,6 +1884,11 @@ export class RunSupervisor {
     } catch (err) {
       // A replacement request may already have reopened this row while the keeper replied.
       if (guard && getPending(this.db, pendingId)?.state === 'open') return { ok: false, reason: 'expired' }
+      if (guard && err instanceof RequestChangedError) {
+        reopenPending(this.db, pendingId)
+        this.broadcast()
+        return { ok: false, reason: 'expired' }
+      }
       // The provider closed the request itself: it can never be answered, so offering it again would only fail.
       if (err instanceof RequestGoneError) {
         expirePendingById(this.db, pendingId)
@@ -1900,6 +1908,28 @@ export class RunSupervisor {
    * waits for the turn that cancels it), and no message is sent to the run meanwhile (continueRun refuses).
    */
   interrupt(runId: string): Promise<void> {
+    return this.requestStop(runId)
+  }
+
+  currentStopTurn(runId: string, nativeRef: string): string | undefined {
+    const run = getRun(this.db, runId)
+    if (!run || run.nativeRef !== nativeRef) return
+    const adapter = this.adapters[run.provider]
+    if (adapter.interruptCurrentTurn) return adapter.currentStopTurn?.(runId, nativeRef)
+  }
+
+  async interruptCurrentTurn(runId: string, turnId: string, current: () => boolean): Promise<boolean> {
+    if (this.outbox.stopOf(runId) || !current()) return false
+    try {
+      await this.requestStop(runId, { turnId, current })
+      return true
+    } catch (err) {
+      if (err instanceof StaleStopError) return false
+      throw err
+    }
+  }
+
+  private requestStop(runId: string, guard?: StopGuard): Promise<void> {
     const under = this.outbox.stopOf(runId)
     if (under) return under
     // The TUI in Orbit's terminal is the session's writer: a Stop's cancel child would write beside it. Stop it there.
@@ -1907,7 +1937,7 @@ export class RunSupervisor {
     // The gate closes before anything else runs, aborting every send on its way to the run (Outbox.closeGate). stopRun
     // opens it once its interrupt settles; this covers a Stop that ends before it gets that far.
     const stop: Promise<void> = Promise.resolve()
-      .then(() => this.stopRun(runId, stop))
+      .then(() => this.stopRun(runId, stop, guard))
       .then(
         () => this.outbox.openGate(runId, stop),
         (err: unknown) => {
@@ -1921,8 +1951,9 @@ export class RunSupervisor {
     return stop
   }
 
-  private async stopRun(runId: string, stop: Promise<void>): Promise<void> {
+  private async stopRun(runId: string, stop: Promise<void>, guard?: StopGuard): Promise<void> {
     const run = this.requireRun(runId)
+    if (guard && !guard.current()) throw new StaleStopError()
     // A loop its record shows scheduled is Stop's to cancel whatever became of the run (it fires on in its process, and a
     // resumed session restores it), and so is what an earlier Stop could not confirm stopped (Run.stopUnfinished: a loop
     // or a goal still there). Otherwise there is nothing to interrupt on a run that already ended, and failed or
@@ -1945,6 +1976,7 @@ export class RunSupervisor {
     } catch (err) {
       throw failed(err)
     }
+    if (guard) return this.stopCurrentTurn(runId, stop, guard)
     // Stopping shows while the adapter works: a Claude run with a loop waits for the turn that cancels it.
     setRunStopping(this.db, runId, true)
     this.broadcast()
@@ -1968,6 +2000,44 @@ export class RunSupervisor {
     }
     this.announce(turnEnd)
     this.dropWaiting(runId)
+  }
+
+  private async stopCurrentTurn(runId: string, stop: Promise<void>, guard: StopGuard): Promise<void> {
+    const run = this.requireRun(runId)
+    const adapter = this.adapters[run.provider]
+    const live = () => !!run.nativeRef && guard.current() &&
+      adapter.currentStopTurn?.(runId, run.nativeRef) === guard.turnId
+    if (!run.nativeRef || !live() || !adapter.interruptCurrentTurn) throw new StaleStopError()
+    const lastStart = () => stmt(this.db, `SELECT max(seq) AS seq FROM events WHERE run_id = ? AND type = 'turn.started'
+      AND json_extract(payload, '$.historical') IS NULL`).get(runId)?.seq
+    let marked = false
+    let succeeded = false
+    let start: ReturnType<typeof lastStart>
+    try {
+      const stopping = adapter.interruptCurrentTurn(runId, run.nativeRef, guard.turnId, () => {
+        if (!live()) throw new StaleStopError()
+        start = lastStart()
+        setRunStopping(this.db, runId, true)
+        marked = true
+      })
+      if (marked) {
+        this.broadcast()
+        this.notify('onThreadChanged', run)
+      }
+      if (!await stopping) throw new StaleStopError()
+      succeeded = true
+    } finally {
+      if (marked) {
+        const same = succeeded && lastStart() === start
+        if (succeeded) this.outbox.openGate(runId, stop)
+        const running = same && this.requireRun(runId).status === 'running'
+        this.announce(this.endStop(runId, false, false, running ? {} : undefined))
+        this.broadcast()
+        this.notify('onThreadChanged', run)
+        if (same) this.dropWaiting(runId)
+        else if (succeeded) this.releaseIfIdle(runId)
+      }
+    }
   }
 
   /**

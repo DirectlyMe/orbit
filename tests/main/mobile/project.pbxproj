@@ -14,7 +14,7 @@
       preferredProjectObjectVersion = 77;
       projectDirPath = "";
       projectRoot = "";
-      targets = (100000000000000000000004);
+      targets = (100000000000000000000004, 200000000000000000000001);
     };
     100000000000000000000002 = {
       isa = XCConfigurationList;
@@ -23,15 +23,15 @@
     };
     100000000000000000000003 = {
       isa = PBXGroup;
-      children = (100000000000000000000006, 100000000000000000000007);
+      children = (100000000000000000000006, 100000000000000000000007, 200000000000000000000002, 200000000000000000000003);
       sourceTree = "<group>";
     };
     100000000000000000000004 = {
       isa = PBXNativeTarget;
       buildConfigurationList = 100000000000000000000008;
-      buildPhases = (100000000000000000000009, 100000000000000000000011);
+      buildPhases = (100000000000000000000009, 100000000000000000000011, 200000000000000000000004);
       buildRules = ();
-      dependencies = ();
+      dependencies = (200000000000000000000005);
       fileSystemSynchronizedGroups = (100000000000000000000006);
       name = OrbitMobile;
       productName = OrbitMobile;
@@ -86,6 +86,9 @@
         CURRENT_PROJECT_VERSION = 1;
         GENERATE_INFOPLIST_FILE = YES;
         INFOPLIST_KEY_CFBundleDisplayName = "Orbit Mobile";
+        INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(ORBIT_PUSH_FLAGS)";
+        CODE_SIGN_ENTITLEMENTS = "$(ORBIT_PUSH_ENTITLEMENTS)";
         INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing code displayed on your Mac.";
         INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your Mac session and confirm command decisions.";
         INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to Orbit on your Mac over Wi-Fi.";
@@ -98,6 +101,75 @@
         SUPPORTED_PLATFORMS = iphoneos;
         SUPPORTS_MACCATALYST = NO;
         SWIFT_INCLUDE_PATHS = "\"$(PROJECT_DIR)/include\"";
+        TARGETED_DEVICE_FAMILY = 1;
+      };
+    };
+    200000000000000000000001 = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = 200000000000000000000006;
+      buildPhases = (200000000000000000000007);
+      buildRules = ();
+      dependencies = ();
+      fileSystemSynchronizedGroups = (200000000000000000000002);
+      name = OrbitActivity;
+      productName = OrbitActivity;
+      productReference = 200000000000000000000003;
+      productType = "com.apple.product-type.app-extension";
+    };
+    200000000000000000000002 = {
+      isa = PBXFileSystemSynchronizedRootGroup;
+      path = Widget;
+      sourceTree = "<group>";
+    };
+    200000000000000000000003 = {
+      isa = PBXFileReference;
+      explicitFileType = "wrapper.app-extension";
+      path = OrbitActivity.appex;
+      sourceTree = BUILT_PRODUCTS_DIR;
+    };
+    200000000000000000000004 = {
+      isa = PBXCopyFilesBuildPhase;
+      buildActionMask = 2147483647;
+      dstPath = "";
+      dstSubfolderSpec = 13;
+      files = (200000000000000000000008);
+      name = "Embed App Extensions";
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+    200000000000000000000005 = {
+      isa = PBXTargetDependency;
+      target = 200000000000000000000001;
+    };
+    200000000000000000000006 = {
+      isa = XCConfigurationList;
+      buildConfigurations = (200000000000000000000009);
+      defaultConfigurationName = Debug;
+    };
+    200000000000000000000007 = {
+      isa = PBXSourcesBuildPhase;
+      buildActionMask = 2147483647;
+      files = ();
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+    200000000000000000000008 = {
+      isa = PBXBuildFile;
+      fileRef = 200000000000000000000003;
+      settings = { ATTRIBUTES = (RemoveHeadersOnCopy); };
+    };
+    200000000000000000000009 = {
+      isa = XCBuildConfiguration;
+      name = Debug;
+      buildSettings = {
+        CODE_SIGN_STYLE = Automatic;
+        CURRENT_PROJECT_VERSION = 1;
+        GENERATE_INFOPLIST_FILE = YES;
+        INFOPLIST_FILE = "Widget-Info.plist";
+        APPLICATION_EXTENSION_API_ONLY = YES;
+        MARKETING_VERSION = 0.1;
+        PRODUCT_BUNDLE_IDENTIFIER = com.jinkxed.orbit.mobile.pilot.activity;
+        PRODUCT_NAME = OrbitActivity;
+        SKIP_INSTALL = YES;
+        SUPPORTED_PLATFORMS = iphoneos;
         TARGETED_DEVICE_FAMILY = 1;
       };
     };

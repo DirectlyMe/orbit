@@ -236,7 +236,15 @@ it.each(['restart', 'close', 'window', 'home'] as const)('persists only a confir
   const reply = home ? { ...h.reply, session: page.cards[0].session } : h.reply
   live.request(reply)
   expect(JSON.parse(await live.receive()).status).toBe('accepted')
+  expect(first.interactive).toBe(false)
+  await first.setControls(true)
+  expect(first.interactive).toBe(home)
+  if (home) {
+    live.request({ action: 'summary' })
+    expect(JSON.parse(await live.receive()).status).toBe('ok')
+  }
   first.stop()
+  expect(first.interactive).toBe(false)
   const cancelled = connect()
   changed.mockClear()
   cancelled.start()
@@ -251,6 +259,9 @@ it.each(['restart', 'close', 'window', 'home'] as const)('persists only a confir
   expect(JSON.parse(await restored.receive()).status).toBe('accepted')
   expect(restored.start).toHaveBeenCalledWith('peer', { secret: 'private' })
   expect(h.agent.callsOf('send')).toHaveLength(1)
+  expect(next.interactive).toBe(home)
+  await next.setControls(false)
+  expect(next.interactive).toBe(false)
   next.revoke()
   expect(connect().state).toBe('off')
   expect(h.deps.db.prepare('SELECT * FROM mobile_receipts').all()).toEqual([])

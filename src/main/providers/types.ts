@@ -310,6 +310,9 @@ export interface ProviderAdapter {
    * for the run.
    */
   interrupt(runId: string, loopCfg?: RunConfig & { nativeRef: string }): Promise<StopOutcome | string | void>
+  /** A turn the adapter can interrupt without sending a Stop to a successor. */
+  currentStopTurn?(runId: string, nativeRef: string): string | undefined
+  interruptCurrentTurn?(runId: string, nativeRef: string, turnId: string, beforeWrite: () => void): Promise<boolean>
   /** Answers an open request. */
   answer(runId: string, providerRequestId: string, answer: RequestAnswer, generation?: string): Promise<void>
   stop(runId: string): Promise<void>
@@ -434,7 +437,11 @@ export interface ProviderAdapter {
  * can never be delivered, so the caller expires the request instead of offering it again.
  */
 export class RequestGoneError extends Error {
-  override readonly name = 'RequestGoneError'
+  override readonly name: string = 'RequestGoneError'
+}
+
+export class RequestChangedError extends RequestGoneError {
+  override readonly name = 'RequestChangedError'
 }
 
 /** How the Codex app-server refuses a thread another process (the Codex app) holds open. */

@@ -43,6 +43,9 @@ struct HomeBrowsing {
 struct MobileRoot: View {
     @Environment(\.orbitTheme) private var theme
     let device: Device
+    @Environment(\.scenePhase) private var phase
+    @State private var explore: ExploreRoute?
+    @Bindable private var alerts = OrbitAlerts.shared
     @State private var showingSettings = false
     @Binding var browsing: HomeBrowsing
     @Binding var colorTheme: String
@@ -57,7 +60,8 @@ struct MobileRoot: View {
                 pairing
             } else if device.mode == .home, device.threadID == nil, let home = device.home {
                 Board(device: device, page: home, search: $browsing.search, position: $browsing.position,
-                      collapsed: $browsing.collapsed, expandedFamilies: $browsing.expandedFamilies) {
+                      collapsed: $browsing.collapsed, expandedFamilies: $browsing.expandedFamilies,
+                      showHistory: { explore = $0 }) {
                     showingSettings = true
                 }
             } else {
@@ -72,6 +76,14 @@ struct MobileRoot: View {
                         Text("Orbit").font(.headline)
                     }
                     Spacer()
+                    if let id = device.threadID, device.session.page != nil {
+                        Button {
+                            explore = ExploreRoute(session: id)
+                        } label: {
+                            Image(systemName: "list.bullet.rectangle")
+                                .font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("Session details")
+                    }
                     settingsButton
                 }.padding(.horizontal)
                 if device.session.page == nil {
@@ -87,6 +99,14 @@ struct MobileRoot: View {
         .foregroundStyle(theme.primary)
         .background(theme.canvas.ignoresSafeArea())
         .tint(theme.accent)
+        .alert("This session is no longer available.", isPresented: $alerts.unavailable) {
+            Button("OK", role: .cancel) {}
+        }
+        .sheet(item: $explore) { target in
+            ExploreThread(device: device, route: target)
+        }
+        .onChange(of: phase) { _, phase in if phase != .active { explore = nil } }
+        .onChange(of: device.online) { _, online in if !online { explore = nil } }
         .sheet(isPresented: $showingSettings) {
             MobileSettings(device: device, colorTheme: $colorTheme) {
                 device.forget()
@@ -183,6 +203,7 @@ struct MobileRoot: View {
 private struct MobileSettings: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.orbitTheme) private var theme
+    @Bindable private var alerts = OrbitAlerts.shared
     @State private var confirmingForget = false
     let device: Device
     @Binding var colorTheme: String
@@ -210,6 +231,12 @@ private struct MobileSettings: View {
                         }
                     }.pickerStyle(.navigationLink).accessibilityIdentifier("settings.colorTheme")
                 }
+                if device.online && device.mode == .home {
+                    Section {
+                        Button("Notifications & Live Activity", systemImage: "bell") { alerts.showing = true }
+                            .accessibilityIdentifier("settings.updates")
+                    }
+                }
                 Section("Connection") {
                     LabeledContent("Status", value: connectionStatus)
                         .accessibilityIdentifier("settings.connectionStatus")
@@ -224,6 +251,9 @@ private struct MobileSettings: View {
             }
             .scrollContentBackground(.hidden)
             .background(theme.canvas)
+            .sheet(isPresented: $alerts.showing) {
+                AlertSettings(device: device, alerts: alerts)
+            }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -270,6 +300,7 @@ private struct Board: View {
     @Binding var position: (id: Data, anchor: UnitPoint)?
     @Binding var collapsed: Set<String>
     @Binding var expandedFamilies: Set<Data>
+    let showHistory: (ExploreRoute) -> Void
     let showSettings: () -> Void
     @FocusState private var searching: Bool
     @FocusState private var editingStart: Bool
@@ -294,8 +325,13 @@ private struct Board: View {
         VStack(spacing: 0) {
             if showingSearch { searchField }
             ScrollViewReader { proxy in
-                cards.onAppear {
-                    if let position { proxy.scrollTo(position.id, anchor: position.anchor) }
+                if query.isEmpty {
+                    cards.onAppear {
+                        if let position { proxy.scrollTo(position.id, anchor: position.anchor) }
+                    }
+                } else {
+                    ExploreSearch(device: device, query: query, open: openSearchResult) { cards }
+                        .id(Data(query.utf8))
                 }
             }
             if !searching, let draft = device.startDraft {
@@ -490,10 +526,22 @@ private struct Board: View {
         }.buttonStyle(.plain).disabled(device.session.busy || device.pendingStart != nil)
     }
 
+    private func openSearchResult(_ id: String, anchor: String?, current: @escaping () -> Bool) {
+        let submitted = Data(query.utf8)
+        Task {
+            let valid = { !Task.isCancelled && Data(query.utf8) == submitted && current() }
+            guard valid() else { return }
+            await device.openThread(id, fromSearch: true, current: valid)
+            if valid(), let anchor, device.threadID.map({ Data($0.utf8) }) == Data(id.utf8), device.session.page != nil {
+                showHistory(ExploreRoute(session: id, anchor: anchor))
+            }
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.secondary).accessibilityHidden(true)
-            TextField("Search sessions", text: $search)
+            TextField("Search sessions, projects, messages", text: $search)
                 .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .submitLabel(.search).onSubmit { searching = false }
                 .onAppear { if searchOpen { searching = true } }

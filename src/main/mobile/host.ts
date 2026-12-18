@@ -3,12 +3,14 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { SafeStorage } from 'electron'
 import { stmt, transaction } from '../store/db'
+import { MobileAlerts } from './alerts'
+import { dropWaitingFollowUps } from './controls'
 import { enrollment } from './enrollment'
 import { mobileHome } from './home'
 import { mobileRun, selected, type MobileDeps, type Target } from './run'
 
 type Scope = Target | 'home'
-interface Grant { target: Scope; peer: string; identity: object }
+interface Grant { target: Scope; peer: string; identity: object; interactive?: boolean }
 type Vault = Pick<SafeStorage, 'encryptStringAsync' | 'decryptStringAsync' | 'isAsyncEncryptionAvailable'>
 
 export function mobilePipe(bin: string, pairing = false) {
@@ -59,7 +61,32 @@ export class MobileHost {
     return !!stmt(this.deps.db, 'SELECT 1 FROM mobile_grant').get()
   }
 
+  private alerts?: MobileAlerts
+  private grant?: Grant
+  get interactive() {
+    return this.connected && this.grant?.target === 'home' && this.grant.interactive === true
+  }
+
+  async setControls(enabled: boolean) {
+    const grant = this.grant
+    if (!this.connected || grant?.target !== 'home' || enabled === this.interactive) return
+    const updated = { ...grant, interactive: enabled }
+    const sealed = await this.vault.encryptStringAsync(JSON.stringify(updated))
+    if (this.grant !== grant) return
+    stmt(this.deps.db, 'UPDATE mobile_grant SET sealed=? WHERE id=1').run(sealed)
+    if (!enabled) {
+      this.alerts?.stop()
+      dropWaitingFollowUps(this.deps.db)
+    }
+    this.grant = updated
+    this.attempt++
+    this.changed()
+  }
+
   private disconnect() {
+    this.alerts?.stop()
+    this.alerts = undefined
+    this.grant = undefined
     this.close?.()
     this.close = undefined
     this.connected = false
@@ -112,12 +139,17 @@ export class MobileHost {
     this.changed()
 
     const serve = async (pipe: Pipe, grant: Grant, onRead?: () => Promise<void>) => {
-      const handle = grant.target === 'home' ? mobileHome(this.deps, grant.peer, active) : mobileRun(this.deps, grant.target, grant.peer, active)
+      this.grant = grant
+      const deps = { ...this.deps, interactive: () => active() && this.interactive, controlRevision: () => this.revision }
+      const alerts = this.alerts = grant.target === 'home' ? new MobileAlerts(deps, grant.peer) : undefined
+      const handle = grant.target === 'home' ? mobileHome(deps, grant.peer, active) : mobileRun(this.deps, grant.target, grant.peer, active)
       for await (const line of pipe.lines) {
         if (!active()) return
         const { peer, request } = JSON.parse(line)
         if (onRead && request?.action !== 'read') { pipe.send('{"status":"denied"}'); continue }
-        const result = await handle(peer, request)
+        const result = alerts && ['summary', 'subscribe', 'unsubscribe'].includes(request?.action)
+          ? alerts.request(peer, request)
+          : await handle(peer, request)
         if (!active()) return
         if (onRead && result.status === 'ok') {
           await onRead()
