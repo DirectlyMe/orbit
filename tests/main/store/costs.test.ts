@@ -160,6 +160,11 @@ describe('sessionsWithSubagents', () => {
     expect(sessionsWithSubagents(db).has(`claude:${REF}`)).toBe(false)
   })
 
+  it("marks no session by a folder named subagents above its own record", () => {
+    setScan(db, 'usage_scans', 'claude', REF, '/Volumes/x/subagents/claude/projects/-p/own.jsonl', 10, NOW)
+    expect(sessionsWithSubagents(db).size).toBe(0)
+  })
+
   it("leaves out Codex, whose child records include its own reviews and compactions", () => {
     setScan(db, 'usage_scans', 'codex', REF, '/sessions/rollout-own.jsonl', 10, NOW)
     setScan(db, 'usage_scans', 'codex', REF, '/sessions/rollout-child.jsonl', 10, NOW)

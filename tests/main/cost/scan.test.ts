@@ -358,6 +358,22 @@ describe('board rows', () => {
     expect(rowOf()?.cost).toEqual(cost)
   })
 
+  it("carry the subagents mark on a run's row by its session, and none on a run with no session yet", async () => {
+    const ref = '00000000-0000-4000-8000-0000000000fe'
+    const run = createRun(db, { instruction: 'Run the gate', provider: 'claude', model: 'm', effort: null, permissionProfile: 'auto', folder: root })
+    const fresh = createRun(db, { instruction: 'Tidy it', provider: 'claude', model: 'm', effort: null, permissionProfile: 'auto', folder: root })
+    db.prepare('UPDATE runs SET native_ref = ?, last_event_at = ?, started_at = ? WHERE id = ?').run(ref, NOW - 1_000, NOW - 1_000, run.id)
+    const path = join(root, `${ref}.jsonl`)
+    writeFileSync(path, message(1, 1_000, 100))
+    mkdirSync(join(root, ref, 'subagents'), { recursive: true })
+    writeFileSync(join(root, ref, 'subagents', 'agent-a1.jsonl'), message(2, 20, 2))
+    const paths = new Map([[ref, path]])
+    await scanSessionUsage(db, recordSources(paths, { subRecords: subagentRecords }), { now: () => NOW })
+    const rows = runRows(db, root, recordSources(paths))
+    expect(rows.find((r) => r.id === run.id)?.subagents).toBe(true)
+    expect(rows.find((r) => r.id === fresh.id)?.subagents).toBeUndefined()
+  })
+
   it("carry a run's cost by its session", async () => {
     const paths = new Map<string, string>()
     const ref = '00000000-0000-4000-8000-0000000000ff'

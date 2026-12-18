@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { errorMessage } from '../../../shared/errors'
-import { CLAUDE_SUBAGENT_PATH_PART } from '../../../shared/subagents'
+import { isClaudeSubagentRecord } from '../../../shared/subagents'
 import type { Provider } from '../../../shared/types'
 import type { ReaderState } from '../../cost/parse'
 import { transaction } from '../../store/db'
@@ -356,14 +356,17 @@ export async function scanRecords<T>(db: DatabaseSync, sources: SessionSource[],
 const readAgain = (scans: Iterable<Scan>): boolean => [...scans].some(leftToReadAgain)
 
 /** Any of these paths is a Claude subagent's record (sessionsWithSubagents). */
-const anySubagent = (paths: Iterable<string>): boolean => [...paths].some((p) => p.includes(CLAUDE_SUBAGENT_PATH_PART))
+const anySubagent = (paths: Iterable<string>): boolean => [...paths].some(isClaudeSubagentRecord)
 
 /**
  * A usage scan that changed what a card shows whatever its usage did (costsBySession, sessionsWithSubagents): the
  * session's first (it had no scan before, so no cost: a session read through to nothing now has one), one that starts or
- * stops a record being read again (its cost so far, or its total), or its first subagent's record (a subagent that used
- * nothing yet still marks its card). `before`: its scans before this pass; `after`: those written now.
+ * stops a record being read again (its cost so far, or its total), or gains or loses its subagents' records (a subagent
+ * that used nothing yet still marks its card). `before`: its scans before this pass; `after`: those written now, none
+ * when its records could not be found (all kept as they were, subagents' included).
  */
 const costShown = (table: ScanTable, before: ReadonlyMap<string, Scan>, after: Scan[]): boolean =>
   table === 'usage_scans' &&
-  (before.size === 0 || readAgain(before.values()) !== readAgain(after) || anySubagent(before.keys()) !== anySubagent(after.map((s) => s.path)))
+  (before.size === 0 ||
+    readAgain(before.values()) !== readAgain(after) ||
+    (after.length > 0 && anySubagent(before.keys()) !== anySubagent(after.map((s) => s.path))))

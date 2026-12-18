@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { sessionRefKey } from '../../shared/board'
 import type { SessionCost } from '../../shared/cost'
-import { CLAUDE_SUBAGENT_PATH_PART } from '../../shared/subagents'
+import { CLAUDE_SUBAGENT_PATH_PARTS } from '../../shared/subagents'
 import type { CliProvider, Provider, Run } from '../../shared/types'
 import { sessionCost } from '../cost/prices'
 import { hasTokens, type Tokens, type UsageBucket } from '../cost/types'
@@ -12,7 +12,7 @@ import { groupBy, onRollback, stmt } from './db'
  * rows twice per broadcast, and pricing every session's buckets each time is waste while nothing was read.
  */
 const priced = new WeakMap<DatabaseSync, ReadonlyMap<string, SessionCost>>()
-/** Each database's sessions with subagents (sessionsWithSubagents), dropped with its priced costs. */
+/** Each database's sessions with subagents (sessionsWithSubagents), read and dropped with its priced costs. */
 const spawned = new WeakMap<DatabaseSync, ReadonlySet<string>>()
 
 /**
@@ -74,7 +74,14 @@ type UsageRow = Tokens & { provider: CliProvider; native_ref: string; model: str
 
 /** Every session a usage scan read, and whether any of its records is to be read again (scanned_at 0). */
 const SESSION_SCANS_OF = `SELECT provider, native_ref, max(scanned_at = 0) AS partial FROM usage_scans`
-const SESSION_SCANS = `${SESSION_SCANS_OF} GROUP BY provider, native_ref`
+/**
+ * Every session a usage scan read, as SESSION_SCANS_OF, and whether it is a Claude session one of whose records is a
+ * subagent's (CLAUDE_SUBAGENT_PATH_PARTS): Codex's
+ * usage scan lists every child thread (reviews, compactions) beside the sub-agents it spawned, so it is left out.
+ */
+const SESSION_SCANS_SPAWNED = `SELECT provider, native_ref, max(scanned_at = 0) AS partial,
+    max(provider = 'claude' AND (${CLAUDE_SUBAGENT_PATH_PARTS.map(() => 'instr(path, ?) > 0').join(' OR ')})) AS spawned
+  FROM usage_scans GROUP BY provider, native_ref`
 
 /**
  * Every session's cost at API list prices, keyed by sessionRefKey(provider, nativeRef): one for each session the usage
@@ -86,7 +93,8 @@ export function costsBySession(db: DatabaseSync): ReadonlyMap<string, SessionCos
   if (cached) return cached
   const rows = stmt(db, SESSION_USAGE).all() as unknown as UsageRow[]
   const bySession = groupBy(rows, (r) => sessionRefKey(r.provider, r.native_ref))
-  const scanned = stmt(db, SESSION_SCANS).all() as { provider: Provider; native_ref: string; partial: number }[]
+  const scanned = stmt(db, SESSION_SCANS_SPAWNED).all(...CLAUDE_SUBAGENT_PATH_PARTS) as { provider: Provider; native_ref: string; partial: number; spawned: number }[]
+  spawned.set(db, new Set(scanned.filter((s) => s.spawned === 1).map((s) => sessionRefKey(s.provider, s.native_ref))))
   const costs = new Map(
     scanned.map(({ provider, native_ref, partial }) => {
       const key = sessionRefKey(provider, native_ref)
@@ -100,19 +108,11 @@ export function costsBySession(db: DatabaseSync): ReadonlyMap<string, SessionCos
 
 /**
  * The Claude sessions that spawned subagents, keyed by sessionRefKey: those the usage scan found a subagent's record for
- * beside their own (CLAUDE_SUBAGENT_PATH_PART), so the board knows it with no read of its own. Codex is left out: its
- * usage scan lists every child thread (reviews, compactions) beside the sub-agents it spawned. Read once per change to
- * the usage scans, like costsBySession.
+ * beside their own, so the board knows it with no read of its own. Read with the costs (costsBySession), once per change.
  */
 export function sessionsWithSubagents(db: DatabaseSync): ReadonlySet<string> {
-  const cached = spawned.get(db)
-  if (cached) return cached
-  const rows = stmt(db, "SELECT DISTINCT native_ref FROM usage_scans WHERE provider = 'claude' AND instr(path, ?) > 0").all(CLAUDE_SUBAGENT_PATH_PART) as {
-    native_ref: string
-  }[]
-  const refs = new Set(rows.map((r) => sessionRefKey('claude', r.native_ref)))
-  spawned.set(db, refs)
-  return refs
+  if (!spawned.has(db)) costsBySession(db)
+  return spawned.get(db)!
 }
 
 /**
