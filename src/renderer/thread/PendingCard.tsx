@@ -82,7 +82,7 @@ function ApprovalBody({
           </Text>
         )}
         {view.sessionScope && (
-          // Outside the button: the design-system Button title-cases its label, and a grant must read exactly.
+          // Keep the exact scope of the grant visible separately from the action.
           <Text variant="body-sm" tone="secondary" className={styles.verbatim} data-testid="session-scope">
             For this session: {view.sessionScope}
           </Text>

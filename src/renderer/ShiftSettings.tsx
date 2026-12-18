@@ -79,7 +79,6 @@ export function ShiftSettings({ settings }: { settings: Settings }) {
                 options={MODEL_OPTIONS}
                 value={own ? OWN : SAME}
                 onValueChange={(next) => (next === SAME ? save({ model: null, effort: null }) : !own && pickModel(starting))}
-                size="xs"
                 hierarchy="secondary"
               />
               {own && (
@@ -99,7 +98,6 @@ export function ShiftSettings({ settings }: { settings: Settings }) {
               options={ON_OFF_OPTIONS}
               value={saved.keepAwake ? 'on' : 'off'}
               onValueChange={(next) => save({ keepAwake: next === 'on' })}
-              size="xs"
               hierarchy="secondary"
             />
           </div>

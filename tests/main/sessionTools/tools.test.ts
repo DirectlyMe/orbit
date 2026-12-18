@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -19,6 +19,7 @@ import { scanSessionUsage } from '../../../src/main/cost/scan'
 import { NO_TOKENS } from '../../../src/main/cost/types'
 import { addRecordUsage, costOfSession } from '../../../src/main/store/costs'
 import { type SessionRef, setScan } from '../../../src/main/store/scans'
+import { git } from '../git/repo'
 import { recordSources } from '../outside/fakeSources'
 import { openDb } from '../../../src/main/store/db'
 import { jobsText, markContinuedElsewhere, setOwnRecord, upsertExternalSession } from '../../../src/main/store/external'
@@ -335,6 +336,43 @@ describe('the folder a side session works in', () => {
     expect(runCount()).toBe(before)
     // Inside its folder, a Codex or Antigravity side session still goes.
     await expect(start(parent.id, { prompt: 'x', folder, provider })).resolves.toMatch(/^Started side session/)
+  })
+
+  it('an auto parent can delegate into a named worktree in its repo, but not protected folders around or inside it', async () => {
+    const parent = await session({ provider: 'codex', model: DEFAULT_MODEL.codex.model })
+    await git(folder, 'init', '-q', '-b', 'main')
+    await git(folder, 'commit', '--allow-empty', '-qm', 'Initial')
+    const trees = join(realpathSync(folder), '.claude', 'worktrees')
+    const tree = join(trees, 'feature')
+    await git(folder, 'worktree', 'add', '-q', '-b', 'topic', tree)
+    const inside = join(tree, 'src')
+    mkdirSync(inside, { recursive: true })
+    for (const target of [tree, inside]) {
+      await expect(start(parent.id, { prompt: 'x', folder: target })).resolves.toMatch(/^Started side session/)
+      expect(newestRun().folder).toBe(realpathSync(target))
+    }
+
+    const hooks = join(folder, '.git', 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    symlinkSync(hooks, join(tree, 'link'))
+    const copy = join(trees, 'copy')
+    mkdirSync(copy)
+    copyFileSync(join(tree, '.git'), join(copy, '.git'))
+    const before = runCount()
+    for (const target of [
+      trees, copy, join(trees, 'ordinary'), join(trees, '.git'), join(folder, '.claude', 'skills'),
+      join(folder, '.git', '.claude', 'worktrees', 'x'),
+      join(tree, '.claude'), join(tree, '.github'), hooks, join(tree, 'link'),
+    ]) {
+      mkdirSync(target, { recursive: true })
+      await expect(start(parent.id, { prompt: 'x', folder: target }), target).rejects.toThrow(/protected location/)
+    }
+    // A valid object store elsewhere passes the general liveness check, but doesn't belong to this repo.
+    const other = join(root, 'other.git')
+    mkdirSync(join(other, 'objects'), { recursive: true })
+    writeFileSync(join(folder, '.git', 'worktrees', 'feature', 'commondir'), other + '\n')
+    await expect(start(parent.id, { prompt: 'x', folder: tree })).rejects.toThrow(/protected location/)
+    expect(runCount()).toBe(before)
   })
 
   it('a Claude auto parent in a worktree (under .claude) may name its own folder or one inside it', async () => {

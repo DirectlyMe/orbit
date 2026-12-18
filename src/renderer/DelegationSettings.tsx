@@ -84,7 +84,7 @@ export function DelegationPanel({ settings }: { settings: OrbitBridge['settings'
         <div className={styles.row}>
           <Text variant="body-emphasis-sm">Allow cross-provider delegation</Text>
           <DropdownSelect
-            name="Cross-provider delegation" options={ON_OFF_OPTIONS} size="xs" hierarchy="secondary"
+            name="Cross-provider delegation" options={ON_OFF_OPTIONS} hierarchy="secondary"
             value={value.crossProvider ? 'on' : 'off'} onValueChange={(v) => save({ crossProvider: v === 'on' })}
           />
         </div>

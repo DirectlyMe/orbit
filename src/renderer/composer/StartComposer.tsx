@@ -31,7 +31,6 @@ import { PermissionPicker } from './PermissionPicker'
 import { EffortPicker } from './RunSettings'
 import { useShownChoice } from './send'
 import type { ComposerMode } from './SessionComposer'
-import shared from '../shared.module.css'
 import styles from './SessionComposer.module.css'
 
 export const FOLDER_KEY = 'composer.folder'
@@ -154,10 +153,10 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
               </Text>
               {/* Folder names read exactly as on disk. */}
               <HStack gap="gap-xs" align="center">
-                <Button hierarchy="secondary" size="xs" className={shared.verbatimControl} onClick={folderCheck.switchFolder} disabled={sending}>
+                <Button hierarchy="secondary" size="xs" onClick={folderCheck.switchFolder} disabled={sending}>
                   Start in {folderName(folderCheck.suggested)}
                 </Button>
-                <Button hierarchy="ghost" size="xs" className={shared.verbatimControl} onClick={folderCheck.keep} disabled={sending}>
+                <Button hierarchy="ghost" size="xs" onClick={folderCheck.keep} disabled={sending}>
                   Keep {folderName(picks.folder)}
                 </Button>
               </HStack>

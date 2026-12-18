@@ -247,7 +247,6 @@ export function RunMenu({
   items,
   disabled,
   look = PROMPT_BOX_LOOK,
-  className,
 }: {
   name: string
   shown: string
@@ -258,8 +257,6 @@ export function RunMenu({
   items: MenuItem[]
   disabled?: boolean
   look?: DropdownLook
-  /** On its root, around the trigger and the open list (shared.verbatimControl keeps names as written). */
-  className?: string
 }) {
   const { open, setOpen, close, rootRef, triggerRef } = useDropdown()
   const label = `${name}: ${shown}`
@@ -280,7 +277,7 @@ export function RunMenu({
   return (
     <div
       ref={rootRef}
-      className={className ? `${dialogStyles.menuRoot} ${className}` : dialogStyles.menuRoot}
+      className={dialogStyles.menuRoot}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >

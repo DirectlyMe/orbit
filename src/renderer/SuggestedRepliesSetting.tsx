@@ -24,7 +24,6 @@ export function SuggestedRepliesSetting({ settings }: { settings: OrbitBridge['s
       <SettingRow label={LABEL} hint={HINT}>
         {ready && (
           <Button
-            size="xs"
             role="switch"
             aria-label={LABEL}
             aria-checked={on}

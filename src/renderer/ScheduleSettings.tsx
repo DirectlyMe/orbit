@@ -38,7 +38,7 @@ export function DayToggles({ label, days, onChange }: { label: string; days: rea
       {DAY_SHORT.map((name, day) => {
         const on = days.includes(day)
         return (
-          <Button key={name} hierarchy={on ? 'primary' : 'secondary'} size="xs" aria-pressed={on} onClick={() => toggle(day)}>
+          <Button key={name} hierarchy={on ? 'primary' : 'secondary'} aria-pressed={on} onClick={() => toggle(day)}>
             {name}
           </Button>
         )
@@ -105,7 +105,6 @@ export function ScheduleSettings({ settings }: { settings: Settings }) {
           options={zoneOptions(saved.timeZone)}
           value={saved.timeZone}
           onValueChange={(timeZone) => timeZone !== saved.timeZone && save({ ...saved, timeZone })}
-          size="xs"
           hierarchy="secondary"
         />
       </SettingRow>

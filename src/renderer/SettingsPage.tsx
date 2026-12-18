@@ -226,7 +226,7 @@ export function SettingsPage({
     <div className={styles.page}>
       <div className={styles.frame}>
         <div className={styles.sidebar}>
-          <Button hierarchy="ghost" size="xs" startIcon={<ArrowLeft />} onClick={onBack} className={styles.back}>
+          <Button hierarchy="ghost" startIcon={<ArrowLeft />} onClick={onBack} className={styles.back}>
             Back
           </Button>
           <Text variant="body-title-lg" as="h1" className={styles.title}>

@@ -78,6 +78,7 @@ section:has(> .editor) {
 }
 
 .editor label,
+.executionField,
 .host {
   display: flex;
   flex-direction: column;
@@ -86,7 +87,8 @@ section:has(> .editor) {
 }
 
 .editor strong,
-.editor label {
+.editor label,
+.executionField {
   color: var(--fg-primary);
 }
 
@@ -154,21 +156,16 @@ section:has(> .editor) {
 
 .executionSettings {
   display: flex;
-  align-items: flex-end;
   flex-wrap: wrap;
-  gap: var(--gap-md);
-}
-.executionSettings > div,
-.executionSettings > span {
-  max-width: 100%;
-  margin-bottom: var(--gap-xs);
+  gap: var(--gap-lg);
+  align-items: flex-end;
 }
 
-.executionSettings button[aria-haspopup="listbox"] {
-  max-width: 100%;
+.executionField:first-child {
+  flex: 1 1 164px;
 }
 
-.executionSettings button[aria-haspopup="listbox"] > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.executionField button[aria-haspopup] {
+  width: 100%;
+  justify-content: space-between;
 }

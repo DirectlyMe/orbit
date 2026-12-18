@@ -43,7 +43,7 @@ import { trimmedText } from '../../shared/guards'
 import { assertNotStopped } from '../providers/types'
 import { assertFolder } from '../supervisor'
 import { type ScratchResult, inputPaths, prepareScratch, revision, scratchResult, verifyWorkspace, workspaceFor } from './scratch'
-import { checkWorktree } from './worktree'
+import { checkWorktree, isChildWorktree } from './worktree'
 
 /** The most side sessions one card may have running at once, at any depth: a session that starts more is refused. */
 export const MAX_LIVE_SIDE_SESSIONS = 8
@@ -251,8 +251,8 @@ async function childFolder(
     if (broad && FOLDER_FENCE[childProvider] && !FOLDER_FENCE[parent.provider]) {
       throw refuse(`${named} is the home folder or above it, and ${FOLDER_FENCE[childProvider]}.`)
     }
-    const rel = relative(root, target)
-    if (rel && isProtectedFolder(rel.split(sep))) throw refuse(protectedWhy(named))
+    const parts = relative(root, target).split(sep)
+    if (isProtectedFolder(parts) && !(await isChildWorktree(root, parts))) throw refuse(protectedWhy(named))
     return target
   }
   if (shift) throw new Error('Shift workers must use the shift workspace.')

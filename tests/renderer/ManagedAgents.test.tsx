@@ -150,6 +150,19 @@ function localExecution() {
   return { state, managed, ...mount(managed) }
 }
 
+it('keeps local execution actions and pickers at the schedule field size', async () => {
+  const { state, chatDraft } = localExecution()
+  state.binding = { ...CONFIG, token: 'scheduled', revision: 1, approved: true, enabled: true }
+  state.runId = 'active'
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  const panel = within(await screen.findByRole('region', { name: 'Local execution' }))
+  const field = await panel.findByLabelText('Schedule time')
+  const size = field.closest('[data-size]')?.getAttribute('data-size')
+  expect(size).toBe('sm')
+  for (const button of panel.getAllByRole('button')) expect(button).toHaveAttribute('data-size', size)
+})
+
 it('approves a saved revision, enables and pauses explicitly, and opens the real session', async () => {
   const { state, managed, chatDraft, refresh, openRun } = localExecution()
   await chatDraft(PLAN)

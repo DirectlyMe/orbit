@@ -80,12 +80,11 @@ export function ManagedAgents({
           !editing &&
           onNew && (
             <span className={styles.actions}>
-              <Button hierarchy="primary" size="xs" startIcon={<Plus />} disabled={busy} onClick={onNew}>
+              <Button hierarchy="primary" startIcon={<Plus />} disabled={busy} onClick={onNew}>
                 New agent
               </Button>
               <Button
                 hierarchy="ghost"
-                size="xs"
                 startIcon={<FileUp />}
                 disabled={busy}
                 onClick={() =>
@@ -216,7 +215,6 @@ function DraftEditor({
                     <Button
                       key={expect}
                       hierarchy="ghost"
-                      size="xs"
                       disabled={d.examples.length >= 8}
                       onClick={() => update({ ...d, examples: [...d.examples, { input: '', expect }] })}
                     >
@@ -237,7 +235,6 @@ function DraftEditor({
                       />
                       <Button
                         hierarchy="ghost"
-                        size="xs"
                         onClick={() => update({ ...d, examples: d.examples.filter((_, j) => i !== j) })}
                       >
                         Remove
@@ -253,7 +250,6 @@ function DraftEditor({
                 {model && d.examples.length > 0 && supported && (
                   <div className={styles.actions}>
                     <Button
-                      size="xs"
                       hierarchy="secondary"
                       disabled={!ready}
                       onClick={() =>
@@ -286,12 +282,11 @@ function DraftEditor({
               >
                 Save draft
               </Button>
-              <Button size="xs" hierarchy="ghost" onClick={() => (changed && !discard ? setDiscard(true) : close())}>
+              <Button hierarchy="ghost" onClick={() => (changed && !discard ? setDiscard(true) : close())}>
                 {discard ? 'Discard changes' : changed ? 'Cancel' : 'Close'}
               </Button>
               {d.schemaVersion === 1 && (
                 <Button
-                  size="xs"
                   hierarchy="secondary"
                   disabled={!ready}
                   onClick={() =>
@@ -304,13 +299,12 @@ function DraftEditor({
                   Compare hosts
                 </Button>
               )}
-              <Button size="xs" hierarchy="ghost" disabled={!ready} onClick={() => show('export')}>
+              <Button hierarchy="ghost" disabled={!ready} onClick={() => show('export')}>
                 Export
               </Button>
               {current && (
                 <>
                   <Button
-                    size="xs"
                     hierarchy="ghost"
                     onClick={() =>
                       void run(async () => {
@@ -322,7 +316,6 @@ function DraftEditor({
                     History
                   </Button>
                   <Button
-                    size="xs"
                     hierarchy="ghost"
                     disabled={!ready}
                     onClick={() =>
@@ -334,7 +327,7 @@ function DraftEditor({
                   >
                     Duplicate
                   </Button>
-                  <Button className={styles.forget} size="xs" hierarchy="ghost" onClick={() => show('remove')}>
+                  <Button className={styles.forget} hierarchy="ghost" onClick={() => show('remove')}>
                     Forget…
                   </Button>
                 </>
@@ -348,7 +341,7 @@ function DraftEditor({
       ) : (
         <div className={styles.draft}>
           <div className={styles.actions}>
-            <Button hierarchy="secondary" size="xs" onClick={() => show('edit')}>
+            <Button hierarchy="secondary" onClick={() => show('edit')}>
               Back to draft
             </Button>
             <strong>{d.name}</strong>
@@ -362,7 +355,6 @@ function DraftEditor({
               </span>
               <pre>{JSON.stringify(d, null, 2)}</pre>
               <Button
-                size="xs"
                 onClick={() =>
                   void run(async () => {
                     if (await api.exportFile(d)) show('edit')
@@ -381,7 +373,6 @@ function DraftEditor({
                 </summary>
                 <pre>{JSON.stringify(h.definition, null, 2)}</pre>
                 <Button
-                  size="xs"
                   hierarchy="secondary"
                   onClick={() => {
                     update(h.definition)
@@ -398,7 +389,6 @@ function DraftEditor({
                 Forget all local revisions? This removes the local schedule. An existing session stays in Orbit.
               </span>
               <Button
-                size="xs"
                 hierarchy="destructive"
                 onClick={() =>
                   void run(async () => {
@@ -447,7 +437,7 @@ function HostComparison({ api, d, run }: { api: PortableBridge; d: AgentDefiniti
           {hostChecks(d, host).map((issue) => (
             <div key={issue}>{issue}</div>
           ))}
-          <Button hierarchy="secondary" size="xs" endIcon={<ArrowUpRight />} onClick={() => void run(() => api.openHost(host))}>
+          <Button hierarchy="secondary" endIcon={<ArrowUpRight />} onClick={() => void run(() => api.openHost(host))}>
             Open {HOSTS[host]}
           </Button>
         </div>
@@ -476,7 +466,6 @@ function HostComparison({ api, d, run }: { api: PortableBridge; d: AgentDefiniti
               <strong>Review before copying. Remove any requests to post, change data or remember prior runs.</strong>
               <pre>{text}</pre>
               <Button
-                size="xs"
                 onClick={() =>
                   void run(async () => {
                     await navigator.clipboard.writeText(text)

@@ -54,7 +54,7 @@ export function ManagedRunControls({
       </strong>
       {state && <>
         <div className={styles.actions}>
-          <Button hierarchy="secondary" size="xs" startIcon={<FolderOpen />} disabled={settings.busy} onClick={() => void settings.run(async () => {
+          <Button hierarchy="secondary" startIcon={<FolderOpen />} disabled={settings.busy} onClick={() => void settings.run(async () => {
             const path = await api.chooseFolder()
             if (path) edit({ folder: path })
           })}>
@@ -63,39 +63,45 @@ export function ManagedRunControls({
           <span>{folder || 'Choose where the agent will work'}</span>
         </div>
         <div className={styles.executionSettings}>
-          <DropdownSelect
-            name="Provider and model"
-            options={options}
-            value={model}
-            onValueChange={(value) => edit({ model: value })}
-            hierarchy="secondary"
-            size="xs"
-            disabled={!state.models.length || settings.busy}
-          />
-          <label>
-            Schedule time
-            <Input type="time" value={time} onChange={(e) => edit({ time: e.target.value })} disabled={settings.busy} />
-          </label>
-          <DropdownSelect
-            name="Repeat"
-            options={[{ value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }]}
-            value={cadence}
-            onValueChange={(value) => edit({ cadence: value === 'weekdays' ? 'weekdays' : 'daily' })}
-            hierarchy="secondary"
-            size="xs"
-            disabled={settings.busy}
-          />
-          <span>{state.timeZone}</span>
+          <div className={styles.executionField}>
+            Model
+            <DropdownSelect
+              name="Provider and model"
+              options={options}
+              value={model}
+              onValueChange={(value) => edit({ model: value })}
+              hierarchy="secondary"
+              disabled={!state.models.length || settings.busy}
+            />
+          </div>
+          <div className={styles.executionSettings}>
+            <label>
+              Schedule time
+              <Input type="time" value={time} onChange={(e) => edit({ time: e.target.value })} disabled={settings.busy} />
+            </label>
+            <div className={styles.executionField}>
+              Repeat
+              <DropdownSelect
+                name="Repeat"
+                options={[{ value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }]}
+                value={cadence}
+                onValueChange={(value) => edit({ cadence: value === 'weekdays' ? 'weekdays' : 'daily' })}
+                hierarchy="secondary"
+                disabled={settings.busy}
+              />
+            </div>
+          </div>
         </div>
+        <span>{state.timeZone}</span>
         <Text variant="body-sm" tone="tertiary">
           Uses Auto permissions. Scheduled checks run while Orbit is open, with one catch-up on a scheduled day.
         </Text>
         {changed && <span>Save your draft changes before approving this revision. {saved?.enabled && 'The approved revision remains scheduled until you save or pause.'}</span>}
-        {formStale && <span>Run settings changed while you were editing. <Button hierarchy="ghost" size="xs" onClick={() => setForm(undefined)}>Reload settings</Button></span>}
+        {formStale && <span>Run settings changed while you were editing. <Button hierarchy="ghost" onClick={() => setForm(undefined)}>Reload settings</Button></span>}
         {dirty && state.runId && (model !== savedModel || folder !== saved?.folder) && <span>Changing the folder or model starts a new session on the next run.</span>}
         <div className={styles.actions}>
           {(!saved || stale || dirty) && (
-            <Button size="xs" hierarchy="secondary" disabled={changed || !selected || !folder || settings.busy || formStale || !!readError}
+            <Button hierarchy="secondary" disabled={changed || !selected || !folder || settings.busy || formStale || !!readError}
               onClick={() => selected && void settings.run(async () => {
                 await api.configure(ref, token, { folder, provider: selected.provider, model: selected.id, time: time || null, cadence })
                 setForm(undefined)
@@ -104,15 +110,15 @@ export function ManagedRunControls({
             </Button>
           )}
           {saved?.enabled && (
-            <Button size="xs" hierarchy="secondary" disabled={settings.busy}
+            <Button hierarchy="secondary" disabled={settings.busy}
               onClick={() => void settings.run(() => api.schedule(ref, saved.token, false))}>Pause schedule</Button>
           )}
           {saved && !saved.enabled && saved.time && (
-            <Button size="xs" hierarchy="secondary" disabled={!ready || settings.busy || !selected}
+            <Button hierarchy="secondary" disabled={!ready || settings.busy || !selected}
               onClick={() => void settings.run(() => api.schedule(ref, saved.token, true))}>Enable schedule</Button>
           )}
           {saved && (
-            <Button size="xs" disabled={!ready || !state.canRun || settings.busy || launch.busy}
+            <Button disabled={!ready || !state.canRun || settings.busy || launch.busy}
               onClick={() => void launch.run(() => api.runNow(ref, saved.token))}>Run now</Button>
           )}
         </div>
@@ -127,9 +133,9 @@ export function ManagedRunControls({
         </div>
         {state.runId && (
           <div className={styles.actions}>
-            {openRun && <Button size="xs" hierarchy="ghost" endIcon={<ArrowUpRight />} onClick={() => openRun(state.runId!)}>Open session</Button>}
+            {openRun && <Button hierarchy="ghost" endIcon={<ArrowUpRight />} onClick={() => openRun(state.runId!)}>Open session</Button>}
             {saved && !stale && (
-              <Button size="xs" hierarchy="ghost" disabled={state.busy || settings.busy || changed || dirty} onClick={() => {
+              <Button hierarchy="ghost" disabled={state.busy || settings.busy || changed || dirty} onClick={() => {
                 if (!confirmReset) setConfirmReset(true)
                 else void settings.run(async () => {
                   await api.resetSession(ref, saved.token)

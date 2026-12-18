@@ -6,7 +6,6 @@ import type { OrbitBridge } from '../../shared/types'
 import { ColumnIcon } from '../board/status'
 import { Section } from '../foryou/ForYou'
 import taskStyles from '../foryou/ForYou.module.css'
-import shared from '../shared.module.css'
 import { useAction } from '../state/useAction'
 import { AddBox } from './AddBox'
 import { ShiftBrief } from './ShiftBrief'
@@ -118,7 +117,7 @@ function Queue({ bridge, state, settings, now, onSelectRun, onOpenSession, onOpe
           Shifts
         </Text>
         {settings && (
-          <Button hierarchy="ghost" size="sm" endIcon={<ChevronRight />} className={`${styles.night} ${shared.verbatimControl}`} onClick={onOpenSettings}>
+          <Button hierarchy="ghost" size="sm" endIcon={<ChevronRight />} className={styles.night} onClick={onOpenSettings}>
             {nightLine(settings)}
           </Button>
         )}

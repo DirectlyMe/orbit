@@ -30,7 +30,7 @@ export function HousekeepingPicker({ settings, onSaving }: {
   return (
     <>
       <SettingRow label="Housekeeping" hint="This model writes titles, spots questions for Needs you, and may suggest a reply after a turn.">
-        <DropdownSelect name="Housekeeping" options={options} value={shown} onValueChange={(next) => write(next, [[HOUSEKEEPING_KEY, next]])} size="xs" hierarchy="secondary" />
+        <DropdownSelect name="Housekeeping" options={options} value={shown} onValueChange={(next) => write(next, [[HOUSEKEEPING_KEY, next]])} hierarchy="secondary" />
       </SettingRow>
       {shown === OFF && (
         <Text variant="body-sm" tone="tertiary">
