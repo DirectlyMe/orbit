@@ -100,6 +100,14 @@ it('requires explicit native confirmation before adding controls to a paired Hom
     await menu.act('disableControls', 0)
     expect(set).toHaveBeenLastCalledWith(false)
     expect(show).toHaveBeenCalledTimes(2)
+    const earlier = vi.spyOn(MobileHost.prototype, 'interactive', 'get').mockReturnValue(true)
+    try {
+      expect(menu.status()).toMatchObject({ interactive: true, workEnabled: false })
+      show.mockResolvedValueOnce({ response: 1 })
+      await menu.act('enableControls', 0)
+      expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.stringContaining('start agents') }))
+      expect(set).toHaveBeenCalledTimes(2)
+    } finally { earlier.mockRestore() }
   } finally {
     set.mockRestore()
     state.mockRestore()

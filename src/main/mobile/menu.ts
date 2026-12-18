@@ -19,7 +19,7 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
   function status(): MobileStatus {
     const { state, revision } = host
     if (state === 'connecting') return { state: host.hasGrant ? 'restoring' : 'pairing', revision }
-    if (state === 'paired') return host.target === 'home' ? { state: 'home', revision, interactive: host.interactive } : { state: 'session', revision }
+    if (state === 'paired') return host.target === 'home' ? { state: 'home', revision, interactive: host.interactive, workEnabled: host.workEnabled } : { state: 'session', revision }
     return { state, revision }
   }
 
@@ -53,8 +53,12 @@ export function mobileMenu(deps: MobileDeps, changed: () => void) {
     }
     if (state === 'paired' && host.target === 'home') {
       if (action === 'disableControls') return host.setControls(false)
-      if (action === 'enableControls' && !host.interactive) {
-        const detail = 'Your paired iPhone can pin and unpin cards on this Mac, steer and stop active sessions, queue messages, answer questions and approve supported actions once. It can search message history, view recorded previews and opt into private status updates. Approvals can let agents change files or run commands.'
+      if (action === 'enableControls' && !host.workEnabled) {
+        const detail = [
+          'Your iPhone can pin cards, search conversations, preview changes and receive private status updates.',
+          'It can add and complete tasks, review shifts and start agents on this Mac.',
+          'It can also queue messages, steer or stop sessions, answer questions and approve supported actions once. Agents can change files or run commands.',
+        ].join('\n\n')
         if (await confirm(shown, 'Allow session controls on this iPhone?', detail, 'Allow controls')) await host.setControls(true)
       }
     }

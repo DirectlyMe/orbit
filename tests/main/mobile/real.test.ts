@@ -190,7 +190,7 @@ function pipe() {
   }
 }
 
-it.each(['restart', 'close', 'window', 'home'] as const)('persists only a confirmed, attached phone and honors %s', async mode => {
+it.each(['restart', 'close', 'window', 'home', 'legacy home'] as const)('persists only a confirmed, attached phone and honors %s', async mode => {
   const h = await fixture()
   const pipes = Array.from({ length: 4 }, pipe)
   const [invite, mac, live, restored] = pipes
@@ -207,7 +207,7 @@ it.each(['restart', 'close', 'window', 'home'] as const)('persists only a confir
   const changed = vi.fn()
   const connect = () => new MobileHost(h.deps, vault, () => pipes.shift()!, problem, changed)
   const first = connect()
-  const home = mode === 'home'
+  const home = mode === 'home' || mode === 'legacy home'
   first.start(home ? 'home' : h.target)
   const { token, orbit: version } = JSON.parse(await mac.receive())
   expect(version).toBe(home ? 3 : 2)
@@ -246,6 +246,12 @@ it.each(['restart', 'close', 'window', 'home'] as const)('persists only a confir
   expect(first.interactive).toBe(false)
   await first.setControls(true)
   expect(first.interactive).toBe(home)
+  expect(first.workEnabled).toBe(home)
+  if (mode === 'legacy home') {
+    const previous = JSON.parse(secret)
+    delete previous.work
+    secret = JSON.stringify(previous)
+  }
   live.request({ action: 'summary', ...(home ? {} : { text: statusKey }) })
   expect(JSON.parse(await live.receive()).status).toBe(home ? 'ok' : 'denied')
   first.stop()
@@ -265,7 +271,18 @@ it.each(['restart', 'close', 'window', 'home'] as const)('persists only a confir
   expect(restored.start).toHaveBeenCalledWith('peer', { secret: 'private' })
   expect(h.agent.callsOf('send')).toHaveLength(1)
   expect(next.interactive).toBe(home)
+  expect(next.workEnabled).toBe(mode === 'home')
+  if (mode === 'legacy home') {
+    restored.request({ action: 'work', workSection: 'tasks' })
+    expect(await response(restored)).toEqual({ status: 'locked' })
+    restored.request({ action: 'workTaskAdd', text: 'Review', id: 'test' })
+    expect(await response(restored)).toEqual({ status: 'locked' })
+    await next.setControls(true)
+    expect(next.workEnabled).toBe(true)
+    expect(JSON.parse(secret)).toMatchObject({ work: true, interactive: true })
+  }
   await next.setControls(false)
+  expect(next.workEnabled).toBe(false)
   expect(next.interactive).toBe(false)
   next.revoke()
   expect(connect().state).toBe('off')

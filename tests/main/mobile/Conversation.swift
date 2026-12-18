@@ -246,12 +246,25 @@ struct Conversation: View {
     #if os(iOS)
     @FocusState private var composing: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var playback = MobilePlayback(source: OnDevicePlayback())
+
+    private var playbackAllowed: Bool {
+        // The focused composer also exposes Apple's keyboard dictation.
+        session.page != nil && scenePhase == .active && isEnabled && !confirmStop &&
+            !voiceOver && !composing && !session.composer.isDictating
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if let page = session.page {
                 let target = WriteTarget(page)
-                header(page)
+                HStack(spacing: 0) {
+                    header(page)
+                    PlaybackControls(playback: playback, allowed: playbackAllowed)
+                }
                 Divider()
                 transcript(page, target: target)
                     .id(page.session.map { Data($0.utf8) })
@@ -266,6 +279,10 @@ struct Conversation: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(theme.primary)
         .background { theme.canvas.ignoresSafeArea(.container, edges: .bottom) }
+        .environment(\.mobilePlayback, playback)
+        .onDisappear { playback.stop() }
+        .onChange(of: session.page?.session.map { Data($0.utf8) }) { _, _ in playback.stop() }
+        .onChange(of: playbackAllowed) { _, allowed in if !allowed { playback.stop() } }
         .alert("Stop this turn?", isPresented: $confirmStop, presenting: stopTarget) { target in
             Button("Stop turn", role: .destructive) { submit("stop", target) }
             Button("Cancel", role: .cancel) {}
@@ -311,6 +328,7 @@ struct Conversation: View {
             return TranscriptRow(message: message, detail: page.detail(at: index), isUser: isUser)
         }
         let revision = (page.lastMessage ?? page.messages?.last).map { Data($0.utf8) }
+        let thread = page.session.map { Data($0.utf8) }
         return PhoneTranscript(incoming: TranscriptHistory(rows: rows, revision: revision),
                                approval: page.command == nil && page.prompt == nil ? nil : target) { emptyHeight, visibleRows in
             if page.command != nil || page.prompt != nil {
@@ -331,8 +349,8 @@ struct Conversation: View {
             // A mobile page is bounded. Measure every row so the bottom target is
             // placed after even a very tall first message or Markdown block.
             VStack(alignment: .leading, spacing: 22) {
-                ForEach(Array(visibleRows.enumerated()), id: \.offset) { _, row in
-                    messageRow(row.message, detail: row.detail, isUser: row.isUser)
+                ForEach(Array(visibleRows.enumerated()), id: \.offset) { index, row in
+                    messageRow(row.message, detail: row.detail, isUser: row.isUser, index: index, thread: thread)
                 }
             }
         }
@@ -354,7 +372,8 @@ struct Conversation: View {
         .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder private func messageRow(_ message: String, detail: MessageDetail?, isUser: Bool) -> some View {
+    @ViewBuilder private func messageRow(_ message: String, detail: MessageDetail?, isUser: Bool,
+                                         index: Int, thread: Data?) -> some View {
         if isUser {
             HStack(alignment: .top, spacing: 0) {
                 Spacer(minLength: 36)
@@ -373,6 +392,14 @@ struct Conversation: View {
                         .foregroundStyle(theme.secondary)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
+                    if let text = PlaybackText.reply(message, markdown: detail?.markdown) {
+                        PlaybackButton(label: "Play assistant reply", icon: "play.fill", id: "transcript.voice.play.\(index)") {
+                            guard thread == session.page?.session.map({ Data($0.utf8) }) else { return }
+                            playback.play(text, allowed: playbackAllowed && !UIAccessibility.isVoiceOverRunning)
+                        }
+                        .disabled(!playbackAllowed)
+                        .accessibilityHint(voiceOver ? Text("VoiceOver can read the reply.") : Text(""))
+                    }
                     CopyMessageButton(message: message)
                         .id(Data(message.utf8))
                 }

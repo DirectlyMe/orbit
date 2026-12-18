@@ -68,7 +68,7 @@ export type RenameReach = { orbitOnly: false } | { orbitOnly: true; why: string 
 
 // Pairing material stays in the Mac helper. The renderer only sees the grant's state.
 export type MobileState = 'unavailable' | 'off' | 'pairing' | 'restoring' | 'offline' | 'home' | 'session'
-export interface MobileStatus { state: MobileState; revision: number; interactive?: boolean }
+export interface MobileStatus { state: MobileState; revision: number; interactive?: boolean; workEnabled?: boolean }
 export type MobileAction = 'enableControls' | 'disableControls' | 'pair' | 'cancel' | 'reconnect' | 'revoke'
 
 export type RunStatus = 'starting' | 'running' | 'idle' | 'completed' | 'failed' | 'interrupted'

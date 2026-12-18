@@ -8,24 +8,44 @@ import SwiftUI
         let preview: CGImage?
     }
 
+    // Match the Mac's JavaScript trim() when checking whether a task has text.
+    private static let taskWhitespace = CharacterSet(
+        charactersIn: "\t\n\u{000B}\u{000C}\r \u{00A0}\u{1680}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}"
+    ).union(CharacterSet(charactersIn: "\u{2000}"..."\u{200A}"))
+
+    private let isTask: Bool
     var text: String
     private(set) var items: [Item]
     private(set) var loading = false
     var isDictating = false
     var problem: String?
 
-    init(text: String = "", items: [Item] = []) {
+    init(text: String = "", items: [Item] = [], isTask: Bool = false) {
+        self.isTask = isTask
         self.text = text
         self.items = items
     }
 
     var hasContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !items.isEmpty
+        let whitespace = isTask ? Self.taskWhitespace : .whitespacesAndNewlines
+        return !text.trimmingCharacters(in: whitespace).isEmpty || (!isTask && !items.isEmpty)
     }
 
     var textWarning: String? {
+        if text.utf16.count > 1000 {
+            return isTask ? "Shorten your task to 1,000 characters." : "Shorten your message to 1,000 characters."
+        }
+        if isTask {
+            // Keep the same ASCII control-character filter as task capture on the Mac.
+            let invalid = text.utf8.contains { byte in
+                switch byte {
+                case 0x00...0x08, 0x0B...0x0C, 0x0E...0x1F, 0x7F: true
+                default: false
+                }
+            }
+            return invalid ? "Remove unsupported characters from your task." : nil
+        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.utf16.count > 1000 { return "Shorten your message to 1,000 characters." }
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("!") { return "Use your Mac for commands starting with / or !." }
         if text.contains("\0") { return "Remove unsupported characters from your message." }
         return nil
@@ -205,6 +225,7 @@ struct MessageComposer: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.mobilePlayback) private var playback
     @State private var dictation = MobileDictation(source: OnDeviceSpeech())
     @State private var showingOptions = false
     @State private var nextPicker: Picker?
@@ -227,6 +248,7 @@ struct MessageComposer: View {
             HStack(alignment: .bottom, spacing: 2) {
                 if supportsAttachments {
                     Button {
+                        playback?.stop()
                         editing.wrappedValue = false
                         showingOptions = true
                     } label: {
@@ -318,7 +340,8 @@ struct MessageComposer: View {
         let enabled = !locked && scenePhase == .active && (recording || !draft.isDictating)
         let foreground = enabled ? theme.primary : theme.secondary
         return Button {
-            guard enabled else { return }
+            guard enabled, isEnabled else { return }
+            playback?.stop()
             if recording {
                 dictation.stop(for: draft)
             } else {

@@ -374,11 +374,21 @@ export class ManagedRuns {
     }
   }
 
-  runNow(ref: Revision, token: unknown) {
-    return this.execute(ref, token, null)
+  /** The phone runs the same approved revision with an additional grant and target guard. */
+  runNow(ref: Revision, token: unknown, guard?: DeliveryGuard) {
+    return this.execute(ref, token, null, guard)
   }
 
-  private async execute(ref: Revision, token: unknown, trigger: ScheduledTrigger | null) {
+  mobileList(limit: number) {
+    const { drafts, problems } = this.agents.list()
+    return { drafts: drafts.slice(0, limit), more: drafts.length > limit, incomplete: problems.length > 0 }
+  }
+
+  mobileDraft(id: string) {
+    return this.agents.get(id)
+  }
+
+  private async execute(ref: Revision, token: unknown, trigger: ScheduledTrigger | null, callerGuard?: DeliveryGuard) {
     const day = trigger?.day
     let checked: ReturnType<ManagedRuns['checked']>
     try {
@@ -421,7 +431,8 @@ export class ManagedRuns {
     this.preparing.set(ref.id, attemptId)
     this.changed('managed')
     try {
-      const verify = () => {
+      const verify = (dispatch?: boolean) => {
+        callerGuard?.(dispatch)
         if (this.stopped || this.quitting()) throw new Error('Orbit is closing.')
         if (day && todayLocal(this.now()) !== day) throw new Error('The scheduled day ended before the handoff.')
         this.checked(ref, token)
@@ -444,7 +455,7 @@ export class ManagedRuns {
       ].join('\n\n')
       if (run) {
         const guard: DeliveryGuard = (dispatch) => {
-          verify()
+          verify(dispatch)
           const current = this.target(binding)
           if (!current || current.nativeRef !== run.nativeRef) throw new Error('The managed session changed during handoff.')
           if (dispatch && this.sideSessionsWorking(current)) throw new Error('A managed side session is working. Open the parent and wait for it to finish.')
@@ -457,7 +468,7 @@ export class ManagedRuns {
       } else {
         const guard: DeliveryGuard = (dispatch) => {
           try {
-            verify()
+            verify(dispatch)
             if (first) {
               const created = getRun(this.sessions.db, first.runId)
               if (!created) throw new Error('The managed session was removed during handoff.')
@@ -470,6 +481,7 @@ export class ManagedRuns {
             throw err
           }
         }
+        if (callerGuard) guard.beforeResume = verify
         guard.requiresFreshInputs = true
         guard.onDispatch = onDispatch
         await startSession(this.sessions, {

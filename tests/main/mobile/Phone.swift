@@ -18,6 +18,8 @@ struct Request: Codable, Sendable {
     var confirmed: Bool?
     var pinned: Bool?
     var pinnedOnly: Bool?
+    var workSection: String?
+    var workTarget: String?
 
     var isControl: Bool { ["queue", "steer", "stop", "allowOnce", "denyRequest", "answer"].contains(action) }
 }
@@ -288,6 +290,41 @@ struct ResultPage: Codable, Sendable {
     var boardDigest: String?
     var pinnedOnly: Bool?
     var theme: MobileTheme?
+    var tasks: [WorkTask]?
+    var shifts: [WorkShift]?
+    var agents: [WorkAgent]?
+    var workDraft: String?
+    var incomplete: Bool?
+}
+
+struct WorkTask: Codable, Identifiable, Sendable {
+    let id, text, generation: String
+    let dueOn, session: String?
+    let canDraft, linked: Bool
+}
+
+struct WorkShift: Codable, Identifiable, Sendable {
+    struct Item: Codable, Identifiable, Sendable {
+        let id, title, state: String
+        let brief, check, session: String?
+        let linked: Bool
+    }
+    let id, title, state, startedAt: String
+    let items: [Item]
+    let more: Bool
+}
+
+struct WorkAgent: Codable, Identifiable, Sendable {
+    struct Attempt: Codable, Identifiable, Sendable {
+        let id, state, trigger: String
+        let at: Double
+        let session: String?
+        let linked: Bool
+    }
+    let id, title, state: String
+    let detail, project, model, session, generation: String?
+    let scheduled, linked: Bool?
+    let attempts: [Attempt]?
 }
 
 struct MessageDetail: Codable, Equatable, Sendable {

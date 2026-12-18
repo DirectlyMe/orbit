@@ -37,7 +37,18 @@ it('offers expanded controls only for Home and lets the user turn them back off'
   expect(screen.queryByRole('button', { name: 'Enable controls' })).toBeNull()
   view.unmount()
   render(<MobileSettings bridge={createFixtureBridge({ mobile: 'home' })} />)
+  expect(await screen.findByText(/Manage tasks, review shifts and run agents/)).toBeInTheDocument()
   fireEvent.click(await button('Enable controls'))
   fireEvent.click(await button('Disable controls'))
   expect(await button('Enable controls')).toBeEnabled()
+})
+
+it('offers Work separately to a phone with earlier controls', async () => {
+  const bridge = createFixtureBridge({ mobile: 'home' })
+  vi.spyOn(bridge.mobile, 'status').mockResolvedValue({ state: 'home', revision: 3, interactive: true, workEnabled: false })
+  const act = vi.spyOn(bridge.mobile, 'act').mockResolvedValue(undefined)
+  render(<MobileSettings bridge={bridge} />)
+  expect(await button('Disable controls')).toBeEnabled()
+  fireEvent.click(await button('Enable Work'))
+  expect(act).toHaveBeenCalledWith('enableControls', 3)
 })

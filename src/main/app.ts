@@ -1077,6 +1077,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
           mobile = mobileMenu({ db, supervisor, startingChoice: () => defaultAgentChoice(db, agents.current()), claude: claudeAdapter, home: homedir(), sources, folderChecks,
             held: heldReplies, providerShown: providerShown(db, agents), ...replies,
             boardChanged: () => broadcast({ kind: 'board' }),
+            work: { managed, todosChanged: notifyTodos },
             codex: codexAdapter, gemini: geminiAdapter,
             steer: {
               current: (runId, threadId, turnId) => codexAdapter.canSteer(runId, threadId, turnId),

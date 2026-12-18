@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { arrangeBoard, boardFamilies, childPinKey, sessionToOpen } from '../../shared/board'
 import { isRecord } from '../../shared/guards'
@@ -19,6 +20,7 @@ import { excerpt, recordedText } from './exploreArtifacts'
 import { attachmentHashInput, mobileAttachmentSupport, mobileMessage } from './message'
 import { mobileTheme } from './theme'
 import { type MobileDeps, mobileHomeReceipt, mobileRun, selected, targetOf } from './run'
+import { mobileWork } from './work'
 
 const sections = { needs_you: 'Needs you', working: 'Working', recent: 'Recent · Idle', previous: 'Previous work' }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('base64url')
@@ -297,10 +299,37 @@ async function start(deps: MobileDeps, raw: Record<string, unknown>, id: string,
   }
 }
 
+function workStartScope(deps: MobileDeps) {
+  const { options } = choices(deps)
+  let byFolder: Map<string, Run[]> | undefined
+  return {
+    model: (provider: string, model: string) => options.find(option => option.provider === provider && option.model === model)?.wire.label,
+    projectRuns(folder: string) {
+      if (!byFolder) {
+        byFolder = new Map()
+        const runs = eligible(deps).map(({ run }) => run)
+        for (const project of projects(deps, runs)) {
+          if (project.folder === SCRATCH) continue
+          try {
+            const canonical = realpathSync(project.folder)
+            const matching = runs.filter(run => run.folder === project.folder)
+            byFolder.set(canonical, [...(byFolder.get(canonical) ?? []), ...matching])
+          } catch {
+            // The previously listed folder is no longer reachable.
+          }
+        }
+      }
+      return byFolder.get(folder) ?? []
+    },
+  }
+}
+
 export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean) {
+  const work = mobileWork(deps, active, cardId, () => workStartScope(deps))
   return async (sender: string, raw: unknown) => {
     if (!active() || sender !== peer || !isRecord(raw)) return denied
     const { action, session, id } = raw
+    if (typeof action === 'string' && action.startsWith('work')) return work(raw)
     if (action === 'pin') return pin(deps, raw)
     if (action === 'search' || action === 'explore') {
       if (!exploreRequest(raw) || (action === 'search' ? session !== undefined : typeof session !== 'string')) return denied

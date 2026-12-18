@@ -12,7 +12,7 @@ import { mobileHome } from './home'
 import { mobileRun, selected, type MobileDeps, type Target } from './run'
 
 type Scope = Target | 'home'
-interface Grant { target: Scope; peer: string; identity: object; interactive?: boolean }
+interface Grant { target: Scope; peer: string; identity: object; interactive?: boolean; work?: boolean }
 type Vault = Pick<SafeStorage, 'encryptStringAsync' | 'decryptStringAsync' | 'isAsyncEncryptionAvailable'>
 
 export function mobilePipe(bin: string, pairing = false) {
@@ -72,10 +72,14 @@ export class MobileHost {
     return this.connected && this.grant?.target === 'home' && this.grant.interactive === true
   }
 
+  get workEnabled() {
+    return this.interactive && this.grant?.work === true
+  }
+
   async setControls(enabled: boolean) {
     const grant = this.grant
-    if (!this.connected || grant?.target !== 'home' || enabled === this.interactive) return
-    const updated = { ...grant, interactive: enabled }
+    if (!this.connected || grant?.target !== 'home' || (enabled ? this.workEnabled : !this.interactive)) return
+    const updated = { ...grant, interactive: enabled, work: enabled }
     const sealed = await this.vault.encryptStringAsync(JSON.stringify(updated))
     if (this.grant !== grant) return
     stmt(this.deps.db, 'UPDATE mobile_grant SET sealed=? WHERE id=1').run(sealed)
@@ -225,6 +229,10 @@ export class MobileHost {
               }
             }
           }
+        } else if (peer === grant.peer && grant.target === 'home' && isRecord(request) &&
+                   typeof request.action === 'string' && request.action.startsWith('work') && !this.workEnabled) {
+          // Existing sealed grants predate access to tasks, shifts and saved agents.
+          result = { status: 'locked' }
         } else {
           result = await handle(peer, request)
         }

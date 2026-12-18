@@ -16,17 +16,31 @@ To change pins on iPhone, enable controls on the Mac as described below. Tap the
 
 ### Dictate a draft
 
-Tap the microphone on Home or in a conversation. Grant Speech Recognition and microphone access when prompted, then tap the microphone again to start. Tap **Stop recording** to review your words. Choose **Use text** to append them to your draft or **Cancel dictation** to discard them. Edit the message and tap the arrow when ready.
+Tap the microphone on Home, in a conversation or in Work → Tasks. Grant Speech Recognition and microphone access when prompted, then tap the microphone again to start. Tap **Stop recording** to review your words. Choose **Use text** to append them to your draft or **Cancel dictation** to discard them. Edit the message and tap the arrow when ready.
 
 Orbit requires on-device recognition for your current language. If unavailable, you can still type. Orbit sends the edited message to your Mac when you submit it. The recording stays on the phone.
 
+### Listen to a reply
+
+Dismiss the keyboard and tap **Play assistant reply** on a message. Pause, resume or stop from the conversation header. Orbit reads the reply as it was when you tapped, skipping code blocks and tool output. Leaving the conversation or starting dictation stops playback. When VoiceOver is running, use its reading controls.
+
 ### Additional Home features
 
-On the Mac, choose **Settings → Mobile → Enable controls** and review the access change. Your existing pairing works. Choose **Disable controls** to return to standard access.
+On the Mac, choose **Settings → Mobile → Enable controls** and review the access change. If you enabled controls on an earlier version, choose **Enable Work** to review the additional access. Your existing pairing works. Choose **Disable controls** to return to standard access.
 
 - [Active sessions and approvals](../../../docs/mobile-controls.md) — Queue one text follow-up with the arrow. Where supported, type a message and tap **Send now** to steer the running turn. Check the target before stopping a turn or answering a request.
 - [History, Activity and Files](../../../docs/mobile-explore.md) — Tap the list icon in a conversation. Use Home search to open sessions, projects or older messages beyond the current page.
 - [Updates](../../../docs/mobile-updates.md) — Choose **Settings → Notifications & Live Activity**. Enable Smart Notifications or a Live Activity independently. iOS chooses when to refresh in the background. No push setup is required.
+
+### Work
+
+With controls enabled, tap **Work** on Home. The Mac supplies the data and checks access again when you make a change.
+
+- **Tasks** shows open tasks. Type or dictate a task and tap the arrow to save it. **Mark done** closes it on the Mac. **Prepare session** puts the task text in an empty Home composer so you can review the project and message before sending. This leaves the task open and does not attach the new conversation to it.
+- **Shifts** shows the six latest runs and up to four items per run, including check results and available summaries. Open the full brief on your Mac.
+- **Agents** shows up to twelve saved agents and their three latest attempts. For an eligible agent approved on your Mac, tap **Run now**, review the project, model and permissions, then confirm. Edit instructions, approvals and schedules on your Mac.
+
+Tap **Open session** to continue a linked conversation that’s available on the phone. If delivery is uncertain, check it before submitting again.
 
 ### Appearance and attachments
 

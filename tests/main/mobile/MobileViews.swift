@@ -37,6 +37,8 @@ private struct PrimaryAction: ButtonStyle {
 
 struct HomeBrowsing {
     var search = ""
+    var showingWork = false
+    var workSection: WorkSection = .tasks
     var position: (id: Data, anchor: UnitPoint)?
     var collapsed: Set<String> = []
     var expandedFamilies: Set<Data> = []
@@ -60,10 +62,15 @@ struct MobileRoot: View {
                     settingsButton
                 }.padding(.horizontal, 14)
                 pairing
+            } else if device.mode == .home, device.threadID == nil, browsing.showingWork {
+                MobileWorkView(device: device, section: $browsing.workSection, goHome: { browsing.showingWork = false }) {
+                    browsing.search = ""
+                    browsing.showingWork = false
+                }
             } else if device.mode == .home, device.threadID == nil, let home = device.home {
                 Board(device: device, page: home, theme: theme, search: $browsing.search, position: $browsing.position,
                       collapsed: $browsing.collapsed, expandedFamilies: $browsing.expandedFamilies,
-                      showHistory: { explore = $0 }) {
+                      showHistory: { explore = $0 }, showWork: { browsing.showingWork = true }) {
                     showingSettings = true
                 }
             } else {
@@ -72,7 +79,7 @@ struct MobileRoot: View {
                         Button {
                             device.backToHome()
                         } label: {
-                            Label("Home", systemImage: "chevron.left").frame(minHeight: 44)
+                            Label(browsing.showingWork ? "Work" : "Home", systemImage: "chevron.left").frame(minHeight: 44)
                         }.disabled(device.session.busy).accessibilityIdentifier("thread.home")
                     } else {
                         Text("Orbit").font(.headline)
@@ -299,6 +306,7 @@ private struct Board: View {
     @Binding var collapsed: Set<String>
     @Binding var expandedFamilies: Set<Data>
     let showHistory: (ExploreRoute) -> Void
+    let showWork: () -> Void
     let showSettings: () -> Void
     @FocusState private var searching: Bool
     @FocusState private var editingStart: Bool
@@ -520,8 +528,10 @@ private struct Board: View {
                     if showingSearch { searching = true } else { searchOpen = true }
                 }
             }
+            navigationButton("Work", symbol: "tray", id: "home.nav.work", action: showWork)
+                .disabled(device.session.busy)
             navigationButton("Settings", symbol: "gearshape", id: "mobile.settings", action: showSettings)
-        }.frame(maxWidth: type.isAccessibilitySize ? .infinity : 264)
+        }.frame(maxWidth: type.isAccessibilitySize ? .infinity : 330)
             .padding(.horizontal, 14).padding(.bottom, 4)
             .fixedSize(horizontal: false, vertical: true)
     }

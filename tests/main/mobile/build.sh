@@ -28,11 +28,14 @@ xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$out/mac.a" "$here/Driv
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$here/AttachmentComposer.swift" \
   "$here/MobileDictation.swift" "$here/MobileDictationTests.swift" "$out/mac.a" -o "$out/dictation-tests"
 "$out/dictation-tests"
+xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$here/MobilePlayback.swift" \
+  "$here/MobilePlaybackTests.swift" "$out/mac.a" -o "$out/playback-tests"
+"$out/playback-tests"
 make -s -C swift ios
 xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library \
   "$here/TranscriptLayout.swift" "$here/TranscriptTests.swift" -o "$out/transcript-tests"
 "$out/transcript-tests"
-common+=("$here/Conversation.swift" "$here/AttachmentComposer.swift" "$here/Transcript.swift")
+common+=("$here/MobilePlayback.swift" "$here/Conversation.swift" "$here/AttachmentComposer.swift" "$here/Transcript.swift")
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" -D COMPANION "$here/Device.swift" "$here/Demo.swift" "$out/mac.a" -o "$out/companion"
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" -D COMPANION "$here/Device.swift" "$here/MobileViews.swift" "$here/ReceiptTests.swift" "$out/mac.a" -o "$out/receipt-tests"
 "$out/receipt-tests"

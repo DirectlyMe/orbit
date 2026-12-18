@@ -5,6 +5,7 @@ import { isObserved } from '../../shared/outside'
 import { isCliProvider, type AgentChoice, type Run } from '../../shared/types'
 import { isRecorded, saveAttachments, sendOrDiscard } from '../attachments'
 import type { ClaudeAdapter } from '../providers/claude/adapter'
+import type { ManagedRuns } from '../managedRuns'
 import { userInput } from '../providers/codex/adapter'
 import type { TurnSteerParams } from '../providers/codex/protocol/v2/TurnSteerParams'
 import type { TurnSteerResponse } from '../providers/codex/protocol/v2/TurnSteerResponse'
@@ -35,6 +36,10 @@ export interface MobileDeps extends SessionsDeps {
   gemini?: MobileRequestSource
   interactive?: () => boolean
   controlRevision?: () => number
+  work?: {
+    managed: Pick<ManagedRuns, 'mobileList' | 'mobileDraft' | 'state' | 'runNow'>
+    todosChanged(): void
+  }
   /** Codex's strict steer, on Orbit's owning connection. Recheck current immediately before the native RPC write. */
   steer?: {
     current(runId: string, nativeRef: string, turnId: string): boolean

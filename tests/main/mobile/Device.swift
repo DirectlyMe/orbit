@@ -229,6 +229,8 @@ struct StartSubmission {
     }
 
     #if os(iOS)
+    let work = MobileWorkState()
+    private var threadOpenedFromWork = false
     private var started = false
     private var phase: ScenePhase = .inactive
     private var foreground = UUID()
@@ -487,8 +489,18 @@ struct StartSubmission {
                 try session.apply(result, mode: mode, requestedSession: threadID)
                 return
             }
+            let notice = "This session is unavailable."
+            #if os(iOS)
+            if threadOpenedFromWork {
+                work.notice = notice
+                work.revision += 1
+            } else {
+                homeNotice = notice
+            }
+            #else
+            homeNotice = notice
+            #endif
             selectThread(nil)
-            homeNotice = "This session is unavailable."
         }
         try await readHome(via: phone)
     }
@@ -500,7 +512,7 @@ struct StartSubmission {
     }
 
     func mobileRead(_ request: Request, current: @escaping @MainActor @Sendable () -> Bool = { true }) async throws -> ResultPage {
-        guard ["explore", "search", "summary", "unsubscribe"].contains(request.action),
+        guard ["explore", "search", "summary", "unsubscribe", "work", "workTaskDraft"].contains(request.action),
               request.images == nil, request.answers == nil, request.confirmed == nil,
               mode == .home, online, let phone = session.phone, permits(phone) else { throw PilotError.inactive }
         let result = try await phone.send(request) { [weak self] in
@@ -511,6 +523,65 @@ struct StartSubmission {
         guard mode == .home, online, permits(phone) else { throw PilotError.inactive }
         return result
     }
+
+    #if os(iOS)
+    var canPrefillWorkTask: Bool {
+        guard let draft = startDraft else { return false }
+        return pendingStart == nil && !draft.message.hasContent && !draft.message.loading &&
+            !draft.message.isDictating && !draft.choices.projects.isEmpty && !draft.choices.models.isEmpty
+    }
+
+    func prefillWorkTask(_ task: WorkTask) async -> Bool {
+        guard canPrefillWorkTask, !session.busy, threadID == nil, let draft = startDraft else {
+            work.notice = "Finish any Home draft and check the available session options."
+            return false
+        }
+        session.busy = true
+        defer { session.busy = false }
+        do {
+            let result = try await mobileRead(Request(action: "workTaskDraft", generation: task.generation, workTarget: task.id))
+            guard result.status == "ok", let text = result.workDraft, canPrefillWorkTask, startDraft === draft else {
+                work.notice = "This task is unavailable. Refresh Work and try again."
+                work.revision += 1
+                return false
+            }
+            draft.message.text = text
+            startNotice = "Review the task and session options before starting."
+            return true
+        } catch {
+            work.notice = "Couldn’t load the task from your Mac."
+            return false
+        }
+    }
+
+    func submitWork(_ request: Request, checking: Bool = false) async {
+        guard mode == .home, online, !connecting, !session.busy, threadID == nil,
+              let phone = session.phone, permits(phone), let id = request.id,
+              (checking ? work.pending?.id == id : work.pending == nil) else { return }
+        session.busy = true
+        defer { session.busy = false }
+        poll?.cancel()
+        await poll?.value
+        guard online, permits(phone) else { return }
+        if !checking {
+            work.pending = request
+            work.outcomeUnknown = false
+            work.notice = ""
+        }
+        let outbound = checking ? Request(action: "workReceipt", id: id) : request
+        do {
+            let result = try await send(outbound, via: phone)
+            work.sent(result, request: request, checking: checking)
+        } catch PilotError.oversized {
+            guard work.pending?.id == id else { return }
+            work.pending = nil
+            work.notice = "This request is too large to send."
+        } catch {
+            guard work.pending?.id == id else { return }
+            work.notice = "No receipt. Check delivery before trying again."
+        }
+    }
+    #endif
 
     private func readHomeBatch(at offset: Int, via phone: Phone, pinnedOnly: Bool) async throws -> HomePage {
         let result = try await send(Request(action: "read", offset: offset == 0 ? nil : offset,
@@ -553,7 +624,10 @@ struct StartSubmission {
         }
     }
 
-    private func selectThread(_ id: String?) {
+    private func selectThread(_ id: String?, fromWork: Bool = false) {
+        #if os(iOS)
+        threadOpenedFromWork = id != nil && fromWork
+        #endif
         if let threadID {
             let key = Data(threadID.utf8)
             threadStates[key] = session.thread
@@ -707,7 +781,7 @@ struct StartSubmission {
         await withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }
     }
 
-    func openThread(_ id: String, fromSearch: Bool = false, current: () -> Bool = { true }) async {
+    func openThread(_ id: String, fromSearch: Bool = false, fromWork: Bool = false, current: () -> Bool = { true }) async {
         guard mode == .home, online, !connecting, !session.busy, threadID == nil, pendingStart == nil,
               !id.isEmpty, id.utf8.count <= 256,
               let phone = session.phone, permits(phone) else { return }
@@ -715,9 +789,10 @@ struct StartSubmission {
         defer { session.busy = false }
         poll?.cancel()
         await poll?.value
-        guard !Task.isCancelled, current(), online, permits(phone), fromSearch || home?.cards.contains(where: { $0.session.utf8.elementsEqual(id.utf8) }) == true else { return }
+        guard !Task.isCancelled, current(), online, permits(phone),
+              fromSearch || fromWork || home?.cards.contains(where: { $0.session.utf8.elementsEqual(id.utf8) }) == true else { return }
         homeNotice = ""
-        selectThread(id)
+        selectThread(id, fromWork: fromWork)
         do {
             try await checkThreadReceipt(via: phone)
             try await checkQueueReceipt(via: phone)
@@ -1175,6 +1250,7 @@ struct StartSubmission {
         startNotice = ""
         pendingStart = nil
         startDelivery = .unconfirmed
+        work.reset()
         error = ""
     }
     #endif
