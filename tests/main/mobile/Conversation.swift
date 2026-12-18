@@ -152,20 +152,6 @@ struct PendingWrite {
 }
 
 struct Conversation: View {
-    private enum ScrollPoint: Hashable {
-        case approval
-        case latest
-    }
-
-    private enum ScrollFocus: Equatable {
-        case approval(WriteTarget)
-        #if os(iOS)
-        case transcript(count: Int, last: Data?)
-        #else
-        case latest(session: String?, messageCount: Int, last: String?)
-        #endif
-    }
-
     @Bindable var session: Session
     let mode: SessionMode
     let checking: Bool
@@ -173,19 +159,7 @@ struct Conversation: View {
 
     #if os(iOS)
     @FocusState private var composing: Bool
-    @State private var nearLatest = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private enum TranscriptSpace: Hashable { case scroll }
-
-    private struct LatestEdge: PreferenceKey {
-        static let defaultValue: CGFloat? = nil
-
-        static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-            value = nextValue() ?? value
-        }
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -194,7 +168,7 @@ struct Conversation: View {
                 header(page)
                 Divider()
                 transcript(page, target: target)
-                    .id([page.session, page.folder].map { $0.map { Data($0.utf8) } })
+                    .id(page.session.map { Data($0.utf8) })
                 dock(page, target: target)
                     .layoutPriority(1)
             } else {
@@ -233,119 +207,52 @@ struct Conversation: View {
         .padding(.vertical, 10)
     }
 
-    private func transcript(_ page: ResultPage, target: WriteTarget) -> some View {
-        let messages = page.messages ?? []
-        let focus: ScrollFocus = page.command == nil
-            ? .transcript(count: messages.count, last: (page.lastMessage ?? messages.last).map { Data($0.utf8) })
-            : .approval(target)
+    private struct TranscriptRow: Equatable {
+        let message: String
+        let detail: MessageDetail?
+        let isUser: Bool
+    }
 
-        return GeometryReader { viewport in
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let command = page.command {
-                            approval(command, page: page, target: target)
-                                .padding(16)
-                                .background(surface, in: RoundedRectangle(cornerRadius: 16))
-                                .padding(.bottom, 20)
-                                .id(ScrollPoint.approval)
-                            if !messages.isEmpty {
-                                Text("Conversation history")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityAddTraits(.isHeader)
-                                    .padding(.bottom, 16)
-                            }
-                        } else if messages.isEmpty {
-                            emptyTranscript
-                                .frame(minHeight: max(0, viewport.size.height - 32))
-                        }
-                        LazyVStack(alignment: .leading, spacing: 22) {
-                            ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
-                                let isUser = mode.isLive
-                                    ? page.roles?[index] == "user" : index.isMultiple(of: 2)
-                                messageRow(message, detail: page.detail(at: index), isUser: isUser)
-                            }
-                        }
-                        Color.clear.frame(height: 1)
-                            .padding(.top, messages.isEmpty ? 0 : 16)
-                            .id(ScrollPoint.latest)
-                            .background {
-                                GeometryReader { edge in
-                                    Color.clear.preference(
-                                        key: LatestEdge.self,
-                                        value: edge.frame(in: .named(TranscriptSpace.scroll)).maxY
-                                    )
-                                }
-                            }
-                            .accessibilityHidden(true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
+    private func transcript(_ page: ResultPage, target: WriteTarget) -> some View {
+        let rows = (page.messages ?? []).enumerated().map { index, message in
+            let isUser = mode.isLive ? page.roles?[index] == "user" : index.isMultiple(of: 2)
+            return TranscriptRow(message: message, detail: page.detail(at: index), isUser: isUser)
+        }
+        let revision = (page.lastMessage ?? page.messages?.last).map { Data($0.utf8) }
+        return PhoneTranscript(incoming: TranscriptHistory(rows: rows, revision: revision),
+                               approval: page.command == nil ? nil : target) { emptyHeight, visibleRows in
+            if let command = page.command {
+                approval(command, page: page, target: target)
+                    .padding(16)
+                    .background(surface, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.bottom, 20)
+                if !visibleRows.isEmpty {
+                    Text("Conversation history")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 16)
                 }
-                .coordinateSpace(name: TranscriptSpace.scroll)
-                .scrollDismissesKeyboard(.interactively)
-                .onPreferenceChange(LatestEdge.self) { edge in
-                    guard let edge else { return }
-                    nearLatest = edge <= viewport.size.height + 56
-                }
-                .onAppear {
-                    nearLatest = true
-                    reveal(focus, with: scroll)
-                }
-                .onChange(of: focus) { previous, current in
-                    switch (previous, current) {
-                    case (_, .approval), (.approval, .transcript):
-                        reveal(current, with: scroll)
-                    case (.transcript, .transcript):
-                        if nearLatest { reveal(current, with: scroll) }
-                    }
-                }
-                .onChange(of: viewport.size.height) { _, _ in
-                    if nearLatest, page.command == nil {
-                        scroll.scrollTo(ScrollPoint.latest, anchor: .bottom)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if page.command == nil, !nearLatest, !messages.isEmpty {
-                        Button {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                                scroll.scrollTo(ScrollPoint.latest, anchor: .bottom)
-                            }
-                        } label: {
-                            Label("Latest", systemImage: "arrow.down")
-                                .font(.footnote.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .background { Capsule().fill(canvas).overlay { Capsule().fill(surface) } }
-                                .overlay { Capsule().strokeBorder(.white.opacity(0.14)) }
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(accent)
-                        .accessibilityLabel("Jump to latest message")
-                        .padding([.trailing, .bottom], 12)
-                    }
+            } else if visibleRows.isEmpty {
+                emptyTranscript(page).frame(minHeight: emptyHeight)
+            }
+            // A mobile page is bounded. Measure every row so the bottom target is
+            // placed after even a very tall first message or Markdown block.
+            VStack(alignment: .leading, spacing: 22) {
+                ForEach(Array(visibleRows.enumerated()), id: \.offset) { _, row in
+                    messageRow(row.message, detail: row.detail, isUser: row.isUser)
                 }
             }
         }
     }
 
-    private func reveal(_ focus: ScrollFocus, with scroll: ScrollViewProxy) {
-        switch focus {
-        case .approval:
-            scroll.scrollTo(ScrollPoint.approval, anchor: .top)
-        case .transcript:
-            scroll.scrollTo(ScrollPoint.latest, anchor: .bottom)
-        }
-    }
-
-    private var emptyTranscript: some View {
-        VStack(spacing: 6) {
-            Text("No messages yet")
+    private func emptyTranscript(_ page: ResultPage) -> some View {
+        let waitingForMac = mode.isLive && page.blocked == "Waiting for the Mac to finish."
+        return VStack(spacing: 6) {
+            Text(waitingForMac ? "Waiting for messages from the Mac…" : "No messages yet")
                 .font(.headline)
             if !session.busy, !session.refreshNeeded, session.pending == nil,
-               !(mode.isLive && session.page?.blocked != nil) {
+               !(mode.isLive && page.blocked != nil) {
                 Text("Send a message to start the conversation.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -519,6 +426,16 @@ struct Conversation: View {
     }
 
     #else
+    private enum ScrollPoint: Hashable {
+        case approval
+        case latest
+    }
+
+    private enum ScrollFocus: Equatable {
+        case approval(WriteTarget)
+        case latest(session: String?, messageCount: Int, last: String?)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {

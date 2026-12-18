@@ -23,6 +23,9 @@ go test -c -tags ts_omit_portmapper,ts_omit_captiveportal -o "$out/gateway" "$ou
 common=(-swift-version 6 -parse-as-library -I "$out/include" swift/Sources/TailcatKit/*.swift "$here/Phone.swift" -framework CoreFoundation -framework Security -lresolv)
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" "$out/mac.a" "$here/Driver.swift" -o "$out/phone"
 make -s -C swift ios
+xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library \
+  "$here/TranscriptLayout.swift" "$here/TranscriptTests.swift" -o "$out/transcript-tests"
+"$out/transcript-tests"
 common+=("$here/Conversation.swift" "$here/AttachmentComposer.swift" "$here/Transcript.swift")
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" -D COMPANION "$here/Device.swift" "$here/Demo.swift" "$out/mac.a" -o "$out/companion"
 xcrun swiftc -target arm64-apple-macos14 "${common[@]}" -D COMPANION "$here/Device.swift" "$here/ReceiptTests.swift" "$out/mac.a" -o "$out/receipt-tests"
@@ -32,7 +35,7 @@ xcrun swiftc -target arm64-apple-macos14 -swift-version 6 -parse-as-library "$he
 app="$out/iPhone"
 mkdir -p "$app/Sources" "$app/OrbitMobile.xcodeproj"
 cp "$here/project.pbxproj" "$app/OrbitMobile.xcodeproj/"
-cp "$here"/{Device,Conversation,Phone,MobileViews,AttachmentComposer,Transcript}.swift swift/Sources/TailcatKit/*.swift "$app/Sources/"
+cp "$here"/{Device,Conversation,Phone,MobileViews,AttachmentComposer,Transcript,TranscriptLayout}.swift swift/Sources/TailcatKit/*.swift "$app/Sources/"
 cp -R "$here/Assets.xcassets" "$app/Sources/"
 cp -R "$out/include" "$app/"
 cp swift/build/libtailcat_ios.a LICENSE "$app/"

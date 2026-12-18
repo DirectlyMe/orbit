@@ -130,6 +130,38 @@ it('reflects desktop group pins and opens a new Scratch thread without exposing 
   expect(projects).toHaveLength(2)
 })
 
+it('reads a running child’s tall prompt and Markdown independently of its parent', async () => {
+  const h = await setup()
+  const parent = getRun(h.deps.db, h.runId)!
+  const prompt = 'Review the child checkout\n' + 'Check the next line\n'.repeat(160)
+  const child = await h.deps.supervisor.startRun('codex', { text: prompt, images: [] },
+    { folder: h.root, parentRef: sessionRefKey(parent.provider, parent.nativeRef!) })
+  const { cards } = await h.board()
+  const parentSession = h.page.cards[0]!.session
+  const card = cards.find(c => c.session.startsWith(child.id + ':'))!
+  expect(card.parent).toBe(parentSession)
+
+  const read = { action: 'read', session: card.session }
+  const initial = await h.send(read)
+  const waiting = 'Waiting for the Mac to finish.'
+  expect(initial).toMatchObject({ status: 'ok', session: card.session, folder: h.root,
+    blocked: waiting, messages: [prompt], roles: ['user'], lastMessage: expect.any(String) })
+  expect(await h.send({ action: 'reply', id: 'while-running', session: card.session, text: 'Wait' })).toEqual({ status: 'busy' })
+
+  const code = 'console.log("Child output")\n'.repeat(140)
+  const answer = '## Child result\n\n```ts\n' + code + '```'
+  h.codex.emit(child.id, { type: 'message', role: 'assistant', text: answer, final: true })
+  const updated = await h.send(read)
+  expect(updated).toMatchObject({ status: 'ok', session: card.session, messages: [prompt, answer],
+    roles: ['user', 'assistant'], details: [null, { markdown: [
+      expect.objectContaining({ t: 'h' }), expect.objectContaining({ t: 'code', lang: 'ts', v: code.trimEnd() }),
+    ] }], lastMessage: expect.any(String) })
+  if ('lastMessage' in initial && 'lastMessage' in updated) expect(updated.lastMessage).not.toBe(initial.lastMessage)
+  expect(await h.send({ ...read, session: parentSession })).toMatchObject({
+    session: parentSession, messages: ['Check the checkout totals', 'Two checks failed. Should I rerun them?'],
+  })
+})
+
 it('links pinned side sessions to their eligible family root across providers and named groups', async () => {
   const h = await setup()
   const parent = getRun(h.deps.db, h.runId)!

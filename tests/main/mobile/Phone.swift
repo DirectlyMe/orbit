@@ -159,14 +159,14 @@ struct ResultPage: Codable, Sendable {
     var more: Bool?
 }
 
-struct MessageDetail: Codable, Sendable {
+struct MessageDetail: Codable, Equatable, Sendable {
     let files: [String]?
     let images: Int?
     let markdown: [MarkdownBlock]?
 }
 
 // The wire tree comes from the same parser as the desktop thread. It contains no executable markup.
-struct MarkdownBlock: Codable, Sendable {
+struct MarkdownBlock: Codable, Equatable, Sendable {
     let t: String
     let c: [MarkdownBlock]?
     let v: String?
