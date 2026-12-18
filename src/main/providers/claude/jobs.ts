@@ -1,5 +1,6 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isMissing } from '../../fsErrors'
 import { textLine } from '../../../shared/text'
 import { claudeToolCall, sessionStep } from '../../../shared/thread'
 import type { BackgroundJob, SessionStep } from '../../../shared/types'
@@ -36,14 +37,42 @@ const nameMisses = new Map<string, number>()
 /** Shells' names from their launching calls, by transcript and call id; null when the call was not found. */
 const launches = new Map<string, string | null>()
 
-const remember = <T>(cache: Map<string, T>, key: string, value: T): void => {
+/** Keeps `value` as the newest entry of `cache`, dropping the oldest past `max`. */
+export const remember = <K, V>(cache: Map<K, V>, key: K, value: V, max = CACHE_MAX): void => {
   cache.delete(key)
   cache.set(key, value)
-  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!)
+  if (cache.size > max) cache.delete(cache.keys().next().value!)
 }
 
 /** The folder a session keeps its subagents' records in: `<transcript without .jsonl>/subagents`. */
 export const subagentsDir = (transcriptPath: string): string => join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents')
+
+/**
+ * The transcripts a session's subagents wrote, by path: its own (`<transcript without .jsonl>/subagents/agent-*.jsonl`),
+ * then each dynamic workflow's agents (`subagents/workflows/<run>/agent-*.jsonl`), each folder's by name; [] when none.
+ */
+export async function subagentRecords(transcriptPath: string): Promise<string[]> {
+  const dir = subagentsDir(transcriptPath)
+  const agents = async (folder: string): Promise<string[]> => {
+    try {
+      return (await readdir(folder))
+        .filter((name) => AGENT_RECORD_RE.test(name))
+        .sort()
+        .map((name) => join(folder, name))
+    } catch (err) {
+      if (isMissing(err)) return []
+      throw err
+    }
+  }
+  const workflows = join(dir, 'workflows')
+  let runs: string[] = []
+  try {
+    runs = (await readdir(workflows, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort()
+  } catch (err) {
+    if (!isMissing(err)) throw err
+  }
+  return [...(await agents(dir)), ...(await Promise.all(runs.map((run) => agents(join(workflows, run))))).flat()]
+}
 
 /**
  * Read only: the running jobs a transcript's scan found (./background), named where they can be and, for an agent,
@@ -158,7 +187,7 @@ async function lineHolding(path: string, needle: Buffer): Promise<string | null>
  * later reads read only the whole lines written since, keeping the step before when they hold none. Null when it has
  * no transcript (not written yet, or unreadable); one with no step yet has both null.
  */
-async function latestStep(path: string): Promise<BackgroundJob['activity']> {
+export async function latestStep(path: string): Promise<BackgroundJob['activity']> {
   let size: number
   let mtimeMs: number
   try {

@@ -1,0 +1,7 @@
+{"parentUuid": null, "isSidechain": true, "agentId": "arunning02", "type": "user", "uuid": "arunning02-u0", "timestamp": "2026-12-17T10:30:00.000Z", "message": {"role": "user", "content": "Write the panel tests."}}
+{"isSidechain": true, "agentId": "arunning02", "type": "assistant", "uuid": "arunning02-a0", "timestamp": "2026-12-17T10:31:00.000Z", "message": {"id": "msg_arunning02_0", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_arunning02_0", "name": "Read", "input": {"file_path": "/tests/panel.test.tsx"}}]}}
+{"isSidechain": true, "agentId": "arunning02", "type": "user", "uuid": "arunning02-r0", "timestamp": "2026-12-17T10:31:00.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_arunning02_0", "content": "ok"}]}}
+{"isSidechain":true,"type":"assistant","message":{"content":[{"type":"te
+{"isSidechain": true, "agentId": "arunning02", "type": "assistant", "uuid": "arunning02-a2", "timestamp": "2026-12-17T10:33:00.000Z", "message": {"id": "msg_arunning02_2", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_arunning02_2", "name": "Read", "input": {"file_path": "/src/panel.tsx"}}]}}
+{"isSidechain": true, "agentId": "arunning02", "type": "user", "uuid": "arunning02-r2", "timestamp": "2026-12-17T10:33:00.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_arunning02_2", "content": "ok"}]}}
+{"type": "api-request", "timestamp": "2026-12-17T10:40:00.000Z"}

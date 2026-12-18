@@ -1,0 +1,5 @@
+{"parentUuid": null, "isSidechain": true, "agentId": "afinished01", "type": "user", "uuid": "afinished01-u0", "timestamp": "2026-12-17T10:01:00.000Z", "message": {"role": "user", "content": "Survey how the readers skip sidechain lines."}}
+{"isSidechain": true, "agentId": "afinished01", "type": "assistant", "uuid": "afinished01-a0", "timestamp": "2026-12-17T10:02:00.000Z", "message": {"id": "msg_afinished01_0", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_afinished01_0", "name": "Read", "input": {"file_path": "/src/jobs.ts"}}]}}
+{"isSidechain": true, "agentId": "afinished01", "type": "user", "uuid": "afinished01-r0", "timestamp": "2026-12-17T10:02:00.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_afinished01_0", "content": "ok"}]}}
+{"isSidechain": true, "agentId": "afinished01", "type": "assistant", "uuid": "afinished01-t1", "timestamp": "2026-12-17T10:03:00.000Z", "message": {"id": "msg_afinished01_t1", "role": "assistant", "content": [{"type": "text", "text": "The readers skip them on purpose."}]}}
+{"type": "api-request", "timestamp": "2026-12-17T10:05:00.000Z"}

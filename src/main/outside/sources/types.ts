@@ -1,3 +1,4 @@
+import type { Subagent, SubagentPage } from '../../../shared/subagents'
 import type { BackgroundJob, Provider, StartedIn } from '../../../shared/types'
 import type { ProviderHistory } from '../../providers/types'
 import type { ExternalSession } from '../../store/external'
@@ -142,6 +143,13 @@ export interface SessionSource {
    * ticket one creates, and the tokens it uses, are the session's. Optional: a provider without it has none.
    */
   subRecords?(recordPath: string, nativeRef: string): Promise<string[]>
+  /**
+   * Every subagent session `nativeRef` started, running or finished (Subagent); read only, and only when one session
+   * is asked for (never by the board's scan). Optional: a provider without it shows none.
+   */
+  subagents?(nativeRef: string, now: number): Promise<Subagent[]>
+  /** A page of one subagent's conversation (SubagentPage); null when it has none. Read only. */
+  subagentPage?(nativeRef: string, id: string, cursor: string | null): Promise<SubagentPage | null>
   /** A record's lines as the thread view's messages and tool calls; pure. */
   parseThread: ThreadParser
   /**

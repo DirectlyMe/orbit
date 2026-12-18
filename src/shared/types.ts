@@ -1,3 +1,4 @@
+import type { Subagent, SubagentPage } from './subagents'
 import type { ListHits } from './search'
 import type { ShellRun, Activities, Preview } from './shell'
 import type { TerminalInfo, TerminalKind, TerminalMenuAction } from './terminal'
@@ -802,6 +803,13 @@ export interface OrbitBridge {
      * that can show a macOS privacy prompt. The view restored at launch and every reload leave it out.
      */
     thread(ref: SessionRef, opts?: { opened?: boolean }): Promise<SessionThread>
+    /**
+     * Read only: every subagent the session started, running or finished, newest started first; [] when it has none or
+     * they cannot be read. Only the session view asks, for the session it shows. Rejects when the session is unknown.
+     */
+    subagents(ref: SessionRef): Promise<Subagent[]>
+    /** Read only: a page of one subagent's conversation from its newest back (`cursor` null: the newest); null when it has none. */
+    subagentPage(ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null>
     /** An explicit visit clears this session's existing bell entries, including ones already marked read. */
     clearNotices(ref: SessionRef): Promise<void>
     /** What a new session under this card's top session starts with (provider, model, folder, Fork); rejects when unknown. */

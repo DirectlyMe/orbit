@@ -1,0 +1,4 @@
+{"parentUuid": null, "isSidechain": true, "agentId": "anometa04", "type": "attachment", "uuid": "anometa04-att", "timestamp": "2026-12-17T10:14:00.000Z", "attachment": {"type": "queued_command", "prompt": "Context", "isMeta": true}}
+{"parentUuid": null, "isSidechain": true, "agentId": "anometa04", "type": "user", "uuid": "anometa04-u0", "timestamp": "2026-12-17T10:14:00.000Z", "message": {"role": "user", "content": "Check the old CLI layout\nwith more detail on a second line."}}
+{"isSidechain": true, "agentId": "anometa04", "type": "assistant", "uuid": "anometa04-t0", "timestamp": "2026-12-17T10:15:00.000Z", "message": {"id": "msg_anometa04_t0", "role": "assistant", "content": [{"type": "text", "text": "Checked."}]}}
+{"type": "api-request", "timestamp": "2026-12-17T10:16:00.000Z"}

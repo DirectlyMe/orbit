@@ -8,7 +8,8 @@ import { startedIn } from '../../../shared/outside'
 import { isPlainRef, resumeCommand } from '../../../shared/runs'
 import { isMissing, isUnreadable } from '../../fsErrors'
 import { claudeProjectsDir, readClaudeHead, SESSION_ID_RE } from '../../providers/claude/history'
-import { AGENT_RECORD_RE, describeJobs, subagentsDir } from '../../providers/claude/jobs'
+import { describeJobs, subagentRecords } from '../../providers/claude/jobs'
+import { readClaudeSubagentPage, readClaudeSubagents } from '../../providers/claude/subagents'
 import type { ClaudeHead } from '../../providers/claude/history'
 import type { ProviderHistory } from '../../providers/types'
 import { claudeTranscriptPath, parseClaudeThread } from '../thread/claude'
@@ -17,33 +18,6 @@ import type { AppState, OutsideSession, SessionSource } from './types'
 import { nonEmpty } from './util'
 
 const TRANSCRIPT_RE = /\.jsonl$/
-
-/**
- * The transcripts a session's subagents wrote, by path: its own (`<transcript without .jsonl>/subagents/agent-*.jsonl`),
- * then each dynamic workflow's agents (`subagents/workflows/<run>/agent-*.jsonl`), each folder's by name; [] when none.
- */
-export async function subagentRecords(transcriptPath: string): Promise<string[]> {
-  const dir = subagentsDir(transcriptPath)
-  const agents = async (folder: string): Promise<string[]> => {
-    try {
-      return (await readdir(folder))
-        .filter((name) => AGENT_RECORD_RE.test(name))
-        .sort()
-        .map((name) => join(folder, name))
-    } catch (err) {
-      if (isMissing(err)) return []
-      throw err
-    }
-  }
-  const workflows = join(dir, 'workflows')
-  let runs: string[] = []
-  try {
-    runs = (await readdir(workflows, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort()
-  } catch (err) {
-    if (!isMissing(err)) throw err
-  }
-  return [...(await agents(dir)), ...(await Promise.all(runs.map((run) => agents(join(workflows, run))))).flat()]
-}
 
 /** The link that opens a desktop session (`local_...`) in the Claude desktop app. */
 export const claudeDesktopLink = (desktopSessionId: string): string => `claude://code/continue?session=${encodeURIComponent(desktopSessionId)}`
@@ -473,6 +447,14 @@ export function claudeSource(deps: {
     },
     recordPath: (ref) => claudeTranscriptPath(ref, env),
     subRecords: subagentRecords,
+    subagents: async (ref, now) => {
+      const path = await claudeTranscriptPath(ref, env)
+      return path ? readClaudeSubagents(path, now) : []
+    },
+    subagentPage: async (ref, id, cursor) => {
+      const path = await claudeTranscriptPath(ref, env)
+      return path ? readClaudeSubagentPage(path, id, cursor) : null
+    },
     parseThread: parseClaudeThread,
     // A run's session (Orbit's, or one filed into Orbit) the app may not have yet goes by the resume link, which imports
     // it; Open in Claude first refuses while another process writes it (claudeHandoffRefusal). A listed session not

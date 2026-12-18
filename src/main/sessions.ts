@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { checkMessageFiles, parseFileLines, fileNames, mentioned, withCommand, type UserMessage } from '../shared/attachments'
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
+import type { Subagent, SubagentPage } from '../shared/subagents'
 import { folderList, FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { TERMINAL_HOLDS } from '../shared/terminal'
 import { guardedPath } from '../shared/folderAccess'
@@ -612,6 +613,40 @@ export function resolveSession(db: DatabaseSync, ref: SessionRef): ResolvedSessi
   if (!outside) throw new Error(`Unknown outside session ${ref.id}`)
   const filed = outside.state === 'filed' && outside.runId ? getRun(db, outside.runId) : null
   return filed ? { run: filed } : { outside }
+}
+
+/** The provider and native ref a board session's records go by; null for a run that has none yet. */
+function recordRef(db: DatabaseSync, ref: SessionRef): { provider: Provider; nativeRef: string } | null {
+  const resolved = resolveSession(db, ref)
+  const s = 'run' in resolved ? resolved.run : resolved.outside
+  return s.nativeRef ? { provider: s.provider, nativeRef: s.nativeRef } : null
+}
+
+/**
+ * Read only, for one session the person has open: every subagent it started, running or finished; [] when its provider
+ * reads none, it has none, or the read failed (logged). Rejects an unknown session. The board's scan never calls it.
+ */
+export const sessionSubagents = (deps: SessionsDeps, ref: SessionRef): Promise<Subagent[]> =>
+  readSubagents(deps, ref, [], 'subagents', (source, nativeRef) => source.subagents?.(nativeRef, (deps.now ?? Date.now)()))
+
+/**
+ * Read only: a page of one of a session's subagents' conversation, from its newest back (`cursor` null for the newest);
+ * null when it has none or the read failed (logged). Rejects an unknown session.
+ */
+export const sessionSubagentPage = (deps: SessionsDeps, ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null> =>
+  readSubagents(deps, ref, null, 'subagent', (source, nativeRef) => source.subagentPage?.(nativeRef, id, cursor))
+
+/** A subagent read through the session's source; `none` when the session has no record, the source reads none, or it failed (logged). */
+async function readSubagents<T>(deps: SessionsDeps, ref: SessionRef, none: T, what: string, read: (source: SessionSource, nativeRef: string) => Promise<T> | undefined): Promise<T> {
+  const at = recordRef(deps.db, ref)
+  const source = at && sourceOf(deps.sources, at.provider)
+  if (!at || !source) return none
+  try {
+    return (await read(source, at.nativeRef)) ?? none
+  } catch (err) {
+    ;(deps.log ?? console.warn)(`[orbit] ${what} read failed for ${at.provider} session ${at.nativeRef}: ${errorMessage(err)}`)
+    return none
+  }
 }
 
 /** The session's thread from its record; null when it has none or the read failed (logged, and the view says so). */

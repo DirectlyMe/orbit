@@ -41,3 +41,14 @@ export function pageGap<M extends { id: string }>(shown: ConversationPage<M>, pa
   const fresh = page.messages.slice(skip)
   return fresh.length > 0 && !fresh.some((m) => known.has(m.id))
 }
+
+/**
+ * The page of `items` ending before the item `cursor` names (the newest page for null), and the cursor of the page
+ * before it; an empty page when the cursor is not among them (the conversation changed under it).
+ */
+export function pageOf<M extends { id: string }>(items: readonly M[], cursor: string | null, size: number): ConversationPage<M> {
+  const end = cursor === null ? items.length : items.findIndex((i) => i.id === cursor)
+  if (end === -1) return { messages: [], earlier: null }
+  const start = Math.max(0, end - size)
+  return { messages: items.slice(start, end), earlier: start > 0 ? items[start]!.id : null }
+}

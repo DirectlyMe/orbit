@@ -142,7 +142,16 @@ function recordedTexts(e: Entry, replies: string[]): Set<string> {
  * in the CLI's queue at the end (enqueued, and not yet folded into a turn or recorded as one's prompt) are `waiting`,
  * plain text only; a queue line names no sender, so the caller decides whose they are.
  */
-export function parseClaudeThread(lines: RecordLine[]): ParsedThread {
+export const parseClaudeThread = (lines: RecordLine[]): ParsedThread => parseLines(lines, false)
+
+/**
+ * A subagent's transcript (`subagents/agent-<id>.jsonl`) as a thread, read as parseClaudeThread reads a session's but
+ * from its sidechain lines, which are all it holds. Its first user line is the prompt it was given, shown even where
+ * the CLI marks it meta (a skill that forks a subagent sends its instructions so).
+ */
+export const parseClaudeSubagentThread = (lines: RecordLine[]): ParsedThread => parseLines(lines, true)
+
+function parseLines(lines: RecordLine[], sidechain: boolean): ParsedThread {
   const items: ThreadItem[] = []
   const taskCalls: TaskCall[] = []
   const failedCalls: string[] = []
@@ -155,9 +164,14 @@ export function parseClaudeThread(lines: RecordLine[]): ParsedThread {
   const renaming = new OrbitTurns(['rename'])
   /** The next-step question the latest turn ended on, still open (Thread.ask). */
   const nextStep = new NextStepQuestion()
+  /**
+   * A subagent's prompt is its first user line, so only a parse that starts at its record's start can find it: a record
+   * is parsed in pieces (a fold chunk, the live window, one line), and a later piece's first user line is not it.
+   */
+  let promptTaken = !(sidechain && lines[0]?.offset === 0)
   for (const line of lines) {
     const read = parseJsonObject<Entry>(line.text)
-    if (!read || read.isSidechain) continue
+    if (!read || Boolean(read.isSidechain) !== sidechain) continue
     if (read.type === 'queue-operation') {
       followQueue(queue, read, line)
       continue
@@ -188,7 +202,10 @@ export function parseClaudeThread(lines: RecordLine[]): ParsedThread {
         }
         continue
       }
-      if (!isPromptEntry(e)) continue
+      // A subagent's prompt is its first user line; a subagent's transcript holds nothing of its session's before it.
+      const prompt = !promptTaken && !toolResult
+      if (prompt) promptTaken = true
+      if (!prompt && !isPromptEntry(e)) continue
       // Files Orbit sent by path ride ahead of the words (typedParts); they show as files, not as text.
       const { text: raw, files: byPath } = typedParts(textOf(e.message?.content))
       if (raw.startsWith(INTERRUPTED_PREFIX)) continue

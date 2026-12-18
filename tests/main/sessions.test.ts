@@ -54,6 +54,8 @@ import {
   resolveSession,
   FOLDER_CHECK_WAIT_MS,
   sessionFolder,
+  sessionSubagentPage,
+  sessionSubagents,
   sessionThread,
   SessionWatches,
   setSessionExtraFolders,
@@ -2799,5 +2801,38 @@ describe('the folder a session runs shell commands in', () => {
     rmSync(wt, { recursive: true })
     rmSync(folder, { recursive: true })
     for (const ref of refs) expect(() => sessionFolder(deps, ref)).toThrow(`Folder not found: ${folder}`)
+  })
+})
+
+describe('sessionSubagents and sessionSubagentPage', () => {
+  const agent = { id: 'a1', name: 'Survey', status: 'working' as const, startedAt: null, lastActiveAt: null, step: null, workflowRunId: null, depth: 1 }
+  const page = { messages: [], earlier: null }
+  let subagents: ReturnType<typeof vi.fn>
+  let subagentPage: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    subagents = vi.fn(async () => [agent])
+    subagentPage = vi.fn(async () => page)
+    deps.sources = [fakeSource('claude', { subagents, subagentPage }), fakeSource('codex')]
+  })
+
+  it("reads an open session's subagents and a page of one through its provider's source, by the session's own ref", async () => {
+    const id = outsideSession('claude', 'claude-ref')
+    expect(await sessionSubagents(deps, { type: 'outside', id })).toEqual([agent])
+    expect(subagents).toHaveBeenCalledWith('claude-ref', NOW)
+    expect(await sessionSubagentPage(deps, { type: 'outside', id }, 'a1', 'cursor')).toBe(page)
+    expect(subagentPage).toHaveBeenCalledWith('claude-ref', 'a1', 'cursor')
+  })
+
+  it("reads none for a provider whose source reads none, and none, logged, when the read fails; rejects a session it doesn't know", async () => {
+    expect(await sessionSubagents(deps, { type: 'outside', id: outsideSession('codex', 'codex-ref') })).toEqual([])
+    const log = vi.fn()
+    deps.log = log
+    subagents.mockRejectedValueOnce(new Error('disk gone'))
+    subagentPage.mockRejectedValueOnce(new Error('disk gone'))
+    const id = outsideSession('claude', 'claude-ref')
+    expect(await sessionSubagents(deps, { type: 'outside', id })).toEqual([])
+    expect(await sessionSubagentPage(deps, { type: 'outside', id }, 'a1', null)).toBeNull()
+    expect(log).toHaveBeenCalledTimes(2)
+    await expect(sessionSubagents(deps, { type: 'outside', id: 'no-such-session' })).rejects.toThrow('Unknown outside session')
   })
 })
