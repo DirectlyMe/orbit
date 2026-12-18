@@ -125,3 +125,8 @@
   min-width: 0;
   min-height: 0;
 }
+
+/* A session view's breadcrumb goes here (SessionSubagents puts it in); the trail lays out as if it were the row's own. */
+.crumbSlot {
+  display: contents;
+}

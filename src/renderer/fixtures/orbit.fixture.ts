@@ -127,8 +127,9 @@ const FIXTURE_JOBS: BackgroundJob[] = [
 ]
 
 /**
- * The subagents a fixture session started, by session id: o14 runs FIXTURE_JOBS' agent, has three finished (one
- * stopped) and one in a workflow, so its view shows the subagents panel.
+ * The subagents a fixture session started, by session id: o14 (a side session) runs FIXTURE_JOBS' agent, has three
+ * finished (one stopped) and one in a workflow, so its view shows the subagents panel; o16 (a top session) has its gate
+ * review workflow's agents.
  */
 const FIXTURE_SUBAGENTS: Record<string, Subagent[]> = (() => {
   const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
@@ -142,6 +143,10 @@ const FIXTURE_SUBAGENTS: Record<string, Subagent[]> = (() => {
       agent('a5b8c0', 'Survey the hook settings', 'finished', 20, 16),
       agent('a3c9d4', 'Find the flaky integration test', 'finished', 34, 25),
       agent('a2e7f9', 'Try the slow migration path', 'stopped', 40, 38),
+    ],
+    o16: [
+      agent('wf_7c1d/b1e4a0', 'Review the tab for correctness', 'working', 9, 0.5, { workflowRunId: 'wf_7c1d', step: { tool: { name: 'Read', summary: 'src/renderer/agents/Agents.tsx' }, text: null } }),
+      agent('wf_7c1d/b2c7d3', 'Simplify the running list', 'finished', 9, 4, { workflowRunId: 'wf_7c1d' }),
     ],
   }
 })()

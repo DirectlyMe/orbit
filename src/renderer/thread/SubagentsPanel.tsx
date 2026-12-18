@@ -1,6 +1,7 @@
 import { Button, Text } from '@orbit/design-system'
 import { PanelRightClose, PanelRightOpen, Split } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { activityAt, isLive, rowTitle, type Placement, type SessionFamily } from '../../shared/outside'
 import { subagentsOfJob, SUBAGENTS_IDLE_POLL_MS, SUBAGENTS_POLL_MS, type Subagent, type SubagentStatus } from '../../shared/subagents'
 import type { SessionRef } from '../../shared/thread'
@@ -8,6 +9,7 @@ import { PROVIDER_TRAITS } from '../../shared/providerTraits'
 import type { BackgroundJob, OrbitBridge, Provider, StatusKind } from '../../shared/types'
 import { inertWhen } from '../inert'
 import { Covered, useCovered } from '../state/covered'
+import { Breadcrumb, type Crumb } from '../tabs/Breadcrumb'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { useNow } from '../state/useNow'
 import { keep } from '../state/useOrbit'
@@ -86,8 +88,6 @@ export interface SessionSubagentsProps {
   bridge: OrbitBridge
   /** The session on screen (the top one or a side session): whose subagents are read and open over it. */
   session: SessionRef
-  /** Its name; the open subagent's note names it. */
-  sessionTitle: string | undefined
   /** Its agent, once known; one whose subagents Orbit does not read (PROVIDER_TRAITS) has none read. */
   provider: Provider | null
   /** The top session's side sessions, at any depth (its card's), as rows beside its subagents; absent: none. */
@@ -96,6 +96,11 @@ export interface SessionSubagentsProps {
   pending?: { id: string; title: string } | null
   /** The side session on screen; absent or null while the top session is. */
   activeSideId?: string | null
+  /**
+   * The session's breadcrumb (Home > its top session > the side session on screen) and where it shows; absent: none. With
+   * a subagent open it goes one level further: the subagent's name, and the session's own level a link that closes it.
+   */
+  breadcrumb?: { levels: readonly Crumb[]; into: HTMLElement | null }
   /** Shows a side session by id, or the top session (null), in the main area with its composer; needed with `sides`. */
   onShowSession?(id: string | null): void
   /**
@@ -122,8 +127,8 @@ function panelName(sides: boolean, agents: boolean): string {
 export function SessionSubagents({
   bridge,
   session,
-  sessionTitle,
   provider,
+  breadcrumb,
   sides = NO_SIDES,
   pending = null,
   activeSideId = null,
@@ -199,8 +204,11 @@ export function SessionSubagents({
   const shown = any && (chosen ?? (hasSides || open !== undefined || sawWorking))
   const name = panelName(hasSides, hasAgents)
   const named = name.toLowerCase()
+  // A subagent open goes one level further: the session it opened over closes it.
+  const crumbs = breadcrumb && (open ? [...breadcrumb.levels.slice(0, -1), { label: breadcrumb.levels.at(-1)!.label, onOpen: () => setOpenId(null) }, { label: open.name }] : breadcrumb.levels)
   return (
     <div className={styles.layout}>
+      {breadcrumb?.into && crumbs && createPortal(<Breadcrumb levels={crumbs} />, breadcrumb.into)}
       <div className={styles.conversation}>
         {/* Hidden, not unmounted, while a subagent is open: it keeps its scroll and draft, and does not count as seen. */}
         <div ref={sessionRef} className={styles.session} hidden={open !== undefined} {...inertWhen(open !== undefined)}>
@@ -208,7 +216,7 @@ export function SessionSubagents({
         </div>
         {open && provider && (
           <div ref={subagentRef} tabIndex={-1} className={styles.subagent} aria-label={`Subagent ${open.name}`} role="region">
-            <SubagentConversation key={open.id} provider={provider} bridge={bridge} session={session} sessionTitle={sessionTitle} agent={open} />
+            <SubagentConversation key={open.id} provider={provider} bridge={bridge} session={session} agent={open} />
           </div>
         )}
       </div>
@@ -255,12 +263,11 @@ interface SubagentConversationProps {
   provider: Provider
   bridge: OrbitBridge
   session: SessionRef
-  sessionTitle: string | undefined
   agent: Subagent
 }
 
-/** A subagent's conversation, read only, with a note naming its session and saying it cannot be answered from here. */
-function SubagentConversation({ provider, bridge, session, sessionTitle, agent }: SubagentConversationProps) {
+/** A subagent's conversation, read only, with a note saying it cannot be answered from here. */
+function SubagentConversation({ provider, bridge, session, agent }: SubagentConversationProps) {
   const { id } = agent
   const { type, id: sessionId } = session
   const read = useCallback(
@@ -280,7 +287,7 @@ function SubagentConversation({ provider, bridge, session, sessionTitle, agent }
       live={working && <LiveStatus provider={provider} step={agent.step ?? { tool: null, text: null }} />}
       note={
         <Text variant="body-sm" tone="tertiary" as="p" className={styles.note}>
-          {sessionTitle ? `A subagent of ${sessionTitle}.` : 'A subagent of this session.'} It can't be answered from here.
+          It can't be answered from here.
         </Text>
       }
     />

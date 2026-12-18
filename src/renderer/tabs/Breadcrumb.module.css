@@ -1,4 +1,4 @@
-/* Home > project > thread, in the pinned row beside back and forward. It gives up room before the pins do: the trail is
+/* Home > ... > the view on screen, in the pinned row beside back and forward. It gives up room before the pins do: the trail is
    capped at a share of the row, each name is capped too, and a name that does not fit is cut short. */
 .crumbs {
   display: flex;
