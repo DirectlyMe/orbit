@@ -24,7 +24,7 @@ import {
 import { fakeSource, recordSessions, recordSources } from '../outside/fakeSources'
 import { storedArtifacts } from '../../../src/main/store/claudeArtifacts'
 import { artifactResult, artifactUse, PAGE } from './artifactFixtures'
-import { http, listBody, listRunsBody, run, trigger, TRIGGER_ID, triggerCall, triggerResult } from './routineFixtures'
+import { createConfirmation, http, listBody, listRunsBody, run, trigger, TRIGGER_ID, triggerCall, triggerResult } from './routineFixtures'
 
 /** Bytes the scan's record reads took from disk, as readLinesFrom reads them (at most `maxBytes` past `from`). */
 const disk = vi.hoisted(() => ({ bytes: 0 }))
@@ -632,6 +632,44 @@ describe('cloud routines', () => {
     expect(await scanSessionTickets(db, recordSources(paths), { now: () => NOW + 3_000 })).toEqual({ tickets: false, routines: true, artifacts: false })
     expect(storedRoutines(db)[0].runs.map((r) => r.id)).toEqual([run().id])
   })
+
+  it('recovers a missed create from a version 2 scan, preserving run history and the newer complete list', async () => {
+    const paths = new Map<string, string>()
+    const at = (msAgo: number) => new Date(NOW - msAgo).toISOString()
+    const record = (...lines: string[]) => lines.join('\n') + '\n'
+    add(
+      session(),
+      record(
+        triggerCall('toolu_l', { action: 'list' }, at(7_000)),
+        triggerResult('toolu_l', http(listBody([])), at(6_000)),
+        triggerCall('toolu_r', { action: 'list_runs', trigger_id: TRIGGER_ID }, at(3_000)),
+        triggerResult('toolu_r', http(listRunsBody([run()])), at(2_000)),
+      ),
+      paths,
+    )
+    await scanSessionTickets(db, recordSources(paths), { now: () => NOW })
+    expect(storedRoutines(db)).toEqual([])
+
+    const missed = session()
+    const current = trigger({ last_run: undefined })
+    const removed = trigger({ id: 'trig_removed', last_run: undefined })
+    const result = (item: ReturnType<typeof trigger>) =>
+      http({ outcome: 'CREATE_TRIGGER_OUTCOME_CREATED', trigger: item }) + createConfirmation(item)
+    const transcript = record(
+      triggerCall('toolu_old', { action: 'create' }, at(10_000)),
+      triggerResult('toolu_old', result(removed), at(9_000)),
+      triggerCall('toolu_new', { action: 'create' }, at(5_000)),
+      triggerResult('toolu_new', result(current), at(4_000)),
+    )
+    const path = add(missed, transcript, paths)
+    setScan(db, 'ticket_scans', 'claude', missed.nativeRef, path, Buffer.byteLength(transcript), NOW - 1)
+    setSetting(db, RECORD_SCAN_VERSION_KEY, '2')
+
+    expect(await scanSessionTickets(db, recordSources(paths), { now: () => NOW + 1_000 })).toEqual({ tickets: false, routines: true, artifacts: false })
+    expect(storedRoutines(db)).toMatchObject([{ id: TRIGGER_ID, seenAt: NOW - 4_000, runs: [{ id: run().id, seenAt: NOW - 2_000 }] }])
+    expect(scanOf(missed.nativeRef, path)?.scannedTo).toBe(Buffer.byteLength(transcript))
+    expect(await scanSessionTickets(db, recordSources(paths), { now: () => NOW + 2_000 })).toEqual({ tickets: false, routines: false, artifacts: false })
+  })
 })
 
 describe('Claude artifacts', () => {
@@ -668,7 +706,7 @@ describe('Claude artifacts', () => {
     // Scanned to its end by a scan that did not read artifacts yet.
     setSetting(db, RECORD_SCAN_VERSION_KEY, '1')
     setScan(db, 'ticket_scans', 'claude', s.nativeRef, path, Buffer.byteLength(readFileSync(path, 'utf8')), NOW - 30_000)
-    expect(RECORD_SCAN_VERSION).toBe(2)
+    expect(RECORD_SCAN_VERSION).toBe(3)
     await scanSessionTickets(db, recordSources(paths), { now: () => NOW })
     await scanSessionTickets(db, recordSources(paths), { now: () => NOW + 1_000 })
     expect(storedArtifacts(db).map((a) => a.title)).toEqual(['Board brief'])

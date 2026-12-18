@@ -48,6 +48,7 @@ const FOLDER_WATCHES = [
   'tests/main/outside/appTitles.test.ts',
   'tests/main/outside/jobsLive.test.ts',
   'tests/main/themes.test.ts',
+  'tests/main/watchFiles.test.ts',
 ]
 const EXCLUDE = ['tests/live/**', 'node_modules/**']
 
