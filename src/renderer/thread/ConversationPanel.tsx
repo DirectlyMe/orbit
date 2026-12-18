@@ -105,15 +105,9 @@ export function ConversationPanel({ label, pinned, groups, search, openId, now, 
 }
 
 /** A laptop for a conversation a session on this Mac runs, as Claude Desktop marks it. */
-function RunsHere() {
-  return (
-    <HoverTooltip content="Runs on this Mac" inline focusable={false} role="img" aria-label="Runs on this Mac" className={styles.runsHere}>
-      <Laptop size={12} aria-hidden />
-    </HoverTooltip>
-  )
-}
+const RunsHere = () => <RowMark icon={<Laptop size={12} aria-hidden />} label="Runs on this Mac" />
 
-/** A row's kind (RowMark's `mark`), as RunsHere shows its laptop. */
+/** A small icon named on hover and to screen readers: a row's kind (PanelRow's `mark`), or RunsHere's laptop. */
 function RowMark({ icon, label }: { icon: ReactNode; label: string }) {
   return (
     <HoverTooltip content={label} inline focusable={false} role="img" aria-label={label} className={styles.runsHere}>

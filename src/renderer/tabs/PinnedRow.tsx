@@ -116,40 +116,36 @@ export function PinnedRow({ pins, selected, onOpen, onMove, onUnpin, start, end,
   const menuPin = menu ? pins.find((p) => p.card.key === menu.key) : undefined
   const menuIndex = menuPin ? keys.indexOf(menuPin.card.key) : -1
 
-  /** The pinned tabs as a tablist (none when empty), one keyboard stop: its selected tab, or its first. */
-  const pinList = (list: PinnedTab[]) => {
-    if (list.length === 0) return null
-    const stop = list.find((p) => p.card.key === selected)?.card.key ?? list[0].card.key
-    return (
-      <div role="tablist" aria-label="Pinned" aria-orientation="horizontal" className={styles.list} onKeyDown={rovingFocus} {...handlers}>
-        {list.map((p) => {
-          const key = p.card.key
-          const active = key === selected
-          return (
-            <TooltipButton
-              key={key}
-              role="tab"
-              data-pin={key}
-              aria-selected={active}
-              tabIndex={key === stop ? 0 : -1}
-              draggable={!p.card.lead}
-              className={styles.tab}
-              tooltip={p.title}
-              onClick={() => onOpen(key)}
-            >
-              <PinnedFace tab={p} active={active} iconOnly={iconOnly} />
-            </TooltipButton>
-          )
-        })}
-      </div>
-    )
-  }
+  // One keyboard stop: the selected tab, or the first.
+  const stop = pins.find((p) => p.card.key === selected)?.card.key ?? pins[0]?.card.key
 
   return (
     <div className={styles.bar} data-labels={labels}>
       {start}
       <div ref={rowRef} className={styles.row}>
-        {pinList(pins)}
+        {pins.length > 0 && (
+          <div role="tablist" aria-label="Pinned" aria-orientation="horizontal" className={styles.list} onKeyDown={rovingFocus} {...handlers}>
+            {pins.map((p) => {
+              const key = p.card.key
+              const active = key === selected
+              return (
+                <TooltipButton
+                  key={key}
+                  role="tab"
+                  data-pin={key}
+                  aria-selected={active}
+                  tabIndex={key === stop ? 0 : -1}
+                  draggable={!p.card.lead}
+                  className={styles.tab}
+                  tooltip={p.title}
+                  onClick={() => onOpen(key)}
+                >
+                  <PinnedFace tab={p} active={active} iconOnly={iconOnly} />
+                </TooltipButton>
+              )
+            })}
+          </div>
+        )}
       </div>
       {end}
       {menu && menuPin && (

@@ -69,14 +69,14 @@ function useSubagents(bridge: OrbitBridge, session: SessionRef, reads: boolean):
   const { type, id } = session
   const key = `${type}:${id}`
   // Held with the session they were read for, so another session's never show while its own are read.
-  const [read_, setRead] = useState<{ key: string; agents: Subagent[] } | null>(null)
+  const [held, setHeld] = useState<{ key: string; agents: Subagent[] } | null>(null)
   // A new object for the same session is no new read; a read that finds nothing new changes nothing.
   const read = useCallback(async () => {
     const next = await bridge.sessions.subagents({ type, id } as SessionRef)
     // A read that failed says nothing of them: what was shown stays.
-    if (next) setRead((last) => ({ key: `${type}:${id}`, agents: keep(last?.key === `${type}:${id}` ? last.agents : undefined, next) }))
-  }, [bridge, type, id])
-  const agents = read_?.key === key ? read_.agents : null
+    if (next) setHeld((last) => ({ key, agents: keep(last?.key === key ? last.agents : undefined, next) }))
+  }, [bridge, type, id, key])
+  const agents = held?.key === key ? held.agents : null
   const working = !!agents?.some((s) => s.status === 'working')
   usePollWhileShown(reads ? read : null, working ? SUBAGENTS_POLL_MS : SUBAGENTS_IDLE_POLL_MS)
   return reads ? agents : null
@@ -132,14 +132,11 @@ export function SessionSubagents({
 }: SessionSubagentsProps) {
   const agents = useSubagents(bridge, session, provider !== null && PROVIDER_TRAITS[provider].subagents)
   const covered = useCovered()
-  const [openId, setOpenId] = useState<string | null>(null)
-  // A subagent open over one session closes when another of the family shows.
+  // The subagent open, with the session it opened over: it closes when another of the family shows.
   const sessionKey = `${session.type}:${session.id}`
-  const [openOver, setOpenOver] = useState(sessionKey)
-  if (openOver !== sessionKey) {
-    setOpenOver(sessionKey)
-    setOpenId(null)
-  }
+  const [opened, setOpened] = useState<{ over: string; id: string } | null>(null)
+  const openId = opened?.over === sessionKey ? opened.id : null
+  const setOpenId = useCallback((id: string | null) => setOpened(id === null ? null : { over: sessionKey, id }), [sessionKey])
   // null: follow the family (shown with side sessions, or once a subagent has worked while the view is open); true or
   // false: what the person chose.
   const [chosen, setChosen] = useState<boolean | null>(null)
@@ -153,7 +150,6 @@ export function SessionSubagents({
   const firstSeen = useRef(new Map<string, number>())
   const groups = useMemo((): PanelGroup[] | null => {
     if (!hasSides && (!agents || !provider)) return null
-    const row = provider ? rowOf(provider) : null
     const seen = firstSeen.current
     for (const c of sides) if (!seen.has(c.row.id)) seen.set(c.row.id, seen.size)
     const side = sides.toSorted((a, b) => seen.get(a.row.id)! - seen.get(b.row.id)!).map(sideRow)
@@ -161,16 +157,16 @@ export function SessionSubagents({
     if (pending && !sides.some((c) => c.row.id === pending.id)) {
       side.push({ id: SIDE + pending.id, title: pending.title, look: 'working', lastActivityAt: null, latestLine: null, mark: SIDE_MARK })
     }
-    const subs = (agents && row ? agents : []).map((a) => ({ a, r: row!(a) }))
-    const done = (r: PanelRow) => r.look === 'done'
+    const subs = agents && provider ? agents.map(rowOf(provider)) : []
+    const working = (r: PanelRow) => r.look === 'working'
     return [
       { label: 'Needs you', folded: false, rows: side.filter((r) => r.look === 'needs_you') },
-      { label: 'Working', folded: false, rows: [...side.filter((r) => r.look === 'working'), ...subs.filter(({ a }) => a.status === 'working').map(({ r }) => r)] },
+      { label: 'Working', folded: false, rows: [...side.filter(working), ...subs.filter(working)] },
       // A side session at rest can still be answered, so it stays in view; one marked done folds away with finished subagents.
       { label: 'Idle', folded: false, rows: side.filter((r) => r.look === 'ready' || r.look === 'ready_to_review') },
-      { label: 'Finished', folded: true, rows: [...side.filter(done), ...subs.filter(({ a }) => a.status !== 'working').map(({ r }) => r)] },
+      { label: 'Finished', folded: true, rows: [...side.filter((r) => r.look === 'done'), ...subs.filter((r) => !working(r))] },
     ]
-  }, [agents, provider, sides, pending, hasSides])
+  }, [agents, provider, sides, pending])
   const open = openId !== null ? agents?.find((s) => s.id === openId) : undefined
   const any = hasSides || hasAgents
   // A job's row opens only once its subagent has been read. Read through a ref, so a new read does not re-render the
@@ -184,7 +180,7 @@ export function SessionSubagents({
       setOpenId(target.id)
       setChosen(true)
     }
-  }, [])
+  }, [setOpenId])
   // Opened from the session's own view, which then hides: focus goes to the subagent rather than being lost.
   const sessionRef = useRef<HTMLDivElement>(null)
   const subagentRef = useRef<HTMLDivElement>(null)
@@ -202,6 +198,7 @@ export function SessionSubagents({
   }
   const shown = any && (chosen ?? (hasSides || open !== undefined || sawWorking))
   const name = panelName(hasSides, hasAgents)
+  const named = name.toLowerCase()
   return (
     <div className={styles.layout}>
       <div className={styles.conversation}>
@@ -220,7 +217,7 @@ export function SessionSubagents({
           label={name}
           pinned={{ label: 'Session' }}
           groups={groups}
-          search={{ label: `Search ${name.toLowerCase()}`, none: `No ${name.toLowerCase()}`, noMatch: 'Nothing matches' }}
+          search={{ label: `Search ${named}`, none: `No ${named}`, noMatch: 'Nothing matches' }}
           openId={open ? open.id : activeSideId !== null ? SIDE + activeSideId : null}
           onOpen={onOpen}
           top={
@@ -234,14 +231,14 @@ export function SessionSubagents({
                 setOpenId(null)
               }}
             >
-              {`Hide ${name.toLowerCase()}`}
+              {`Hide ${named}`}
             </Button>
           }
         />
       ) : (
         any && (
           <div className={styles.rail}>
-            <Button hierarchy="ghost" size="xs" iconOnly startIcon={<PanelRightOpen />} aria-label={`Show ${name.toLowerCase()}`} onClick={() => setChosen(true)} />
+            <Button hierarchy="ghost" size="xs" iconOnly startIcon={<PanelRightOpen />} aria-label={`Show ${named}`} onClick={() => setChosen(true)} />
           </div>
         )
       )}
