@@ -32,6 +32,30 @@ manually checked binary assets and JSONL recordings, and `fixtureIds` lists appr
 real identifiers before adding entries. Never copy the policy into a commit. Ship checks the candidate tree before
 merging, and publication checks every outgoing tree and message before pushing, including retries.
 
+For a private mirror checkout with an existing public `origin/main`, install the local Git guard from the trusted
+primary checkout:
+
+```sh
+node scripts/install-public-pre-push.mjs
+```
+
+The installer copies the hook and scanner into the common Git hooks directory so linked worktrees use the same
+copies. It refuses a symlinked hooks directory, an existing pre-push hook, an Orbit hook bundle, or a configured
+`core.hooksPath`. To update the hook, inspect and remove the installed `hooks/pre-push` and
+`hooks/orbit-public-pre-push` entries in the common Git directory, then rerun the installer. Keep Node and Gitleaks
+on the pushing process's `PATH` and the private policy in the common Git directory.
+
+The guard accepts the publication command's single raw commit ID update to the existing `origin/main`, with one
+matching fetch and push URL and a linear fast-forward from the remote's advertised tip. The remote tip must be
+available locally and its history must be separate from local `main`. The guard checks each outgoing snapshot and
+its commit metadata. It rejects branch sources, other destinations, ref creation and deletion, tags, merges, mixed
+updates, and history rewrites. When the advertised tip is missing locally, fetch `origin` before retrying.
+
+Git gives the hook pending ref updates. A fast-forward requested with `--force` looks the same as an ordinary
+fast-forward. Install only after bootstrapping the public branch. The guard is local to this clone and can be
+bypassed by `git push --no-verify` or a hook-path override. Existing public history and the coverage of the private
+policy and Gitleaks rules still require maintainer review.
+
 ## Commands
 
 - `pnpm typecheck` and `node --run test` (vitest) are the verification floor for every change. Run the suite with

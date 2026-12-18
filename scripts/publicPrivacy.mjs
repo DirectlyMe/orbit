@@ -5,22 +5,28 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export function publicationCheck(gitDir, urls) {
+export function publicationCheck(gitDir, urls, { required = false } = {}) {
   const path = join(gitDir, 'orbit-public.json')
   // Match the repository even behind an SSH alias, alternate port or a separate push URL.
   const official = urls.some((url) => /(?:^|[/:])jinkxed\/orbit(?:\.git)?\/?$/i.test(url.trim()))
-  if (!official && !existsSync(path)) return () => {}
-  const { patterns, reviewed, fixtureIds } = JSON.parse(readFileSync(path, 'utf8'))
-  if (!Array.isArray(patterns) || !patterns.length || !Array.isArray(reviewed) || !Array.isArray(fixtureIds)) {
+  if (!required && !official && !existsSync(path)) return () => {}
+  const policy = readFileSync(path)
+  let rules, approved, ids
+  try {
+    if (!isUtf8(policy)) throw new Error()
+    const { patterns, reviewed, fixtureIds } = JSON.parse(policy.toString())
+    const strings = (list) => Array.isArray(list) && list.every((entry) => typeof entry === 'string' && entry.length)
+    if (!strings(patterns) || !patterns.length || !strings(reviewed) || !strings(fixtureIds)) throw new Error()
+    rules = patterns.map((p) => new RegExp(p, 'i'))
+    approved = new Set(reviewed)
+    ids = new Set(fixtureIds)
+  } catch {
     throw new Error('Invalid private publication policy')
   }
   // The parent read from origin must already be public at the only destination of the push.
   if (urls.length > 2 || urls.some((url) => url !== urls[0])) {
     throw new Error('Protected publication requires one matching fetch and push URL')
   }
-  const rules = patterns.map((p) => new RegExp(p, 'i'))
-  const approved = new Set(reviewed)
-  const ids = new Set(fixtureIds)
   const checked = new Set()
   function check(text, location) {
     if (rules.some((rule) => rule.test(text))) throw new Error(`Private content in ${location}`)
@@ -30,31 +36,35 @@ export function publicationCheck(gitDir, urls) {
   }
 
   return (tree, summary, author) => {
-    const metadata = summary + '\n' + author
+    const metadata = author === undefined ? summary : `${summary}\n${author}`
     check(metadata, 'public commit metadata')
     const key = JSON.stringify([tree, metadata])
     if (checked.has(key)) return
     const git = (args, input) => execFileSync('git', ['--git-dir', gitDir, ...args], { input, maxBuffer: 256 * 1024 * 1024 })
-    const files = git(['ls-tree', '-rz', tree]).toString().split('\0').filter(Boolean).map((entry) => {
+    const listing = git(['ls-tree', '-rtz', tree])
+    if (!isUtf8(listing)) throw new Error('Unpublishable filename encoding in Git tree')
+    const input = [metadata]
+    const files = []
+    for (const entry of listing.toString().split('\0').filter(Boolean)) {
       const tab = entry.indexOf('\t')
       const [, kind, oid] = entry.slice(0, tab).split(' ')
       const name = entry.slice(tab + 1)
       check(name, 'tracked filename')
+      input.push(name)
+      if (kind === 'tree') continue
       if (kind !== 'blob' || /(^|\/)(\.env(?:\..*)?|orbit-public\.json|orbit-local\.md|[^/]+\.(sqlite3?|db|p12|p8|key|pem))$/i.test(name)) {
         throw new Error('Unpublishable file in Git tree')
       }
-      return { name, oid }
-    })
+      files.push({ name, oid })
+    }
     const data = git(['cat-file', '--batch'], files.map(({ oid }) => oid + '\n').join(''))
     let offset = 0
-    const input = [metadata]
     for (const { name, oid } of files) {
       const end = data.indexOf(10, offset)
       const [hash, type, size] = data.toString('ascii', offset, end).split(' ')
       if (hash !== oid || type !== 'blob') throw new Error('Cannot inspect Git object')
       const blob = data.subarray(end + 1, end + 1 + Number(size))
       offset = end + 2 + blob.length
-      input.push(name)
       if (/\.jsonl$/i.test(name) && !approved.has(oid)) throw new Error(`Unreviewed recording in ${name}`)
       if (blob.includes(0) || !isUtf8(blob)) {
         if (!approved.has(oid)) throw new Error(`Unreviewed binary in ${name}`)
