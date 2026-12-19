@@ -645,6 +645,8 @@ export function outcomeText(end: WaitEnd, child: Run): string {
       return `${name} stopped mid-turn: the process it ran in outside Orbit ended before it finished. Read what it said with ${READ_TOOL}.`
     case 'not-sent':
       return `${name} did not get its last message: it was not sent (refused, or dropped by a Stop), so no turn answers it. Send it again with ${SEND_TOOL}, or read what it has said with ${READ_TOOL}.`
+    case 'reply-queued':
+      return `The user queued a reply in this session. End your turn now so Orbit can deliver it. Do not wait again this turn. ${name} is still working${link ? ` (${link})` : ''}.`
     case 'caller-ended':
       return `Stopped waiting for ${name}: this session's turn ended.`
     case 'closed':

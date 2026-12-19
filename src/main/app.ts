@@ -689,11 +689,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     log: (message) => console.error(message),
   })
   // Sessions waiting on a side session's turn (wait on start_side_session and send_to_session, wait_for_session).
-  const turnWaits = new TurnWaits(
-    db,
-    (runId) => supervisor.heldFor(runId).length > 0,
-    (runId) => supervisor.terminalTurnPending(runId),
-  )
+  const turnWaits = TurnWaits.forSupervisor(db, () => supervisor)
   sideSessionWaits = turnWaits
   // The composer's `/` menu (the supervisor is made next; the catalog asks it only once a menu opens).
   const commands = commandCatalog(db, { claude, codex, gemini, dot }, () => supervisor)

@@ -58,9 +58,9 @@ beforeEach(() => {
   blockedIn.clear()
   probed.length = 0
   adapters = { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }
-  waits = new TurnWaits(db, (runId) => sup.heldFor(runId).length > 0)
+  waits = TurnWaits.forSupervisor(db, () => sup)
   // As app.ts wires it: every run change checks the waits, and a turn's end ends its own.
-  sup = new RunSupervisor(db, adapters, () => waits.changed(), { onTurnEnded: (run) => waits.turnEnded(run) })
+  sup = new RunSupervisor(db, adapters, () => waits.changed(), { onTurnEnded: (run) => waits.turnEnded(run) }, { heldChanged: () => waits.changed() })
   const source = (provider: 'claude' | 'codex' | 'gemini') =>
     fakeSource(provider, {
       recordPath: async (ref) => (records.has(ref) ? `/records/${ref}` : null),
@@ -1277,6 +1277,47 @@ describe('automatic model delegation', () => {
     const args = { session: linkOf(child), prompt: 'Again' }
     await expect(tools.send(lead.id, args)).rejects.toThrow('timeout')
     await expect(tools.send(lead.id, args)).rejects.toThrow('one follow-up')
+  })
+
+  it('keeps waiting through a slash command and returns a finished result even with a reply queued', async () => {
+    const lead = await session({ delegation: 'balanced' })
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    const wait = () => tools.wait(lead.id, { session: linkOf(child) })
+    const pending = wait()
+    await blocked()
+    await sup.continueRun(lead.id, { text: '/compact', images: [], command: { name: 'compact', args: '' } })
+    expect(waits.size).toBe(1)
+    finish(child, 'Already finished')
+    expect(await pending).toContain('Already finished')
+    await sup.continueRun(lead.id, { text: 'Next', composerRequest: 'Next', images: [] })
+    expect(await wait()).toContain('Already finished')
+  })
+
+  it('releases a lead’s waits for queued composer replies without stopping the worker or sending early', async () => {
+    const lead = await session({ delegation: 'balanced' })
+    const start = tools.start(lead.id, { ...sol, wait: true })
+    await blocked()
+    const child = newestRun()
+    const wait = () => tools.wait(lead.id, { session: linkOf(child) })
+    const pending = wait()
+    await blocked(2)
+    const text = 'Change the scope'
+    await sup.continueRun(lead.id, { text, composerRequest: text, images: [] })
+    expect(waits.size).toBe(0)
+    for (const result of [await start, await pending, await wait()]) {
+      expect(result).toContain('End your turn')
+      expect(result).not.toContain(text)
+    }
+    expect(getRun(db, child.id)?.status).toBe('running')
+    expect(adapters.claude.callsOf('send')).toHaveLength(0)
+    finish(lead, 'Checking your follow-up')
+    await vi.waitFor(() => expect(adapters.claude.callsOf('send')).toHaveLength(1))
+    expect(withoutDelegation(adapters.claude.callsOf('send')[0]!.text)).toBe(text)
+    const resumed = wait()
+    await blocked()
+    finish(child, 'Worker result')
+    expect(await resumed).toContain('Worker result')
   })
 
   it('keeps separate Claude follow-ups in order with one budget per request', async () => {

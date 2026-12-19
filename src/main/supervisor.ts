@@ -315,7 +315,7 @@ export interface SupervisorOptions {
   onHeartbeat?: (runId: string) => void
   /** Default AWAY_RECHECK_MS; tests shorten it. */
   awayRecheckMs?: number
-  /** Fewer messages wait behind a command (heldCount went down), so a quit waiting for them can look again. */
+  /** The outbox changed. Recheck pending quits and side-session waits. */
   heldChanged?: () => void
   /**
    * Whether the provider can take what the last Orbit held for its runs, at launch: not hidden, and not missing. Absent:
@@ -1378,6 +1378,7 @@ export class RunSupervisor {
     // everything sent after it, text too, waits behind it in the order typed.
     if (this.outbox.list(runId).length > 0 || (separate && isActive(run.status))) {
       this.outbox.push(runId, message)
+      this.opts.heldChanged?.()
       this.notify('onThreadChanged', run)
       return
     }
@@ -1401,6 +1402,11 @@ export class RunSupervisor {
     if (Date.now() - at < APP_HELD_MS) return true
     this.appHeld.delete(nativeRef)
     return false
+  }
+
+  /** Only a composer reply waiting for this turn to end should release its side-session waits. */
+  hasQueuedComposerReply(runId: string): boolean {
+    return this.outbox.list(runId).some(({ state, message }) => state === 'waiting' && !!message.composerRequest)
   }
 
   /**
