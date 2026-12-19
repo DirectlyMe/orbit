@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRecord, isUuid } from '../shared/guards'
 import { MAX_DEFINITION_BYTES, parsePortableDefinition, type AgentDraft, type Revision } from '../shared/portableAgents'
 import { privateDirRefusal, writePrivateJson } from './fsAtomic'
 import { isMissing } from './fsErrors'
+
+const ARCHIVED = 'archived-'
 
 /** Files are private to the user. Never follow a link supplied in a draft or by a local replacement. */
 function directory(path: string, create = false) {
@@ -111,22 +113,24 @@ export class PortableAgents {
     ]
   }
 
+  archivedIds() {
+    const entries = readdirSync(directory(this.root), { withFileTypes: true })
+    const names = new Set(entries.map((entry) => entry.name))
+    const ids = new Set<string>()
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(ARCHIVED)) continue
+      const id = entry.name.slice(ARCHIVED.length)
+      if (isUuid(id) && !names.has(id)) ids.add(id)
+    }
+    return ids
+  }
+
   archive(previous: Revision) {
     this.current(previous)
     // Discovery only opens UUID directories. Keep all revisions together on the same volume.
-    renameSync(this.folder(previous.id), join(this.root, 'archived-' + previous.id))
-  }
-
-  remove(previous: Revision) {
-    this.current(previous)
-    const dir = this.folder(previous.id)
-    const names = readdirSync(dir).filter((n) => n !== 'definition.json')
-    if (
-      names.some((n) => !/^[1-9]\d*\.json$/.test(n) || Number(n.slice(0, -5)) > previous.revision || !lstatSync(join(dir, n)).isFile())
-    )
-      throw new Error('Unexpected files in this agent folder. Nothing was deleted.')
-    for (const name of names) unlinkSync(join(dir, name))
-    unlinkSync(join(dir, 'definition.json'))
-    rmdirSync(dir)
+    const folder = this.folder(previous.id)
+    const archived = join(this.root, ARCHIVED + previous.id)
+    renameSync(folder, archived)
+    return () => renameSync(archived, folder)
   }
 }

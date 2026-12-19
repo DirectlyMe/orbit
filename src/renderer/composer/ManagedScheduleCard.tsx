@@ -4,7 +4,7 @@ import { CalendarClock, Play, Settings2, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/errors'
 import type { ManagedAction, ManagedBridge, ManagedConversation, ManagedDraft, ManagedRequest } from '../../shared/managedRuns'
-import { MANAGED_AGENTS_LABEL } from '../../shared/portableAgents'
+import { ARCHIVE_AGENT_EFFECT, MANAGED_AGENTS_LABEL } from '../../shared/portableAgents'
 import type { OrbitBridge } from '../../shared/types'
 import { useManagedState } from '../agents/useManagedState'
 import { DialogPortal } from '../DialogPortal'
@@ -18,7 +18,7 @@ import styles from './ManagedScheduleCard.module.css'
 const REQUESTS: Record<ManagedAction, { action: string; effect: string }> = {
   revise: { action: 'Revise instructions', effect: 'Save the new instructions as the next revision.' },
   rename: { action: 'Rename agent', effect: 'Save the new name as the next revision.' },
-  archive: { action: 'Archive agent', effect: 'Remove this agent from the list and retire its schedule. Revision files and conversations stay on this Mac. There is no restore button.' },
+  archive: { action: 'Archive agent', effect: ARCHIVE_AGENT_EFFECT },
   detach: { action: 'Detach session', effect: 'Pause scheduling and leave the conversation running. The next check will start a fresh session.' },
   configure: { action: 'Approve configuration', effect: 'Save these settings and approve this revision. The schedule will be paused.' },
   approve: { action: 'Approve revision', effect: 'Approve these instructions. The schedule will be paused.' },

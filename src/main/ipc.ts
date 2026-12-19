@@ -976,7 +976,7 @@ export function registerIpc(
   const managed = new ManagedRuns(
     portable,
     { ...sessions, providerShown: (provider) => isCliProvider(provider) && !!agents.current?.() && providerShown?.(provider) === true },
-    (kind) => broadcast({ kind }),
+    broadcast,
     quitting,
   )
   const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, (runId) => broadcast({ kind: 'managed-request', runId }))
@@ -1025,11 +1025,7 @@ export function registerIpc(
   })
   handle('orbit:portable:save', (_e, raw: unknown, previous?: Revision, imported?: unknown) => saveAgent(raw, previous, imported === true))
   handle('orbit:portable:history', (_e, id: string) => portable.history(id))
-  handle('orbit:portable:remove', (_e, previous: Revision) => {
-    portable.remove(previous)
-    managed.remove(previous.id)
-    broadcast({ kind: 'portable' })
-  })
+  handle('orbit:portable:archive', (_e, previous: Revision) => managedConversation.archive(previous))
   handle('orbit:portable:generate', (_e, request: unknown, model: unknown) =>
     withModel('draft_reviewer', model, (hk) => generateReviewer(hk, request)),
   )

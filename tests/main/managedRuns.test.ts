@@ -12,7 +12,7 @@ import { startSession } from '../../src/main/sessions'
 import { createRun, getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunEffort, setRunExtraFolders } from '../../src/main/store/runs'
 import { macOSBlocks } from '../../src/main/folderGrant'
 import { ManagedAgentConversation } from '../../src/main/sessionTools/managedAgents'
-import { openDb } from '../../src/main/store/db'
+import { openDb, transaction } from '../../src/main/store/db'
 import { RunSupervisor } from '../../src/main/supervisor'
 import type { ManagedConfig } from '../../src/shared/managedRuns'
 import { DEFAULT_MODEL, setDiscovered } from '../../src/shared/models'
@@ -306,16 +306,13 @@ it('keeps v1 and imported plans inert, including updated imports, and requires r
   expect(provider.callsOf('start')[0]?.firstMessage).toContain('New criteria.')
 })
 
-it.each(['pause', 'delete', 'save'] as const)('rechecks the approval immediately before a prepared first send when the user chooses %s', async (action) => {
+it.each(['pause', 'archive', 'save'] as const)('rechecks the approval immediately before a prepared first send when the user chooses %s', async (action) => {
   const draft = approve(true)
   const oldToken = token(draft)
   const start = provider.start.bind(provider)
   vi.spyOn(provider, 'start').mockImplementationOnce((cfg, message, signal) => {
     if (action === 'pause') managed.schedule(draft, oldToken, false)
-    if (action === 'delete') {
-      agents.remove(draft)
-      managed.remove(draft.id)
-    }
+    if (action === 'archive') managed.archive(draft)
     if (action === 'save') managed.draftSaved(agents.save({ ...PLAN, instructions: 'Changed.' }, draft).id)
     return start(cfg, message, signal)
   })
@@ -327,7 +324,8 @@ it.each(['pause', 'delete', 'save'] as const)('rechecks the approval immediately
   expect(provider.sessionsCreated).toBe(0)
   const id = provider.callsOf('start')[0]!.cfg.runId
   expect(openDeliveryMessage(db, id)?.event.resend).toBe('none')
-  if (action === 'delete') {
+  if (action === 'archive') {
+    expect(agents.list().drafts).toEqual([])
     expect(db.prepare("SELECT agent_id FROM managed_runs").all()).toEqual([])
   } else {
     expect(managed.state(agents.list().drafts[0]!).binding?.enabled).toBe(false)
@@ -529,6 +527,21 @@ it('blocks a parent prompt at dispatch if a side session became active while its
   expect(send).toHaveBeenCalledTimes(1)
   expect(provider.callsOf('send')).toHaveLength(0)
   expect(openDeliveryMessage(db, id)?.event.resend).toBe('none')
+})
+
+it('withholds a scheduled continuation archived during resume and keeps the original session', async () => {
+  const draft = approve(true)
+  await managed.runNow(draft, token(draft))
+  const id = managed.state(draft).runId!
+  provider.emit(id, { type: 'turn.completed' })
+  provider.beforeResume = async () => managed.archive(draft)
+  clock = local(18, 10)
+  await managed.tick()
+  expect(provider.callsOf('send')).toHaveLength(0)
+  expect(getRun(db, id)).not.toBeNull()
+  expect(openDeliveryMessage(db, id)).toBeNull()
+  expect(agents.list().drafts).toEqual([])
+  expect(db.prepare('SELECT agent_id FROM managed_runs').all()).toEqual([])
 })
 
 it('can resume the same scheduled parent after pausing during continuation preparation', async () => {
@@ -827,7 +840,7 @@ it('keeps a bounded history across reset, isolates MCP history by project and re
   const otherCaller = managedChat(folder)
   expect(JSON.parse(chat.call(otherCaller, 'verify', ref)).history).toEqual([])
   expect(managed.state(draft).history).toEqual(history)
-  managed.remove(draft.id)
+  managed.archive(draft)
   expect(db.prepare('SELECT id FROM managed_attempts').all()).toEqual([])
 })
 
@@ -1075,6 +1088,45 @@ it('reviews full revisions, reports decisions and runs only the accepted version
   clock = local(18, 10)
   await managed.tick()
   expect(provider.callsOf('start')[0]?.firstMessage).toContain(instructions)
+})
+
+it('keeps the schedule when archiving fails and leaves the conversation intact on success', async () => {
+  const draft = approve(true)
+  await managed.runNow(draft, token(draft))
+  const runId = managed.state(draft).runId!
+  const before = getRun(db, runId)
+  expect(before).toBeTruthy()
+  expect(() => managed.archive({ id: draft.id, revision: draft.revision + 1 })).toThrow(/changed/)
+  expect(() => transaction(db, () => {
+    managed.archive(draft)
+    throw new Error('Roll back')
+  })).toThrow('Roll back')
+  expect(managed.state(draft).binding?.enabled).toBe(true)
+  managed.archive(draft)
+  expect(managed.mobileList(10).drafts).toEqual([])
+  expect(db.prepare('SELECT * FROM managed_runs').all()).toEqual([])
+  expect(getRun(db, runId)).toEqual(before)
+})
+
+it('finishes an interrupted archive on startup without deleting other schedules', () => {
+  const archived = approve(true)
+  const active = approve(true)
+  agents.archive(archived)
+  mkdirSync(join(root, 'agents', 'archived-' + active.id))
+  managed.start()
+  expect(db.prepare('SELECT agent_id FROM managed_runs').all()).toEqual([{ agent_id: active.id }])
+  expect(managed.state(active).binding?.enabled).toBe(true)
+})
+
+it('expires pending reviews for an agent archived from the editor', async () => {
+  const { caller, chat, propose, view } = proposals()
+  const draft = approve(true)
+  const pending = propose(draft, 'pause')
+  const id = view()!.id
+  chat.archive(draft)
+  expect(chat.conversation(caller)).toEqual({ drafts: [], request: null })
+  await expect(pending).resolves.toContain('expired')
+  await expect(chat.answer(caller, id, true)).rejects.toThrow(/expired/)
 })
 
 it('distinguishes same-name drafts and archives only the reviewed target with files intact', async () => {

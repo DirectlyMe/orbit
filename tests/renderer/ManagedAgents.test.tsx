@@ -15,7 +15,12 @@ function mount(managed?: ManagedBridge) {
     list: vi.fn(async () => ({ drafts: [...drafts], problems: [], model: 'test-model', localSchedules: { ...localSchedules } })),
     save: vi.fn(),
     history: vi.fn(),
-    remove: vi.fn(),
+    archive: vi.fn(async ({ id }) => {
+      const index = drafts.findIndex((d) => d.id === id)
+      if (index < 0) throw new Error('Unknown agent')
+      drafts.splice(index, 1)
+      change({ kind: 'portable', archivedId: id })
+    }),
     openHost: vi.fn(),
     importFile: vi.fn(async () => REVIEWER),
     exportFile: vi.fn(async () => true),
@@ -128,6 +133,47 @@ it('preserves unsupported imports for inspection without preview or setup and as
 })
 
 const PLAN = { schemaVersion: 2 as const, name: 'Release watcher', instructions: 'Check upstream releases against the current integration.' }
+
+it('confirms the saved agent in place, preserves edits on cancel and returns to the list after archive', async () => {
+  const { api, chatDraft, scheduleRow } = mount()
+  await chatDraft(PLAN)
+  await scheduleRow('09:00')
+  await chatDraft(REVIEWER)
+  await click(PLAN.name)
+  expect(screen.queryByText(/Forget/)).toBeNull()
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Unsaved name' } })
+  await click('Archive')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Archive Release watcher?' }))
+  expect(dialog.getByText(/delete any schedule.*Unsaved changes/)).toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(api.archive).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('Name')).toHaveValue('Unsaved name')
+  await click('Archive')
+  await click('Archive agent')
+  await screen.findByText(REVIEWER.name)
+  expect(api.archive).toHaveBeenCalledExactlyOnceWith({ id: 'a', revision: 1 })
+  expect(api.save).not.toHaveBeenCalled()
+  expect(screen.queryByText(PLAN.name)).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('keeps the draft open if archive fails', async () => {
+  const { api, chatDraft } = mount()
+  await chatDraft(PLAN)
+  vi.mocked(api.archive).mockRejectedValueOnce(new Error('This agent changed. Reopen it before continuing.'))
+  await click(PLAN.name)
+  await click('Archive')
+  await click('Archive agent')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/agent changed/)
+  await click('Cancel')
+  expect(screen.getByLabelText('Name')).toHaveValue(PLAN.name)
+  await click('Archive')
+  expect(screen.queryByRole('alert')).toBeNull()
+  await act(async () => api.archive({ id: 'a', revision: 1 }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByLabelText('Name')).toBeNull()
+})
+
 const CONFIG = { folder: '/fixture/project', provider: 'codex' as const, model: 'fixture-model', time: '09:30' }
 
 function localExecution() {

@@ -2,6 +2,7 @@ import type { ManagedBridge, ManagedTiming } from './managedRuns'
 import { isRecord, isStrings } from './guards'
 
 export const MANAGED_AGENTS_LABEL = 'Orbit Managed'
+export const ARCHIVE_AGENT_EFFECT = 'Orbit will hide this agent and delete any schedule. Existing conversations will stay in Orbit.'
 
 /** v1 deliberately describes private, event-driven reports only. The concrete repository stays on this Mac. */
 export interface AgentDefinition {
@@ -35,7 +36,7 @@ export interface PortableBridge {
   list(): Promise<DraftList>
   save(definition: PortableDefinition, previous?: Revision, imported?: true): Promise<AgentDraft>
   history(id: string): Promise<AgentDraft[]>
-  remove(previous: Revision): Promise<void>
+  archive(previous: Revision): Promise<void>
   generate(request: string, model: string): Promise<AgentDefinition>
   preview(definition: AgentDefinition, model: string): Promise<TestResult[]>
   exportFile(definition: PortableDefinition): Promise<boolean>

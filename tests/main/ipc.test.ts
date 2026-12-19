@@ -181,7 +181,16 @@ describe('registerIpc before the launch check finishes', () => {
     vi.mocked(dialog.showSaveDialog).mockClear()
     const copy = await call('orbit:portable:save', imported) as import('../../src/shared/portableAgents').AgentDraft
     expect(copy.id).not.toBe(drafts[0].id)
-    await call('orbit:portable:remove', copy)
+    expect(handlers.has('orbit:portable:remove')).toBe(false)
+    const changed = vi.fn()
+    const off = onBroadcast(changed)
+    try {
+      await call('orbit:portable:archive', copy)
+      expect(changed).toHaveBeenCalledWith({ kind: 'portable', archivedId: copy.id })
+    } finally {
+      off()
+    }
+    expect(JSON.parse(readFileSync(join(root, 'agents', 'archived-' + copy.id, 'definition.json'), 'utf8'))).toEqual(copy)
     await expect(call('orbit:portable:list')).resolves.toMatchObject({ drafts })
     const plan = { name: 'Escalations', instructions: 'When support tags an escalation, draft a private summary.' }
     await expect(bound.draft!(session.id, plan, 'plan')).resolves.toContain('No deployment')

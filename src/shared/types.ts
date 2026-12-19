@@ -107,7 +107,7 @@ export type ChangeEvent =
   | { kind: 'models' }
   /** A standing agent changed (a schedule, a run, a cloud fetch); standing.list() reads them. */
   | { kind: 'standing' }
-  | { kind: 'portable' }
+  | { kind: 'portable'; archivedId?: string }
   | { kind: 'managed' }
   | { kind: 'managed-request'; runId: string }
   /** A published site changed (a session published or updated one, a ChatGPT Sites fetch); sites.list() reads them. */

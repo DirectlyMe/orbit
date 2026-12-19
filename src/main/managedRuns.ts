@@ -12,14 +12,14 @@ import type { AgentDraft, AgentPlan, DraftList, Revision } from '../shared/porta
 import { runHeader } from '../shared/runs'
 import { nextWorkdayStart, previousWorkdayStart } from '../shared/schedule'
 import { runWorking } from '../shared/status'
-import { CLI_PROVIDERS, isCliProvider, type Run } from '../shared/types'
+import { CLI_PROVIDERS, isCliProvider, type ChangeEvent, type Run } from '../shared/types'
 import { directoryIdentity } from './paths'
 import type { PortableAgents } from './portableAgents'
 import { DeliveryCancelledError, type DeliveryGuard } from './providers/types'
 import { sessionRefKey } from './outside/file'
 import { liveUnder } from './sessionTools/tools'
 import { heldElsewhere, sendInOrbit, startSession, type SessionsDeps } from './sessions'
-import { afterCommit, stmt, transaction } from './store/db'
+import { afterCommit, onRollback, stmt, transaction } from './store/db'
 import { attachManagedAttempt, claimManagedAttempt, dispatchManagedAttempt, managedHistory, settleManagedHandoff } from './store/managedAttempts'
 import { getRun, lastEventSeq, listOpenPendingForRun, openDeliveryMessage } from './store/runs'
 import { getSetting } from './store/settings'
@@ -115,13 +115,23 @@ export class ManagedRuns {
   constructor(
     private readonly agents: PortableAgents,
     private readonly sessions: SessionsDeps,
-    private readonly changed: (kind: 'managed' | 'portable') => void,
+    private readonly changed: (event: Extract<ChangeEvent, { kind: 'managed' | 'portable' }>) => void,
     private readonly quitting: () => boolean,
     private readonly now = Date.now,
   ) {}
 
   start() {
     if (this.timer || this.stopped) return
+    // A crash after the folder moved but before SQLite committed can leave its schedule behind.
+    try {
+      const rows = stmt(this.sessions.db, 'SELECT agent_id FROM managed_runs').all() as { agent_id: string }[]
+      if (rows.length) {
+        const archived = this.agents.archivedIds()
+        for (const { agent_id } of rows) if (archived.has(agent_id)) this.deleteSchedule(agent_id)
+      }
+    } catch (err) {
+      (this.sessions.log ?? console.warn)('[orbit] archived schedules: ' + errorMessage(err))
+    }
     this.timer = setInterval(() => void this.tick(), POLL_MS)
     this.timer.unref()
     void this.tick()
@@ -186,10 +196,6 @@ export class ManagedRuns {
       WHERE agent_id = ? AND json_extract(binding, '$.enabledAt') IS NOT NULL`).run(randomUUID(), id)
   }
 
-  remove(id: string) {
-    stmt(this.sessions.db, 'DELETE FROM managed_runs WHERE agent_id = ?').run(id)
-  }
-
   private draft(ref: Revision) {
     const draft = this.agents.current(ref)
     if (draft.definition.schemaVersion !== 2 || draft.imported) throw new Error('This draft is for reference only.')
@@ -197,9 +203,10 @@ export class ManagedRuns {
   }
 
   private checked(ref: Revision, token: unknown) {
-    const plan = this.draft(ref)
+    // Archive withdraws approval and moves the draft. Report a cancelled send before opening the moved file.
     const binding = this.read(ref.id)
-    if (!binding || binding.token !== token || !approved(binding, ref, plan))
+    const plan = binding && this.draft(ref)
+    if (!binding || !plan || binding.token !== token || !approved(binding, ref, plan))
       throw new DeliveryCancelledError('Run settings or instructions changed. Review and approve the saved revision again.')
     return { binding, plan }
   }
@@ -248,7 +255,7 @@ export class ManagedRuns {
       ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt: enable ? this.now() : null,
       lastDay: prior?.lastDay ?? null, runId: sameSession ? prior.runId : null, last: sameSession ? prior.last : null,
     })
-    afterCommit(this.sessions.db, () => this.changed('portable'))
+    afterCommit(this.sessions.db, () => this.changed({ kind: 'portable' }))
   }
 
   schedule(ref: Revision, token: unknown, enabled: unknown) {
@@ -265,7 +272,7 @@ export class ManagedRuns {
     }
     if (enabled === (binding.enabledAt !== null)) return
     this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: enabled ? this.now() : null })
-    afterCommit(this.sessions.db, () => this.changed('portable'))
+    afterCommit(this.sessions.db, () => this.changed({ kind: 'portable' }))
   }
 
   /** A composer review shows the complete new plan and the existing schedule it will inherit. */
@@ -278,14 +285,22 @@ export class ManagedRuns {
     } else {
       this.draftSaved(ref.id)
     }
-    this.changed('portable')
+    this.changed({ kind: 'portable' })
   }
 
+  private deleteSchedule(id: string) {
+    stmt(this.sessions.db, 'DELETE FROM managed_runs WHERE agent_id = ?').run(id)
+  }
+
+  // A preparing send rechecks the draft before dispatch. Work already handed off stays in its conversation.
   archive(ref: Revision) {
-    if (this.preparing.has(ref.id)) throw new Error('A managed run is already starting.')
-    this.agents.archive(ref)
-    this.remove(ref.id)
-    this.changed('portable')
+    const { db } = this.sessions
+    transaction(db, () => {
+      this.deleteSchedule(ref.id)
+      const undo = this.agents.archive(ref)
+      onRollback(db, undo)
+    })
+    afterCommit(db, () => this.changed({ kind: 'portable', archivedId: ref.id }))
   }
 
   detachableAttempt(id: string) {
@@ -305,7 +320,7 @@ export class ManagedRuns {
       this.assertIdle(ref.id, binding.runId)
     }
     this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: null, runId: null, last: null })
-    this.changed('portable')
+    this.changed({ kind: 'portable' })
   }
 
   private assertIdle(id: string, runId: string | null | undefined) {
@@ -474,7 +489,7 @@ export class ManagedRuns {
       })
     })
     this.preparing.set(ref.id, attemptId)
-    this.changed('managed')
+    this.changed({ kind: 'managed' })
     try {
       const verify = (dispatch?: boolean) => {
         callerGuard?.(dispatch)
@@ -544,7 +559,7 @@ export class ManagedRuns {
       if (!day) throw err
     } finally {
       this.preparing.delete(ref.id)
-      this.changed(paused ? 'portable' : 'managed')
+      this.changed({ kind: paused ? 'portable' : 'managed' })
     }
   }
 }

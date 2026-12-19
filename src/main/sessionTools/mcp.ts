@@ -307,7 +307,7 @@ const TOOLS = [
   {
     name: MANAGED_TOOLS.request,
     title: 'Request a managed agent action',
-    description: 'Only when asked, propose one change. Read each agent first for bindingVersion. Tell the user to click Review request in the composer panel and confirm there. This call waits for the outcome. Configure approves settings, paused unless enable is true. Approve reuses settings. Revise and rename keep existing approval and schedule. Archive keeps files. Detach after a completed check pauses scheduling and leaves the conversation open.',
+    description: 'Only when asked, propose one change. Read each agent first for bindingVersion. Tell the user to click Review request in the composer panel and confirm there. This call waits for the outcome. Configure approves settings, paused unless enable is true. Approve reuses settings. Revise and rename keep existing approval and schedule. Archive deletes the schedule and keeps revisions and conversations. Detach after a completed check pauses scheduling and leaves the conversation open.',
     inputSchema: {
       type: 'object',
       properties: {

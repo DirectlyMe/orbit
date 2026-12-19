@@ -184,7 +184,7 @@ const orbit: OrbitBridge = {
       resetSession: (ref, token) => ipcRenderer.invoke('orbit:managed:reset', ref, token),
     },
     history: (id) => ipcRenderer.invoke('orbit:portable:history', id),
-    remove: (previous) => ipcRenderer.invoke('orbit:portable:remove', previous),
+    archive: (previous) => ipcRenderer.invoke('orbit:portable:archive', previous),
     generate: (request, model) => ipcRenderer.invoke('orbit:portable:generate', request, model),
     preview: (d, model) => ipcRenderer.invoke('orbit:portable:preview', d, model),
     exportFile: (d) => ipcRenderer.invoke('orbit:portable:export', d),

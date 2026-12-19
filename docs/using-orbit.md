@@ -47,6 +47,10 @@ The bell lists session alerts, available updates and release notes newest first.
 
 In the Mac app, ask a session to check for Orbit updates. Orbit downloads an available release in the background. Once it’s ready, ask to restart when idle and confirm the version in Orbit. Orbit waits for active work to finish and for open terminals in Orbit to exit. Switching back to Orbit while it waits cancels the pending restart. After Orbit reopens, ask which version is running to verify the update.
 
+## Archive a managed agent
+
+Open the agent in **Agents › Orbit Managed**, choose **Archive**, then confirm **Archive agent**. Orbit deletes the schedule and removes the agent from the list. Saved revisions stay on your Mac, and existing conversations stay in Orbit. To stop scheduled runs and keep the agent available, choose **Pause schedule** instead.
+
 ## Choose a managed agent’s reasoning effort
 
 Open a plan in **Agents › Orbit Managed** or choose **Edit schedule** in its conversation. Pick a model, then choose **Reasoning effort** if the model supports it. **Provider default** leaves the choice to the provider. To use High from the first run, select **High** before approving the settings.

@@ -110,10 +110,6 @@ section:has(> .editor) {
   margin-right: auto;
 }
 
-.toolbar .forget {
-  color: var(--fg-system-destructive);
-}
-
 .editor > [role] {
   flex-basis: 100%;
 }

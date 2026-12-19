@@ -109,6 +109,13 @@ export class ManagedAgentConversation {
     this.changed(runId)
   }
 
+  archive(ref: Revision) {
+    this.managed.archive(ref)
+    for (const [runId, { view }] of this.pending) {
+      if (view.draft.id === ref.id || view.replace?.draft.id === ref.id) this.removeProposal(runId, view.id)
+    }
+  }
+
   private proposal(runId: string) {
     const request = this.pending.get(runId)
     if (request && request.expiresAt <= Date.now()) {
@@ -289,7 +296,7 @@ export class ManagedAgentConversation {
     }
     check(draft, request.token)
     if (proposed) this.managed.revise(draft, proposed.definition)
-    else if (action === 'archive') this.managed.archive(draft)
+    else if (action === 'archive') this.archive(draft)
     else if (action === 'detach') this.managed.resetSession(draft, request.token, request.finishedAttempt)
     else if (action === 'run_now') await this.managed.runNow(draft, request.token)
     else transaction(this.db, () => {

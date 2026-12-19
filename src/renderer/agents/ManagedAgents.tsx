@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Button, Input, Text, Textarea } from '@orbit/design-system'
-import { ChevronRight, FileUp, Plus, GitPullRequest, FileText, ArrowUpRight, Orbit } from 'lucide-react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Button, HStack, Input, Text, Textarea, VStack } from '@orbit/design-system'
+import { Archive, ChevronRight, FileUp, Plus, GitPullRequest, FileText, ArrowUpRight, Orbit } from 'lucide-react'
 import {
   HOSTS,
   MANAGED_AGENTS_LABEL,
+  ARCHIVE_AGENT_EFFECT,
   REVIEWER,
   hostChecks,
   unsupportedRequirements,
@@ -18,6 +20,8 @@ import {
 } from '../../shared/portableAgents'
 import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
+import { DialogPortal } from '../DialogPortal'
+import dialog from '../dialog.module.css'
 import boardStyles from '../board/Board.module.css'
 import agentsStyles from './Agents.module.css'
 import { ColumnHead } from '../board/status'
@@ -27,7 +31,7 @@ import { managedDaysLabel } from './ManagedScheduleFields'
 import { ManagedRunControls } from './ManagedRunControls'
 
 type Editing = { definition: PortableDefinition; current?: AgentDraft; imported?: true }
-type Panel = 'edit' | 'history' | 'export' | 'remove' | 'hosts'
+type Panel = 'edit' | 'history' | 'export' | 'hosts'
 
 const scheduleLabel = (schedule: NonNullable<DraftList['localSchedules']>[string] | undefined) =>
   schedule === undefined ? 'Local draft' : schedule === null ? 'Schedule paused'
@@ -61,6 +65,10 @@ export function ManagedAgents({
       )
     }
     const off = onChange((event) => {
+      if (event.kind === 'portable' && event.archivedId) {
+        setEditing((edit) => edit?.current?.id === event.archivedId ? null : edit)
+        setList((prev) => ({ ...prev, drafts: prev.drafts.filter((d) => d.id !== event.archivedId) }))
+      }
       if (event.kind === 'portable' || event.kind === 'settings') refresh()
     })
     refresh()
@@ -161,6 +169,7 @@ function DraftEditor({
   const [history, setHistory] = useState<AgentDraft[]>([])
   const [preview, setPreview] = useState<{ model: string; results: TestResult[] } | null>(null)
   const results = preview?.model === model ? preview.results : []
+  const [archiving, setArchiving] = useState(false)
   const [discard, setDiscard] = useState(false)
   const { busy, error, run } = useAction()
   const current = editing.current
@@ -303,7 +312,7 @@ function DraftEditor({
               <Button hierarchy="ghost" disabled={!ready} onClick={() => show('export')}>
                 Export
               </Button>
-              {current && (
+              {current && previous && (
                 <>
                   <Button
                     hierarchy="ghost"
@@ -328,9 +337,14 @@ function DraftEditor({
                   >
                     Duplicate
                   </Button>
-                  <Button className={styles.forget} hierarchy="ghost" onClick={() => show('remove')}>
-                    Forget…
-                  </Button>
+                  <Dialog.Root open={archiving} onOpenChange={setArchiving}>
+                    <Dialog.Trigger asChild>
+                      <Button hierarchy="ghost" startIcon={<Archive />}>Archive</Button>
+                    </Dialog.Trigger>
+                    {archiving && (
+                      <ArchiveConfirm name={current.definition.name} changed={changed} archive={() => api.archive(previous)} />
+                    )}
+                  </Dialog.Root>
                 </>
               )}
             </div>
@@ -384,24 +398,6 @@ function DraftEditor({
                 </Button>
               </details>
             ))}
-          {panel === 'remove' && previous && (
-            <>
-              <span>
-                Forget all local revisions? This removes the local schedule. An existing session stays in Orbit.
-              </span>
-              <Button
-                hierarchy="destructive"
-                onClick={() =>
-                  void run(async () => {
-                    await api.remove(previous)
-                    close()
-                  })
-                }
-              >
-                Forget on this Mac
-              </Button>
-            </>
-          )}
         </div>
       )}
       {busy && <span role="status">Working…</span>}
@@ -411,6 +407,38 @@ function DraftEditor({
         </Text>
       )}
     </fieldset>
+  )
+}
+
+function ArchiveConfirm({ name, changed, archive }: { name: string; changed: boolean; archive(): Promise<void> }) {
+  const { busy, error, run } = useAction()
+  return (
+    <DialogPortal>
+      <Dialog.Overlay className={dialog.overlay} />
+      <Dialog.Content
+        className={`${dialog.content} ${dialog.confirm}`}
+        onEscapeKeyDown={(e) => busy && e.preventDefault()}
+        onPointerDownOutside={(e) => busy && e.preventDefault()}
+      >
+        <VStack gap="padding-2xl">
+          <Dialog.Title asChild>
+            <Text variant="heading-h3" as="h2" className={styles.name}>Archive {name}?</Text>
+          </Dialog.Title>
+          <Dialog.Description asChild>
+            <Text variant="body-sm">
+              {ARCHIVE_AGENT_EFFECT}{changed && ' Unsaved changes will be lost.'}
+            </Text>
+          </Dialog.Description>
+          {error && <Text variant="body-sm" tone="system-destructive" role="alert">{error}</Text>}
+          <HStack gap="gap-lg" justify="end">
+            <Dialog.Close asChild>
+              <Button hierarchy="ghost" disabled={busy}>Cancel</Button>
+            </Dialog.Close>
+            <Button hierarchy="primary" disabled={busy} onClick={() => void run(archive)}>Archive agent</Button>
+          </HStack>
+        </VStack>
+      </Dialog.Content>
+    </DialogPortal>
   )
 }
 
