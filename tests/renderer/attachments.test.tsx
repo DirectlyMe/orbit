@@ -510,7 +510,7 @@ function threadBridge(data: SessionThread) {
 describe('sent images in a thread', () => {
   it('a reply from the thread view passes its images to sessions.reply', async () => {
     const { fake, bridge } = threadBridge(threadData())
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     await screen.findByRole('combobox', { name: 'Message' })
     await attach([png('thread')])
     type('Same bug here')
@@ -525,7 +525,7 @@ describe('sent images in a thread', () => {
     const { fake, bridge } = threadBridge(
       threadData({ reply: { mode: 'hold', message: 'Your reply sends when it is quiet' }, held: [{ text: '', images: [{ path, mediaType: 'image/png' }], shells: [], error: null }] }),
     )
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const held = await screen.findByRole('region', { name: 'Held reply' })
     const img = within(held).getByRole('img', { name: 'Attached image 1' })
     expect(img).toHaveAttribute('src', imageUrl(path))
@@ -541,7 +541,7 @@ describe('sent images in a thread', () => {
         },
       }),
     )
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const thread = await screen.findByRole('list', { name: 'Thread' })
     const chips = within(thread).getByRole('list', { name: 'Sent files' })
     expect(within(chips).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['report.pdf', 'appendix.pdf'])
@@ -552,7 +552,7 @@ describe('sent images in a thread', () => {
 
   it('a PDF-only message shows its chip and no image row', async () => {
     const { bridge } = threadBridge(threadData({ thread: { items: [{ kind: 'user', id: 'u1', text: '', at: null, files: ['report.pdf'] }] } }))
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const thread = await screen.findByRole('list', { name: 'Thread' })
     expect(within(thread).getByTitle('report.pdf')).toHaveTextContent('report.pdf')
     expect(within(thread).queryAllByRole('img')).toHaveLength(0)
@@ -563,7 +563,7 @@ describe('sent images in a thread', () => {
     const { fake, bridge } = threadBridge(threadData({ thread: items }))
     let change: (e: ChangeEvent) => void = () => {}
     ;(fake as { onChange: unknown }).onChange = (cb: (e: ChangeEvent) => void) => ((change = cb), () => {})
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     await screen.findByText('See attached')
     expect(screen.queryByRole('list', { name: 'Sent files' })).not.toBeInTheDocument()
     fake.sessions.thread.mockResolvedValue(
@@ -581,7 +581,7 @@ describe('sent images in a thread', () => {
         held: [{ text: 'Here', images: [{ path, mediaType: 'application/pdf', name: 'brief.pdf' }], shells: [], error: null }],
       }),
     )
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const held = await screen.findByRole('region', { name: 'Held reply' })
     expect(within(within(held).getByRole('list', { name: 'Sent files' })).getByText('brief.pdf')).toBeInTheDocument()
     expect(within(held).queryAllByRole('img')).toHaveLength(0)
@@ -608,7 +608,7 @@ describe('sent images in the thread view', () => {
 
   it("shows a held reply's images as thumbnails in order, each loaded from its attachments.url", async () => {
     const { fake, bridge } = threadBridge(held([{ path: A, mediaType: 'image/png' }, { path: B, mediaType: 'image/jpeg' }]))
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const region = await screen.findByRole('region', { name: 'Held reply' })
     expect(shown(region).map((i) => i.getAttribute('src'))).toEqual([imageUrl(A), imageUrl(B)])
     expect(fake.attachments.url.mock.calls.map((c) => c[0])).toEqual([A, B])
@@ -617,7 +617,7 @@ describe('sent images in the thread view', () => {
 
   it('an image that fails to load is left out rather than shown broken', async () => {
     const { bridge } = threadBridge(threadData({ thread: { items: [{ kind: 'user', id: 'u1', text: 'Look', at: null, images: [dataUrl('one'), dataUrl('two')] }] } }))
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const thread = await screen.findByRole('list', { name: 'Thread' })
     expect(shown(thread)).toHaveLength(2)
     fireEvent.error(shown(thread)[1]!)
@@ -626,7 +626,7 @@ describe('sent images in the thread view', () => {
 
   it('an image-only message shows its images and no empty text line', async () => {
     const { bridge } = threadBridge(threadData({ thread: { items: [{ kind: 'user', id: 'u1', text: '', at: null, images: [dataUrl('one'), dataUrl('two')] }] } }))
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const thread = await screen.findByRole('list', { name: 'Thread' })
     const images = shown(thread)
     expect(images).toHaveLength(2)
@@ -644,7 +644,7 @@ describe('sent images in the thread view', () => {
         { path: '/orbit/attachments/d.pdf', mediaType: 'application/pdf', name: 'terms.pdf' },
       ]),
     )
-    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     const region = await screen.findByRole('region', { name: 'Held reply' })
     expect(shown(region).map((i) => i.getAttribute('src'))).toEqual([imageUrl(A)])
     expect(fake.attachments.url.mock.calls.map((c) => c[0])).toEqual([A])

@@ -7,6 +7,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { checkMessageFiles, parseFileLines, fileNames, mentioned, withCommand, type UserMessage } from '../shared/attachments'
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
+import type { Subagent, SubagentPage } from '../shared/subagents'
+import { warnOnce } from './skills/common'
 import { folderList, FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { TERMINAL_HOLDS } from '../shared/terminal'
 import { guardedPath } from '../shared/folderAccess'
@@ -652,6 +654,34 @@ export function resolveSession(db: DatabaseSync, ref: SessionRef): ResolvedSessi
   if (!outside) throw new Error(`Unknown outside session ${ref.id}`)
   const filed = outside.state === 'filed' && outside.runId ? getRun(db, outside.runId) : null
   return filed ? { run: filed } : { outside }
+}
+
+/** Reads the subagents for a known session, or null if the provider read failed. */
+export const sessionSubagents = (deps: SessionsDeps, ref: SessionRef): Promise<Subagent[] | null> =>
+  readSubagents<Subagent[]>(deps, ref, [], 'subagents', (source, nativeRef) => source.subagents?.(nativeRef, (deps.now ?? Date.now)()))
+
+/** Reads one transcript page through the parent session's provider. */
+export const sessionSubagentPage = (deps: SessionsDeps, ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null> =>
+  readSubagents<SubagentPage>(deps, ref, null, 'subagent page', (source, nativeRef) => source.subagentPage?.(nativeRef, id, cursor))
+
+async function readSubagents<T>(
+  deps: SessionsDeps,
+  ref: SessionRef,
+  empty: T | null,
+  what: string,
+  read: (source: SessionSource, nativeRef: string) => Promise<T | null> | undefined,
+): Promise<T | null> {
+  const resolved = resolveSession(deps.db, ref)
+  const { provider, nativeRef } = 'run' in resolved ? resolved.run : resolved.outside
+  const source = sourceOf(deps.sources, provider)
+  if (!nativeRef || !source) return empty
+  try {
+    return (await read(source, nativeRef)) ?? empty
+  } catch (err) {
+    const message = `${what} read failed for ${provider} session ${nativeRef}: ${errorMessage(err)}`
+    warnOnce(message, message, deps.log ?? console.warn)
+    return null
+  }
 }
 
 /** The session's thread from its record; null when it has none or the read failed (logged, and the view says so). */

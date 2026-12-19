@@ -127,7 +127,12 @@ function recordedTexts(e: Entry, replies: string[]): Set<string> {
  * in the CLI's queue at the end (enqueued, and not yet folded into a turn or recorded as one's prompt) are `waiting`,
  * plain text only; a queue line names no sender, so the caller decides whose they are.
  */
-export function parseClaudeThread(lines: RecordLine[]): ParsedThread {
+export const parseClaudeThread = (lines: RecordLine[]): ParsedThread => parseLines(lines, false)
+
+/** A subagent transcript holds sidechain lines, including a dispatch prompt that may be marked meta. */
+export const parseClaudeSubagentThread = (lines: RecordLine[]): ParsedThread => parseLines(lines, true)
+
+function parseLines(lines: RecordLine[], sidechain: boolean): ParsedThread {
   const items: ThreadItem[] = []
   const taskCalls: TaskCall[] = []
   const failedCalls: string[] = []
@@ -140,9 +145,11 @@ export function parseClaudeThread(lines: RecordLine[]): ParsedThread {
   const renaming = new OrbitTurns(['rename'])
   /** The next-step question the latest turn ended on, still open (Thread.ask). */
   const nextStep = new NextStepQuestion()
+  // The dispatch prompt is only in the first chunk when a record is parsed in pieces.
+  let promptTaken = !sidechain || (lines[0]?.offset ?? 0) !== 0
   for (const line of lines) {
     const read = parseJsonObject<Entry>(line.text)
-    if (!read || read.isSidechain) continue
+    if (!read || Boolean(read.isSidechain) !== sidechain) continue
     if (read.type === 'queue-operation') {
       followQueue(queue, read, line)
       continue
@@ -173,7 +180,9 @@ export function parseClaudeThread(lines: RecordLine[]): ParsedThread {
         }
         continue
       }
-      if (!isPromptEntry(e)) continue
+      const prompt = !promptTaken && !toolResult
+      if (prompt) promptTaken = true
+      if (!prompt && !isPromptEntry(e)) continue
       // Files Orbit sent by path ride ahead of the words (typedParts); they show as files, not as text.
       const { text: raw, files: byPath } = typedParts(textOf(e.message?.content))
       if (raw.startsWith(INTERRUPTED_PREFIX)) continue

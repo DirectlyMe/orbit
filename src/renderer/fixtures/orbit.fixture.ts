@@ -1,3 +1,4 @@
+import type { Subagent, SubagentPage } from '../../shared/subagents'
 /**
  * Fixture data for UI development and screenshots: an in-memory OrbitBridge. Loaded only when window.orbit is
  * absent and ORBIT_FIXTURES=1; the app labels it "Fixture data" whenever it is in use.
@@ -125,6 +126,44 @@ const FIXTURE_JOBS: BackgroundJob[] = [
   },
   { id: 'b9k2m1', kind: 'shell', name: 'codex review', startedAt: new Date(Date.now() - 3 * 60_000).toISOString(), activity: null },
 ]
+
+/**
+ * The subagents a fixture session started, by session id: o14 (a side session) runs FIXTURE_JOBS' agent, has three
+ * finished (one stopped) and one in a workflow, so its view shows the subagents panel; o16 (a top session) has its gate
+ * review workflow's agents.
+ */
+const FIXTURE_SUBAGENTS: Record<string, Subagent[]> = (() => {
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+  const agent = (id: string, name: string, status: Subagent['status'], started: number, last: number, extra: Partial<Subagent> = {}): Subagent => ({
+    id, name, status, startedAt: at(started), lastActiveAt: at(last), step: null, workflowRunId: null, depth: 1, ...extra,
+  })
+  return {
+    o14: [
+      agent('a1f0c2', 'Build approval box', 'working', 7, 0.3, { step: FIXTURE_JOBS[0]!.activity && { tool: FIXTURE_JOBS[0]!.activity.tool, text: null } }),
+      agent('wf_9e2a/a7d3e1', 'Review the approval hook', 'finished', 12, 9, { workflowRunId: 'wf_9e2a' }),
+      agent('a5b8c0', 'Survey the hook settings', 'finished', 20, 16),
+      agent('a3c9d4', 'Find the flaky integration test', 'finished', 34, 25),
+      agent('a2e7f9', 'Try the slow migration path', 'stopped', 40, 38),
+    ],
+    o16: [
+      agent('wf_7c1d/b1e4a0', 'Review the tab for correctness', 'working', 9, 0.5, { workflowRunId: 'wf_7c1d', step: { tool: { name: 'Read', summary: 'src/renderer/agents/Agents.tsx' }, text: null } }),
+      agent('wf_7c1d/b2c7d3', 'Simplify the running list', 'finished', 9, 4, { workflowRunId: 'wf_7c1d' }),
+    ],
+  }
+})()
+
+/** A fixture subagent's conversation: the prompt it was given, a tool call and its answer (or its step while it works). */
+function fixtureSubagentPage(sessionId: string, id: string): SubagentPage | null {
+  const agent = FIXTURE_SUBAGENTS[sessionId]?.find((a) => a.id === id)
+  if (!agent) return null
+  const messages: ThreadItem[] = [
+    { kind: 'user', id: `${id}:prompt`, text: `${agent.name}. Report what you find in a few lines.`, at: agent.startedAt },
+    { kind: 'tools', id: `${id}:tools`, calls: [{ name: 'Read', summary: 'src/main/providers/claude/hooks.ts' }, { name: 'Grep', summary: 'approval' }] },
+  ]
+  if (agent.status === 'working') messages.push({ kind: 'tools', id: `${id}:now`, calls: [agent.step?.tool ?? { name: 'Edit', summary: '' }] })
+  else messages.push({ kind: 'assistant', id: `${id}:answer`, text: agent.status === 'finished' ? 'Done. The hook settings live in one place, and nothing else writes them.' : 'Starting on the migration.', at: agent.lastActiveAt })
+  return { messages, earlier: null }
+}
 
 export type FixtureBridge = OrbitBridge & {
   readonly fixture: true
@@ -1927,6 +1966,8 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       },
     },
     sessions: {
+      subagents: async (ref) => clone(FIXTURE_SUBAGENTS[ref.id] ?? []),
+      subagentPage: async (ref, id) => clone(fixtureSubagentPage(ref.id, id)),
       clearNotices: async (ref) => clearNotices(ref),
       list: async (ids) =>
         clone(runs.filter((run) => !ids || ids.includes(run.id)).map(runRow)).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)),

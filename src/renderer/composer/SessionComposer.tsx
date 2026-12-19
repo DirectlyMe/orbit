@@ -56,7 +56,7 @@ export type ComposerMode =
        * offers Fresh or Fork, sends with the parent, and Cancel goes back to replying. The folder picked here is not
        * remembered as the board's.
        */
-      child?: { defaults: ChildDefaults; onCancel(): void }
+      child?: { defaults: ChildDefaults; originalParent?: string | null; onCancel(): void }
       /**
        * Add to a shift beside Send: the box's words, in its folder, on the model picked in it (none picked: the shift
        * model). Not offered without it, nor on a provider that runs nowhere on this Mac (the dot).

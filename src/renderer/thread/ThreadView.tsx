@@ -1,5 +1,5 @@
 import { Button, HStack, HoverTooltip, Input, Text } from '@orbit/design-system'
-import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { contextualReplyText } from '../../shared/contextualReply'
@@ -50,7 +50,7 @@ import { RunBlock, ShellBlock } from './ShellBlock'
 import { FileChips, ImageRow, SentAttachments, type ImageUrl } from './SentAttachments'
 import { FolderAccessNotice } from './FolderAccessNotice'
 import { attachmentsTitle, type Attachment, type StoredAttachment } from '../../shared/attachments'
-import { TaskList } from './TaskList'
+import { TaskList, type JobOpener } from './TaskList'
 import { historyPages, PAGE_SIZE, type HistoryPage } from './historyPages'
 import composerStyles from '../composer/SessionComposer.module.css'
 import styles from './ThreadView.module.css'
@@ -70,25 +70,23 @@ import { isTextField } from '../textField'
 
 /** Within this many pixels of the end counts as at the bottom: new messages keep the view pinned there. */
 const BOTTOM_SLACK = 48
-const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
+export const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
 
 export interface ThreadViewProps {
   bridge: OrbitBridge
   visit?: Visit
   sessionRef: SessionRef
-  /** Back to the board, or to the page that opened it. */
-  onBack(): void
-  /** Where Back goes, as its button names it: Home (the board) unless another page opened this thread. */
-  backTo?: string
+  onOpenJob?: JobOpener | undefined
   /** Shows another session: the run a reply continues in (an outside session Orbit now drives). */
   onShow(ref: SessionRef): void
   /** The top session of the board card this one sits on, which New Child Session starts under; null (no button) when on none. */
   parent?: SessionRef | null
+  parentTitle?: string | null
   /**
    * A session New Child Session started, with its prompt as its title until the board lists it; shows it like onShow.
    * `voice` when it was started by voice and voice carries on there.
    */
-  onStarted?(ref: SessionRef, title: string, voice?: VoiceStart): void
+  onStarted?(ref: SessionRef, title: string, voice: VoiceStart | undefined, top: string): void
   /**
    * The board card this session sits on, pinned (or unpinned) and marked done (or reopened) from here as from its pin and
    * check; null (no buttons) when on none.
@@ -144,7 +142,7 @@ interface ThreadCard {
  * New Child Session turns the composer into one that starts a session under the card's top session (fresh or forked), and
  * the view moves to it once started.
  */
-export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home', onShow, parent = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
+export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, parent = null, parentTitle = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
   const key = sessionKey(sessionRef)
   const draft = useMemo(() => drafts && draftFor(drafts, key), [drafts, key])
   const [snapshot, setSnapshot] = useState<{ data: SessionThread; revision: number } | null>(null)
@@ -434,7 +432,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
   const liveStep = useMemo(() => data?.step && unshownStep(data.step, data.thread?.items ?? []), [data?.step, data?.thread]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // New Child Session: the composer switches to starting one under the card's top session, on that session's defaults.
-  const [child, setChild] = useState<ChildDefaults | null>(null)
+  const [child, setChild] = useState<{ defaults: ChildDefaults; title: string | null } | null>(null)
   const newSession = useAction()
   // The session's terminal panel, open across leaving the session and coming back; offered once its folder is known.
   const [, redraw] = useReducer((n: number) => n + 1, 0)
@@ -458,7 +456,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
   // Relative paths in the thread (images, file links) are where the session works now: a worktree it moved into.
   const pathsFolder = data?.workFolder ?? data?.folder ?? null
   // Starts as Fresh; `/clear` in the composer opens it too.
-  const openChild = (top: SessionRef) => void newSession.run(async () => setChild(await bridge.sessions.childDefaults(top)))
+  const openChild = (top: SessionRef) => void newSession.run(async () => setChild({ defaults: await bridge.sessions.childDefaults(top), title: parentTitle }))
   // The card's pin and done check share one action, so its error is always the latest of the two.
   const cardAction = useAction()
   const setCardDone = card?.onSetDone
@@ -523,14 +521,19 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       ? {
           mode: {
             kind: 'start',
-            child: { defaults: child, onCancel: () => setChild(null) },
+            child: {
+              defaults: child.defaults,
+              // A parent that aged off the board still supplies this draft's fork context.
+              originalParent: parent && sessionKey(parent) === sessionKey(child.defaults.parent) ? null : child.title,
+              onCancel: () => setChild(null),
+            },
             onStart: async (input, voice) => {
               const open = await opensStarted(bridge.settings, voice)
               const run = await bridge.sessions.start(input)
-              // Run in background: back to replying here; the new session joins the card's tabs once the board lists it.
+              // Run in background: back to replying here; the new session joins the card's panel once the board lists it.
               if (!open) return setChild(null)
               const ref: SessionRef = { type: 'run', id: run.id }
-              if (onStarted) onStarted(ref, outsideLine(input.text) || attachmentsTitle(input.images), voice)
+              if (onStarted) onStarted(ref, outsideLine(input.text) || attachmentsTitle(input.images), voice, child.defaults.parent.id)
               else onShow(ref)
             },
             folders: bridge.sessions.folders,
@@ -632,9 +635,6 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
       <div className={styles.bar}>
         <div className={styles.measure}>
           <div className={styles.topRow}>
-            <Button hierarchy="ghost" size="xs" startIcon={<ArrowLeft />} onClick={onBack}>
-              {backTo}
-            </Button>
             {parent && (
               <HoverTooltip content="New child session" focusable={false}>
                 <Button
@@ -896,7 +896,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
                 )}
               </section>
             )}
-            {data?.tasks && !child && <TaskList key={`${key}:tasks`} tasks={data.tasks} />}
+            {data?.tasks && !child && <TaskList key={`${key}:tasks`} tasks={data.tasks} onOpenJob={onOpenJob} />}
             {data?.codexTerminal === 'waiting' && terminalReady && !child && !terminalOpen && !data.approvals.length && (
               <Button hierarchy="secondary" size="sm" startIcon={<SquareTerminal />} onClick={() => setTerminalOpen(true)}>
                 Answer in Codex
@@ -1141,7 +1141,7 @@ const MessagePage = memo(function MessagePage({
 })
 
 /** One thread entry. Memoized: reconcile keeps an unchanged item's object across re-reads, so it does not re-render. */
-const Item = memo(function Item({ item, provider, folder, onOpenLink, onRunCommand }: ItemProps) {
+export const Item = memo(function Item({ item, provider, folder, onOpenLink, onRunCommand }: ItemProps) {
   if (item.kind === 'tools') return <Tools item={item} provider={provider} folder={folder} />
   // Orbit's own line (a speed notice), quieter than the agent's words, where it happened.
   if (item.kind === 'notice') {

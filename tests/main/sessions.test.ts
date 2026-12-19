@@ -58,6 +58,8 @@ import {
   resolveSession,
   FOLDER_CHECK_WAIT_MS,
   sessionFolder,
+  sessionSubagentPage,
+  sessionSubagents,
   sessionThread,
   SessionWatches,
   setSessionExtraFolders,
@@ -3020,5 +3022,32 @@ describe('the folder a session runs shell commands in', () => {
     rmSync(wt, { recursive: true })
     rmSync(folder, { recursive: true })
     for (const ref of refs) expect(() => sessionFolder(deps, ref)).toThrow(`Folder not found: ${folder}`)
+  })
+})
+
+describe('session subagents', () => {
+  it('routes list and page reads by the stored provider and native ref', async () => {
+    const agent = { id: 'a1', name: 'Survey', status: 'working' as const, startedAt: null, lastActiveAt: null, step: null, workflowRunId: null, depth: 1 }
+    const page = { messages: [], earlier: null }
+    const subagents = vi.fn(async () => [agent])
+    const subagentPage = vi.fn(async () => page)
+    deps.sources = [fakeSource('claude', { subagents, subagentPage })]
+    const ref = { type: 'outside', id: outsideSession('claude', 'claude-ref') } as const
+    expect(await sessionSubagents(deps, ref)).toEqual([agent])
+    expect(subagents).toHaveBeenCalledWith('claude-ref', NOW)
+    expect(await sessionSubagentPage(deps, ref, 'a1', 'cursor')).toBe(page)
+    expect(subagentPage).toHaveBeenCalledWith('claude-ref', 'a1', 'cursor')
+  })
+
+  it('distinguishes an unavailable list from an empty one and rejects unknown sessions', async () => {
+    const subagents = vi.fn(async () => { throw new Error('disk unavailable') })
+    deps.sources = [fakeSource('claude', { subagents }), fakeSource('codex')]
+    deps.log = vi.fn()
+    const ref = { type: 'outside', id: outsideSession('claude', 'claude-ref') } as const
+    expect(await sessionSubagents(deps, ref)).toBeNull()
+    expect(await sessionSubagents(deps, ref)).toBeNull()
+    expect(deps.log).toHaveBeenCalledTimes(1)
+    expect(await sessionSubagents(deps, { type: 'outside', id: outsideSession('codex', 'codex-ref') })).toEqual([])
+    await expect(sessionSubagents(deps, { type: 'outside', id: 'unknown' })).rejects.toThrow('Unknown outside session')
   })
 })

@@ -1,3 +1,4 @@
+import type { Subagent, SubagentPage } from './subagents'
 import type { ListHits } from './search'
 import type { ShellRun, Activities, Preview } from './shell'
 import type { TerminalInfo, TerminalKind, TerminalMenuAction } from './terminal'
@@ -768,6 +769,10 @@ export interface OrbitBridge {
     thread(ref: SessionRef, opts?: { opened?: boolean }): Promise<SessionThread>
     /** A live view can ask for only the rows changed since its last read. Null starts with a full snapshot. */
     threadUpdate?(ref: SessionRef, base: number | null, opts?: { opened?: boolean }): Promise<ThreadUpdate>
+    /** Subagents, newest started first. Null on a read failure so the view can keep its last list. */
+    subagents(ref: SessionRef): Promise<Subagent[] | null>
+    /** A read-only transcript page, oldest first within the page. Null cursor requests the newest page. */
+    subagentPage(ref: SessionRef, id: string, cursor: string | null): Promise<SubagentPage | null>
     /** An explicit visit clears this session's existing bell entries, including ones already marked read. */
     clearNotices(ref: SessionRef): Promise<void>
     /** What a new session under this card's top session starts with (provider, model, folder, Fork); rejects when unknown. */

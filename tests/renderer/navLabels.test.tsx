@@ -69,31 +69,29 @@ describe('railAt and clampRailWidth', () => {
 })
 
 describe('Top nav icons in the pinned row', () => {
-  it.each(['top', 'left'] as const)('pinned and card-session tabs show only their icons, each still named and tooltipped (%s)', async (layout) => {
+  it.each(['top', 'left'] as const)('pins and related sessions keep their titles when navigation uses icons (%s)', async (layout) => {
     const bridge = createFixtureBridge({
       outside,
       board: pinnedBoard,
       settings: { 'ui.layout': layout, 'ui.topLabels': 'icons', 'ui.selected': 'session:outside:s2' },
     })
     render(<App bridge={bridge} />)
-    await waitFor(() => expect(tabsIn('Sessions on this card')).toHaveLength(2))
-    const tabs = [...tabsIn('Pinned'), ...tabsIn('Sessions on this card')]
-    expect(tabs.map(tooltipOf)).toEqual(['Vendor review', 'Pricing model', 'Release notes', 'Changelog wording'])
-    // Each is still named by its title.
-    expect(within(screen.getByRole('tablist', { name: 'Pinned' })).getByRole('tab', { name: /Vendor review/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('tablist', { name: 'Pinned' })).getByRole('tab', { name: /^Pricing model/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: /Release notes/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('tablist', { name: 'Sessions on this card' })).getByRole('tab', { name: /Changelog wording/ })).toBeInTheDocument()
-    for (const tab of tabs) expect(tab.querySelector('svg')).not.toBeNull()
-    // Every title is screen-reader text alone.
-    for (const words of ['Vendor review', 'Pricing model', 'Release notes', 'Changelog wording', 'DEMO-4007', 'DEMO-4008']) {
-      for (const tab of tabs) for (const el of within(tab).queryAllByText(words)) expect(el.className).toMatch(/hidden/)
+    const panel = await screen.findByRole('complementary', { name: 'Side sessions' })
+    expect(within(panel).getByText('Changelog wording')).toBeVisible()
+    expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Release notes')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Pins' }))
+    const tabs = tabsIn('Pinned')
+    expect(tabs.map((tab) => tab.title)).toEqual(['Vendor review', 'Pricing model'])
+    for (const tab of tabs) {
+      expect(tab.querySelector('svg')).not.toBeNull()
+      expect(within(tab).getByText(tab.title)).toBeVisible()
     }
   })
 
   it('text (the default) shows each pinned title', async () => {
     const bridge = createFixtureBridge({ outside, board: { groups: [], groupOf: {}, pinned: ['claude:s1'] }, settings: { 'ui.layout': 'top' } })
     render(<App bridge={bridge} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pins' }))
     const tab = await waitFor(() => tabsIn('Pinned')[0])
     expect(within(tab).getByText('Vendor review').className).not.toMatch(/hidden/)
     expect(within(tab).getByText('DEMO-4007').className).not.toMatch(/hidden/)
@@ -384,7 +382,8 @@ describe('The left rail in the app', () => {
     })
     render(<App bridge={bridge} />)
     await waitFor(() => expect(rail()).toHaveAttribute('data-labels', 'icons'))
-    expect(within(tabsIn('Pinned')[0]).getByText('Vendor review').className).toMatch(/hidden/)
+    fireEvent.click(screen.getByRole('button', { name: 'Pins' }))
+    expect(within(tabsIn('Pinned')[0]).getByText('Vendor review').className).not.toMatch(/hidden/)
     // Picking Top nav's own choice changes only the top.
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Top nav labels' })).getByRole('radio', { name: 'Text' }))

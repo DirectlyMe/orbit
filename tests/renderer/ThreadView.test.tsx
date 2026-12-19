@@ -128,16 +128,15 @@ const showFolders = (t: SessionThread, ref: SessionRef = t.ref) => {
     chooseFolder: vi.fn(async () => null),
     setExtraFolders: vi.fn(async (_ref: SessionRef, folders: string[]) => folders),
   })
-  render(<ThreadView bridge={f.bridge} sessionRef={ref} onBack={vi.fn()} onShow={vi.fn()} />)
+  render(<ThreadView bridge={f.bridge} sessionRef={ref} onShow={vi.fn()} />)
   return f as typeof f & { fake: { sessions: { setExtraFolders: MockInstance } } }
 }
 
 const show = (t: SessionThread, ref: SessionRef = t.ref) => {
   const f = fakeBridge(t)
-  const onBack = vi.fn()
   const onShow = vi.fn()
-  const view = render(<ThreadView bridge={f.bridge} sessionRef={ref} onBack={onBack} onShow={onShow} />)
-  return { ...f, onBack, onShow, view }
+  const view = render(<ThreadView bridge={f.bridge} sessionRef={ref} onShow={onShow} />)
+  return { ...f, onShow, view }
 }
 
 const approval = (id: string, command: string): PendingRequest =>
@@ -587,7 +586,7 @@ describe('ThreadView', () => {
     const f = fakeBridge(thread({ tickets }))
     render(
       <OpenExternal.Provider value={open}>
-        <ThreadView bridge={f.bridge} sessionRef={thread({ tickets }).ref} onBack={vi.fn()} onShow={vi.fn()} />
+        <ThreadView bridge={f.bridge} sessionRef={thread({ tickets }).ref} onShow={vi.fn()} />
       </OpenExternal.Provider>,
     )
     const heading = await screen.findByRole('heading', { name: 'Tidy the release script' })
@@ -626,7 +625,7 @@ describe('ThreadView', () => {
   })
 
   it('shows the header, the user and assistant text, and tool calls folded into one line that expands', async () => {
-    const { onBack } = show(thread())
+    show(thread())
     expect(await screen.findByRole('heading', { name: 'Tidy the release script' })).toBeInTheDocument()
     expect(screen.getByText('Finished')).toBeInTheDocument()
     expect(screen.getByText('Anthropic')).toBeInTheDocument()
@@ -648,8 +647,7 @@ describe('ThreadView', () => {
       expect(el.style.getPropertyValue('--text-color')).toBe('')
     }
     expect(screen.getByRole('button', { name: 'Read 1 file' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Home' }))
-    expect(onBack).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull()
   })
 
   it('ends the thread with what the agent is on while its turn runs, after its commands; nothing of it without a step', async () => {
@@ -1158,7 +1156,7 @@ describe('ThreadView', () => {
       if (duplicate) items[498]!.text = '![last](out/last.png)'
       items[499]!.text = '![last](out/last.png)'
       const f = fakeBridge(thread({ thread: { items } }))
-      render(<ImageViewer><ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} /></ImageViewer>)
+      render(<ImageViewer><ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} /></ImageViewer>)
       const thumb = (await screen.findAllByAltText('last.png')).at(-1)!
       expect(screen.queryByAltText('first.png')).toBeNull()
       fireEvent.click(thumb)
@@ -1225,7 +1223,7 @@ describe('ThreadView', () => {
     it('restores the saved start when only a few messages remain after it', async () => {
       const f = fakeBridge(thread({ thread: { items: replies(500) } }))
       const visit: Visit = { key: 'session:run:r1', scroll: 500, threadStart: { id: 'id460', index: 460 } }
-      const view = render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onBack={vi.fn()} onShow={vi.fn()} />)
+      const view = render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onShow={vi.fn()} />)
       const { size } = layout(view)
       await screen.findByText('Reply 460')
       expect(screen.queryByText('Reply 459')).toBeNull()
@@ -1236,7 +1234,7 @@ describe('ThreadView', () => {
       const items = replies(500).filter((item) => item.id !== 'id420')
       const f = fakeBridge(thread({ thread: { items } }))
       const visit: Visit = { key: 'session:run:r1', scroll: 500, threadStart: { id: 'id420', index: 420 } }
-      const view = render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onBack={vi.fn()} onShow={vi.fn()} />)
+      const view = render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onShow={vi.fn()} />)
       const { size } = layout(view)
       await screen.findByText('Reply 421')
       expect(screen.queryByText('Reply 419')).toBeNull()
@@ -1276,7 +1274,7 @@ describe('ThreadView', () => {
       const t = thread({ thread: { items } })
       const f = fakeBridge(t)
       const visit: Visit = { key: 'session:run:r1' }
-      const open = () => render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onBack={vi.fn()} onShow={vi.fn()} />)
+      const open = () => render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onShow={vi.fn()} />)
       const view = open()
       const { scrollTo } = layout(view)
       const tail = await screen.findByText('Reply 1099')
@@ -1353,7 +1351,7 @@ describe('ThreadView', () => {
       const { intersect } = watchHistory()
       const f = fakeBridge(thread({ thread: { items: replies(500) } }))
       const visit: Visit = { key: 'session:run:r1' }
-      const open = () => render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onBack={vi.fn()} onShow={vi.fn()} />)
+      const open = () => render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onShow={vi.fn()} />)
       const view = open()
       const { scrollTo } = layout(view)
       const earlier = await screen.findByRole('button', { name: 'Load earlier messages' })
@@ -1374,7 +1372,7 @@ describe('ThreadView', () => {
     it('holds the first approval through Back and resize until the reader moves', async () => {
       const f = fakeBridge(thread({ thread: { items: replies(500) }, pending: [approval('p1', 'git push')] }))
       const visit: Visit = { key: 'session:run:r1' }
-      const open = () => render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onBack={vi.fn()} onShow={vi.fn()} />)
+      const open = () => render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} visit={visit} onShow={vi.fn()} />)
       const view = open()
       const first = layout(view)
       await screen.findByText('git push')
@@ -2221,7 +2219,7 @@ describe('ThreadView', () => {
     const f = fakeBridge(t)
     const view = (covered: boolean) => (
       <Covered.Provider value={covered}>
-        <ThreadView bridge={f.bridge} sessionRef={t.ref} onBack={vi.fn()} onShow={vi.fn()} />
+        <ThreadView bridge={f.bridge} sessionRef={t.ref} onShow={vi.fn()} />
       </Covered.Provider>
     )
     const { rerender } = render(view(true))
@@ -2272,7 +2270,7 @@ describe('ThreadView', () => {
   it('shows why a session cannot load', async () => {
     const f = fakeBridge(thread())
     f.fake.sessions.thread.mockRejectedValueOnce(new Error('Unknown session'))
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Unknown session')
   })
 })
@@ -2318,7 +2316,7 @@ describe('ThreadView: live refresh', () => {
     const read = vi.fn(async (ref: SessionRef, base: number | null) =>
       structuredClone(await updates.read(ref, base, f.fake.sessions.thread)))
     f.bridge.sessions.threadUpdate = read
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} opened onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} opened onShow={vi.fn()} />)
     const original = await screen.findByText('Done: the script now checks the tag first.')
     const initial = await read.mock.results[0]!.value
     expect(read).toHaveBeenNthCalledWith(1, RUN_REF, null, { opened: true })
@@ -2348,7 +2346,7 @@ describe('ThreadView: live refresh', () => {
       .mockResolvedValueOnce({ revision: 1, data: thread() })
       .mockResolvedValueOnce({ revision: 3, base: 2, data, thread: {}, changes: { prefix: 4, suffix: 0, items: [] } })
     f.bridge.sessions.threadUpdate = read
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} opened onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} opened onShow={vi.fn()} />)
     await screen.findByRole('heading', { name: 'Tidy the release script' })
     await act(async () => f.emit(change))
     expect(screen.getByRole('heading', { name: 'Recovered' })).toBeInTheDocument()
@@ -2357,7 +2355,7 @@ describe('ThreadView: live refresh', () => {
 
   it('skips streaming steps on other runs and still reads a batch that includes this one', async () => {
     const f = fakeBridge(thread())
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
     await act(async () => {})
     await act(async () => f.emit({ kind: 'sessions', runIds: ['another'] }))
     expect(f.fake.sessions.thread).toHaveBeenCalledTimes(1)
@@ -2375,7 +2373,7 @@ describe('ThreadView: live refresh', () => {
     })
     const message = 'Active in the last 2 minutes'
     const f = fakeBridge(thread({ run: observed, reply: { mode: 'blocked', message } }))
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
     await screen.findByText(message)
     f.set(thread({ run: observed }))
     await act(async () => f.emit({ kind: 'sessions', runIds: ['another'] }))
@@ -2390,7 +2388,7 @@ describe('ThreadView: live refresh', () => {
     const second = deferred<SessionThread>()
     const third = deferred<SessionThread>()
     read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise)
-    render(<StrictMode><ThreadView bridge={f.bridge} sessionRef={RUN_REF} opened onBack={vi.fn()} onShow={vi.fn()} /></StrictMode>)
+    render(<StrictMode><ThreadView bridge={f.bridge} sessionRef={RUN_REF} opened onShow={vi.fn()} /></StrictMode>)
     await act(async () => {})
     expect(read.mock.calls).toEqual([[RUN_REF, { opened: true }]])
 
@@ -2426,7 +2424,7 @@ describe('ThreadView: live refresh', () => {
     const older = answer('older', 'Answer from the previous turn')
     const latest = answer('latest', 'Answer from the finished turn')
     const unread = run({ id: RUN_REF.id, provider: 'claude', status: 'idle', hasOutput: true, outputSeenAt: null })
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
     await act(async () => {})
 
     act(() => f.emit({ kind: 'sessions' })) // The newer turn completes while the first read is in flight.
@@ -2446,7 +2444,7 @@ describe('ThreadView: live refresh', () => {
     const stale = deferred<SessionThread>()
     const latest = deferred<SessionThread>()
     f.fake.sessions.thread.mockReturnValueOnce(stale.promise).mockReturnValueOnce(latest.promise)
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
     await act(async () => {})
     act(() => f.emit(change))
     await act(async () => stale.reject(new Error('Superseded failure')))
@@ -2467,7 +2465,7 @@ describe('ThreadView: live refresh', () => {
     const next = deferred<SessionThread>()
     const unmounted = deferred<SessionThread>()
     read.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise).mockReturnValueOnce(unmounted.promise)
-    const at = (ref: SessionRef) => <ThreadView bridge={f.bridge} sessionRef={ref} onBack={vi.fn()} onShow={vi.fn()} />
+    const at = (ref: SessionRef) => <ThreadView bridge={f.bridge} sessionRef={ref} onShow={vi.fn()} />
     const view = render(at(RUN_REF))
     await act(async () => {})
     act(() => f.emit(change))
@@ -2495,7 +2493,7 @@ describe('ThreadView: live refresh', () => {
     const reading = deferred<SessionThread>()
     f.fake.sessions.thread.mockReturnValueOnce(reading.promise)
     const onShow = vi.fn()
-    render(<ThreadView bridge={f.bridge} sessionRef={OUTSIDE_REF} onBack={vi.fn()} onShow={onShow} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={OUTSIDE_REF} onShow={onShow} />)
     await act(async () => {})
     act(() => {
       f.emit({ kind: 'outside' })
@@ -2512,7 +2510,7 @@ describe('ThreadView: live refresh', () => {
     const first = deferred<SessionThread>()
     const trailing = deferred<SessionThread>()
     f.fake.sessions.thread.mockReturnValueOnce(first.promise).mockReturnValueOnce(trailing.promise)
-    render(<ThreadView bridge={f.bridge} sessionRef={OUTSIDE_REF} onBack={vi.fn()} onShow={vi.fn()} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={OUTSIDE_REF} onShow={vi.fn()} />)
     await act(async () => {})
     const shell = { id: 's1', command: 'make', stdout: 'Starting', stderr: '', exitCode: null, signal: null, error: null, stopped: false, running: true }
     const shellChange = { kind: 'shells', key: 'run:r1' } as const
@@ -2667,7 +2665,7 @@ describe('ThreadView: where you left off', () => {
     const f = fakeBridge(thread())
     const view = (covered: boolean) => (
       <Covered.Provider value={covered}>
-        <ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={vi.fn()} onShow={vi.fn()} />
+        <ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />
       </Covered.Provider>
     )
     const { rerender } = render(view(true))
@@ -2719,7 +2717,7 @@ describe("ThreadView: a session's unsent reply", () => {
   function showSessions(drafts: Drafts) {
     const f = fakeBridge(thread())
     const at = (ref: SessionRef) => (
-      <ThreadView key={sessionKey(ref)} bridge={f.bridge} sessionRef={ref} onBack={() => {}} onShow={() => {}} drafts={drafts} />
+      <ThreadView key={sessionKey(ref)} bridge={f.bridge} sessionRef={ref} onShow={() => {}} drafts={drafts} />
     )
     const view = render(at(RUN_REF))
     const box = () => screen.findByRole('combobox', { name: 'Message' })
@@ -2893,7 +2891,7 @@ describe('ThreadView: a new session in this card', () => {
     const onShow = vi.fn()
     render(
       <CommandList.Provider value={async () => ({ commands: [{ name: 'compact', description: 'Compact the conversation', source: 'builtin' }], heldElsewhere: false })}>
-        <ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={onShow} parent={parent} drafts={drafts} />
+        <ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={onShow} parent={parent} drafts={drafts} />
       </CommandList.Provider>,
     )
     return { ...f, extra, onShow }
@@ -3258,7 +3256,7 @@ describe('ThreadView: pinning its card', () => {
   function showWithCard(pinned: boolean, onPin = vi.fn(async (_pinned: boolean) => {})) {
     const f = fakeBridge(thread())
     const card = { done: false, onSetDone: vi.fn(async () => {}), pinned, onPin }
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} parent={TOP} card={card} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={() => {}} parent={TOP} card={card} />)
     return { card, onPin }
   }
 
@@ -3301,7 +3299,7 @@ describe('ThreadView: pinning its card', () => {
       pinned: false,
       onPin: vi.fn(async () => Promise.reject(new Error('Could not save the board'))),
     }
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} parent={TOP} card={card} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={() => {}} parent={TOP} card={card} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Pin Tidy the release script' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the board')
     fireEvent.click(screen.getByRole('button', { name: 'Mark done' }))
@@ -3311,7 +3309,7 @@ describe('ThreadView: pinning its card', () => {
   it("names the group when the pin is its group's card", async () => {
     const f = fakeBridge(thread())
     const card = { done: false, onSetDone: vi.fn(async () => {}), pinTitle: 'Ops', pinned: false, onPin: vi.fn(async () => {}) }
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} parent={TOP} card={card} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={() => {}} parent={TOP} card={card} />)
     expect(await screen.findByRole('button', { name: 'Pin Ops' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Pin Tidy the release script' })).not.toBeInTheDocument()
   })
@@ -3319,14 +3317,14 @@ describe('ThreadView: pinning its card', () => {
   it("shows no done check for a card that is never done (the dot's), and keeps its pin", async () => {
     const f = fakeBridge(thread())
     const card = { done: false, pinned: true, onPin: vi.fn(async () => {}) }
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} parent={TOP} card={card} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={() => {}} parent={TOP} card={card} />)
     expect(await screen.findByRole('button', { name: 'Unpin Tidy the release script' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Mark done' })).not.toBeInTheDocument()
   })
 
   it('shows no pin when the session is on no card', async () => {
     const f = fakeBridge(thread())
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={() => {}} />)
     await screen.findByRole('heading', { name: 'Tidy the release script' })
     expect(screen.queryByRole('button', { name: /^(Un)?[Pp]in / })).not.toBeInTheDocument()
   })
@@ -3338,7 +3336,7 @@ describe("ThreadView's session cost", () => {
 
   it("shows the session's cost in its composer, its side sessions' added as its card adds them", async () => {
     const f = fakeBridge(thread({ cost: cost(5.2) }))
-    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onBack={() => {}} onShow={() => {}} sideCosts={[cost(1.6), undefined]} />)
+    render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={() => {}} sideCosts={[cost(1.6), undefined]} />)
     expect(await costChip()).toHaveTextContent(/^\$6\.80$/)
     expect(await costChip()).toHaveAccessibleName('Session cost: $6.80 at API prices, side sessions included')
   })
@@ -3375,7 +3373,7 @@ describe('ThreadView: Add to a shift', () => {
     const f = fakeBridge(t)
     const add = vi.fn(async ({ sourceRunId: _, ...item }: NewShiftItem): Promise<ShiftItem> => ({ ...item, id: 'item-new' }))
     Object.assign(f.fake, { shifts: { add } })
-    const view = render(<ThreadView bridge={f.bridge} sessionRef={t.ref} onBack={vi.fn()} onShow={vi.fn()} shift={shift} />)
+    const view = render(<ThreadView bridge={f.bridge} sessionRef={t.ref} onShow={vi.fn()} shift={shift} />)
     return { ...f, add, view, shift }
   }
   const addButton = () => screen.queryByRole('button', { name: 'Add to a shift' })

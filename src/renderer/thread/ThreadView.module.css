@@ -286,15 +286,15 @@
   }
 }
 
-/* Back to the board on the left, New Child Session and Mark done on the right. */
 .topRow {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--padding-sm);
 }
 
-.topRow > :first-child {
-  margin-right: auto;
+.scroll.unbarred > .measure {
+  padding-top: var(--padding-2xl);
 }
 
 /* Approvals the session waits on where it runs sit right above the composer, a step apart from it. */

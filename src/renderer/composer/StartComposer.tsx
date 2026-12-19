@@ -139,7 +139,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
           {child && (
             <HStack gap="gap-sm" align="center" justify="between" className={styles.lead}>
               <Text variant="body-sm" tone="secondary" as="span">
-                New child session in this card
+                {child.originalParent ? `New child session under ${child.originalParent}` : 'New child session in this card'}
               </Text>
               <Button hierarchy="ghost" size="xs" onClick={child.onCancel} disabled={sending}>
                 Cancel

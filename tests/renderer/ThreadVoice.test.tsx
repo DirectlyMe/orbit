@@ -71,7 +71,7 @@ describe('voice in the thread view', () => {
     } as unknown as OrbitBridge
     render(
       <VoiceDepsProvider value={env.deps}>
-        <ThreadView bridge={bridge} sessionRef={REF} onBack={() => {}} onShow={() => {}} />
+        <ThreadView bridge={bridge} sessionRef={REF} onShow={() => {}} />
       </VoiceDepsProvider>,
     )
     const mic = await screen.findByRole('button', { name: /^(Start voice|End voice)$/ })
@@ -167,11 +167,11 @@ function moving(
     if (!ref) return <p>Board</p>
     return (
       <VoiceProvider bridge={bridge} session={ref} startedBy={intent} onStartedBy={() => setIntent(null)}>
+        <button onClick={() => show(null)}>Home</button>
         <ThreadView
           key={sessionKey(ref)}
           bridge={bridge}
           sessionRef={ref}
-          onBack={() => show(null)}
           onShow={(next) => show(next)}
           onStarted={(next, _title, voice) => show(next, voice ?? null)}
           parent={ref}
