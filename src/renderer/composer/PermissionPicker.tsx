@@ -22,7 +22,7 @@ export function PermissionPicker({
     <RunMenu
       name="Permissions"
       shown={PERMISSION_LABEL[value]}
-      description={provider === 'codex' && value === 'auto' ? 'Codex uses a workspace sandbox and asks you in Orbit when an action requires approval.' : undefined}
+      description={provider === 'codex' && value === 'auto' ? 'Codex uses a workspace sandbox and reviews requests automatically. You may still be asked to decide.' : undefined}
       icon={shields[value]}
       disabled={disabled}
       items={PERMISSION_PROFILES.map((p) => ({

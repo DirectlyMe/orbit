@@ -97,7 +97,7 @@ describe('CodexAdapter', () => {
       cwd: '/tmp/orbit-test-folder',
       model: 'gpt-6.1-terra',
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'user',
+      approvalsReviewer: 'auto_review',
       sandbox: 'workspace-write',
       serviceTier: 'default',
     })
@@ -106,7 +106,7 @@ describe('CodexAdapter', () => {
     expect(turnStart['input']).toEqual([{ type: 'text', text: 'Reply with exactly: ORBIT-CODEX-OK', text_elements: [] }])
     // Reasoning items carry a readable summary, for the thread's live headline.
     expect(turnStart['summary']).toBe('auto')
-    expect(turnStart['approvalsReviewer']).toBe('user')
+    expect(turnStart['approvalsReviewer']).toBe('auto_review')
   })
 
   it('emits a clean completed answer when the app-server streams a memory footer', async () => {
@@ -235,9 +235,10 @@ describe('CodexAdapter', () => {
     expect(server().responsesTo(0)[0]?.['result']).toEqual({ decision: 'cancel' })
   })
 
-  it.each([undefined, true] as const)('opens separate one-time connector approvals (unattended: %s)', async (unattended) => {
-    const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
-    await adapter.start(cfg({ unattended }), msg('Update the demo tickets'))
+  it.each(['auto', 'forced'] as const)('opens separate one-time connector approvals (%s)', async (mode) => {
+    const env = mode === 'forced' ? { ORBIT_FORCE_PROMPTS: '1' } : {}
+    const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' }, undefined, { env })
+    await adapter.start(cfg(), msg('Update the demo tickets'))
     const params = {
       threadId: fixtureThreadId('simple'), turnId: fixtureTurnId('simple'),
       mode: 'form', serverName: 'codex_apps', requestedSchema: { type: 'object', properties: {} },
@@ -298,9 +299,10 @@ describe('CodexAdapter', () => {
     expect(server().responsesTo(44)).toHaveLength(1)
   })
 
-  it.each([undefined, true] as const)('uses the approval card for the connector question fallback (unattended: %s)', async (unattended) => {
-    const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
-    await adapter.start(cfg({ unattended }), msg('Update the demo ticket'))
+  it.each(['auto', 'forced'] as const)('uses the approval card for the connector question fallback (%s)', async (mode) => {
+    const env = mode === 'forced' ? { ORBIT_FORCE_PROMPTS: '1' } : {}
+    const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' }, undefined, { env })
+    await adapter.start(cfg(), msg('Update the demo ticket'))
     const id = 'mcp_tool_call_approval_demo'
     const question = { id, question: 'Allow Demo Tickets to update the ticket?' }
     const sendQuestion = (rpcId: number, labels: string[]) => server().emitLine({
@@ -567,7 +569,7 @@ describe('CodexAdapter', () => {
       threadId: fixtureThreadId('simple'),
       cwd: '/tmp/orbit-test-folder',
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'user',
+      approvalsReviewer: 'auto_review',
       sandbox: 'workspace-write',
     })
     expect(servers[1]!.sent('thread/resume')[0]!['params']).not.toHaveProperty('serviceTier')
@@ -1032,7 +1034,7 @@ describe('CodexAdapter', () => {
       runtimeWorkspaceRoots: ['/tmp/orbit-test-folder'],
       excludeTurns: true,
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'user',
+      approvalsReviewer: 'auto_review',
       sandbox: 'workspace-write',
       serviceTier: 'default',
     })
@@ -1675,7 +1677,7 @@ describe('codexPermissions', () => {
   it('maps profiles and ORBIT_FORCE_PROMPTS', () => {
     expect(codexPermissions('auto', {})).toEqual({
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'user',
+      approvalsReviewer: 'auto_review',
       sandbox: 'workspace-write',
     })
     expect(codexPermissions('full', {})).toEqual({ approvalPolicy: 'never', sandbox: 'danger-full-access' })
@@ -1692,14 +1694,38 @@ describe('codexPermissions', () => {
 
   it.each([
     [cfg({ permissionProfile: 'full' }), { approvalPolicy: 'never', sandbox: 'danger-full-access' }],
-    [cfg({ unattended: true }), { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' }],
-  ] as const)('keeps non-interactive and Full access profiles on start and subsequent turns', async (config, permissions) => {
-    const { adapter, server } = setup('simple')
+    [cfg(), { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' }],
+  ] as const)('keeps the selected reviewer on the thread and subsequent turns', async (config, permissions) => {
+    const { adapter, server, types, waitFor } = setup('simple')
     await adapter.start(config, msg('hi'))
+    await waitFor(() => types().includes('turn.completed'))
+    server().handlers.set('turn/start', () => ({ turn: { id: 'turn-2', status: 'inProgress', items: [], error: null } }))
+    await adapter.send(config.runId, msg('follow up'))
     expect(server().sent('thread/start')[0]?.['params']).toEqual({
       cwd: config.folder, model: config.model, serviceTier: 'default', ...permissions,
     })
-    expect(server().sent('turn/start')[0]?.['params']).not.toHaveProperty('approvalsReviewer')
+    const turns = server().sent('turn/start')
+    expect(turns).toHaveLength(2)
+    for (const turn of turns) {
+      if ('approvalsReviewer' in permissions) expect(turn['params']).toMatchObject({ approvalsReviewer: permissions.approvalsReviewer })
+      else expect(turn['params']).not.toHaveProperty('approvalsReviewer')
+    }
+  })
+
+  it.each(['resume', 'reattach'] as const)('repairs a loaded thread still using manual review on %s', async (method) => {
+    const threadId = 'loaded-thread'
+    const turn = { id: 'active-turn', status: 'inProgress', items: [] }
+    const { adapter, server, waitFor } = setup('simple', {}, (s) => {
+      s.handlers.set('thread/resume', () => ({
+        thread: { id: threadId, status: { type: 'active' } }, reasoningEffort: null, approvalsReviewer: 'user',
+      }))
+      s.handlers.set('thread/settings/update', () => ({}))
+      serveThreadHistory(s, () => ({ thread: { id: threadId, turns: [turn] } }))
+    }, { storedItemIds: () => [], lastUserTurn: () => ({ lastUserText: null, lastUserAt: null }) })
+    await adapter[method]({ ...cfg(), nativeRef: threadId })
+    await waitFor(() => server().sent('turn/settings/update').length === 1)
+    expect(server().sent('thread/settings/update').map((m) => m['params'])).toEqual([{ threadId, approvalsReviewer: 'auto_review' }])
+    expect(server().sent('turn/settings/update')[0]?.['params']).toEqual({ threadId, turnId: turn.id, approvalsReviewer: 'auto_review' })
   })
 
   it('resumes an existing turn and holds its reissued request while registering the session', async () => {
@@ -1714,19 +1740,36 @@ describe('codexPermissions', () => {
       s.handlers.set('turn/settings/update', () => new Reject('provider does not permit changing the reviewer'))
     })
     await adapter.resume({ ...cfg(), nativeRef: threadId })
-    expect(server().sent('thread/resume')[0]?.['params']).toMatchObject({ approvalsReviewer: 'user', approvalPolicy: 'on-request', sandbox: 'workspace-write' })
-    expect(server().sent('turn/settings/update')[0]?.['params']).toEqual({ threadId, turnId, approvalsReviewer: 'user' })
+    expect(server().sent('thread/resume')[0]?.['params']).toMatchObject({ approvalsReviewer: 'auto_review', approvalPolicy: 'on-request', sandbox: 'workspace-write' })
+    expect(server().sent('turn/settings/update')[0]?.['params']).toEqual({ threadId, turnId, approvalsReviewer: 'auto_review' })
     expect(events.map(({ e }) => e)).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'request.opened', providerRequestId: 'resume-demo:exec-1' }),
-      { type: 'notice', message: 'Codex could not switch this running turn to user approval.' },
+      { type: 'notice', message: 'Codex could not update the approval reviewer for this running turn.' },
     ]))
     expect(server().responsesTo(50)).toEqual([])
+  })
+
+  it('Stop releases a resume while the reviewer update is still pending', async () => {
+    const config = { ...cfg(), nativeRef: 'loaded-thread' }
+    const { adapter, server, waitFor } = setup('simple', {}, (s) => {
+      s.handlers.set('thread/resume', () => ({ thread: { id: config.nativeRef }, reasoningEffort: null, approvalsReviewer: 'user' }))
+      s.handlers.set('thread/settings/update', () => HOLD)
+    })
+    const stop = new AbortController()
+    const resume = adapter.resume(config, stop.signal)
+    await waitFor(() => server().sent('thread/settings/update').length === 1)
+    stop.abort()
+    await expect(resume).rejects.toBeInstanceOf(StoppedBeforeSendError)
+    await adapter.resume(config)
+    expect(server().sent('thread/resume')).toHaveLength(1)
+    server().emitLine({ id: server().sent('thread/settings/update')[0]!['id'], result: {} })
   })
 
   it.each([true, false])('Stop interrupts a resuming turn with or without a redelivered request (pending %s)', async (pending) => {
     const threadId = 'resume-stopped'
     const { adapter, server, waitFor, types } = setup('simple', {}, (s) => {
-      s.handlers.set('thread/resume', () => ({ thread: { id: threadId, status: { type: 'active' } } }))
+      s.handlers.set('thread/resume', () => ({ thread: { id: threadId, status: { type: 'active' } }, reasoningEffort: null, approvalsReviewer: 'user' }))
+      s.handlers.set('thread/settings/update', () => ({}))
       s.handlers.set('thread/turns/list', () => HOLD)
     })
     const resume = adapter.resume({ ...cfg(), nativeRef: threadId })
@@ -1744,6 +1787,7 @@ describe('codexPermissions', () => {
     if (pending) reply()
     expect(server().sent('turn/interrupt').map((call) => call['params'])).toEqual([{ threadId, turnId: 'stopped-turn' }])
     expect(adapter.activeThreads()).toEqual([])
+    expect(server().sent('thread/settings/update').map((m) => m['params'])).toEqual([{ threadId, approvalsReviewer: 'auto_review' }])
     expect(server().sent('turn/settings/update')).toEqual([])
     expect(types()).not.toContain('notice')
   })

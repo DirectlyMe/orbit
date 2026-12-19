@@ -311,11 +311,11 @@ describe('CodexAdapter.reattach', () => {
     const calls = (await fake('fake/log', {})) as { method: string; params: Json }[]
     expect(calls).toContainEqual(expect.objectContaining({
       method: 'thread/resume', params: expect.objectContaining({
-        threadId: 't-ask', approvalsReviewer: 'user', approvalPolicy: 'on-request', sandbox: 'workspace-write',
+        threadId: 't-ask', approvalsReviewer: 'auto_review', approvalPolicy: 'on-request', sandbox: 'workspace-write',
       }),
     }))
     expect(calls).toContainEqual(expect.objectContaining({
-      method: 'turn/settings/update', params: { threadId: 't-ask', turnId: 'turn-1', approvalsReviewer: 'user' },
+      method: 'turn/settings/update', params: { threadId: 't-ask', turnId: 'turn-1', approvalsReviewer: 'auto_review' },
     }))
     // The server sends it again on the same connection (a second resume does): still one card.
     await fake('fake/redeliver', { threadId: 't-ask' })

@@ -41,8 +41,6 @@ export interface RunConfig {
    */
   fast?: boolean
   permissionProfile: PermissionProfile
-  /** Shift sessions and their workers keep Codex's automatic reviewer while running unattended. */
-  unattended?: true
   nativeRef?: string
   /**
    * A new session that starts as a fork of this session of the same provider (its history carried over under the new

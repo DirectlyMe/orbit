@@ -282,14 +282,13 @@ export const CODEX_FOLDERS_NOT_APPLIED = "Codex has not taken this session's fol
 type PermissionParams = Pick<ThreadStartParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandbox'>
 /** The settings a new thread and a forked one take alike (thread/fork's narrower `ephemeral` fits thread/start too). */
 type NewThreadSettings = Pick<ThreadForkParams, 'sandbox' | 'permissions' | 'approvalPolicy' | 'approvalsReviewer' | 'config' | 'ephemeral' | 'serviceTier'>
-const USER_REVIEW = { approvalsReviewer: 'user' } as const
 
-export function codexPermissions(profile: PermissionProfile, env: NodeJS.ProcessEnv = process.env, unattended = false): PermissionParams {
+export function codexPermissions(profile: PermissionProfile, env: NodeJS.ProcessEnv = process.env): PermissionParams {
   if (env['ORBIT_FORCE_PROMPTS'] === '1') {
-    return { approvalPolicy: 'untrusted', ...USER_REVIEW, sandbox: 'workspace-write' }
+    return { approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: 'workspace-write' }
   }
   if (profile === 'full') return { approvalPolicy: 'never', sandbox: 'danger-full-access' }
-  return { approvalPolicy: 'on-request', approvalsReviewer: unattended ? 'auto_review' : 'user', sandbox: 'workspace-write' }
+  return { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' }
 }
 
 const QUESTION_FEATURE = 'default_mode_request_user_input'
@@ -412,7 +411,7 @@ interface Session {
   title: string
   /** The run ends with Orbit (cfg.endsWithOrbit): a quit never leaves its turn to the watcher. */
   endsWithOrbit: boolean
-  userReview: boolean
+  reviewer: PermissionParams['approvalsReviewer']
   approvalDisabled: boolean
   activeTurnId: string | null
   /** Stop can take over a resume's lookup when it still needs the turn ID to interrupt. */
@@ -1254,7 +1253,7 @@ export class CodexAdapter implements ProviderAdapter {
    * off (listed through the timed path, cached until config.toml changes); any other run gets its permission profile.
    */
   private async permissions(cfg: RunConfig): Promise<Pick<ThreadStartParams, 'sandbox' | 'permissions' | 'approvalPolicy' | 'approvalsReviewer' | 'config'>> {
-    if (cfg.tools !== 'none') return codexPermissions(cfg.permissionProfile, this.env, cfg.unattended)
+    if (cfg.tools !== 'none') return codexPermissions(cfg.permissionProfile, this.env)
     const rpc = await this.connect()
     const userServers = await this.userServers((m, p) => this.request(rpc, m, p), codexConfigPath(this.env))
     return codexLockdown(userServers)
@@ -1345,8 +1344,8 @@ export class CodexAdapter implements ProviderAdapter {
     }
   }
 
-  /** Sets the live thread's effort or model for its turns from the next, however they start (thread/settings/update). */
-  private async updateThread(threadId: string, change: Pick<ThreadSettingsUpdateParams, 'effort' | 'model'>): Promise<void> {
+  /** Sets the live thread's defaults for its turns from the next, however they start (thread/settings/update). */
+  private async updateThread(threadId: string, change: Pick<ThreadSettingsUpdateParams, 'effort' | 'model' | 'approvalsReviewer'>): Promise<void> {
     await this.call('thread/settings/update', { threadId, ...change } satisfies ThreadSettingsUpdateParams)
   }
 
@@ -1780,7 +1779,23 @@ export class CodexAdapter implements ProviderAdapter {
     this.releaseHeld(session)
     this.applyRoots(session)
     this.readGoal(session)
-    if (session.userReview && !session.activeTurnId && res.thread.status?.type === 'active') {
+    // Stop releases this send even if Codex has not acknowledged the settings change yet.
+    const updates = Promise.all([
+      this.alignThreadReviewer(session, res.approvalsReviewer),
+      this.alignActiveReviewer(session, res.thread.status?.type === 'active', signal),
+    ])
+    try {
+      await unlessAborted(updates, signal)
+    } catch (err) {
+      assertNotStopped(signal)
+      throw err
+    }
+  }
+
+  /** Stop can take over the lookup. It must not cancel the separate repair of the thread default. */
+  private async alignActiveReviewer(session: Session, findTurn = false, signal?: AbortSignal): Promise<void> {
+    if (!session.reviewer) return
+    if (findTurn && !session.activeTurnId) {
       const cancel = new AbortController()
       const result = this.runningTurn(session.threadId, cancel.signal)
       session.resumeTurnLookup = { cancel, result }
@@ -1797,7 +1812,14 @@ export class CodexAdapter implements ProviderAdapter {
         delete session.resumeTurnLookup
       }
     }
-    await this.alignActiveReviewer(session)
+    const { threadId, activeTurnId: turnId } = session
+    if (!turnId || this.sessions.get(session.runId) !== session) return
+    const params: TurnSettingsUpdateParams = { threadId, turnId, approvalsReviewer: session.reviewer }
+    try {
+      await this.call('turn/settings/update', params)
+    } catch {
+      if (session.activeTurnId === turnId) this.reviewerUpdateMissed(session)
+    }
   }
 
   /**
@@ -1936,6 +1958,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.applyRoots(session)
     this.readGoal(session)
     // A stalled optional settings call must not time out the reattach and drop its pending requests.
+    void this.alignThreadReviewer(session, res.approvalsReviewer)
     void this.alignActiveReviewer(session)
     return result
   }
@@ -1955,22 +1978,22 @@ export class CodexAdapter implements ProviderAdapter {
     return turn?.status === 'inProgress' ? turn.id : undefined
   }
 
-  /** A resumed thread sets defaults for future turns. A running turn needs its own update. */
-  private async alignActiveReviewer(session: Session): Promise<void> {
-    const { threadId, activeTurnId: turnId } = session
-    if (!session.userReview || !turnId || this.sessions.get(session.runId) !== session) return
-    const params: TurnSettingsUpdateParams = { threadId, turnId, ...USER_REVIEW }
+  /** A loaded thread can keep its old reviewer on resume, including for turns Codex starts itself. */
+  private async alignThreadReviewer(session: Session, current: ThreadResumeResponse['approvalsReviewer']): Promise<void> {
+    const { threadId, reviewer } = session
+    if (!reviewer || !current || current === reviewer || this.sessions.get(session.runId) !== session) return
     try {
-      await this.call('turn/settings/update', params)
+      await this.updateThread(threadId, { approvalsReviewer: reviewer })
     } catch {
-      // Older servers and provider policy can refuse this. Leave the active turn's settings in place.
-      if (session.activeTurnId === turnId) this.reviewerUpdateMissed(session)
+      if (this.sessions.get(session.runId) === session) {
+        this.emit(session.runId, { type: 'notice', message: 'Codex could not update the default approval reviewer for this session.' })
+      }
     }
   }
 
   private reviewerUpdateMissed(session: Session): void {
     if (this.sessions.get(session.runId) !== session) return
-    this.emit(session.runId, { type: 'notice', message: 'Codex could not switch this running turn to user approval.' })
+    this.emit(session.runId, { type: 'notice', message: 'Codex could not update the approval reviewer for this running turn.' })
   }
 
   /** Ends Orbit's subscription to a thread no run here takes, best effort. */
@@ -2427,7 +2450,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   private addSession(cfg: RunConfig, threadId: string, tier: string | null): Session {
     const { runId } = cfg
-    const approvalDisabled = cfg.tools === 'none' || codexPermissions(cfg.permissionProfile, this.env, cfg.unattended).approvalPolicy === 'never'
+    const permissions = cfg.tools === 'none' ? undefined : codexPermissions(cfg.permissionProfile, this.env)
     const session: Session = {
       runId,
       threadId,
@@ -2437,8 +2460,8 @@ export class CodexAdapter implements ProviderAdapter {
       ownTurn: null,
       title: cfg.title ?? UNTITLED,
       endsWithOrbit: cfg.endsWithOrbit === true,
-      approvalDisabled,
-      userReview: !approvalDisabled && !cfg.unattended && cfg.permissionProfile === 'auto',
+      approvalDisabled: !permissions || permissions.approvalPolicy === 'never',
+      reviewer: permissions?.approvalsReviewer,
       activeTurnId: null,
       starting: 0,
       sentIds: new Map(),
@@ -2649,7 +2672,7 @@ export class CodexAdapter implements ProviderAdapter {
     const params: TurnStartParams = {
       threadId: session.threadId,
       input,
-      ...(session.userReview ? USER_REVIEW : {}),
+      approvalsReviewer: session.reviewer,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(tier ? { serviceTier: tier } : {}),

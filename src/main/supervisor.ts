@@ -66,7 +66,6 @@ import {
   type StoredUserTurn,
 } from './store/runs'
 import { finishManagedTurn } from './store/managedAttempts'
-import { itemByRun } from './store/shifts'
 import { realOrSelf } from './paths'
 import { afterCommit, stmt, transaction } from './store/db'
 import { unlessAborted, waitAtMost, withDeadline } from './timeout'
@@ -2356,7 +2355,6 @@ export class RunSupervisor {
       model: run.model,
       ...(run.effort ? { effort: run.effort } : {}),
       permissionProfile: run.permissionProfile,
-      ...(run.provider === 'codex' && itemByRun(this.db, run.id) ? { unattended: true } : {}),
       ...(run.nativeRef ? { nativeRef: run.nativeRef } : {}),
       title: runDisplayTitle(run),
     }
