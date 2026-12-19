@@ -197,3 +197,33 @@ it('shows a legacy handoff in the composer without implying completion or trigge
   expect(last.queryByText(/completed|manual|scheduled/i)).toBeNull()
   expect(api.state).toHaveBeenLastCalledWith({ id: draft.id, revision: draft.revision }, 'run')
 })
+
+it('makes the two schedules and the single replacement click explicit', async () => {
+  const { api, conversation, update } = mount()
+  const old = { ...draft, id: 'old', definition: { ...draft.definition, name: 'Former check' } }
+  conversation.request = { id: 'swap', action: 'configure', draft, config, enable: true, timeZone: 'UTC',
+    replace: { draft: old, config: { ...config, time: '08:00' } } }
+  await update({ kind: 'managed-request', runId: 'run' })
+  expect(await screen.findByText(/Click Review request/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText(/Approve the first agent’s instructions/)).toBeVisible()
+  expect(dialog.getByText('Pause this schedule')).toBeVisible()
+  expect(dialog.getByText('Former check')).toBeVisible()
+  expect(dialog.getByText(draft.definition.name)).toBeVisible()
+  expect(api.answer).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Replace schedule' }))
+  expect(api.answer).toHaveBeenCalledExactlyOnceWith('run', 'swap', true)
+})
+
+it('shows proposed instructions and continued scheduling before accepting a revision', async () => {
+  const { api, conversation, update } = mount()
+  conversation.request = { id: 'edit', action: 'revise', draft, config, timeZone: 'UTC', enable: true,
+    proposed: { ...draft, revision: 4, definition: { ...draft.definition, instructions: 'Compare release dates.' } } }
+  await update({ kind: 'managed-request', runId: 'run' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Review request' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('Compare release dates.')).toBeVisible()
+  expect(dialog.getByText(/schedule will stay active/)).toBeVisible()
+  expect(api.answer).not.toHaveBeenCalled()
+})

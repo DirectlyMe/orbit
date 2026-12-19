@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRecord, isUuid } from '../shared/guards'
 import { MAX_DEFINITION_BYTES, parsePortableDefinition, type AgentDraft, type Revision } from '../shared/portableAgents'
@@ -109,6 +109,12 @@ export class PortableAgents {
         .sort((a, b) => b - a)
         .map((r) => this.read(id, r)),
     ]
+  }
+
+  archive(previous: Revision) {
+    this.current(previous)
+    // Discovery only opens UUID directories. Keep all revisions together on the same volume.
+    renameSync(this.folder(previous.id), join(this.root, 'archived-' + previous.id))
   }
 
   remove(previous: Revision) {

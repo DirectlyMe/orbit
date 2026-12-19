@@ -1091,7 +1091,7 @@ export function registerIpc(
               '. Open Orbit Managed beside the composer to review its instructions and set up a run or schedule.'
             : saved
         }),
-      managed: (runId, tool, args) => ready.then(() => managedConversation.call(runId, tool, args)),
+      managed: (runId, tool, args, signal) => ready.then(() => managedConversation.call(runId, tool, args, signal)),
       notify: (runId, args) => ready.then(() => tools.notify(runId, args)),
       update: update && ((runId, tool, args, signal) => ready.then(() => update(runId, tool, args, signal))),
     })

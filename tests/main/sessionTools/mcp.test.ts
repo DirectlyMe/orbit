@@ -47,7 +47,11 @@ describe('the orbit MCP server', () => {
       'list_managed_agents', 'read_managed_agent', 'verify_managed_agent', 'request_managed_agent_action', UPDATE_STATUS_TOOL, UPDATE_CHECK_TOOL, UPDATE_RESTART_TOOL])
     const [start, send, wait, read, list, cost, notify] = res.result.tools
     const managed = res.result.tools.find((t) => t.name === 'request_managed_agent_action')
-    expect(managed?.inputSchema['properties']).toMatchObject({ effort: { type: ['string', 'null'] } })
+    expect(managed?.inputSchema['properties']).toMatchObject({
+      effort: { type: ['string', 'null'] }, enable: { type: 'boolean' }, replace: { required: ['id', 'revision', 'bindingVersion'] },
+      action: { enum: expect.arrayContaining(['revise', 'rename', 'archive', 'detach']) },
+      name: { type: 'string' }, instructions: { type: 'string' },
+    })
     expect(send!.inputSchema['required']).toEqual(['session', 'prompt'])
     expect(Object.keys(send!.inputSchema['properties'] as object)).toEqual(['session', 'prompt', 'inputs', 'wait'])
     expect(send!.annotations['readOnlyHint']).toBe(false)
@@ -111,14 +115,15 @@ describe('the orbit MCP server', () => {
 
   it('routes managed reads and proposals to the originating run, without an answer tool', async () => {
     const tools = handlers({ managed: vi.fn(async () => 'Managed response') })
+    const signal = new AbortController().signal
     const args = { id: 'fixture', revision: 1 }
     for (const [name, operation] of [
       ['list_managed_agents', 'list'], ['read_managed_agent', 'read'],
       ['verify_managed_agent', 'verify'], ['request_managed_agent_action', 'request'],
     ]) {
-      const reply = await ask({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, tools)
+      const reply = await answerMcp('run-1', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, tools, '1.2.3', signal)
       expect(reply).toMatchObject({ result: { content: [{ text: 'Managed response' }] } })
-      expect(tools.managed).toHaveBeenLastCalledWith('run-1', operation, args)
+      expect(tools.managed).toHaveBeenLastCalledWith('run-1', operation, args, signal)
     }
     await ask({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'answer_managed_agent_action', arguments: args } }, tools)
     expect(tools.managed).toHaveBeenCalledTimes(4)

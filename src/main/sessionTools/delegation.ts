@@ -159,7 +159,12 @@ export function authorizeWorker(db: DatabaseSync, lead: Run, choice: Pick<AgentC
   const previous = targetId ? worker(db, targetId) : undefined
   if (seq === -1 && !isActive(lead.status)) throw new Error('The lead is no longer working on this request.')
   if (!active || seq === -1) {
-    if (requested !== undefined || previous) throw new Error('Automatic delegation is off for this request.')
+    // A role-free send to our own former worker has the same reach as a role-free start.
+    // Never turn an automatic launch or a shift repair into an ordinary side session.
+    if (requested !== undefined || (previous && (previous.lead_id !== lead.id || active ||
+        !isActive(lead.status) || lead.stopping || signal?.aborted ||
+        stmt(db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(lead.id))))
+      throw new Error('Automatic delegation is off for this request.')
     return null
   }
   if (signal?.aborted || !isActive(lead.status) || lead.stopping) throw new Error('The lead is no longer working on this request.')
@@ -182,6 +187,10 @@ export function authorizeWorker(db: DatabaseSync, lead: Run, choice: Pick<AgentC
   return { seq: requestSeq, turnSeq: active.seq, role }
 }
 
+export function isDelegatedWorker(db: DatabaseSync, runId: string) {
+  return !!worker(db, runId)
+}
+
 export function assertNotWorker(db: DatabaseSync, runId: string): void {
-  if (worker(db, runId)) throw new Error('A delegated worker cannot start or message another session. Return your result to the lead.')
+  if (isDelegatedWorker(db, runId)) throw new Error('A delegated worker cannot start or message another session. Return your result to the lead.')
 }

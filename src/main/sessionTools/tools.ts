@@ -36,7 +36,7 @@ import { parseSessionLink, readSessionText, THEIR_WORDS } from './read'
 import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
 import { oneDiscoveryPerAction } from '../skills/discover'
-import { assertNotWorker, authorizeWorker } from './delegation'
+import { assertNotWorker, authorizeWorker, isDelegatedWorker } from './delegation'
 import { approveChildProject, currentComposerRequest, directedChildGuard, resolveChildProject, type JudgeChildRequest } from './directedChild'
 import { waitBudgetMs } from './launch'
 import type { ShowNotice } from '../notices'
@@ -261,7 +261,7 @@ async function childFolder(
     return { folder: target, differentFolder: root !== target }
   }
   if (shift) throw new Error('Shift workers must use the shift workspace.')
-  const outsideFence = fenced && refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} can work only in this session's folder (${parent.folder}) or a folder inside it unless the user explicitly requested this cross-provider start and project: ${fenced}.`)
+  const outsideFence = fenced && refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} can work only in this session's folder (${parent.folder}) or a folder inside it unless the user explicitly requested this cross-provider start and project: ${fenced}. For a different provider, ask the user to start a new turn with one message naming the provider or model and the project (unique folder name or absolute path). A retry alone is insufficient. Omit role.`)
   if (outsideFence && !directed) throw outsideFence
   if (broad) throw refuse(`${named} is the home folder or above it, too wide a reach for a side session an agent starts.`)
   if (isProtectedFolder(belowWorktree(target.split(sep).filter(Boolean)))) throw refuse(protectedWhy(named))
@@ -554,6 +554,7 @@ async function sendToSession(
         return grant
       }
       const access = project ? null : check(current)
+      const guardedWorker = !!access || (!project && isDelegatedWorker(deps.db, current.id))
       assertRoomUnder(deps.db, top, current, access ? caller : undefined)
       if (scratch) verifyWorkspace(scratch, current)
       const batch = scratch ? await revision(scratch, caller, text, inputs) : null
@@ -563,7 +564,8 @@ async function sendToSession(
       const guard = (dispatch?: boolean) => {
         if (scratch) verifyWorkspace(scratch, callingRun(deps.db, current.id))
         project?.()
-        if (access) check()
+        if (guardedWorker && check()?.turnSeq !== access?.turnSeq)
+          throw new Error('The request changed before the follow-up was sent.')
         if (!dispatch) return
         // Codex can still refuse turn/start for another writer. Keep its files staged until acceptance.
         if (current.provider !== 'codex') batch?.deliver?.()
@@ -573,7 +575,7 @@ async function sendToSession(
       guard.beforeResume = project
       guard.existingSessionOnly = !!project
       try {
-        await sendInOrbit(deps, current, { text: batch?.text ?? text, images: [] }, access || scratch || project ? guard : undefined)
+        await sendInOrbit(deps, current, { text: batch?.text ?? text, images: [] }, guardedWorker || scratch || project ? guard : undefined)
         if (current.provider === 'codex') batch?.deliver?.()
       } catch (err) {
         if (err instanceof HeldElsewhereError) {

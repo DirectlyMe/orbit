@@ -765,6 +765,16 @@ describe('user-directed cross-provider projects', () => {
   const withJudge = (judge = vi.fn(async (_input: string): Promise<ChildRequestIntent | null> => intent)) =>
     ({ judge, tools: sessionToolHandlers(deps, async () => {}, waits, undefined, judge) })
 
+  it('tells the user what to name without accepting a bare retry or a tool-supplied project', async () => {
+    await recentProject()
+    const { tools } = withJudge()
+    for (const text of ['Try now', 'Start an Astra session', 'Start a cross-provider session in Field Notes']) {
+      const parent = await composerSession(text)
+      await expect(tools.start(parent.id, task)).rejects.toThrow(/one message naming the provider or model and the project/)
+    }
+    expect(adapters.codex.callsOf('start')).toHaveLength(0)
+  })
+
   it('opens Astra in the user-named sibling and sends later turns to that exact child', async () => {
     const project = await recentProject()
     setSetting(db, DELEGATION_KEY, JSON.stringify({ ...parseDelegation(null), strategy: 'balanced', crossProvider: false }))
@@ -1152,6 +1162,35 @@ describe('automatic model delegation', () => {
     await sup.continueRun(lead.id, { text: 'Next', images: [] })
     await tools.start(lead.id, sol)
     expect(children()).toHaveLength(5)
+  })
+
+  it('lets the original lead follow up without a role after turning automatic delegation off', async () => {
+    configure()
+    const lead = await session()
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    finish(child, 'ready')
+    finish(lead, 'done')
+    setSetting(db, delegationRunKey(lead.id), 'off')
+    await sup.continueRun(lead.id, { text: 'Ask the same side session to check the summary.', images: [] })
+    await expect(tools.start(lead.id, sol)).rejects.toThrow('off')
+    await tools.send(lead.id, { session: linkOf(child), prompt: 'Check the summary.' })
+    expect(adapters.codex.callsOf('send').at(-1)?.text).toContain('Check the summary.')
+    await expect(tools.start(child.id, sol)).rejects.toThrow('delegated worker')
+  })
+
+  it('withdraws a role-free follow-up if its original lead ends during resume', async () => {
+    configure()
+    const lead = await session()
+    await tools.start(lead.id, sol)
+    const child = newestRun()
+    finish(child, 'ready')
+    finish(lead, 'done')
+    setSetting(db, delegationRunKey(lead.id), 'off')
+    await sup.continueRun(lead.id, { text: 'Ask for a review.', images: [] })
+    adapters.codex.beforeResume = () => finish(lead, 'cancelled')
+    await expect(tools.send(lead.id, { session: linkOf(child), prompt: 'Review.' })).rejects.toThrow('off')
+    expect(adapters.codex.callsOf('send')).toHaveLength(0)
   })
 
   it('respects a session override, returning to the default and disabling it on a live session', async () => {

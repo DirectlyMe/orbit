@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -680,7 +680,7 @@ it('reviews and reads back requested effort, preserving it on approval and rejec
   expect(read().models).toContainEqual(expect.objectContaining({ id: CODEX_MODEL, efforts: expect.arrayContaining(['high']) }))
   expect(() => propose('configure', { ...settings, effort: 'unsupported' })).toThrow(/effort is unavailable/)
   const request = propose('configure', { ...settings, effort: 'high' })
-  expect(request.config.effort).toBe('high')
+  expect(request.config!.effort).toBe('high')
   expect(read().binding).toBeNull()
   setDiscovered({ codex: [{ id: CODEX_MODEL, provider: 'codex', label: 'Fixture model', efforts: ['medium'] }] })
   await expect(chat.answer(caller, request.id, true)).rejects.toThrow(/effort is unavailable/)
@@ -691,10 +691,10 @@ it('reviews and reads back requested effort, preserving it on approval and rejec
   expect(read().binding.effort).toBe('high')
   expect(JSON.parse(chat.call(caller, 'verify', ref)).binding.effort).toBe('high')
   const approve = propose('approve')
-  expect(approve.config.effort).toBe('high')
+  expect(approve.config!.effort).toBe('high')
   await chat.answer(caller, approve.id, true)
   const retime = propose('configure', { ...settings, time: '10:00' })
-  expect(retime.config.effort).toBe('high')
+  expect(retime.config!.effort).toBe('high')
   await chat.answer(caller, retime.id, true)
   expect(read().binding).toMatchObject({ effort: 'high', time: '10:00' })
   await chat.answer(caller, propose('configure', { ...settings, effort: null }).id, true)
@@ -1034,4 +1034,154 @@ it.each(['completed', 'failed'] as const)('recovers a %s managed turn after a st
   })
   await supervisor.reconcileAfterRestart()
   expect(managed.state(draft).history[0]?.outcome).toBe(status)
+})
+
+function proposals() {
+  const caller = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const ref = ({ id, revision }: ReturnType<typeof approve>) => ({
+    id, revision, bindingVersion: managed.state({ id, revision }).binding?.token ?? null,
+  })
+  const propose = (draft: ReturnType<typeof approve>, action: string, extra = {}, signal?: AbortSignal) =>
+    chat.call(caller, 'request', { ...ref(draft), action, ...extra }, signal)
+  const view = () => chat.conversation(caller).request
+  const answer = (accept = true) => chat.answer(caller, view()!.id, accept)
+  return { caller, chat, ref, propose, view, answer }
+}
+
+it('reviews full revisions, reports decisions and runs only the accepted version on the same active schedule', async () => {
+  const { propose, view, answer } = proposals()
+  const draft = approve(true)
+  const instructions = 'Summarize the latest changelog.'
+  expect(() => propose(draft, 'revise', { instructions: ' ' })).toThrow(/instructions/)
+  expect(() => propose(draft, 'rename', { name: 'New', enable: true })).toThrow(/Unexpected/)
+  const dismissed = propose(draft, 'revise', { instructions })
+  expect(view()?.proposed).toMatchObject({ id: draft.id, revision: 2, definition: { instructions } })
+  expect(agents.get(draft.id)).toEqual(draft)
+  await answer(false)
+  await expect(dismissed).resolves.toContain('dismissed')
+  expect(agents.history(draft.id)).toEqual([draft])
+  const accepted = propose(draft, 'revise', { instructions })
+  await answer()
+  await expect(accepted).resolves.toContain('applied. Saved revision 2')
+  const revised = agents.get(draft.id)
+  const renamed = propose(revised, 'rename', { name: 'Changelog' })
+  await answer()
+  await expect(renamed).resolves.toContain('revision 3')
+  const latest = agents.get(draft.id)
+  expect(latest.definition).toEqual({ ...PLAN, name: 'Changelog', instructions })
+  expect(agents.history(draft.id)).toEqual([latest, revised, draft])
+  expect(managed.state(latest).binding).toMatchObject({ approved: true, enabled: true })
+  clock = local(18, 10)
+  await managed.tick()
+  expect(provider.callsOf('start')[0]?.firstMessage).toContain(instructions)
+})
+
+it('distinguishes same-name drafts and archives only the reviewed target with files intact', async () => {
+  const { caller, chat, propose, answer, view } = proposals()
+  const active = approve(true)
+  const copy = agents.save({ ...PLAN, instructions: 'Review nightly builds.' }, undefined, false, caller)
+  const list = () => JSON.parse(chat.call(caller, 'list', {}))
+  expect(list()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: active.id, preview: PLAN.instructions, schedule: expect.objectContaining({ enabled: true }) }),
+    expect.objectContaining({ id: copy.id, preview: copy.definition.instructions, schedule: null, updatedAt: copy.updatedAt }),
+  ]))
+  const controller = new AbortController()
+  const cancelled = propose(active, 'archive', {}, controller.signal)
+  const id = view()!.id
+  controller.abort()
+  await expect(cancelled).resolves.toContain('cancelled')
+  await expect(chat.answer(caller, id, true)).rejects.toThrow(/expired/)
+  expect(list()).toHaveLength(2)
+  const archived = propose(active, 'archive')
+  expect(managed.state(active).binding?.enabled).toBe(true)
+  await answer()
+  await expect(archived).resolves.toContain('applied')
+  expect(list()).toEqual([{ id: copy.id, name: PLAN.name, revision: 1 }])
+  expect(db.prepare('SELECT binding FROM managed_runs WHERE agent_id = ?').get(active.id)).toBeUndefined()
+  expect(JSON.parse(readFileSync(join(root, 'agents', 'archived-' + active.id, 'definition.json'), 'utf8'))).toEqual(active)
+  clock = local(18, 12)
+  await managed.tick()
+  expect(provider.calls).toEqual([])
+})
+
+it('configures and enables with one native decision and rolls back a replacement if either target changes', async () => {
+  const { caller, propose, ref, answer } = proposals()
+  const old = approve(true)
+  const next = agents.save({ ...PLAN, name: 'Weekly summary' }, undefined, false, caller)
+  const { folder: _folder, ...settings } = config
+  const change = { ...settings, enable: true, replace: ref(old) }
+  const elsewhere = join(root, 'another-project')
+  mkdirSync(elsewhere)
+  const other = agents.save(PLAN)
+  managed.configure(other, null, { ...config, folder: elsewhere })
+  managed.schedule(other, token(other), true)
+  expect(() => propose(next, 'configure', { ...change, replace: ref(other) })).toThrow(/scope/)
+  expect(() => propose(next, 'configure', { ...change, enable: false })).toThrow(/Replacement/)
+  expect(() => propose(next, 'configure', { ...change, time: null })).toThrow(/schedule time/)
+  expect(() => propose(old, 'enable', { replace: ref(old) })).toThrow(/different active/)
+  const stale = propose(next, 'configure', change)
+  managed.schedule(old, token(old), false)
+  managed.schedule(old, token(old), true)
+  await expect(answer()).rejects.toThrow(/settings changed/)
+  await expect(stale).resolves.toContain('failed')
+  expect(managed.state(next).binding).toBeNull()
+  const fresh = { ...change, replace: ref(old) }
+  propose(next, 'configure', fresh)
+  providerAvailable = false
+  await expect(answer()).rejects.toThrow(/unavailable/)
+  providerAvailable = true
+  expect(ref(old)).toEqual(fresh.replace)
+  expect(managed.state(old).binding?.enabled).toBe(true)
+  const accepted = propose(next, 'configure', fresh)
+  expect(managed.state(next).binding).toBeNull()
+  await answer()
+  await expect(accepted).resolves.toContain('applied')
+  expect(managed.state(next).binding).toMatchObject({ approved: true, enabled: true })
+  expect(managed.state(old).binding?.enabled).toBe(false)
+  propose(old, 'enable', { replace: ref(next) })
+  await answer()
+  expect(managed.state(old).binding?.enabled).toBe(true)
+  expect(managed.state(next).binding?.enabled).toBe(false)
+})
+
+it('detaches a subsequent conversation without interrupting it or allowing detach mid-check', async () => {
+  const { propose, answer } = proposals()
+  const draft = approve(true)
+  await managed.runNow(draft, token(draft))
+  const id = managed.state(draft).runId!
+  expect(() => propose(draft, 'detach')).toThrow(/turn to finish/)
+  provider.emit(id, { type: 'turn.completed' })
+  await supervisor.continueRun(id, { text: 'Discuss the report.', images: [] })
+  expect(managed.state(draft)).toMatchObject({ busy: true, canRun: false, history: [{ outcome: 'completed' }] })
+  clock = local(18, 10)
+  await managed.tick()
+  expect(managed.state(draft).history[0]?.outcome).toBe('failed')
+  const detached = propose(draft, 'detach')
+  await answer()
+  await expect(detached).resolves.toContain('applied')
+  expect(managed.state(draft)).toMatchObject({ runId: null, busy: false, canRun: true, binding: { enabled: false } })
+  expect(getRun(db, id)?.status).toBe('running')
+  await managed.runNow(draft, token(draft))
+  expect(managed.state(draft).runId).not.toBe(id)
+})
+
+it('keeps an unconfigured revision unapproved and returns an expired outcome without applying a rename', async () => {
+  const { caller, propose, answer, view } = proposals()
+  const draft = agents.save(PLAN, undefined, false, caller)
+  propose(draft, 'revise', { instructions: 'Check package versions.' })
+  expect(view()?.config).toBeNull()
+  await answer()
+  const revised = agents.get(draft.id)
+  expect(revised.revision).toBe(2)
+  expect(managed.state(revised).binding).toBeNull()
+  vi.useFakeTimers()
+  try {
+    const pending = propose(revised, 'rename', { name: 'Packages' })
+    vi.advanceTimersByTime(30 * 60_000)
+    await expect(pending).resolves.toContain('expired')
+    expect(agents.get(draft.id)).toEqual(revised)
+  } finally {
+    vi.useRealTimers()
+  }
 })

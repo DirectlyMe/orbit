@@ -12,15 +12,53 @@ import dialog from '../dialog.module.css'
 import { useAction } from '../state/useAction'
 import { ManagedScheduleEditor } from './ManagedScheduleEditor'
 import { managedDate } from '../agents/ManagedScheduleFields'
-import { ManagedScheduleReview, scheduleLabel } from './ManagedScheduleReview'
+import { ManagedInstructions, ManagedScheduleReview, scheduleLabel } from './ManagedScheduleReview'
 import styles from './ManagedScheduleCard.module.css'
 
 const REQUESTS: Record<ManagedAction, { action: string; effect: string }> = {
+  revise: { action: 'Revise instructions', effect: 'Save the new instructions as the next revision.' },
+  rename: { action: 'Rename agent', effect: 'Save the new name as the next revision.' },
+  archive: { action: 'Archive agent', effect: 'Remove this agent from the list and retire its schedule. Revision files and conversations stay on this Mac. There is no restore button.' },
+  detach: { action: 'Detach session', effect: 'Pause scheduling and leave the conversation running. The next check will start a fresh session.' },
   configure: { action: 'Approve configuration', effect: 'Save these settings and approve this revision. The schedule will be paused.' },
   approve: { action: 'Approve revision', effect: 'Approve these instructions. The schedule will be paused.' },
   enable: { action: 'Enable schedule', effect: 'Orbit will run this revision while the app is open, with one catch-up per scheduled day.' },
   pause: { action: 'Pause schedule', effect: 'Pause future scheduled runs. You can still run this agent manually.' },
   run_now: { action: 'Run now', effect: 'Start a run using the approved instructions and settings below.' },
+}
+
+function reviewCopy(request: ManagedRequest) {
+  if (request.replace) return {
+    action: 'Replace schedule',
+    effect: request.action === 'configure'
+      ? 'Approve the first agent’s instructions and settings, enable its schedule and pause the second schedule.'
+      : 'Enable the first schedule and pause the second in one step.',
+  }
+  if (request.action === 'configure' && request.enable)
+    return { action: 'Approve and enable', effect: 'Approve these instructions and settings and enable scheduled runs.' }
+  const copy = REQUESTS[request.action]
+  if (!request.proposed) return copy
+  return { ...copy, effect: copy.effect + (request.enable ? ' The schedule will stay active.' : ' Scheduled runs will stay off.') }
+}
+
+function RequestReview({ request }: { request: ManagedRequest }) {
+  const { draft, proposed, config, timeZone, replace } = request
+  const next = proposed ?? draft
+  return (
+    <>
+      {proposed && <Text className={styles.identity} variant="body-sm">Editing {draft.definition.name} · Revision {draft.revision}</Text>}
+      {config ? <ManagedScheduleReview draft={next} config={config} timeZone={timeZone} /> : (
+        <>
+          <Text className={styles.identity} variant="body-emphasis-sm">{next.definition.name}</Text>
+          <ManagedInstructions draft={next} />
+        </>
+      )}
+      {replace && <>
+        <Text variant="body-emphasis-sm" as="h3">Pause this schedule</Text>
+        <ManagedScheduleReview draft={replace.draft} config={replace.config} timeZone={timeZone} />
+      </>}
+    </>
+  )
 }
 
 type ScheduleBridge = {
@@ -83,21 +121,21 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
           <CalendarClock className={styles.mark} size={19} aria-hidden />
           <div className={styles.identity}>
             <Text variant="body-emphasis-sm" as="div">{request.draft.definition.name}</Text>
-            <Text variant="body-sm" tone="secondary">Approval requested · {REQUESTS[request.action].action}</Text>
+            <Text variant="body-sm" tone="secondary">Click Review request to decide · {reviewCopy(request).action}</Text>
           </div>
           <div className={styles.actions}>{reviewButton}</div>
         </div>
       )}
       {reviewing && (
-        <ScheduleDialog title={REQUESTS[request.action].action} description={REQUESTS[request.action].effect} busy={answer.busy}
+        <ScheduleDialog title={reviewCopy(request).action} description={reviewCopy(request).effect} busy={answer.busy}
           close={() => setRequestId(undefined)} fallbackFocus={() => row.current?.focus()}>
-          <ManagedScheduleReview draft={request.draft} config={request.config} timeZone={request.timeZone} />
+          <RequestReview request={request} />
           {error && <Text variant="body-sm" tone="system-destructive" role="alert">{error}</Text>}
           <div className={styles.footer}>
             <Button hierarchy="ghost" disabled={answer.busy}
               onClick={() => void answer.run(() => api.answer(runId, request.id, false))}>Dismiss request</Button>
             <Button hierarchy="primary" disabled={answer.busy || !!readError}
-              onClick={() => void answer.run(() => api.answer(runId, request.id, true))}>{REQUESTS[request.action].action}</Button>
+              onClick={() => void answer.run(() => api.answer(runId, request.id, true))}>{reviewCopy(request).action}</Button>
           </div>
         </ScheduleDialog>
       )}
@@ -137,7 +175,7 @@ function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing
             {next && <span>Next run {next}</span>}
           </Text>
           {request && <Text variant="body-sm" tone="secondary" as="div" className={styles.pending}>
-            Approval requested · {REQUESTS[request.action].action}{request.draft.id !== draft.id && ` · ${request.draft.definition.name}`}
+            Click Review request to decide · {reviewCopy(request).action}{request.draft.id !== draft.id && ` · ${request.draft.definition.name}`}
           </Text>}
         </div>
         <div className={styles.actions}>

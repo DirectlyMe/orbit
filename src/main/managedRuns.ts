@@ -5,7 +5,7 @@ import { AGENT_DEFAULT_KEY, AGENT_PREFERRED_KEY, parseAgentDefault } from '../sh
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
 import { isRecord } from '../shared/guards'
-import { managedEffort, managedModelError, managedTiming, type ManagedBinding, type ManagedConfig, type ManagedProject, type ManagedState } from '../shared/managedRuns'
+import { managedEffort, managedModelError, managedTiming, type ManagedBinding, type ManagedConfig, type ManagedDraft, type ManagedProject, type ManagedState } from '../shared/managedRuns'
 import { effectiveModelVisibility, effortsFor, listedModels, MODELS_SHOWN_KEY, parseShown } from '../shared/models'
 import { isObserved } from '../shared/outside'
 import type { AgentDraft, AgentPlan, DraftList, Revision } from '../shared/portableAgents'
@@ -19,7 +19,7 @@ import { DeliveryCancelledError, type DeliveryGuard } from './providers/types'
 import { sessionRefKey } from './outside/file'
 import { liveUnder } from './sessionTools/tools'
 import { heldElsewhere, sendInOrbit, startSession, type SessionsDeps } from './sessions'
-import { stmt, transaction } from './store/db'
+import { afterCommit, stmt, transaction } from './store/db'
 import { attachManagedAttempt, claimManagedAttempt, dispatchManagedAttempt, managedHistory, settleManagedHandoff } from './store/managedAttempts'
 import { getRun, lastEventSeq, listOpenPendingForRun, openDeliveryMessage } from './store/runs'
 import { getSetting } from './store/settings'
@@ -154,9 +154,12 @@ export class ManagedRuns {
   }
 
   /** Conversation discovery may check scope without opening sessions or reading run status. */
-  bindingFolder(id: string): { folder: string; folderId?: string } | null {
-    const binding = this.read(id)
-    return binding && { folder: binding.folder, folderId: binding.folderId }
+  bindingSummary(draft: ManagedDraft) {
+    const binding = this.read(draft.id)
+    if (!binding) return null
+    const { folder, folderId, time, cadence, days } = binding
+    const enabled = binding.enabledAt !== null && approved(binding, draft, draft.definition)
+    return { folder, folderId, schedule: { enabled, time, cadence, days } }
   }
 
   localSchedules(drafts: AgentDraft[]) {
@@ -228,12 +231,13 @@ export class ManagedRuns {
       throw new Error('The managed session has unexpected permissions or folders. Restore its settings or choose a new session.')
   }
 
-  configure(ref: Revision, token: unknown, raw: unknown, expectedProject?: ManagedProject) {
+  configure(ref: Revision, token: unknown, raw: unknown, expectedProject?: ManagedProject, enable = false) {
     const plan = this.draft(ref)
     const prior = this.read(ref.id)
     if ((prior?.token ?? null) !== token) throw new Error('Run settings changed. Review them again.')
     const config = configOf(raw)
     this.checkModel(config)
+    if (enable && !config.time) throw new Error('Set a schedule time before enabling the schedule.')
     const project = projectFolder(config.folder)
     if (expectedProject && (project.folder !== expectedProject.folder || project.folderId !== expectedProject.folderId))
       throw new Error('The project folder changed. Review it again.')
@@ -241,10 +245,10 @@ export class ManagedRuns {
       prior.provider === config.provider && prior.model === config.model && (prior.effort ?? null) === (config.effort ?? null)
     if (!sameSession) this.assertIdle(ref.id, prior?.runId)
     this.write(ref.id, {
-      ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt: null,
+      ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt: enable ? this.now() : null,
       lastDay: prior?.lastDay ?? null, runId: sameSession ? prior.runId : null, last: sameSession ? prior.last : null,
     })
-    this.changed('portable')
+    afterCommit(this.sessions.db, () => this.changed('portable'))
   }
 
   schedule(ref: Revision, token: unknown, enabled: unknown) {
@@ -261,12 +265,45 @@ export class ManagedRuns {
     }
     if (enabled === (binding.enabledAt !== null)) return
     this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: enabled ? this.now() : null })
+    afterCommit(this.sessions.db, () => this.changed('portable'))
+  }
+
+  /** A composer review shows the complete new plan and the existing schedule it will inherit. */
+  revise(ref: Revision, plan: AgentPlan) {
+    const prior = this.draft(ref)
+    const binding = this.read(ref.id)
+    const saved = this.agents.save(plan, ref)
+    if (binding && approved(binding, ref, prior)) {
+      this.write(ref.id, { ...binding, revision: saved.revision, digest: digest(plan), token: randomUUID() })
+    } else {
+      this.draftSaved(ref.id)
+    }
     this.changed('portable')
   }
 
-  resetSession(ref: Revision, token: unknown) {
+  archive(ref: Revision) {
+    if (this.preparing.has(ref.id)) throw new Error('A managed run is already starting.')
+    this.agents.archive(ref)
+    this.remove(ref.id)
+    this.changed('portable')
+  }
+
+  detachableAttempt(id: string) {
+    const runId = this.read(id)?.runId
+    // A later scheduled send can fail because the user is chatting in the completed check.
+    const latest = managedHistory(this.sessions.db, id, this.preparing.get(id)).find(a => a.outcome !== 'failed')
+    if (this.preparing.has(id) || !runId || latest?.runId !== runId || latest.outcome !== 'completed')
+      throw new Error('Wait for the managed turn to finish before detaching.')
+    return latest.id
+  }
+
+  resetSession(ref: Revision, token: unknown, finishedAttempt?: string) {
     const { binding } = this.checked(ref, token)
-    this.assertIdle(ref.id, binding.runId)
+    if (finishedAttempt) {
+      if (this.detachableAttempt(ref.id) !== finishedAttempt) throw new Error('The managed turn changed. Review it again.')
+    } else {
+      this.assertIdle(ref.id, binding.runId)
+    }
     this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: null, runId: null, last: null })
     this.changed('portable')
   }

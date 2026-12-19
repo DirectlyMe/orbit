@@ -91,14 +91,17 @@ export interface ManagedState {
   history: ManagedAttempt[]
 }
 
-export const MANAGED_ACTIONS = ['configure', 'approve', 'enable', 'pause', 'run_now'] as const
+export const MANAGED_ACTIONS = ['configure', 'approve', 'enable', 'pause', 'run_now', 'revise', 'rename', 'archive', 'detach'] as const
 export type ManagedAction = (typeof MANAGED_ACTIONS)[number]
 export type ManagedDraft = Revision & { definition: AgentPlan }
 export type ManagedRequest = {
   id: string
   action: ManagedAction
   draft: ManagedDraft
-  config: ManagedConfig
+  config: ManagedConfig | null
+  proposed?: ManagedDraft
+  enable?: boolean
+  replace?: { draft: ManagedDraft; config: ManagedConfig }
   timeZone: string
 }
 export type ManagedConversation = { drafts: ManagedDraft[]; request: ManagedRequest | null }
