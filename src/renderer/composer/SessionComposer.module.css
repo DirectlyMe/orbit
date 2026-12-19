@@ -27,22 +27,86 @@
   border-color: var(--border-input-controls-primary-hover);
 }
 
+.editor {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The decoration layer mirrors the textarea's wrapping and scroll position. The textarea paints all glyphs and owns
+   editing, including selection, composition and undo. */
+.input,
+.markdownDraft,
+.suggestion {
+  padding: var(--padding-xs);
+  font-family: var(--font-font-family-body);
+  font-size: var(--type-body-md-size);
+  line-height: var(--type-body-md-line-height);
+  white-space: pre-wrap;
+}
+
+.input,
+.markdownDraft {
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
+}
+
 /* Grows with its text from one line to ten, then scrolls. */
 .input {
   box-sizing: border-box;
+  position: relative;
+  grid-area: 1 / 1;
   width: 100%;
   min-height: calc(var(--type-body-md-line-height) + 2 * var(--padding-xs));
   max-height: calc(10 * var(--type-body-md-line-height) + 2 * var(--padding-xs));
   field-sizing: content;
-  padding: var(--padding-xs) var(--padding-xs);
   border: none;
   outline: none;
   resize: none;
   background: transparent;
   color: var(--text-user);
-  font-family: var(--font-font-family-body);
-  font-size: var(--type-body-md-size);
-  line-height: var(--type-body-md-line-height);
+}
+
+.markdownDraft {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: transparent;
+}
+
+.markdownDraft > div {
+  min-height: 1lh;
+  unicode-bidi: plaintext;
+}
+
+/* Extend the decoration into the editor's padding while keeping the mirrored text width and origin. */
+.markdownDraft > :is([data-markdown-block='code'], [data-markdown-block='quote'], [data-markdown-block='list']) {
+  margin-inline: -3px;
+  padding-inline: 3px;
+}
+
+.markdownDraft > [data-markdown-block='code'] {
+  background: color-mix(in srgb, var(--text-user) 7%, var(--bg-elevation-1));
+  border-radius: var(--border-radius-2xs);
+  box-shadow: 0 0 0 var(--border-width-thin) var(--border-primary);
+}
+
+.markdownDraft > [data-markdown-block='quote'] {
+  box-shadow: -1px 0 var(--text-quote-rule);
+}
+
+.markdownDraft > [data-markdown-block='heading'] {
+  box-shadow: inset 0 -1px var(--text-heading);
+}
+
+.markdownDraft > [data-markdown-block='list'] {
+  box-shadow: -1px 0 var(--text-list-marker);
+}
+
+.markdownDraft > [data-markdown-block='rule'] {
+  box-shadow: inset 0 -1px var(--border-primary);
 }
 
 .input::placeholder {
@@ -50,27 +114,16 @@
 }
 
 /* Share the first row so the wrapped suggestion sizes the textarea and clicks reach it. */
-.surface:has(> .suggestion) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.surface:has(> .suggestion) > .input {
-  grid-area: 1 / 1;
+.editor:has(> .suggestion) > .input {
   align-self: stretch;
   max-height: none;
 }
 
 .suggestion {
   grid-area: 1 / 1;
-  padding: var(--padding-xs);
   pointer-events: none;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--fg-placeholder);
-  font-family: var(--font-font-family-body);
-  font-size: var(--type-body-md-size);
-  line-height: var(--type-body-md-line-height);
 }
 
 .row {

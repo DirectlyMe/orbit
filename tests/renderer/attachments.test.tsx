@@ -4,6 +4,7 @@ import { deferred } from '../deferred'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import attachStyles from '../../src/renderer/composer/Attachments.module.css'
+import composerStyles from '../../src/renderer/composer/SessionComposer.module.css'
 import chipStyles from '../../src/renderer/thread/images.module.css'
 import { SessionComposer } from '../../src/renderer/composer/SessionComposer'
 import type { ComposerMode } from '../../src/renderer/composer/SessionComposer'
@@ -31,7 +32,7 @@ const fileTiles = () =>
 
 const box = () => screen.getByRole('combobox', { name: 'Message' })
 const type = (text: string) => fireEvent.change(box(), { target: { value: text } })
-const surface = () => box().parentElement!
+const surface = () => box().closest<HTMLElement>(`.${composerStyles.surface}`)!
 const thumbs = () => screen.queryAllByRole('img', { name: /^Attached image \d+$/ })
 
 /** A paste of these files into the box, with text alongside when given. */

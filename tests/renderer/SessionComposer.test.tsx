@@ -87,11 +87,52 @@ describe('SessionComposer', () => {
     await waitFor(() => expect(mode.onStart).toHaveBeenCalledWith(expect.objectContaining({ text: 'First revised draft' })))
   })
 
+  it('decorates Markdown as it is entered and sends the same multiline source', async () => {
+    const draft = newDraft()
+    const mode = startMode()
+    render(<SessionComposer mode={mode} draft={draft} />)
+    await screen.findByRole('button', { name: 'Folder: harbor' })
+    const input = box() as HTMLTextAreaElement
+    const block = (kind: string) => input.parentElement!.querySelector(`[data-markdown-block="${kind}"]`)
+    input.focus()
+    type('Before\n``')
+    expect(block('code')).toBeNull()
+    type('Before\n```')
+    expect(block('code')).toHaveTextContent('```')
+    expect(block('code')?.parentElement).toHaveAttribute('aria-hidden', 'true')
+
+    expect(fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })).toBe(true)
+    const code = 'Before\n```\n> literal inside code\n```\n>'
+    type(code)
+    expect(block('code')).toHaveTextContent('> literal inside code')
+    expect(block('quote')).toHaveTextContent('>')
+    type(code + 'quoted')
+    expect(block('quote')).toHaveTextContent('>quoted')
+    type(code.slice(0, -1))
+    expect(block('quote')).toBeNull()
+
+    const message = code + ' Quoted text'
+    const caret = message.indexOf('literal')
+    fireEvent.input(input, { target: { value: message, selectionStart: caret, selectionEnd: caret }, inputType: 'insertText' })
+    expect(box()).toBe(input)
+    expect(input).toHaveFocus()
+    expect(input.selectionStart).toBe(caret)
+    expect(draft.text).toBe(message)
+    input.scrollTop = 40
+    fireEvent.scroll(input)
+    expect(block('quote')?.parentElement?.scrollTop).toBe(40)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(mode.onStart).toHaveBeenCalledWith(expect.objectContaining({ text: message })))
+    await waitFor(() => expect(block('code')).toBeNull())
+  })
+
   it('keeps edits made while a shell command is starting', async () => {
     let finish!: () => void
     const onShell = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
     render(<SessionComposer mode={{ kind: 'reply', model: null, provider: 'claude', folder: null, onReply: vi.fn(), onShell }} />)
     type('!git')
+    type('!git status\n> redirected.txt')
+    expect(box().parentElement!.querySelector('[data-markdown-block]')).toBeNull()
     type('!git status')
     fireEvent.keyDown(box(), { key: 'Enter' })
     expect(onShell).toHaveBeenCalledWith('git status')

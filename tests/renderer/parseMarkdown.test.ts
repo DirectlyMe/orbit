@@ -37,6 +37,13 @@ describe('parseMarkdown', () => {
     ])
   })
 
+  it('reads the first fence info token and leaves a fence with backticks in its info as prose', () => {
+    expect(parseMarkdown('~~~~  js extra\nexample()\n~~~~\n\n~~~js `literal`')).toEqual([
+      { t: 'code', lang: 'js', v: 'example()' },
+      { t: 'p', c: [{ t: 'text', v: '~~~js ' }, { t: 'code', v: 'literal' }] },
+    ])
+  })
+
   it('reads bullet and numbered lists, nested lists, and items that run over lines', () => {
     const blocks = parseMarkdown('Steps:\n1. first\n2. second\n   - nested a\n   - nested b\n3. third\n\n- one\n  more\n- two')
     expect(blocks[0]).toEqual({ t: 'p', c: [{ t: 'text', v: 'Steps:' }] })
@@ -59,6 +66,13 @@ describe('parseMarkdown', () => {
     const [list] = parseMarkdown('3. a\n\n4. b')
     expect(list).toMatchObject({ t: 'list', ordered: true, start: 3 })
     expect((list as { items: unknown[] }).items).toHaveLength(2)
+  })
+
+  it('allows Unicode whitespace in the list separator and leaves a line separator inside item text as prose', () => {
+    expect(parseMarkdown('- \u2028first\n\n- x\u2028y')).toEqual([
+      { t: 'list', ordered: false, start: 1, items: [[{ t: 'p', c: [{ t: 'text', v: 'first' }] }]] },
+      { t: 'p', c: [{ t: 'text', v: '- x\u2028y' }] },
+    ])
   })
 
   it('reads block quotes and tables with alignment', () => {

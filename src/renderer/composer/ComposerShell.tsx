@@ -1,6 +1,6 @@
 import { Button, HStack, HoverTooltip, Text, useHoverTooltip } from '@orbit/design-system'
 import { ArrowUp, Mic, MicOff, MoonStar, PhoneOff, Square, VolumeX } from 'lucide-react'
-import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import { STOPPING } from '../../shared/runs'
 import type { CommandTarget } from '../../shared/commands'
@@ -14,6 +14,7 @@ import type { VoiceAnswer } from '../voice/useTurnVoice'
 import type { ComposerVoice } from '../voice/useComposerVoice'
 import { useVoiceFor } from '../voice/VoiceProvider'
 import { AttachmentProblem, AttachmentStrip } from './Attachments'
+import { composerMarkdown } from './composerMarkdown'
 import { labelled } from './labelled'
 import type { FolderMenu } from './FolderSet'
 import { PlusMenu } from './PlusMenu'
@@ -405,6 +406,13 @@ function ComposerInput({
     files: useContext(FileList),
   })
   const history = usePromptHistory(prompts, text, setText)
+  const markdown = useMemo(() => typingShell ? null : composerMarkdown(text), [text, typingShell])
+  const decorations = useRef<HTMLDivElement>(null)
+  const scrollDecorations = (box: HTMLTextAreaElement | null) => {
+    if (box && decorations.current) decorations.current.scrollTop = box.scrollTop
+  }
+  const boxRef = slash.boxProps.ref
+  useLayoutEffect(() => scrollDecorations(boxRef.current), [boxRef, markdown])
   const hint = !text && !slash.open ? suggestion : null
   const takeHint = () => {
     // A draft can change before the textarea and its suggestion render again.
@@ -462,16 +470,26 @@ function ComposerInput({
   return (
     <>
       <SlashMenu menu={slash} />
-      <textarea
-        {...slash.boxProps}
-        aria-label={label ?? 'Message'}
-        rows={1}
-        className={styles.input}
-        placeholder={hint ? '' : placeholder}
-        aria-description={hint ? `Suggested reply. ${hint.text} Press Tab or Right Arrow to edit, Enter to send, or Escape to dismiss.` : undefined}
-        onKeyDown={onKeyDown}
-      />
-      {hint && <div className={styles.suggestion} aria-hidden>{hint.text}</div>}
+      <div className={styles.editor}>
+        {markdown && (
+          <div ref={decorations} className={styles.markdownDraft} aria-hidden>
+            {markdown.map(({ kind, text }, index) => (
+              <div key={index} data-markdown-block={kind}>{text}{text.endsWith('\n') && '\u200b'}</div>
+            ))}
+          </div>
+        )}
+        <textarea
+          {...slash.boxProps}
+          aria-label={label ?? 'Message'}
+          rows={1}
+          className={styles.input}
+          placeholder={hint ? '' : placeholder}
+          aria-description={hint ? `Suggested reply. ${hint.text} Press Tab or Right Arrow to edit, Enter to send, or Escape to dismiss.` : undefined}
+          onKeyDown={onKeyDown}
+          onScroll={({ currentTarget }) => scrollDecorations(currentTarget)}
+        />
+        {hint && <div className={styles.suggestion} aria-hidden>{hint.text}</div>}
+      </div>
     </>
   )
 }
