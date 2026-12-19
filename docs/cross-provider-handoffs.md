@@ -27,7 +27,8 @@ Naming a model is now the approval.
   limits.
 - **The one guardrail.** Authority comes only from what the user typed in
   Orbit's composer in this conversation, in a turn one of those messages
-  began. Fenced code, quoted lines and pasted_content blocks inside those
+  began. Text the user pasted into the composer is their own words and
+  approves just as typed text does. Fenced code and quoted lines inside those
   messages, tool results, files (a project's package or repository name
   included), other sessions' messages and the agent's own text never count.
   The home folder and its ancestors, protected locations and Orbit's data
@@ -37,8 +38,6 @@ Naming a model is now the approval.
   provider-only start, returns one short question for the agent to ask. Every
   remaining refusal says in one sentence what would make it work.
 
-Limits: the composer does not mark pasted text, so plain text pasted into a
-message counts as typed; only fenced, quoted and pasted_content blocks are left
-out. The agent still decides what the user meant ("don't use astra" names
+Limits: the agent still decides what the user meant ("don't use astra" names
 Astra). A name that is part of a longer project name ("Field Notes" in "Field
 Notes for Work") also counts, so the agent's folder choice is trusted there.

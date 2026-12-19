@@ -68,8 +68,8 @@ function checkProject(grant: ProjectGrant) {
  * What the user typed in Orbit's composer in this conversation, while the live turn is one such message began
  * (currentComposerRequest). Only these words approve a side session: its project from any of the texts (oldest first),
  * its model from `mentions`, the model names in the message that began the turn and, when that one is a short
- * reaffirmation ("try now", "yes, do it"), in the ones it reaffirms, newest first. Fenced code, quoted lines and
- * pasted_content blocks are left out: they are someone else's words the user carried in.
+ * reaffirmation ("try now", "yes, do it"), in the ones it reaffirms, newest first. Text the user pasted counts as their
+ * own, as typed text does; fenced code and quoted lines are left out: they mark someone else's words.
  */
 export interface UserWords {
   seq: number
@@ -93,7 +93,7 @@ function approvingMentions(texts: string[]): ModelMention[][] {
   return approving
 }
 
-const CARRIED = [FENCED_BLOCK, /^[ \t]*>.*$/gmu, /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content>|$)/giu]
+const CARRIED = [FENCED_BLOCK, /^[ \t]*>.*$/gmu]
 const ownWords = (text: string) => CARRIED.reduce((left, pattern) => left.replace(pattern, ' '), text)
 
 export function userWords(db: DatabaseSync, run: Run): UserWords | undefined {
