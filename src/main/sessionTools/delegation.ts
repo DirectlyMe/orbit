@@ -14,14 +14,14 @@ import { standardRates } from '../cost/prices'
 import { stmt } from '../store/db'
 import { getRun } from '../store/runs'
 import { getSetting } from '../store/settings'
+import { SEND_TOOL, START_TOOL, WAIT_TOOL } from './mcp'
 
 const STRATEGY = {
   conservative: 'Do most work yourself. Delegate only substantial, independent, clearly specified subtasks where savings outweigh starting a worker.',
   balanced: [
-    'Plan the work and keep key decisions, integration and final acceptance. For substantive work, give a lower-cost executor ownership of the deliverable.',
-    'For requested changes, make the first assignment implementation, tests and fixes in the working folder. Include investigation in that assignment. Reserve read-only assignments for read-only requests and independent review.',
-    'Wait for concise evidence of changes, checks and gaps. Inspect only what you need to resolve gaps or verify acceptance. Avoid repeating the investigation or pulling full logs.',
-    'Use a separate eligible reviewer for delegated changes. Verify the final result against the request yourself.',
+    'Own the main work and closely related decisions. Delegate substantial, independent tasks only when that improves quality, saves time or reduces total cost after sharing context and checking results.',
+    `Prefer parallel work. Start workers with wait=false and continue independent work yourself. Avoid duplicate investigation. Use ${WAIT_TOOL} when you need a result to proceed. Collect and verify results before finishing.`,
+    'Use an eligible independent reviewer when it adds value. Always follow project review requirements. Respect the user’s scope and permissions.',
   ].join(' '),
   economy: 'Give one lower-cost worker the full execution loop, including tools, tests and fixes. Minimize your own investigation. Intervene for blockers and final verification.',
 }
@@ -83,7 +83,7 @@ function repairInstructions(db: DatabaseSync, lead: Run, requestSeq: number, pla
       return run && link && run.status === 'idle' && eligible(plan, run, 'execute') ? [link] : []
     })
   const route = executors.length
-    ? `Send the failed check to the executor responsible via send_to_session with wait=true. Eligible original executors: ${executors.join(', ')}. If ownership is unclear or delivery is refused, fix it yourself. If delivery is uncertain, check the worker before editing.`
+    ? `Send the failed check to the executor responsible via ${SEND_TOOL} with wait=true. Eligible original executors: ${executors.join(', ')}. If ownership is unclear or delivery is refused, fix it yourself. If delivery is uncertain, check the worker before editing.`
     : 'No original executor is available for a correction. Fix the failure yourself.'
   return `This is the same shift request and worker budget. ${route} Do not start a new executor. Verify the repair before finishing.`
 }
@@ -114,19 +114,16 @@ export function delegationMessage(db: DatabaseSync, run: Run, message: UserMessa
   return withPolicy(message, [
     message.shiftRepair ? repairInstructions(db, run, requestSeq, plan) : `The user enabled ${plan.strategy} automatic delegation in Orbit. ${STRATEGY[plan.strategy]}`,
     ...(session?.shift ? ["Keep workers in this task's folder. Wait for their results and finish review before ending your turn."] : []),
-    balanced
-      ? 'Define acceptance criteria and edge cases first. Handle trivial work directly. Respect the user’s scope and permissions.'
-      : 'Define acceptance criteria and important edge cases first. Keep trivial, tightly coupled or already cached work local. Avoid duplicating worker context.',
-    'Use only Orbit start_side_session for delegation, never native subagents. Supply exact provider, model, role (execute or review), a self-contained prompt with scope, constraints and checks, and wait=true or wait_for_session. Share only necessary context. Never assign overlapping writes.',
+    `Use only Orbit ${START_TOOL} for delegation, never native subagents. Give automatic workers an exact provider, model and role (execute or review). Supply a self-contained prompt with scope, constraints and checks. Share only necessary context. Never assign overlapping writes.`,
     ...(!session?.shift && !message.shiftRepair ? ['If the current user message explicitly directs a cross-provider child in another project, use the requested provider or model and project and omit role. Orbit checks the user’s request before allowing that start.'] : []),
     'At most two concurrent workers and four total per request. Each worker can receive one follow-up.',
-    ...(message.shiftRepair ? [] : [
-      'Prefer the least costly capable executor.',
-      balanced
-        ? 'Batch failed checks and confirmed findings into one send_to_session to the original executor for fixes and retesting. Then resolve or report any blockers yourself.'
-        : 'Return failed checks to the same executor via send_to_session once, then resolve or report blockers yourself.',
+    ...(message.shiftRepair ? [] : ['Prefer the least costly capable executor.']),
+    ...(balanced ? [] : [
+      'Define acceptance criteria and important edge cases first. Keep trivial, tightly coupled or already cached work local. Avoid duplicating worker context.',
+      `Use wait=true or ${WAIT_TOOL}.`,
+      ...(message.shiftRepair ? [] : [`Return failed checks to the same executor via ${SEND_TOOL} once, then resolve or report blockers yourself.`]),
+      plan.selfReview ? 'Independently verify the result against the original request before answering.' : 'For delegated work use an eligible review worker to independently check the result before answering. If none is available, work directly.',
     ]),
-    plan.selfReview ? 'Independently verify the result against the original request before answering.' : 'For delegated work use an eligible review worker to independently check the result before answering. If none is available, work directly.',
     'Allowed new workers with standard input/output USD per million tokens where known. If none fit, work directly. ' + JSON.stringify(models),
   ])
 }

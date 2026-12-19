@@ -1080,18 +1080,35 @@ describe('automatic model delegation', () => {
     await expect(tools.send(lead.id, repair)).rejects.toThrow('from this request')
   })
 
-  it('gives the Balanced lead implementation and review instructions without expanding a read-only assignment', async () => {
+  it('keeps Balanced work with the lead and allows parallel help without a mandatory review session', async () => {
     configure({ roles: { 'gpt-6.2-astra': ['lead'], [sol.model]: ['execute', 'review'] } })
     const lead = await session({ provider: 'codex', model: 'gpt-6.2-astra' })
     const plan = adapters.codex.callsOf('start')[0]!.firstMessage
-    expect(plan).toContain('first assignment implementation, tests and fixes')
-    expect(plan).toContain('separate eligible reviewer')
-    expect(plan).toContain('Batch failed checks and confirmed findings into one send_to_session')
-    expect(plan).toContain('Avoid repeating the investigation')
-    await tools.start(lead.id, { ...sol, prompt: 'Read only. Identify the cause.' })
+    expect(plan).toContain('Own the main work')
+    expect(plan).toContain('use the requested provider or model and project and omit role')
+    expect(plan).toContain('substantial, independent tasks')
+    expect(plan).toContain('wait=false and continue independent work')
+    expect(plan).toContain('wait_for_session when you need a result')
+    expect(plan).toContain('Avoid duplicate investigation')
+    expect(plan).toContain('Use an eligible independent reviewer when it adds value')
+    expect(plan).toContain('Always follow project review requirements')
+    expect(plan).not.toMatch(/first assignment implementation|wait=true|For delegated work use an eligible review worker/)
+    await tools.start(lead.id, { ...sol, prompt: 'Read only. Identify the cause.', wait: false })
     const assignment = adapters.codex.callsOf('start').at(-1)!.firstMessage
     expect(withoutDelegation(assignment)).toBe('Read only. Identify the cause.')
-    expect(assignment).not.toContain('first assignment implementation')
+    expect(assignment).not.toContain('Own the main work')
+    expect(waits.size).toBe(0)
+    const child = newestRun()
+    finish(child, 'Found the cause')
+    expect(await tools.wait(lead.id, { session: linkOf(child) })).toContain('Found the cause')
+  })
+
+  it('keeps the full execution loop and review requirement for Economy when the lead cannot review', async () => {
+    configure({ strategy: 'economy', roles: { 'gpt-6.2-astra': ['lead'], [sol.model]: ['execute', 'review'] } })
+    await session({ provider: 'codex', model: 'gpt-6.2-astra' })
+    const plan = adapters.codex.callsOf('start')[0]!.firstMessage
+    expect(plan).toContain('full execution loop')
+    expect(plan).toContain('use an eligible review worker')
   })
 
   it('checks eligibility again at start and follow-up, including route and role', async () => {

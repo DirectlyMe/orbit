@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { observeFixture } from '../folderWatchFixture'
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -56,17 +57,10 @@ describe('watchFiles', () => {
     const onChange = vi.fn()
     const stop = watchFiles([db, `${db}-wal`, join(dir, 'missing', 'codex.db')], onChange)
     try {
-      // The first creation can race native watch startup. Replace the WAL on each attempt so the folder
-      // gets a directory change even on macOS versions that coalesce writes to the same inode.
-      let nextWrite = 0
-      await waitUntil(() => {
-        if (!onChange.mock.calls.length && performance.now() >= nextWrite) {
-          writeFileSync(`${db}-next`, 'frame\n', { flush: true })
-          renameSync(`${db}-next`, `${db}-wal`)
-          nextWrite = performance.now() + 200
-        }
-        expect(onChange).toHaveBeenCalled()
-      })
+      observeFixture(dir, 'codex.db-wal')
+      writeFileSync(`${db}-next`, 'frame\n', { flush: true })
+      renameSync(`${db}-next`, `${db}-wal`)
+      await waitUntil(() => expect(onChange).toHaveBeenCalled())
     } finally {
       stop()
     }

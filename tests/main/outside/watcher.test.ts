@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { observeFixture } from '../../folderWatchFixture'
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -598,7 +599,7 @@ describe('SessionWatcher scanning', () => {
       expect(closed).toEqual(FOLDERS.map((f) => f.dir))
     })
 
-    it('passes a native transcript write to the provider scan through its debounce', async () => {
+    it('passes a nested transcript write to the provider scan through its debounce', async () => {
       const dir = realpathSync(mkdtempSync(join(tmpdir(), 'orbit-watch-records-')))
       const project = join(dir, 'project')
       mkdirSync(project)
@@ -622,20 +623,14 @@ describe('SessionWatcher scanning', () => {
       })
       try {
         w.watchFolders()
-        // The first creation can race native watch startup. Give each later creation its own directory entry
-        // and flush it instead of continuously appending to a single file whose writes macOS can coalesce.
-        let sequence = 0
-        let nextWrite = 0
+        const transcript = join('project', 'session.jsonl')
+        observeFixture(dir, transcript, true)
+        writeFileSync(join(dir, transcript), '{}\n', { flush: true })
         await waitUntil(() => {
-          if (failures.length) return
-          if (!tick && performance.now() >= nextWrite) {
-            writeFileSync(join(project, `session-${sequence++}.jsonl`), '{}\n', { flush: true })
-            nextWrite = performance.now() + 200
-          }
-          expect(tick).toBeTypeOf('function')
+          if (!failures.length) expect(tick).toBeTypeOf('function')
         })
         expect(failures).toEqual([])
-        expect(sequence).toBeGreaterThan(0)
+        expect(tick).toBeTypeOf('function')
         expect(delays.every((delay) => delay === WATCH_DEBOUNCE_MS)).toBe(true)
         expect(listings).toBe(0)
         tick!()

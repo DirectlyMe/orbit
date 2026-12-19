@@ -4,7 +4,6 @@ import { join } from 'node:path'
 /**
  * Observe a real fixture under the folder Orbit subscribes to. Take the baseline synchronously,
  * so the first write (including appending to an existing file) cannot race watch startup.
- * The native recursive folder watch has its own integration test in outside/watcher.test.ts.
  */
 export function watchFixture(relativePath: string) {
   return (dir: string, onChange: () => void) => {
