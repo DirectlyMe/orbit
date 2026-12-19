@@ -1245,6 +1245,8 @@ export type NormalizedEvent = (
   | { type: 'files.written'; paths: string[] }
   | { type: 'request.opened'; providerRequestId: string; kind: 'approval' | 'question'; prompt: unknown }
   | { type: 'request.closed'; providerRequestId: string }
+  /** A new Codex attachment cannot identify the previous attachment's connector approvals. Never stored. */
+  | { type: 'request.connectorReset' }
   /**
    * turnId: the Codex turn it began, so a reattach knows which turns Orbit already stored. startedAt: when the provider
    * began the turn (ISO), on a start a reattach replays at launch for a turn that began while Orbit was closed (a Codex

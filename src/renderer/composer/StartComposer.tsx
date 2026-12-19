@@ -203,7 +203,7 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
                   })
                 }
               />
-              <PermissionPicker value={picks.permission} disabled={sending} onChange={picks.setPermission} />
+              <PermissionPicker value={picks.permission} provider={picks.choice.provider} disabled={sending} onChange={picks.setPermission} />
             </>
           )}
           {child && (

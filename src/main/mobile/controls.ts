@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { toUSVString } from 'node:util'
 import { isRecord } from '../../shared/guards'
-import { describePending, GEMINI_PERMISSION_METHOD } from '../../shared/pendingPrompt'
+import { codexCommandDecision, describePending, GEMINI_PERMISSION_METHOD } from '../../shared/pendingPrompt'
 import { type Run, type RequestAnswer } from '../../shared/types'
 import { QUESTION_METHOD, requestKey } from '../providers/codex/requests'
 import { stmt } from '../store/db'
@@ -53,10 +53,10 @@ function approvalView(run: Run, prompt: Record<string, unknown>): Extract<Prompt
   if (run.provider === 'codex' && params) {
     if (prompt.method === 'item/commandExecution/requestApproval') {
       const decisions = params.availableDecisions
-      const allow = (decisions == null || (Array.isArray(decisions) && decisions.includes('accept'))) &&
+      const allow = !!codexCommandDecision(decisions, 'accept') &&
         (params.kind == null || params.kind === 'command') && typeof params.command === 'string' && !!params.command.trim() &&
         typeof params.cwd === 'string' && !!params.cwd && params.additionalPermissions == null && params.networkApprovalContext == null
-      const deny = decisions == null || (Array.isArray(decisions) && decisions.includes('decline'))
+      const deny = !!codexCommandDecision(decisions, 'decline')
       return { kind: 'approval', title: 'Run a command', details: JSON.stringify(params, null, 2), allow, deny }
     }
     if (prompt.method === 'item/fileChange/requestApproval') {

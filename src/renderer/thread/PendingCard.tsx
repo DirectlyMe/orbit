@@ -95,7 +95,7 @@ function ApprovalBody({
           <Button hierarchy="primary" size="sm" disabled={locked || !!view.acceptBlocked} onClick={() => send({ kind: 'approval', decision: 'accept' })}>
             {view.decisions.accept}
           </Button>
-          <Button hierarchy="secondary" size="sm" disabled={locked} onClick={() => send({ kind: 'approval', decision: 'decline' })}>
+          <Button hierarchy="secondary" size="sm" disabled={locked || view.declineDisabled} onClick={() => send({ kind: 'approval', decision: 'decline' })}>
             {view.decisions.decline}
           </Button>
           {view.sessionScope && (

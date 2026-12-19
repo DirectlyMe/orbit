@@ -164,11 +164,11 @@ it('rechecks the turn and authorization in the strict native steer and reserves 
   expect(h.agent.callsOf('send')).toHaveLength(0)
 })
 
-it('limits approvals to offered one-time decisions and binds them to the exact request', async () => {
+it.each(['decline', 'cancel'])('binds the offered %s decision to the exact mobile request', async (negativeDecision) => {
   const h = await setup()
   const prompt = { method: 'item/commandExecution/requestApproval', params: {
     threadId: h.run.nativeRef, itemId: 'command', turnId: 'turn-a', command: 'pwd', cwd: h.root,
-    availableDecisions: ['acceptForSession', 'decline'],
+    availableDecisions: ['acceptForSession', negativeDecision],
   } }
   const providerRequestId = h.run.nativeRef + ':command'
   const open = () => h.emit({ type: 'request.opened', providerRequestId, kind: 'approval', prompt })

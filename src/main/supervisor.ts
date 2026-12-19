@@ -33,6 +33,7 @@ import {
   appendEvent,
   closePendingByProviderId,
   createRun,
+  expireConnectorApprovals,
   expirePending,
   expirePendingById,
   getPending,
@@ -65,6 +66,7 @@ import {
   type StoredUserTurn,
 } from './store/runs'
 import { finishManagedTurn } from './store/managedAttempts'
+import { itemByRun } from './store/shifts'
 import { realOrSelf } from './paths'
 import { afterCommit, stmt, transaction } from './store/db'
 import { unlessAborted, waitAtMost, withDeadline } from './timeout'
@@ -1906,7 +1908,9 @@ export class RunSupervisor {
     await this.takeBack(this.requireRun(pending.runId))
     if (guard && !guard.current()) return { ok: false, reason: 'expired' }
     // Claim first: a second or concurrent call sees a non-open row and is a no-op.
-    if (!answerPending(this.db, pendingId)) return { ok: false, reason: 'already_answered' }
+    if (!answerPending(this.db, pendingId)) {
+      return { ok: false, reason: getPending(this.db, pendingId)?.state === 'expired' ? 'expired' : 'already_answered' }
+    }
     const run = this.requireRun(pending.runId)
     // An outside session's requests are answered in the app that holds them, never by Orbit.
     if (isObserved(run)) {
@@ -2352,6 +2356,7 @@ export class RunSupervisor {
       model: run.model,
       ...(run.effort ? { effort: run.effort } : {}),
       permissionProfile: run.permissionProfile,
+      ...(run.provider === 'codex' && itemByRun(this.db, run.id) ? { unattended: true } : {}),
       ...(run.nativeRef ? { nativeRef: run.nativeRef } : {}),
       title: runDisplayTitle(run),
     }
@@ -2527,6 +2532,10 @@ export class RunSupervisor {
     // own jobs end) writes nothing to the run, so its turns are not recorded twice nor its status moved beside the
     // record (touch skips it too).
     if (isObserved(run)) return
+    if (e.type === 'request.connectorReset') {
+      if (expireConnectorApprovals(this.db, runId)) afterCommit(this.db, () => this.broadcast())
+      return
+    }
     // One event's writes (event row, last_event_at, status, requests) land together in one commit.
     // record() runs inside the transaction (run.failed fails the run there), so hooks fire only after the commit. An
     // event emitted inside a caller's transaction (a kept line's commit, with its handled-line cursor) joins it, so the

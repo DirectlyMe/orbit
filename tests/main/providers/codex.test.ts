@@ -14,6 +14,7 @@ import { setDiscovered } from '../../../src/shared/models'
 import { useTempOrbitHome } from '../../processes'
 import { keychainReadArgs } from '../../../src/main/openrouter/keychain'
 import { OPENROUTER_NO_KEY, openRouterRoute, type ResolveRoute } from '../../../src/main/openrouter/route'
+import { describePending } from '../../../src/shared/pendingPrompt'
 
 useTempOrbitHome()
 
@@ -96,7 +97,7 @@ describe('CodexAdapter', () => {
       cwd: '/tmp/orbit-test-folder',
       model: 'gpt-6.1-terra',
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'auto_review',
+      approvalsReviewer: 'user',
       sandbox: 'workspace-write',
       serviceTier: 'default',
     })
@@ -105,6 +106,7 @@ describe('CodexAdapter', () => {
     expect(turnStart['input']).toEqual([{ type: 'text', text: 'Reply with exactly: ORBIT-CODEX-OK', text_elements: [] }])
     // Reasoning items carry a readable summary, for the thread's live headline.
     expect(turnStart['summary']).toBe('auto')
+    expect(turnStart['approvalsReviewer']).toBe('user')
   })
 
   it('emits a clean completed answer when the app-server streams a memory footer', async () => {
@@ -220,6 +222,127 @@ describe('CodexAdapter', () => {
     expect(finalMsg).toMatchObject({ text: 'DONE', final: true })
     const commentary = events.find((x) => x.e.type === 'message')!.e
     expect(commentary).toMatchObject({ final: false })
+  })
+
+  it('rejects a command grant Codex did not offer and sends cancel when that is the only negative decision', async () => {
+    const { adapter, server, waitFor, types } = setup('approval')
+    await adapter.start(cfg(), msg('run the command'))
+    await waitFor(() => types().includes('request.opened'))
+    const key = fixtureRequestKey('approval')
+    await expect(adapter.answer('run-1', key, { kind: 'approval', decision: 'acceptForSession' })).rejects.toThrow('did not offer')
+    expect(server().responsesTo(0)).toEqual([])
+    await adapter.answer('run-1', key, { kind: 'approval', decision: 'decline' })
+    expect(server().responsesTo(0)[0]?.['result']).toEqual({ decision: 'cancel' })
+  })
+
+  it.each([undefined, true] as const)('opens separate one-time connector approvals (unattended: %s)', async (unattended) => {
+    const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
+    await adapter.start(cfg({ unattended }), msg('Update the demo tickets'))
+    const params = {
+      threadId: fixtureThreadId('simple'), turnId: fixtureTurnId('simple'),
+      mode: 'form', serverName: 'codex_apps', requestedSchema: { type: 'object', properties: {} },
+      message: 'Update demo ticket?',
+      _meta: { codex_approval_kind: 'mcp_tool_call', connector_name: 'Demo Tickets', tool_title: 'Update ticket',
+        persist: 'always', connected_account_email: 'private@example.invalid', tool_params: { secret: 'private-value' },
+        tool_params_display: [
+          { name: 'name', value: 'Sample', display_name: 'Ticket name' },
+          { name: 'accessToken', value: 'opaque-private-value', display_name: 'Access' },
+          { name: 'note', value: 'Authoriz\u200bation: Bearer secret-note-token', display_name: 'Note' },
+          { name: 'options', value: { credentials: 'nested-secret' }, display_name: 'Options' },
+          { name: 'description', value: 'x'.repeat(400) },
+          { name: 'missing', display_name: 'Missing' },
+          { value: 'row with no label' },
+        ] },
+    }
+    const method = 'mcpServer/elicitation/request'
+    server().emitLine({ id: 44, method, params })
+    server().emitLine({ id: 45, method, params })
+    const opened = () => events.flatMap(({ e }) => e.type === 'request.opened' ? [e] : [])
+    await waitFor(() => opened().length === 2)
+    const [allow, deny] = opened()
+    expect(allow!.providerRequestId).not.toBe(deny!.providerRequestId)
+    for (const e of opened()) {
+      expect(e.kind).toBe('approval')
+      const details = [
+        { label: 'Ticket name', code: 'Sample' },
+        { label: 'Access', code: '[redacted]' },
+        { label: 'Note', code: '[redacted]' },
+        { label: 'Options', code: '[structured value omitted]' },
+        { label: 'description', code: 'x'.repeat(239) + '…' },
+        { label: 'Missing', code: '[value unavailable]' },
+        { label: 'Some action details were omitted.' },
+      ]
+      expect(e.prompt).toEqual({ connector: { connector: 'Demo Tickets', tool: 'Update ticket', message: 'Update demo ticket?', details } })
+      expect(describePending(e)).toMatchObject({
+        title: 'Allow Demo Tickets to run a tool', sessionScope: null, details: [{ label: 'Tool', code: 'Update ticket' }, ...details],
+      })
+    }
+    expect(server().responsesTo(44)).toEqual([])
+    await expect(adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'acceptForSession' })).rejects.toThrow('one-time')
+    await adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'accept' })
+    expect(server().responsesTo(44)[0]?.['result']).toEqual({ action: 'accept', content: {}, _meta: null })
+    server().emitLine({ method: 'serverRequest/resolved', params: { threadId: params.threadId, requestId: 44 } })
+    await waitFor(() => events.some(({ e }) => e.type === 'request.closed' && e.providerRequestId === allow!.providerRequestId))
+    await adapter.answer('run-1', deny!.providerRequestId, { kind: 'approval', decision: 'decline' })
+    expect(server().responsesTo(45)[0]?.['result']).toEqual({ action: 'decline', content: null, _meta: null })
+    server().emitLine({ id: 46, method, params: { ...params, requestedSchema: { type: 'object', properties: { confirm: { type: 'boolean' } } } } })
+    await waitFor(() => server().responsesTo(46).length === 1)
+    expect(server().responsesTo(46)[0]?.['result']).toEqual({ action: 'decline', content: null, _meta: null })
+    expect(opened()).toHaveLength(2)
+    server().emitLine({ id: 44, method, params: { ...params, _meta: { codex_approval_kind: 'mcp_tool_call' } } })
+    await waitFor(() => opened().length === 3)
+    const fresh = opened()[2]!
+    expect(fresh.providerRequestId).not.toBe(allow!.providerRequestId)
+    expect(describePending(fresh)).toMatchObject({ details: [{ label: 'Codex provided no action details.' }] })
+    await expect(adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'decline' })).rejects.toThrow('No open Codex request')
+    expect(server().responsesTo(44)).toHaveLength(1)
+  })
+
+  it.each([undefined, true] as const)('uses the approval card for the connector question fallback (unattended: %s)', async (unattended) => {
+    const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
+    await adapter.start(cfg({ unattended }), msg('Update the demo ticket'))
+    const id = 'mcp_tool_call_approval_demo'
+    const question = { id, question: 'Allow Demo Tickets to update the ticket?' }
+    const sendQuestion = (rpcId: number, labels: string[]) => server().emitLine({
+      id: rpcId, method: 'item/tool/requestUserInput',
+      params: { threadId: fixtureThreadId('simple'), turnId: fixtureTurnId('simple'), itemId: 'call-demo',
+        questions: [{ ...question, options: labels.map((label) => ({ label })) }] },
+    })
+    sendQuestion(48, ['Allow', 'Cancel'])
+    const opened = () => events.find(({ e }) => e.type === 'request.opened')?.e as Extract<NormalizedEvent, { type: 'request.opened' }>
+    await waitFor(() => !!opened())
+    expect(opened()).toMatchObject({ kind: 'approval', prompt: { connector: { message: 'Allow Demo Tickets to update the ticket?' } } })
+    await adapter.answer('run-1', opened().providerRequestId, { kind: 'approval', decision: 'decline' })
+    expect(server().responsesTo(48)[0]?.['result']).toEqual({ answers: { [id]: { answers: ['Cancel'] } } })
+    sendQuestion(49, ['Allow for this session', 'Cancel'])
+    expect(server().responsesTo(49)[0]?.['error']).toMatchObject({ message: 'Orbit could not identify a one-time connector approval decision' })
+  })
+
+  it('reports completed automatic reviews with their reason and no approval controls', async () => {
+    const { adapter, server, waitFor, events, types } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
+    await adapter.start(cfg(), msg('Update the demo ticket'))
+    const params = { threadId: fixtureThreadId('simple'), turnId: fixtureTurnId('simple'), reviewId: 'review-demo',
+      review: { status: 'denied', rationale: 'This would modify a shared ticket. Password: do-not-show this was provided.' },
+      action: { type: 'mcpToolCall', connectorName: 'Demo Tickets', toolTitle: 'Update ticket', arguments: { secret: 'private-value' } } }
+    server().emitLine({ method: 'item/autoApprovalReview/started', params })
+    server().emitLine({ method: 'item/autoApprovalReview/completed', params })
+    await waitFor(() => types().includes('notice'))
+    expect(events.filter(({ e }) => e.type === 'notice')).toEqual([{ runId: 'run-1', e: {
+      type: 'notice', message: 'Codex automatic review denied the tool Update ticket in Demo Tickets. This would modify a shared ticket. [redacted] this was provided.',
+    } }])
+    expect(types()).not.toContain('request.opened')
+    expect(server().received.filter((m) => 'result' in m)).toEqual([])
+    server().handlers.set('turn/interrupt', () => ({}))
+    await adapter.interrupt('run-1')
+    const completed = 'item/autoApprovalReview/completed'
+    server().emitLine({ method: completed, params: { ...params, threadId: 'other-thread', review: { status: 'aborted' } } })
+    server().emitLine({ method: completed, params })
+    server().emitLine({ method: completed, params: { ...params, review: { status: 'aborted', rationale: 'Stopped by user.' },
+      action: { type: 'mcpToolCall', server: 'demo_tickets', toolName: 'update_ticket' } } })
+    await waitFor(() => events.filter(({ e }) => e.type === 'notice').length === 2)
+    expect(events.filter(({ e }) => e.type === 'notice').at(-1)?.e).toEqual({
+      type: 'notice', message: 'Codex automatic review was canceled while reviewing the tool update_ticket in demo_tickets. Stopped by user.',
+    })
   })
 
   it('answer for an unknown request rejects', async () => {
@@ -444,6 +567,8 @@ describe('CodexAdapter', () => {
       threadId: fixtureThreadId('simple'),
       cwd: '/tmp/orbit-test-folder',
       approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      sandbox: 'workspace-write',
     })
     expect(servers[1]!.sent('thread/resume')[0]!['params']).not.toHaveProperty('serviceTier')
   })
@@ -907,7 +1032,7 @@ describe('CodexAdapter', () => {
       runtimeWorkspaceRoots: ['/tmp/orbit-test-folder'],
       excludeTurns: true,
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'auto_review',
+      approvalsReviewer: 'user',
       sandbox: 'workspace-write',
       serviceTier: 'default',
     })
@@ -1538,10 +1663,19 @@ describe('CodexAdapter', () => {
 })
 
 describe('codexPermissions', () => {
+  it('stops when Codex rejects the requested reviewer', async () => {
+    const { adapter, server } = setup('simple', {}, (s) => {
+      s.handlers.set('thread/start', () => new Reject('reviewer is disallowed by provider policy'))
+    })
+    await expect(adapter.start(cfg(), msg('hi'))).rejects.toThrow('disallowed by provider policy')
+    expect(server().sent('thread/start')).toHaveLength(1)
+    expect(server().sent('turn/start')).toHaveLength(0)
+  })
+
   it('maps profiles and ORBIT_FORCE_PROMPTS', () => {
     expect(codexPermissions('auto', {})).toEqual({
       approvalPolicy: 'on-request',
-      approvalsReviewer: 'auto_review',
+      approvalsReviewer: 'user',
       sandbox: 'workspace-write',
     })
     expect(codexPermissions('full', {})).toEqual({ approvalPolicy: 'never', sandbox: 'danger-full-access' })
@@ -1554,6 +1688,64 @@ describe('codexPermissions', () => {
       approvalPolicy: 'untrusted',
       approvalsReviewer: 'user',
     })
+  })
+
+  it.each([
+    [cfg({ permissionProfile: 'full' }), { approvalPolicy: 'never', sandbox: 'danger-full-access' }],
+    [cfg({ unattended: true }), { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' }],
+  ] as const)('keeps non-interactive and Full access profiles on start and subsequent turns', async (config, permissions) => {
+    const { adapter, server } = setup('simple')
+    await adapter.start(config, msg('hi'))
+    expect(server().sent('thread/start')[0]?.['params']).toEqual({
+      cwd: config.folder, model: config.model, serviceTier: 'default', ...permissions,
+    })
+    expect(server().sent('turn/start')[0]?.['params']).not.toHaveProperty('approvalsReviewer')
+  })
+
+  it('resumes an existing turn and holds its reissued request while registering the session', async () => {
+    const threadId = 'resume-demo'
+    const turnId = 'in-flight'
+    const { adapter, server, events } = setup('simple', {}, (s) => {
+      s.handlers.set('thread/resume', (_params, id) => {
+        s.emitLine({ id, result: { thread: { id: threadId, status: { type: 'active' }, turns: [{ id: turnId, status: 'inProgress', items: [] }] } } })
+        s.emitLine({ id: 50, method: 'item/commandExecution/requestApproval', params: { threadId, turnId, itemId: 'exec-1', command: 'ls' } })
+        return HOLD
+      })
+      s.handlers.set('turn/settings/update', () => new Reject('provider does not permit changing the reviewer'))
+    })
+    await adapter.resume({ ...cfg(), nativeRef: threadId })
+    expect(server().sent('thread/resume')[0]?.['params']).toMatchObject({ approvalsReviewer: 'user', approvalPolicy: 'on-request', sandbox: 'workspace-write' })
+    expect(server().sent('turn/settings/update')[0]?.['params']).toEqual({ threadId, turnId, approvalsReviewer: 'user' })
+    expect(events.map(({ e }) => e)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'request.opened', providerRequestId: 'resume-demo:exec-1' }),
+      { type: 'notice', message: 'Codex could not switch this running turn to user approval.' },
+    ]))
+    expect(server().responsesTo(50)).toEqual([])
+  })
+
+  it.each([true, false])('Stop interrupts a resuming turn with or without a redelivered request (pending %s)', async (pending) => {
+    const threadId = 'resume-stopped'
+    const { adapter, server, waitFor, types } = setup('simple', {}, (s) => {
+      s.handlers.set('thread/resume', () => ({ thread: { id: threadId, status: { type: 'active' } } }))
+      s.handlers.set('thread/turns/list', () => HOLD)
+    })
+    const resume = adapter.resume({ ...cfg(), nativeRef: threadId })
+    await waitFor(() => !!server().sent('thread/turns/list').length)
+    server().handlers.set('turn/interrupt', () => ({}))
+    if (pending) {
+      server().emitLine({ id: 51, method: 'item/commandExecution/requestApproval', params: { threadId, turnId: 'stopped-turn', itemId: 'pending', command: 'ls' } })
+      await waitFor(() => types().includes('request.opened'))
+    }
+    const stop = adapter.interrupt('run-1')
+    const reply = () => server().emitLine({ id: server().sent('thread/turns/list')[0]!['id'], result: { data: [{ id: 'stopped-turn', status: 'inProgress' }] } })
+    if (!pending) reply()
+    await stop
+    await resume
+    if (pending) reply()
+    expect(server().sent('turn/interrupt').map((call) => call['params'])).toEqual([{ threadId, turnId: 'stopped-turn' }])
+    expect(adapter.activeThreads()).toEqual([])
+    expect(server().sent('turn/settings/update')).toEqual([])
+    expect(types()).not.toContain('notice')
   })
 
   it('a file change approval carries the paths of the pending change', async () => {

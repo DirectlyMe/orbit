@@ -100,7 +100,7 @@ function launch(stored: Record<string, NormalizedEvent[]> = {}, sentAt: Record<s
   adapter.onEvent((runId, e) => {
     if (e.type !== 'heartbeat') events.push({ runId, e })
   })
-  const of = (runId: string) => events.filter((x) => x.runId === runId).map((x) => x.e)
+  const of = (runId: string) => events.filter((x) => x.runId === runId && x.e.type !== 'request.connectorReset').map((x) => x.e)
   return { adapter, events, of }
 }
 
@@ -308,6 +308,15 @@ describe('CodexAdapter.reattach', () => {
     const first = launch()
     await expect(first.adapter.reattach(cfg('run-3', 't-ask'))).resolves.toBe('attached')
     await waitFor(() => opened(first.of).length === 1)
+    const calls = (await fake('fake/log', {})) as { method: string; params: Json }[]
+    expect(calls).toContainEqual(expect.objectContaining({
+      method: 'thread/resume', params: expect.objectContaining({
+        threadId: 't-ask', approvalsReviewer: 'user', approvalPolicy: 'on-request', sandbox: 'workspace-write',
+      }),
+    }))
+    expect(calls).toContainEqual(expect.objectContaining({
+      method: 'turn/settings/update', params: { threadId: 't-ask', turnId: 'turn-1', approvalsReviewer: 'user' },
+    }))
     // The server sends it again on the same connection (a second resume does): still one card.
     await fake('fake/redeliver', { threadId: 't-ask' })
     await first.adapter.call('fake/echo', {})
@@ -331,6 +340,48 @@ describe('CodexAdapter.reattach', () => {
     expect(second.of('run-3').find((e) => e.type === 'request.closed')).toEqual({ type: 'request.closed', providerRequestId: key })
     const responses = (await fake('fake/responses', {})) as { id: number; result: unknown }[]
     expect(responses).toEqual([{ jsonrpc: '2.0', id: ids[0]! + 1, result: { decision: 'accept' } }])
+  })
+
+  it('reattaches two identical connector requests with new IDs and leaves the old cards unable to answer', async () => {
+    const fake = await control()
+    const threadId = 't-connectors'
+    const runId = 'run-connectors'
+    const turnId = 'turn-connectors'
+    const method = 'mcpServer/elicitation/request'
+    const params = {
+      threadId, turnId, serverName: 'demo_tickets', mode: 'form', message: 'Update sample?',
+      requestedSchema: { type: 'object', properties: {} }, _meta: { codex_approval_kind: 'mcp_tool_call' },
+    }
+    const { ids } = (await fake('fake/thread', {
+      thread: { id: threadId, status: active(['waitingOnApproval']), turns: [turn(turnId, 'inProgress', [user('u')])] },
+      pending: [{ method, params }, { method, params }],
+    })) as { ids: number[] }
+    const opened = (app: ReturnType<typeof launch>) =>
+      app.of(runId).flatMap((e) => e.type === 'request.opened' ? [e.providerRequestId] : [])
+    const first = launch()
+    await first.adapter.reattach(cfg(runId, threadId))
+    await waitFor(() => opened(first).length === 2)
+    const stale = opened(first)
+    await first.adapter.dispose()
+    await fake('fake/redeliver', { threadId, newIds: true })
+    const second = launch()
+    await second.adapter.reattach(cfg(runId, threadId))
+    await waitFor(() => opened(second).length === 2)
+    expect(second.events.filter(({ e }) => e.type.startsWith('request.')).map(({ e }) => e.type)).toEqual([
+      'request.connectorReset', 'request.opened', 'request.opened',
+    ])
+    const fresh = opened(second)
+    expect(new Set([...stale, ...fresh]).size).toBe(4)
+    const before = await fake('fake/responses', {})
+    for (const key of stale) await expect(second.adapter.answer(runId, key, { kind: 'approval', decision: 'accept' })).rejects.toThrow('No open Codex request')
+    expect(await fake('fake/responses', {})).toEqual(before)
+    await second.adapter.answer(runId, fresh[0]!, { kind: 'approval', decision: 'accept' })
+    await second.adapter.answer(runId, fresh[1]!, { kind: 'approval', decision: 'decline' })
+    await waitFor(() => second.of(runId).filter((e) => e.type === 'request.closed').length === 2)
+    const responses = (await fake('fake/responses', {})) as { id: number; result: { action: string } }[]
+    expect(responses.slice(-2).map(({ id, result }) => [id, result.action])).toEqual([
+      [ids[1]! + 1, 'accept'], [ids[1]! + 2, 'decline'],
+    ])
   })
 
   it('nothing to take back: an unknown thread, or a turn the server lost (it reads interrupted) is left to reconcile', async () => {

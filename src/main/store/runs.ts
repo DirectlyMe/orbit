@@ -10,6 +10,7 @@ import { isFinalAnswer } from '../../shared/runs'
 import { ACTIVE_STATUSES, isActive, isTerminal, runWaitingReason, TERMINAL_STATUSES } from '../../shared/status'
 import { type NeedsYouReason, type PendingRequest, type RunOutside, type StartedIn, type PermissionProfile, type Provider, type RecoveryRecord, type Run, type RunStatus, type SessionStep } from '../../shared/types'
 import { parseJsonObject } from '../jsonl'
+import { MCP_APPROVAL_QUESTION_PREFIX, QUESTION_METHOD } from '../providers/codex/requests'
 import type { NormalizedEvent, StoredTurn } from '../providers/types'
 import { rekeyCard } from './board'
 import { iso, onRollback, sqlList, stmt, transaction } from './db'
@@ -780,6 +781,16 @@ export function expirePending(db: DatabaseSync, runId: string): void {
   stmt(db, "UPDATE pending_requests SET state = 'expired' WHERE run_id = ? AND state = 'open'").run(runId)
 }
 
+export function expireConnectorApprovals(db: DatabaseSync, runId: string): boolean {
+  // Shift sessions previously stored the connector fallback as an ordinary question.
+  return Number(stmt(db, `UPDATE pending_requests SET state = 'expired'
+    WHERE run_id = ? AND state = 'open' AND (
+      (kind = 'approval' AND json_type(prompt, '$.connector') = 'object') OR
+      (kind = 'question' AND json_extract(prompt, '$.method') = ?
+        AND json_extract(prompt, '$.params.questions[0].id') GLOB ?)
+    )`).run(runId, QUESTION_METHOD, `${MCP_APPROVAL_QUESTION_PREFIX}*`).changes) > 0
+}
+
 const marks = (n: number): string => Array(n).fill('?').join(',')
 
 /** An event that is a final assistant message (finalAnswer's), and one that is a message to the run (the user's). */
@@ -990,7 +1001,7 @@ export function listBoardRuns(db: DatabaseSync, runIds?: string[]): BoardRun[] {
     db,
     `SELECT ${RUN_COLUMNS},
        approval.id AS approval_id,
-       CASE WHEN r.provider = 'dot' THEN approval.prompt END AS dot_approval_prompt,
+       CASE WHEN r.provider IN ('dot', 'codex') THEN approval.prompt END AS approval_prompt,
        EXISTS (SELECT 1 FROM pending_requests p WHERE p.run_id = r.id AND p.state = 'open' AND p.kind = 'question') AS open_question,
        -- An observed run's step is its record's (Run.outside.step); one Orbit drives has its own events' while a turn runs.
        ${TURN_STEP_COLUMNS}
@@ -1004,7 +1015,7 @@ export function listBoardRuns(db: DatabaseSync, runIds?: string[]): BoardRun[] {
   ).all(...(runIds ? [JSON.stringify(runIds)] : [])) as unknown as (RunRow & TurnStepRow & {
     done_at: number | null
     approval_id: string | null
-    dot_approval_prompt: string | null
+    approval_prompt: string | null
     open_question: number
     parent_ref: string | null
   })[]
@@ -1015,10 +1026,11 @@ export function listBoardRuns(db: DatabaseSync, runIds?: string[]): BoardRun[] {
     if (id) open.push('approval')
     if (r.open_question) open.push('question')
     const waitingReason = runWaitingReason(run, open)
-    // CLI approvals accept once. The dot can also ask for an answer that only ChatGPT can collect.
-    const dotPrompt = parseJsonObject(r.dot_approval_prompt)
-    const dotApproval = dotPrompt ? describePending({ kind: 'approval', prompt: dotPrompt }) : null
-    const canApprove = !isObserved(run) && (run.provider !== 'dot' || (dotApproval?.kind === 'approval' && !dotApproval.acceptBlocked))
+    const prompt = parseJsonObject<Record<string, unknown>>(r.approval_prompt)
+    const view = prompt ? describePending({ kind: 'approval', prompt }) : null
+    // Read connector actions in the thread before answering them.
+    const canApprove = !isObserved(run) && !prompt?.connector &&
+      (view?.kind === 'approval' ? !view.acceptBlocked : run.provider !== 'dot')
     return {
       run,
       instruction: r.instruction,

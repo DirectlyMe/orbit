@@ -22,7 +22,9 @@ import { effortsFor, findModel, modelRoute, replacementEffort } from '../../../s
 import { type CodexRoute, OPENROUTER_NO_KEY, OPENROUTER_PROVIDER_ID, type ResolveRoute } from '../../openrouter/route'
 import { newestHeadline } from '../../../shared/text'
 import { sameFolders } from '../../../shared/extraFolders'
-import { APPROVAL_METHODS, QUESTION_METHOD, requestKey } from './requests'
+import { codexCommandDecision } from '../../../shared/pendingPrompt'
+import { APPROVAL_METHODS, MCP_APPROVAL_QUESTION_PREFIX, MCP_ELICITATION_METHOD, QUESTION_METHOD, requestKey } from './requests'
+import { autoReviewNotice, connectorApproval, connectorApprovalReply, elicitationReply, type ConnectorApproval } from './approvals'
 import {
   CODEX_INITIALIZE,
   binIdentity,
@@ -100,6 +102,7 @@ import type { Turn } from './protocol/v2/Turn'
 import type { TurnInterruptParams } from './protocol/v2/TurnInterruptParams'
 import type { TurnStartParams } from './protocol/v2/TurnStartParams'
 import type { TurnStartResponse } from './protocol/v2/TurnStartResponse'
+import type { TurnSettingsUpdateParams } from './protocol/v2/TurnSettingsUpdateParams'
 import type { TurnSteerParams } from './protocol/v2/TurnSteerParams'
 import type { TurnSteerResponse } from './protocol/v2/TurnSteerResponse'
 import type { UserInput } from './protocol/v2/UserInput'
@@ -279,13 +282,14 @@ export const CODEX_FOLDERS_NOT_APPLIED = "Codex has not taken this session's fol
 type PermissionParams = Pick<ThreadStartParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandbox'>
 /** The settings a new thread and a forked one take alike (thread/fork's narrower `ephemeral` fits thread/start too). */
 type NewThreadSettings = Pick<ThreadForkParams, 'sandbox' | 'permissions' | 'approvalPolicy' | 'approvalsReviewer' | 'config' | 'ephemeral' | 'serviceTier'>
+const USER_REVIEW = { approvalsReviewer: 'user' } as const
 
-export function codexPermissions(profile: PermissionProfile, env: NodeJS.ProcessEnv = process.env): PermissionParams {
+export function codexPermissions(profile: PermissionProfile, env: NodeJS.ProcessEnv = process.env, unattended = false): PermissionParams {
   if (env['ORBIT_FORCE_PROMPTS'] === '1') {
-    return { approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: 'workspace-write' }
+    return { approvalPolicy: 'untrusted', ...USER_REVIEW, sandbox: 'workspace-write' }
   }
   if (profile === 'full') return { approvalPolicy: 'never', sandbox: 'danger-full-access' }
-  return { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' }
+  return { approvalPolicy: 'on-request', approvalsReviewer: unattended ? 'auto_review' : 'user', sandbox: 'workspace-write' }
 }
 
 const QUESTION_FEATURE = 'default_mode_request_user_input'
@@ -306,6 +310,7 @@ const TIMED_METHODS = new Set([
   'thread/fork',
   'thread/resume',
   'turn/start',
+  'turn/settings/update',
   'config/read',
   'turn/steer',
   'skills/extraRoots/set',
@@ -322,6 +327,7 @@ const TIMED_METHODS = new Set([
   'thread/realtime/stop',
   'thread/name/set',
   'thread/settings/update',
+  'thread/turns/list',
 ])
 const CALL_TIMEOUT_MS = 30_000
 /** The calls that start or steer a turn whatever their params (startsTurn): a queued message started, too. */
@@ -406,7 +412,11 @@ interface Session {
   title: string
   /** The run ends with Orbit (cfg.endsWithOrbit): a quit never leaves its turn to the watcher. */
   endsWithOrbit: boolean
+  userReview: boolean
+  approvalDisabled: boolean
   activeTurnId: string | null
+  /** Stop can take over a resume's lookup when it still needs the turn ID to interrupt. */
+  resumeTurnLookup?: { cancel: AbortController; result: Promise<string | undefined> }
   /** A phone Stop awaiting its acknowledgement. Its events must not settle a successor. */
   guardedStop?: string
   /** turn/start calls sent and not answered yet: the thread may have a turn running Orbit does not know of. */
@@ -504,6 +514,7 @@ interface OpenRequest {
   rpcId: RequestId
   method: string
   params: Record<string, unknown>
+  connector: ConnectorApproval | undefined
 }
 
 /**
@@ -1243,7 +1254,7 @@ export class CodexAdapter implements ProviderAdapter {
    * off (listed through the timed path, cached until config.toml changes); any other run gets its permission profile.
    */
   private async permissions(cfg: RunConfig): Promise<Pick<ThreadStartParams, 'sandbox' | 'permissions' | 'approvalPolicy' | 'approvalsReviewer' | 'config'>> {
-    if (cfg.tools !== 'none') return codexPermissions(cfg.permissionProfile, this.env)
+    if (cfg.tools !== 'none') return codexPermissions(cfg.permissionProfile, this.env, cfg.unattended)
     const rpc = await this.connect()
     const userServers = await this.userServers((m, p) => this.request(rpc, m, p), codexConfigPath(this.env))
     return codexLockdown(userServers)
@@ -1711,17 +1722,6 @@ export class CodexAdapter implements ProviderAdapter {
   /** Reuse a live session on the current server, and share any resume already in progress. */
   async resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     this.refreshServer(signal)
-    const live = this.sessions.get(cfg.runId)
-    if (live) {
-      // A reattached thread takes no new turn on a route Orbit cannot take now (no key, or a shell key its server lacks).
-      if (live.keyUnchecked) {
-        await this.keyCurrent(await this.resumeRoute(cfg))
-        live.keyUnchecked = false
-      }
-      // A live session's next turn/start names the list if it changed (a change made while it was live already reached
-      // the thread through foldersChanged).
-      return this.takeFolders(live, cfg)
-    }
     const pending = this.resuming.get(cfg.runId)
     if (pending) {
       await pending
@@ -1734,30 +1734,70 @@ export class CodexAdapter implements ProviderAdapter {
       }
       return
     }
+    const live = this.sessions.get(cfg.runId)
+    if (live) {
+      // A reattached thread takes no new turn on a route Orbit cannot take now (no key, or a shell key its server lacks).
+      if (live.keyUnchecked) {
+        await this.keyCurrent(await this.resumeRoute(cfg))
+        live.keyUnchecked = false
+      }
+      return this.takeFolders(live, cfg)
+    }
     const resumed = this.resumeThread(cfg, signal, beforeResume).finally(() => this.resuming.delete(cfg.runId))
     this.resuming.set(cfg.runId, resumed)
     return resumed
   }
 
   private async resumeThread(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
-    // A thread a reattach let go of is taken again: what it sends right behind the answer is this run's.
-    this.abandoned.delete(cfg.nativeRef)
-    const res = await this.beforeSession(
-      signal,
-      async () => {
-        const resumed = await this.call<ThreadResumeResponse>('thread/resume', await this.resumeParams(cfg, true, true), beforeResume)
-        await this.alignEffort(cfg, resumed.reasoningEffort)
-        return resumed
-      },
-      () => this.letGoLate(cfg.nativeRef, cfg.runId),
-    )
-    this.checkTier(cfg, res.serviceTier)
-    // A session that went live meanwhile (a start on the run) is never replaced by an empty one.
-    if (this.sessions.has(cfg.runId)) return
-    const session = this.addSession(cfg, cfg.nativeRef, resumedTier(cfg) ?? res.serviceTier ?? null)
+    const pending: { session?: Session } = {}
+    let res: ThreadResumeResponse
+    try {
+      res = await this.beforeSession(
+        signal,
+        async () => {
+          const resumed = await this.call<ThreadResumeResponse>('thread/resume', await this.resumeParams(cfg, true, true), () => {
+            signal?.throwIfAborted()
+            beforeResume?.()
+            if (this.sessions.has(cfg.runId)) return
+            // Codex may redeliver a pending request in the same read as the resume reply.
+            pending.session = this.addSession(cfg, cfg.nativeRef, resumedTier(cfg))
+            pending.session.held = []
+          })
+          await this.alignEffort(cfg, resumed.reasoningEffort)
+          return resumed
+        },
+        () => this.letGoLate(cfg.nativeRef, cfg.runId),
+      )
+    } catch (err) {
+      if (pending.session) this.dropSession(pending.session)
+      throw err
+    }
+    const session = pending.session
+    if (!session || this.sessions.get(cfg.runId) !== session) return
+    if (!session.tier) session.tier = res.serviceTier ?? null
     this.resumedRoots(session, cfg, res)
+    this.checkTier(cfg, res.serviceTier)
+    this.releaseHeld(session)
     this.applyRoots(session)
     this.readGoal(session)
+    if (session.userReview && !session.activeTurnId && res.thread.status?.type === 'active') {
+      const cancel = new AbortController()
+      const result = this.runningTurn(session.threadId, cancel.signal)
+      session.resumeTurnLookup = { cancel, result }
+      try {
+        const id = await result
+        if (session.resumeTurnLookup?.result !== result || signal?.aborted) return
+        if (id && !session.activeTurnId && !session.finishedTurns.has(id) && !session.interruptedTurns.has(id)) {
+          this.setActiveTurn(session, id)
+        }
+      } catch {
+        if (session.resumeTurnLookup?.result !== result || signal?.aborted) return
+        this.reviewerUpdateMissed(session)
+      } finally {
+        delete session.resumeTurnLookup
+      }
+    }
+    await this.alignActiveReviewer(session)
   }
 
   /**
@@ -1847,6 +1887,7 @@ export class CodexAdapter implements ProviderAdapter {
         "Codex reattach needs the run's stored item ids and last user message (the storedItemIds and lastUserTurn options) to emit each item once, for the send it answers",
       )
     }
+    if (this.resuming.has(cfg.runId)) await this.resuming.get(cfg.runId)
     if (this.sessions.has(cfg.runId)) return 'attached'
     const stored = new Set(readStored(cfg.runId))
     const sent = readLastUser(cfg.runId)
@@ -1890,13 +1931,46 @@ export class CodexAdapter implements ProviderAdapter {
       }
       return 'none'
     }
-    const held = session.held
-    session.held = null
-    for (const handle of held) handle()
+    this.releaseHeld(session)
     // A thread still holding folders since removed, with no turn running, is narrowed now (one running: as it ends).
     this.applyRoots(session)
     this.readGoal(session)
+    // A stalled optional settings call must not time out the reattach and drop its pending requests.
+    void this.alignActiveReviewer(session)
     return result
+  }
+
+  private releaseHeld(session: Session): void {
+    // Only a successful resume replaces old cards. Clear them before delivering the new connection's requests.
+    this.emit(session.runId, { type: 'request.connectorReset' })
+    const held = session.held
+    session.held = null
+    for (const handle of held ?? []) handle()
+  }
+
+  private async runningTurn(threadId: string, signal?: AbortSignal): Promise<string | undefined> {
+    const params: ThreadTurnsListParams = { threadId, limit: 1, itemsView: 'notLoaded' }
+    const response = await this.request(await this.connect(), 'thread/turns/list', params, undefined, signal) as ThreadTurnsListResponse
+    const [turn] = response.data
+    return turn?.status === 'inProgress' ? turn.id : undefined
+  }
+
+  /** A resumed thread sets defaults for future turns. A running turn needs its own update. */
+  private async alignActiveReviewer(session: Session): Promise<void> {
+    const { threadId, activeTurnId: turnId } = session
+    if (!session.userReview || !turnId || this.sessions.get(session.runId) !== session) return
+    const params: TurnSettingsUpdateParams = { threadId, turnId, ...USER_REVIEW }
+    try {
+      await this.call('turn/settings/update', params)
+    } catch {
+      // Older servers and provider policy can refuse this. Leave the active turn's settings in place.
+      if (session.activeTurnId === turnId) this.reviewerUpdateMissed(session)
+    }
+  }
+
+  private reviewerUpdateMissed(session: Session): void {
+    if (this.sessions.get(session.runId) !== session) return
+    this.emit(session.runId, { type: 'notice', message: 'Codex could not switch this running turn to user approval.' })
   }
 
   /** Ends Orbit's subscription to a thread no run here takes, best effort. */
@@ -2080,12 +2154,37 @@ export class CodexAdapter implements ProviderAdapter {
       // A start or resume still waiting has already ended: the Stop aborted its send (beforeSession).
       return retry ? this.settleGoalAway(retry.nativeRef) : undefined
     }
-    const turnId = session.activeTurnId
+    let turnId = session.activeTurnId
+    let unknownTurn = false
+    const lookup = session.resumeTurnLookup
+    if (lookup) {
+      delete session.resumeTurnLookup
+      // A redelivered approval can arrive before the active turn lookup. Stop that turn on the server too.
+      if (!turnId) for (const req of this.requests.values()) {
+        const id = req.params['turnId']
+        if (req.runId === runId && req.conn === this.conn && typeof id === 'string' && !session.finishedTurns.has(id)) {
+          turnId = id
+          break
+        }
+      }
+      if (turnId) lookup.cancel.abort()
+      else {
+        // The send's abort must not cancel the only way to find the turn Stop needs to interrupt.
+        try {
+          const id = await lookup.result
+          if (this.sessions.get(runId) !== session) return
+          if (id && !session.finishedTurns.has(id)) turnId = id
+        } catch {
+          unknownTurn = true
+        }
+        turnId ??= session.activeTurnId
+      }
+    }
     if (turnId) {
       session.interruptedTurns.add(turnId)
       session.activeTurnId = null
-      this.dropRequests(runId)
     }
+    this.dropRequests(runId)
     // Sent ahead of the interrupt (both wait on the same connection, so the pause is written first), then waited on.
     const paused = session.goalActive ? this.pauseGoal(session) : undefined
     if (turnId) {
@@ -2099,6 +2198,7 @@ export class CodexAdapter implements ProviderAdapter {
       }
     }
     const shortfall = await paused
+    if (unknownTurn && !turnId) return { shortfall: 'Codex could not identify the running turn. It may still be running.', unfinished: true }
     return { ...(shortfall ? { shortfall } : {}), unfinished: session.goalActive }
   }
 
@@ -2206,9 +2306,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (!req || !s || this.conn !== req.conn || req.conn.gone || req.conn.rpc.closed || s.held ||
         req.params['turnId'] !== s.activeTurnId || !s.activeTurnId || req.params['threadId'] !== s.threadId ||
         this.threadToRun.get(s.threadId) !== runId) return
-    return { generation: req.generation, request: {
-      method: req.method, params: req.params, ...this.promptExtras(req.method, s.threadId, req.params),
-    } }
+    return { generation: req.generation, request: this.requestPrompt(req, s.threadId) }
   }
 
   async answer(runId: string, providerRequestId: string, answer: RequestAnswer, generation?: string): Promise<void> {
@@ -2219,7 +2317,9 @@ export class CodexAdapter implements ProviderAdapter {
     if (this.answered.has(key)) return // a repeat desktop answer is a no-op
     // The request as last delivered: the answer goes to the JSON-RPC id it came with that time.
     const req = this.requests.get(key)
-    if (!req || req.conn.gone) throw new RequestGoneError(`No open Codex request ${providerRequestId} for run ${runId}`)
+    if (!req || req.conn !== this.conn || req.conn.gone || req.conn.rpc.closed) {
+      throw new RequestGoneError(`No open Codex request ${providerRequestId} for run ${runId}`)
+    }
     const result = buildResponse(req, answer)
     if (!req.conn.rpc.respond(req.rpcId, result)) throw new RequestGoneError('Codex already received a response')
     this.requests.delete(key)
@@ -2327,6 +2427,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   private addSession(cfg: RunConfig, threadId: string, tier: string | null): Session {
     const { runId } = cfg
+    const approvalDisabled = cfg.tools === 'none' || codexPermissions(cfg.permissionProfile, this.env, cfg.unattended).approvalPolicy === 'never'
     const session: Session = {
       runId,
       threadId,
@@ -2336,6 +2437,8 @@ export class CodexAdapter implements ProviderAdapter {
       ownTurn: null,
       title: cfg.title ?? UNTITLED,
       endsWithOrbit: cfg.endsWithOrbit === true,
+      approvalDisabled,
+      userReview: !approvalDisabled && !cfg.unattended && cfg.permissionProfile === 'auto',
       activeTurnId: null,
       starting: 0,
       sentIds: new Map(),
@@ -2367,6 +2470,8 @@ export class CodexAdapter implements ProviderAdapter {
   /** Drops the run's session (and its open requests) if it is still this one; true when it was. */
   private dropSession(session: Session): boolean {
     if (this.sessions.get(session.runId) !== session) return false
+    session.resumeTurnLookup?.cancel.abort()
+    delete session.resumeTurnLookup
     this.endExternalTerminal(session)
     this.sessions.delete(session.runId)
     this.threadToRun.delete(session.threadId)
@@ -2544,6 +2649,7 @@ export class CodexAdapter implements ProviderAdapter {
     const params: TurnStartParams = {
       threadId: session.threadId,
       input,
+      ...(session.userReview ? USER_REVIEW : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(tier ? { serviceTier: tier } : {}),
@@ -2584,7 +2690,11 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private dropRequests(runId: string): void {
-    for (const [key, req] of this.requests) if (req.runId === runId) this.requests.delete(key)
+    for (const [key, req] of this.requests) {
+      if (req.runId !== runId) continue
+      this.requests.delete(key)
+      if (req.connector && req.conn.requestKeys.get(req.rpcId)?.request === req) req.conn.requestKeys.delete(req.rpcId)
+    }
   }
 
   private emit(runId: string, e: NormalizedEvent): void {
@@ -2747,7 +2857,7 @@ export class CodexAdapter implements ProviderAdapter {
   private route(threadId: string, turnId: string | null): Session | null {
     const runId = this.threadToRun.get(threadId)
     const session = runId ? this.sessions.get(runId) : undefined
-    if (!session) return null
+    if (session?.threadId !== threadId) return null
     if (turnId && (session.interruptedTurns.has(turnId) ||
         (session.guardedStop === turnId && session.activeTurnId !== turnId))) return null
     return session
@@ -2755,6 +2865,21 @@ export class CodexAdapter implements ProviderAdapter {
 
   private onNotification(conn: Connection, n: ServerNotification): void {
     switch (n.method) {
+      case 'autoApprovalReview/strictReviewRequired': {
+        const s = this.route(n.params.threadId, n.params.turnId)
+        if (s) this.emit(s.runId, { type: 'notice', message: 'Codex requires automatic review for this turn.' })
+        return
+      }
+      case 'item/autoApprovalReview/completed': {
+        if (this.conn !== conn) return
+        const { threadId, turnId, review } = n.params
+        // An aborted review can arrive after Stop has marked its turn interrupted.
+        const s = this.route(threadId, review?.status === 'aborted' ? null : turnId)
+        if (!s) return
+        const message = autoReviewNotice(n.params)
+        if (message) this.emit(s.runId, { type: 'notice', message })
+        return
+      }
       case 'warning': {
         // Codex drops a tier the model or account does not offer, and says so here. A thread Orbit asked for priority
         // is then standard: said once, and its next turn asks for default, so it stops warning.
@@ -2846,13 +2971,15 @@ export class CodexAdapter implements ProviderAdapter {
       case 'serverRequest/resolved': {
         const id = n.params.requestId
         const delivery = conn.requestKeys.get(id)
-        if (!delivery || delivery.request.params['threadId'] !== n.params.threadId) return
-        conn.requestKeys.delete(id)
+        if (delivery && delivery.request.params['threadId'] !== n.params.threadId) return
         conn.rpc.forget(id)
+        if (!delivery) return
+        conn.requestKeys.delete(id)
         const { key, providerRequestId, request } = delivery
         const current = this.requests.get(key)
         if (current ? current !== request : this.answered.get(key) !== request.generation) return
         this.requests.delete(key)
+        if (request.connector) this.answered.delete(key)
         this.emit(request.runId, { type: 'request.closed', providerRequestId })
         return
       }
@@ -2907,8 +3034,9 @@ export class CodexAdapter implements ProviderAdapter {
 
   private onServerRequest(conn: Connection, req: ServerRequest): void {
     const rpc = conn.rpc
+    const isElicitation = req.method === MCP_ELICITATION_METHOD
     const isApproval = APPROVAL_METHODS.has(req.method)
-    if (!isApproval && req.method !== QUESTION_METHOD) {
+    if (!isElicitation && !isApproval && req.method !== QUESTION_METHOD) {
       rpc.respondError(req.id, -32601, `Orbit does not handle ${req.method}`)
       return
     }
@@ -2918,12 +3046,33 @@ export class CodexAdapter implements ProviderAdapter {
     // next client that resumes the thread.
     const s = this.route(threadId, typeof params['turnId'] === 'string' ? params['turnId'] : null)
     if (!s) return
-    const providerRequestId = requestKey(params)
+    const connector = connectorApproval(req)
+    if (isElicitation && (s.approvalDisabled || !connector)) {
+      rpc.respond(req.id, elicitationReply(false))
+      return
+    }
+    const connectorQuestion = req.method === QUESTION_METHOD &&
+      req.params.questions?.some((q) => typeof q?.id === 'string' && q.id.startsWith(MCP_APPROVAL_QUESTION_PREFIX))
+    if (s.approvalDisabled && (isApproval || connectorQuestion)) {
+      rpc.respondError(req.id, -32600, 'Approvals are disabled for this Codex session')
+      return
+    }
+    if (connectorQuestion && !connector) {
+      rpc.respondError(req.id, -32600, 'Orbit could not identify a one-time connector approval decision')
+      return
+    }
+    // Connector prompts have no safe identity across deliveries on a new connection. A new card
+    // must have a new ID even if Codex reuses a wire ID, and simultaneous lookalikes stay independent.
+    if (connector && conn.requestKeys.get(req.id)?.request.connector) return
+    const generation = randomUUID()
+    const providerRequestId = connector ? generation : requestKey(params)
     const key = `${s.runId}:${providerRequestId}`
     const repeat = this.requests.has(key)
-    // Sent again (after every resume, even twice on one connection): the one card stays, and its answer goes to the
-    // id it came with this time.
-    const delivery = { runId: s.runId, generation: randomUUID(), conn, rpcId: req.id, method: req.method, params }
+    // For item-based requests, redelivery keeps the card and updates the wire ID that receives its answer.
+    const delivery = {
+      runId: s.runId, generation, conn, rpcId: req.id, method: req.method, connector,
+      params: connector ? { threadId, turnId: params['turnId'] } : params,
+    }
     conn.requestKeys.set(req.id, { key, providerRequestId, request: delivery })
     this.requests.set(key, delivery)
     if (repeat) return
@@ -2932,9 +3081,14 @@ export class CodexAdapter implements ProviderAdapter {
     this.emit(s.runId, {
       type: 'request.opened',
       providerRequestId,
-      kind: isApproval ? 'approval' : 'question',
-      prompt: { method: req.method, params, ...this.promptExtras(req.method, threadId, params) },
+      kind: connector || isApproval ? 'approval' : 'question',
+      prompt: this.requestPrompt(delivery, threadId),
     })
+  }
+
+  private requestPrompt(req: OpenRequest, threadId: string) {
+    if (req.connector) return { connector: req.connector.view }
+    return { method: req.method, params: req.params, ...this.promptExtras(req.method, threadId, req.params) }
   }
 
   /** What the approval card needs that the request params lack: the paths a file change touches. */
@@ -2946,6 +3100,7 @@ export class CodexAdapter implements ProviderAdapter {
 }
 
 function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
+  if (req.connector) return connectorApprovalReply(req.connector, answer)
   if (req.method === QUESTION_METHOD) {
     if (answer.kind !== 'question') throw new Error(`Codex request ${String(req.rpcId)} needs answers, not a decision`)
     const answers: ToolRequestUserInputResponse['answers'] = {}
@@ -2963,7 +3118,12 @@ function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
     const scope = answer.decision === 'acceptForSession' ? 'session' : 'turn'
     return { permissions, scope } satisfies PermissionsRequestApprovalResponse
   }
-  return { decision: answer.decision } satisfies CommandExecutionRequestApprovalResponse & FileChangeRequestApprovalResponse
+  if (req.method === 'item/commandExecution/requestApproval') {
+    const decision = codexCommandDecision(req.params['availableDecisions'], answer.decision)
+    if (!decision) throw new Error('Codex did not offer this approval decision')
+    return { decision } satisfies CommandExecutionRequestApprovalResponse
+  }
+  return { decision: answer.decision } satisfies FileChangeRequestApprovalResponse
 }
 
 /** A user message item's text parts without the file lines Orbit sent ahead of the text (textWithoutFileLines): what Chad typed. */
