@@ -19,7 +19,7 @@ function mount(drafts = [draft]) {
   const conversation: ManagedConversation = { drafts, request: null }
   const state: ManagedState = {
     binding: { ...config, token: 'saved', revision: 3, approved: true, enabled: true },
-    models: [{ provider: config.provider, id: config.model, label: 'Fixture Model' }],
+    models: [{ provider: config.provider, id: config.model, label: 'Fixture Model', efforts: ['medium', 'high'] }],
     nextAt: Date.parse('2026-12-21T14:30:00Z'), timeZone: 'America/New_York', runId: null,
     busy: false, canRun: true, status: null, lastAt: null, history: [], lastAttempt: null, error: null,
   }
@@ -49,6 +49,8 @@ it('shows the live schedule and sends native changes only after a separate revie
   edit.focus()
   fireEvent.click(edit)
   const dialog = within(await screen.findByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: 'Reasoning effort: Provider default' }))
+  fireEvent.click(dialog.getByRole('option', { name: 'High' }))
   fireEvent.change(dialog.getByLabelText('Local time'), { target: { value: '10:45' } })
   fireEvent.click(dialog.getByRole('button', { name: 'Review changes' }))
   expect(await dialog.findByText(project.folder)).toBeVisible()
@@ -56,16 +58,17 @@ it('shows the live schedule and sends native changes only after a separate revie
   expect(dialog.getByText(/Weekdays at/)).toBeVisible()
   expect(dialog.getByText(/\(America\/New_York\)/)).toBeVisible()
   expect(dialog.getByText(draft.definition.instructions)).toBeVisible()
+  expect(dialog.getByText('High')).toBeVisible()
   expect(api.configure).not.toHaveBeenCalled()
   fireEvent.click(dialog.getByRole('button', { name: 'Approve revision 3' }))
-  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(draft, 'saved', { ...config, time: '10:45' }, project))
+  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(draft, 'saved', { ...config, effort: 'high', time: '10:45' }, project))
   expect(api.schedule).not.toHaveBeenCalled()
   await waitFor(() => expect(edit).toHaveFocus())
 })
 
 it('keeps approval scoped to the exact pending request and dismisses explicitly', async () => {
   const { api, conversation, update } = mount()
-  conversation.request = { id: 'proposal', action: 'enable', draft, config, timeZone: 'America/New_York' }
+  conversation.request = { id: 'proposal', action: 'enable', draft, config: { ...config, effort: 'high' }, timeZone: 'America/New_York' }
   await update({ kind: 'managed-request', runId: 'run' })
   const review = await screen.findByRole('button', { name: 'Review request' })
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -73,6 +76,7 @@ it('keeps approval scoped to the exact pending request and dismisses explicitly'
   const dialog = within(await screen.findByRole('dialog', { name: 'Enable schedule' }))
   expect(dialog.getByText(config.folder)).toBeVisible()
   expect(dialog.getByText(draft.definition.instructions)).toBeVisible()
+  expect(dialog.getByText('High')).toBeVisible()
   expect(api.answer).not.toHaveBeenCalled()
   fireEvent.click(dialog.getByRole('button', { name: 'Dismiss request' }))
   expect(api.answer).toHaveBeenCalledWith('run', 'proposal', false)
@@ -81,6 +85,31 @@ it('keeps approval scoped to the exact pending request and dismisses explicitly'
   await update({ kind: 'managed-request', runId: 'run' })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(review).toBeVisible()
+})
+
+it('blocks review approval if the model loses the selected effort and allows choosing the default', async () => {
+  const { api, state, update } = mount()
+  state.binding = { ...state.binding!, effort: 'high' }
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('button', { name: 'Reasoning effort: High' })).toBeVisible()
+  fireEvent.change(dialog.getByLabelText('Local time'), { target: { value: '10:45' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Review changes' }))
+  await dialog.findByRole('button', { name: 'Approve revision 3' })
+  state.models = [{ ...state.models[0]!, efforts: [] }]
+  await update({ kind: 'models' })
+  expect(dialog.getByRole('button', { name: 'Approve revision 3' })).toBeDisabled()
+  expect(dialog.getByRole('alert')).toHaveTextContent('effort is unavailable')
+  expect(api.configure).not.toHaveBeenCalled()
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Back to editing' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Reasoning effort: High (unavailable)' }))
+  fireEvent.click(dialog.getByRole('option', { name: 'Provider default' }))
+  expect(dialog.queryByRole('button', { name: /Reasoning effort/ })).toBeNull()
+  fireEvent.click(dialog.getByRole('button', { name: 'Review changes' }))
+  expect(await dialog.findByText('Provider default')).toBeVisible()
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve revision 3' }))
+  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(draft, 'saved', { ...config, effort: null, time: '10:45' }, project))
 })
 
 it('blocks a local approval if the saved binding changes while reviewing', async () => {
@@ -155,7 +184,7 @@ it('reviews selected days and shows delivery evidence in the schedule editor', a
   expect(await dialog.findByText(/Sun, Thu at/)).toBeVisible()
   expect(api.configure).not.toHaveBeenCalled()
   fireEvent.click(dialog.getByRole('button', { name: 'Approve revision 3' }))
-  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(draft, 'saved', { ...config, cadence: 'custom', days: [0, 4] }, project))
+  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(draft, 'saved', { ...config, effort: null, cadence: 'custom', days: [0, 4] }, project))
 })
 
 it('shows a legacy handoff in the composer without implying completion or trigger', async () => {

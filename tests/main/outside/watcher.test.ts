@@ -599,17 +599,19 @@ describe('SessionWatcher scanning', () => {
     })
 
     it('passes a native transcript write to the provider scan through its debounce', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'orbit-watch-records-'))
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'orbit-watch-records-')))
       const project = join(dir, 'project')
       mkdirSync(project)
       let listings = 0
       let tick: (() => void) | undefined
       const delays: number[] = []
+      const failures: string[] = []
       let onScanned!: () => void
       const scanned = new Promise<void>((resolve) => { onScanned = resolve })
       const { w } = watcher({
         listClaude: async () => (listings++, []),
         folders: [{ provider: 'claude', dir }],
+        log: (message) => failures.push(message),
         onScanned,
         setTimeout: (fn, delay) => {
           tick = fn
@@ -620,11 +622,20 @@ describe('SessionWatcher scanning', () => {
       })
       try {
         w.watchFolders()
-        // Keep writing until the native watch delivers a nested change. Its startup and delivery latency vary by OS.
+        // The first creation can race native watch startup. Give each later creation its own directory entry
+        // and flush it instead of continuously appending to a single file whose writes macOS can coalesce.
+        let sequence = 0
+        let nextWrite = 0
         await waitUntil(() => {
-          if (!tick) appendFileSync(join(project, 'session.jsonl'), '{}\n')
+          if (failures.length) return
+          if (!tick && performance.now() >= nextWrite) {
+            writeFileSync(join(project, `session-${sequence++}.jsonl`), '{}\n', { flush: true })
+            nextWrite = performance.now() + 200
+          }
           expect(tick).toBeTypeOf('function')
         })
+        expect(failures).toEqual([])
+        expect(sequence).toBeGreaterThan(0)
         expect(delays.every((delay) => delay === WATCH_DEBOUNCE_MS)).toBe(true)
         expect(listings).toBe(0)
         tick!()

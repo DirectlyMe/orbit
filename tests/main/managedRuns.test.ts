@@ -9,13 +9,13 @@ import { PortableAgents } from '../../src/main/portableAgents'
 import type { ProviderAdapter } from '../../src/main/providers/types'
 import { FakeAdapter } from '../../src/main/providers/fake'
 import { startSession } from '../../src/main/sessions'
-import { createRun, getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunExtraFolders } from '../../src/main/store/runs'
+import { createRun, getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunEffort, setRunExtraFolders } from '../../src/main/store/runs'
 import { macOSBlocks } from '../../src/main/folderGrant'
 import { ManagedAgentConversation } from '../../src/main/sessionTools/managedAgents'
 import { openDb } from '../../src/main/store/db'
 import { RunSupervisor } from '../../src/main/supervisor'
 import type { ManagedConfig } from '../../src/shared/managedRuns'
-import { DEFAULT_MODEL } from '../../src/shared/models'
+import { DEFAULT_MODEL, setDiscovered } from '../../src/shared/models'
 import { REVIEWER, type AgentPlan } from '../../src/shared/portableAgents'
 
 const PLAN: AgentPlan = {
@@ -23,6 +23,7 @@ const PLAN: AgentPlan = {
   instructions: 'Check official release notes for changes relevant to this project. Review previous checks to avoid duplicates.',
 }
 const MODEL = DEFAULT_MODEL.claude.model
+const CODEX_MODEL = DEFAULT_MODEL.codex.model
 const local = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime()
 let root: string
 let agents: PortableAgents
@@ -66,6 +67,7 @@ afterEach(() => {
   managed.dispose()
   db.close()
   rmSync(root, { recursive: true, force: true })
+  setDiscovered({})
 })
 
 function approve(enabled = false) {
@@ -91,6 +93,8 @@ it('claims today once across concurrent ticks and restart, then continues in the
     cfg: { runId: id, folder: config.folder, model: MODEL, permissionProfile: 'auto' },
     firstMessage: expect.stringContaining(PLAN.instructions),
   })
+  expect(getRun(db, id)?.effort).toBeNull()
+  expect(provider.callsOf('start')[0]?.cfg.effort).toBeUndefined()
   expect(provider.callsOf('start')[0]?.firstMessage).toContain(`scheduled daily check set for 09:15 (${Intl.DateTimeFormat().resolvedOptions().timeZone})`)
   expect(provider.callsOf('start')[0]?.firstMessage).toContain('starts a new managed session')
   provider.emit(id, { type: 'turn.completed' })
@@ -116,6 +120,7 @@ it('claims today once across concurrent ticks and restart, then continues in the
   expect(managed.state(draft).runId).toBe(id)
   expect(provider.callsOf('start')).toEqual([])
   expect(provider.callsOf('resume')[0]?.cfg.nativeRef).toBe(getRun(db, id)?.nativeRef)
+  expect(provider.callsOf('resume')[0]?.cfg.effort).toBeUndefined()
   expect(provider.callsOf('send')).toEqual([expect.objectContaining({ runId: id, text: expect.stringContaining(PLAN.instructions) })])
   expect(provider.callsOf('send')[0]?.text).toContain('scheduled daily check')
   expect(provider.callsOf('send')[0]?.text).toContain('continues the same managed session')
@@ -125,6 +130,112 @@ it('claims today once across concurrent ticks and restart, then continues in the
   expect(provider.callsOf('send')[1]?.text).toContain('continues the same managed session')
   expect(db.prepare('SELECT parent_ref FROM runs WHERE id = ?').get(child.id)?.parent_ref).toContain(getRun(db, id)!.nativeRef)
   expect(listEventsForRun(db, id).filter((e) => e.type === 'message' && e.role === 'user')).toHaveLength(3)
+})
+
+it('persists named effort across restarts and uses it for both the initial and reused session', async () => {
+  const draft = agents.save(PLAN)
+  const selected = { ...config, provider: 'codex', model: CODEX_MODEL, effort: 'high' }
+  managed.configure(draft, null, selected)
+  await managed.runNow(draft, token(draft))
+  const id = managed.state(draft).runId!
+  expect(getRun(db, id)?.effort).toBe('high')
+  expect(codex.callsOf('start')[0]?.cfg).toMatchObject({ runId: id, model: CODEX_MODEL, effort: 'high' })
+  expect(() => managed.configure(draft, token(draft), { ...selected, effort: 'medium' })).toThrow(/busy/)
+  codex.emit(id, { type: 'turn.completed' })
+
+  managed.dispose()
+  db.close()
+  openEngine()
+  expect(managed.state(draft).binding?.effort).toBe('high')
+  managed.configure(draft, token(draft), { ...selected, time: '10:00' })
+  managed.schedule(draft, token(draft), true)
+  clock = local(18, 10)
+  await managed.tick()
+  expect(codex.callsOf('resume')[0]?.cfg).toMatchObject({ runId: id, model: CODEX_MODEL, effort: 'high' })
+  expect(codex.callsOf('send')).toHaveLength(1)
+  expect(managed.state(draft).runId).toBe(id)
+  codex.emit(id, { type: 'turn.completed' })
+
+  managed.configure(draft, token(draft), { ...selected, effort: 'medium' })
+  expect(managed.state(draft)).toMatchObject({ runId: null, binding: { effort: 'medium', enabled: false } })
+  await managed.runNow(draft, token(draft))
+  expect(codex.callsOf('start')[0]?.cfg).toMatchObject({ model: CODEX_MODEL, effort: 'medium' })
+  expect(managed.state(draft).runId).not.toBe(id)
+})
+
+it('rejects a configured effort when discovery removes it and accepts the default on a model with no efforts', async () => {
+  const draft = agents.save(PLAN)
+  const selected = { ...config, provider: 'codex', model: CODEX_MODEL, effort: 'high' }
+  expect(() => managed.configure(draft, null, { ...selected, effort: 1 })).toThrow(/valid reasoning effort/)
+  expect(() => managed.configure(draft, null, { ...selected, effort: 'unsupported' })).toThrow(/effort is unavailable/)
+  managed.configure(draft, null, selected)
+  const approved = token(draft)
+  codex.checkModel = async () => {
+    setDiscovered({ codex: [{ id: CODEX_MODEL, provider: 'codex', label: 'Fixture model', efforts: [] }] })
+  }
+  await expect(managed.runNow(draft, approved)).rejects.toThrow(/effort is unavailable/)
+  expect(codex.callsOf('start')).toEqual([])
+  expect(managed.state(draft)).toMatchObject({ binding: { effort: 'high' }, canRun: false })
+  expect(() => managed.schedule(draft, approved, true)).toThrow(/effort is unavailable/)
+  expect(() => managed.configure(draft, approved, selected)).toThrow(/effort is unavailable/)
+
+  managed.configure(draft, approved, { ...selected, effort: null })
+  await managed.runNow(draft, token(draft))
+  expect(codex.callsOf('start')[0]?.cfg.effort).toBeUndefined()
+  expect(managed.state(draft).binding?.effort).toBeNull()
+})
+
+it.each(['high', null])('withholds the first prompt when the newly created session drifts from approved effort %s', async (effort) => {
+  const draft = agents.save(PLAN)
+  managed.configure(draft, null, { ...config, provider: 'codex', model: CODEX_MODEL, effort })
+  const start = codex.start.bind(codex)
+  vi.spyOn(codex, 'start').mockImplementationOnce((cfg, message, signal) => {
+    setRunEffort(db, cfg.runId, 'medium')
+    return start(cfg, message, signal)
+  })
+  await expect(managed.runNow(draft, token(draft))).rejects.toThrow(/session settings changed/)
+  expect(codex.sessionsCreated).toBe(0)
+  expect(managed.state(draft)).toMatchObject({ runId: null, binding: { effort }, lastAttempt: 'failed' })
+})
+
+it.each(['before launch', 'during resume'] as const)('refuses a reused session whose effort changes %s', async (when) => {
+  const draft = agents.save(PLAN)
+  managed.configure(draft, null, { ...config, provider: 'codex', model: CODEX_MODEL, effort: 'high' })
+  await managed.runNow(draft, token(draft))
+  const id = managed.state(draft).runId!
+  codex.emit(id, { type: 'turn.completed' })
+  const changeEffort = () => setRunEffort(db, id, 'medium')
+  if (when === 'during resume') codex.beforeResume = changeEffort
+  else {
+    changeEffort()
+    expect(managed.state(draft)).toMatchObject({ canRun: false, error: expect.stringMatching(/session settings changed/) })
+  }
+  await expect(managed.runNow(draft, token(draft))).rejects.toThrow(/session settings changed/)
+  expect(codex.callsOf('send')).toEqual([])
+  expect(managed.state(draft).binding?.effort).toBe('high')
+})
+
+it('keeps a legacy schedule on its existing session after the user picks an effort in the thread', async () => {
+  const draft = approve(true)
+  clock = local(18, 10)
+  await managed.tick()
+  const id = managed.state(draft).runId!
+  provider.emit(id, { type: 'turn.completed' })
+  await supervisor.setEffort(id, 'medium')
+  expect(managed.state(draft)).toMatchObject({ runId: id, canRun: true, error: null })
+  expect(managed.state(draft).binding).not.toHaveProperty('effort')
+
+  clock = local(19, 10)
+  await managed.tick()
+  expect(provider.callsOf('resume')).toMatchObject([{ cfg: { runId: id, effort: 'medium' } }])
+  expect(provider.callsOf('send')).toMatchObject([{ runId: id }])
+  provider.emit(id, { type: 'turn.completed' })
+
+  // Saving timing from the current UI records an explicit default, still without pinning the existing session's effort.
+  managed.configure(draft, token(draft), { ...config, time: '10:00', effort: null })
+  await managed.runNow(draft, token(draft))
+  expect(provider.callsOf('resume')[1]?.cfg).toMatchObject({ runId: id, effort: 'medium' })
+  expect(managed.state(draft)).toMatchObject({ runId: id, binding: { effort: null } })
 })
 
 it('stays inert on configuration and enabling after the daily time, and can pause and run manually', async () => {
@@ -209,7 +320,10 @@ it.each(['pause', 'delete', 'save'] as const)('rechecks the approval immediately
     return start(cfg, message, signal)
   })
   clock = local(18, 10)
-  await managed.tick()
+  const delivery = managed.tick()
+  expect(managed.busy).toBe(true)
+  await delivery
+  expect(managed.busy).toBe(false)
   expect(provider.sessionsCreated).toBe(0)
   const id = provider.callsOf('start')[0]!.cfg.runId
   expect(openDeliveryMessage(db, id)?.event.resend).toBe('none')
@@ -550,6 +664,41 @@ it('refuses cross-project access and proposals stale by binding, model availabil
   const edited = agents.save({ ...PLAN, instructions: 'Review the new release.' }, sourced)
   await expect(chat.answer(caller, stale, true)).rejects.toThrow(/agent changed/)
   expect(managed.state(edited).binding).toBeNull()
+})
+
+it('reviews and reads back requested effort, preserving it on approval and rejecting stale choices', async () => {
+  const caller = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const draft = agents.save(PLAN, undefined, false, caller)
+  const ref = { id: draft.id, revision: draft.revision }
+  const read = () => JSON.parse(chat.call(caller, 'read', ref))
+  const propose = (action: string, args: Record<string, unknown> = {}) => {
+    chat.call(caller, 'request', { ...ref, action, bindingVersion: read().bindingVersion, ...args })
+    return chat.conversation(caller).request!
+  }
+  const settings = { provider: 'codex', model: CODEX_MODEL, time: null }
+  expect(read().models).toContainEqual(expect.objectContaining({ id: CODEX_MODEL, efforts: expect.arrayContaining(['high']) }))
+  expect(() => propose('configure', { ...settings, effort: 'unsupported' })).toThrow(/effort is unavailable/)
+  const request = propose('configure', { ...settings, effort: 'high' })
+  expect(request.config.effort).toBe('high')
+  expect(read().binding).toBeNull()
+  setDiscovered({ codex: [{ id: CODEX_MODEL, provider: 'codex', label: 'Fixture model', efforts: ['medium'] }] })
+  await expect(chat.answer(caller, request.id, true)).rejects.toThrow(/effort is unavailable/)
+  expect(read().binding).toBeNull()
+
+  setDiscovered({})
+  await chat.answer(caller, propose('configure', { ...settings, effort: 'high' }).id, true)
+  expect(read().binding.effort).toBe('high')
+  expect(JSON.parse(chat.call(caller, 'verify', ref)).binding.effort).toBe('high')
+  const approve = propose('approve')
+  expect(approve.config.effort).toBe('high')
+  await chat.answer(caller, approve.id, true)
+  const retime = propose('configure', { ...settings, time: '10:00' })
+  expect(retime.config.effort).toBe('high')
+  await chat.answer(caller, retime.id, true)
+  expect(read().binding).toMatchObject({ effort: 'high', time: '10:00' })
+  await chat.answer(caller, propose('configure', { ...settings, effort: null }).id, true)
+  expect(read().binding.effort).toBeNull()
 })
 
 it.each(['directory replacement', 'symlink retarget'])('rejects native approval after %s and allows a fresh review', (change) => {

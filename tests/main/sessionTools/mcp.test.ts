@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import { answerMcp, COST_TOOL, INSTRUCTIONS, LIST_TOOL, NOTIFY_TOOL, READ_TOOL, SEND_TOOL, START_TOOL, WAIT_TOOL, type SessionToolHandlers, type ToolCalls } from '../../../src/main/sessionTools/mcp'
+import { answerMcp, COST_TOOL, INSTRUCTIONS, LIST_TOOL, NOTIFY_TOOL, READ_TOOL, SEND_TOOL, START_TOOL, WAIT_TOOL, UPDATE_STATUS_TOOL, UPDATE_CHECK_TOOL, UPDATE_RESTART_TOOL, type SessionToolHandlers, type ToolCalls } from '../../../src/main/sessionTools/mcp'
 
 const handlers = (over: Partial<SessionToolHandlers> = {}): SessionToolHandlers => ({
   start: vi.fn(async (runId: string, args: Record<string, unknown>) => `started for ${runId}: ${String(args['prompt'])}`),
@@ -44,8 +44,10 @@ describe('the orbit MCP server', () => {
       result: { tools: { name: string; description: string; inputSchema: Record<string, unknown>; annotations: Record<string, unknown> }[] }
     }
     expect(res.result.tools.map((t) => t.name)).toEqual([START_TOOL, SEND_TOOL, WAIT_TOOL, READ_TOOL, LIST_TOOL, COST_TOOL, NOTIFY_TOOL, 'draft_pr_reviewer', 'draft_agent',
-      'list_managed_agents', 'read_managed_agent', 'verify_managed_agent', 'request_managed_agent_action'])
+      'list_managed_agents', 'read_managed_agent', 'verify_managed_agent', 'request_managed_agent_action', UPDATE_STATUS_TOOL, UPDATE_CHECK_TOOL, UPDATE_RESTART_TOOL])
     const [start, send, wait, read, list, cost, notify] = res.result.tools
+    const managed = res.result.tools.find((t) => t.name === 'request_managed_agent_action')
+    expect(managed?.inputSchema['properties']).toMatchObject({ effort: { type: ['string', 'null'] } })
     expect(send!.inputSchema['required']).toEqual(['session', 'prompt'])
     expect(Object.keys(send!.inputSchema['properties'] as object)).toEqual(['session', 'prompt', 'inputs', 'wait'])
     expect(send!.annotations['readOnlyHint']).toBe(false)
@@ -76,6 +78,24 @@ describe('the orbit MCP server', () => {
     expect((start!.inputSchema['properties'] as Record<string, { enum?: string[] }>)['provider']!.enum).toEqual(['claude', 'codex', 'gemini'])
     expect(list!.annotations['readOnlyHint']).toBe(true)
     expect(start!.annotations['readOnlyHint']).toBe(false)
+  })
+
+  it('exposes status, feed check and a version-specific restart request, and forwards the caller and cancellation signal', async () => {
+    const update = vi.fn(async () => 'Orbit update response')
+    const signal = new AbortController().signal
+    const tools = handlers({ update })
+    const listing = await ask({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, tools)
+    expect(listing).toMatchObject({ result: { tools: expect.arrayContaining([
+      expect.objectContaining({ name: UPDATE_STATUS_TOOL, annotations: expect.objectContaining({ readOnlyHint: true }) }),
+      expect.objectContaining({ name: UPDATE_CHECK_TOOL, inputSchema: { type: 'object', properties: {}, additionalProperties: false } }),
+      expect.objectContaining({ name: UPDATE_RESTART_TOOL, inputSchema: expect.objectContaining({ required: ['version'], additionalProperties: false }) }),
+    ]) } })
+    for (const name of [UPDATE_STATUS_TOOL, UPDATE_CHECK_TOOL, UPDATE_RESTART_TOOL]) {
+      const args = name === UPDATE_RESTART_TOOL ? { version: '1.2.4' } : {}
+      const message = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }
+      expect(await answerMcp('run-1', message, tools, '1.2.3', signal)).toMatchObject({ result: { content: [{ text: 'Orbit update response' }] } })
+      expect(update).toHaveBeenLastCalledWith('run-1', name, args, signal)
+    }
   })
 
   it('routes a local draft to the calling session without starting a provider', async () => {

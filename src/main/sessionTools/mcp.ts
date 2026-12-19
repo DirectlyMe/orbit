@@ -28,6 +28,7 @@ export interface SessionToolHandlers {
   draft?(runId: string, args: Record<string, unknown>, kind?: 'plan'): Promise<string>
   managed?(runId: string, tool: keyof typeof MANAGED_TOOLS, args: Record<string, unknown>): Promise<string>
   notify(runId: string, args: Record<string, unknown>): Promise<string>
+  update?(runId: string, tool: OrbitUpdateTool, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>
 }
 
 /** The tool calls under way for one run, so its CLI cancelling one (MCP notifications/cancelled) ends a wait in it. */
@@ -50,6 +51,10 @@ export const READ_TOOL = 'read_session'
 export const PLAN_TOOL = 'draft_agent'
 export const DRAFT_TOOL = 'draft_pr_reviewer'
 export const NOTIFY_TOOL = 'notify'
+export const UPDATE_STATUS_TOOL = 'orbit_update_status'
+export const UPDATE_CHECK_TOOL = 'check_orbit_update'
+export const UPDATE_RESTART_TOOL = 'request_orbit_restart'
+export type OrbitUpdateTool = typeof UPDATE_STATUS_TOOL | typeof UPDATE_CHECK_TOOL | typeof UPDATE_RESTART_TOOL
 const MANAGED_TOOLS = {
   list: 'list_managed_agents',
   read: 'read_managed_agent',
@@ -310,6 +315,7 @@ const TOOLS = [
         action: { type: 'string', enum: MANAGED_ACTIONS },
         provider: { type: 'string', enum: CLI_PROVIDERS, description: 'For configure only. Must be available in read_managed_agent.' },
         model: { type: 'string', description: 'For configure only. A model ID returned by read_managed_agent.' },
+        effort: { type: ['string', 'null'], description: 'For configure only. Choose from the model’s efforts in read_managed_agent. Omit to keep the current effort on the same model, or pass null for the provider default.' },
         time: { type: ['string', 'null'], description: 'For configure only. Local 24-hour HH:MM, or null for manual runs.' },
         cadence: { type: 'string', enum: MANAGED_CADENCES, description: 'For configure only. Defaults to daily.' },
         days: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 6 }, minItems: 1, maxItems: 7, uniqueItems: true,
@@ -319,6 +325,32 @@ const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: UPDATE_STATUS_TOOL,
+    title: 'Read Orbit update status',
+    description: 'Read Orbit’s running version, staged version, download status, and any approved restart request on this Mac. Use this after reopening Orbit to verify the running version.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: UPDATE_CHECK_TOOL,
+    title: 'Check for an Orbit update',
+    description: 'Check Orbit’s release feed and start downloading the newest eligible release in the background. Read Orbit update status to see when it is staged.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: UPDATE_RESTART_TOOL,
+    title: 'Request an Orbit restart when idle',
+    description: 'Only when the user asks to restart Orbit, request a local confirmation for the exact stagedVersion from orbit_update_status. After confirmation in the focused Orbit window, Orbit waits for active work to finish and for terminals in Orbit to exit. End your turn after the request. Verify the running version after Orbit reopens.',
+    inputSchema: {
+      type: 'object',
+      properties: { version: { type: 'string', description: 'The exact stagedVersion from orbit_update_status.' } },
+      required: ['version'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   },
 ] as const
 
@@ -366,6 +398,9 @@ const sessionToolsSpec = (runId: string, tools: SessionToolHandlers, codexChrome
     if (name === DRAFT_TOOL && tools.draft) return tools.draft(runId, args)
     if (name === COST_TOOL) return tools.cost(runId)
     if (name === NOTIFY_TOOL) return tools.notify(runId, args)
+    if (name === UPDATE_STATUS_TOOL || name === UPDATE_CHECK_TOOL || name === UPDATE_RESTART_TOOL) {
+      return tools.update?.(runId, name, args, signal) ?? Promise.reject(new Error('Orbit update tools are unavailable in this launch'))
+    }
     if (tools.managed) {
       const tool = (Object.keys(MANAGED_TOOLS) as (keyof typeof MANAGED_TOOLS)[]).find((key) => MANAGED_TOOLS[key] === name)
       if (tool) return tools.managed(runId, tool, args)

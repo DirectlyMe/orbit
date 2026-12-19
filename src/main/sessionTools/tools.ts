@@ -31,7 +31,7 @@ import { finalAnswerSince, finalAnswers, getRun, lastEventSeq, lastMessageSeq, l
 import { costOfSession, rowCost, runCost } from '../store/costs'
 import type { SessionRef } from '../store/scans'
 import { costLines, formatUsd, type SessionCost } from '../../shared/cost'
-import { LIST_TOOL, READ_TOOL, SEND_TOOL, START_TOOL, WAIT_TOOL, NOTICE_BODY_CHARS, NOTICE_TITLE_CHARS, type SessionToolHandlers } from './mcp'
+import { LIST_TOOL, READ_TOOL, SEND_TOOL, START_TOOL, WAIT_TOOL, NOTICE_BODY_CHARS, NOTICE_TITLE_CHARS, UPDATE_RESTART_TOOL, UPDATE_STATUS_TOOL, type SessionToolHandlers } from './mcp'
 import { parseSessionLink, readSessionText, THEIR_WORDS } from './read'
 import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
@@ -44,6 +44,7 @@ import { assertNotStopped } from '../providers/types'
 import { assertFolder } from '../supervisor'
 import { type ScratchResult, inputPaths, prepareScratch, revision, scratchResult, verifyWorkspace, workspaceFor } from './scratch'
 import { checkWorktree, isChildWorktree } from './worktree'
+import type { Updater } from '../updater'
 
 /** The most side sessions one card may have running at once, at any depth: a session that starts more is refused. */
 export const MAX_LIVE_SIDE_SESSIONS = 8
@@ -751,6 +752,55 @@ export async function notifyFromSession(db: DatabaseSync, runId: string, args: R
 }
 
 const NO_NOTICES: ShowNotice = () => Promise.reject(new Error('Orbit cannot show notifications in this launch'))
+
+export interface OrbitUpdateTools {
+  runningVersion: string
+  load(): Promise<Pick<Updater, 'state' | 'stagedVersion' | 'restartRequestedVersion' | 'checkNow' | 'requestRestart'> | undefined>
+}
+
+/** All download and restart decisions live in the packaged updater and quit guard. */
+export function orbitUpdateHandler(db: DatabaseSync, updates: OrbitUpdateTools): NonNullable<SessionToolHandlers['update']> {
+  type Loaded = Awaited<ReturnType<OrbitUpdateTools['load']>>
+  const status = (updater: Loaded) => {
+    const state = updater?.state()
+    return JSON.stringify({
+      runningVersion: updates.runningVersion,
+      supported: updater !== undefined,
+      stagedVersion: updater?.stagedVersion ?? null,
+      downloadingVersion: state?.downloading ?? null,
+      downloadError: state?.failed ?? null,
+      restartRequestedVersion: updater?.restartRequestedVersion ?? null,
+    })
+  }
+  const requireUpdater = async () => {
+    const updater = await updates.load()
+    if (!updater) throw new Error('Updates are unavailable in this copy of Orbit')
+    return updater
+  }
+  return async (runId, tool, args, signal) => {
+    const run = getRun(db, runId)
+    if (!run) throw new Error('Unknown session')
+    if (tool === UPDATE_RESTART_TOOL) {
+      if (!run.nativeRef || !isActive(run.status)) throw new Error('Request an Orbit restart during an active session turn')
+      if (parentOf(db, sessionRefKey(run.provider, run.nativeRef))) throw new Error('Request an Orbit restart from the top-level session')
+      const { version } = args
+      if (typeof version !== 'string' || !version || Object.keys(args).length !== 1) {
+        throw new Error('Pass only the exact staged version as version')
+      }
+      const updater = await requireUpdater()
+      const accepted = await updater.requestRestart(version, signal)
+      return accepted
+        ? `Confirmed a restart into Orbit ${version} when idle. End your turn, then check the running version after Orbit reopens.`
+        : 'The restart was canceled.'
+    }
+    if (Object.keys(args).length) throw new Error('This Orbit update tool takes no arguments')
+    if (tool === UPDATE_STATUS_TOOL) return status(await updates.load())
+    const updater = await requireUpdater()
+    signal?.throwIfAborted()
+    await updater.checkNow()
+    return status(updater)
+  }
+}
 
 /**
  * The tools for the MCP server, bound to Orbit's sessions; session_cost reads usage through `readUsage`, and notify

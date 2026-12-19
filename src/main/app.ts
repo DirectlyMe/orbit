@@ -12,7 +12,7 @@ import { APPROVAL_HOOK_KEYS, approvalHookOn, HOOK_PROVIDERS } from '../shared/ap
 import { ATTACHMENT_SCHEME } from '../shared/attachments'
 import { CHROME_KEYS, isChromeProvider } from '../shared/chrome'
 import { chromeFor, chromeInstalled } from './chrome'
-import type { CliProvider, OutsideRow, Provider } from '../shared/types'
+import { PROVIDERS, type CliProvider, type OutsideRow, type Provider } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { sessionKey } from '../shared/thread'
 import { forYouRunHooks } from './foryou/queue'
@@ -126,7 +126,7 @@ import { rewatchCodexTurns, stopCodexWatcher } from './providers/codex/watcher'
 import { setKeeperLaunch } from './keeper/client'
 import { orbitKeeperLaunch } from './keeper/mode'
 import { dotRunOf, drivenActiveCount, drivenNow, keeperStateStore, lastUserTurn, listOpenPendingForRun, storedItemIds } from './store/runs'
-import { QuitGuard, quitChoiceAt, quitDialog } from './quitGuard'
+import { QuitGuard, quitChoiceAt, quitDialog, restartDialog } from './quitGuard'
 import { getSetting, setSetting } from './store/settings'
 import { boardLayout } from './store/board'
 import { DOT_COLORS, DOT_POINTS, dotBitmap } from './menuBar/dots'
@@ -227,6 +227,7 @@ let mobile: ReturnType<typeof mobileMenu> | undefined
 const agentRuns = stoppableByKey<string>()
 /** The sessions' terminal panels' terminals, each a pty in the terminal host (a utility process). */
 let terminals: TerminalManager | undefined
+let sessionTerminals: SessionTerminals | undefined
 /** Session renames pushed from Orbit to the provider apps. */
 let renames: RenamePush | undefined
 /** The packaged app's updates; none in any other launch. */
@@ -278,14 +279,21 @@ let runsSettled = false
 /** The providers whose turns end with Orbit: those whose adapter cannot take a run back at launch (no reattach). */
 let endingWithOrbit: Provider[] = []
 
+const quitWorkCount = (providers: readonly Provider[]): number =>
+  endsWithOrbitCount({ turns: runsSettled ? drivenActiveCount(db, providers) : 0, forYou: forYouRunner, shells: shellRuns, terminals, supervisor: runSupervisor })
+
+/** Connector restarts wait even for turns that could survive an ordinary quit, including the requester. */
+const restartBusy = (): boolean =>
+  !runsSettled || agentRuns.busy || !!(liveVoice?.busy || speech?.busy || sessionTerminals?.busy || shiftRunner?.busy ||
+    terminals?.hasRunningTerminal() || runSupervisor?.hasPendingOperations) || quitWorkCount(PROVIDERS) > 0
+
 /**
  * Holds Cmd+Q while background tasks that end with Orbit run: Tasks batches, shell commands and the turns of providers
  * whose runs end with Orbit (see ./quitGuard), then while the quit is prepared (prepareQuit).
  */
 const quitGuard = new QuitGuard({
   // Until the launch check settles last time's runs, none is live: a run left running by a crash is not a turn.
-  activeTurns: () =>
-    endsWithOrbitCount({ turns: runsSettled ? drivenActiveCount(db, endingWithOrbit) : 0, forYou: forYouRunner, shells: shellRuns, terminals, supervisor: runSupervisor }),
+  activeTurns: () => quitWorkCount(endingWithOrbit),
   ask: async (n) => {
     const win = BrowserWindow.getFocusedWindow()
     const { response } = await (win ? dialog.showMessageBox(win, quitDialog(n)) : dialog.showMessageBox(quitDialog(n)))
@@ -815,7 +823,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   closeReplies = quitReplies
   // A Claude session's TUI opens in Orbit's terminal only when the registry, read now, shows no other process holding it.
   const liveHolder = replies.live?.holderNow
-  registerTerminalIpc(ready, new SessionTerminals({ db, supervisor, terminals, ...(replies.codexTerminal ? { codexTerminal: replies.codexTerminal } : {}), ...(liveHolder ? { liveHolder } : {}) }), terminals)
+  sessionTerminals = new SessionTerminals({ db, supervisor, terminals, ...(replies.codexTerminal ? { codexTerminal: replies.codexTerminal } : {}), ...(liveHolder ? { liveHolder } : {}) })
+  registerTerminalIpc(ready, sessionTerminals, terminals, () => quitGuard.quitting)
   // Session rename, Orbit to app: a rename goes to Codex over Orbit's app-server, or into the live Claude desktop
   // session's inbox as one request to call the desktop's own rename tool (its approval allowed unseen above).
   const renamePush = new RenamePush({ db, codex, liveness: live, broadcast, remember: rememberPost })
@@ -979,7 +988,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     held: heldReplies,
     providerShown: providerShown(db, agents),
     approvals: approvals ?? null,
-    sessionTools: { server: tools, waits: turnWaits },
+    sessionTools: { server: tools, waits: turnWaits, updates: { runningVersion: app.getVersion(), load: () => updaterLoad } },
     // Every notify is listed in the bell; where this Mac shows no notifications from Orbit, it says Orbit cannot show them.
     showNotice: listedNotices((notice) => notifications.addSessionNotice(notice), sessionDesktop),
     pushRename: (provider, ref) => renamePush.push(provider, ref),
@@ -1045,7 +1054,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // Voice: live on Codex runs through Orbit's own app-server, on-device transcription for every other session.
   liveVoice = new CodexLiveVoice({ db, codex, runs: supervisor, send: sendVoice })
   speech = new DeviceSpeech({ binary: appSpeechBinary(app, process.resourcesPath), send: sendVoice })
-  registerVoiceIpc(liveVoice, speech, ready)
+  registerVoiceIpc(liveVoice, speech, ready, () => quitGuard.quitting)
   // A check asked for while electron-updater still loads waits for it, rather than finding no updater.
   registerUpdateIpc(app.getVersion(), async () => (await updaterLoad) ?? null)
   registerNotificationsIpc(notifications, releaseNotes)
@@ -1297,12 +1306,12 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     })
     // Updates come only to the packaged app, from Orbit's GitHub releases; smoke never looks. electron-updater loads
     // only there (its requests may go through a proxy the environment names), and the launch does not wait on it.
-    if (app.isPackaged && !SMOKE) {
+    if (process.platform === 'darwin' && app.isPackaged && !SMOKE) {
       updaterLoad = import('electron-updater')
         .then(({ default: { autoUpdater } }) => {
           if (quitGuard.quitting) return undefined
           // Squirrel.Mac (Electron's own autoUpdater) says when each download is staged, so a restart installs it.
-          updater = new Updater(autoUpdater, nativeUpdater, {
+          const loaded = new Updater(autoUpdater, nativeUpdater, {
             // The bell lists a downloaded update (told as a notifications change when it changes), and the desktop tells it once.
             onChange: (state) => {
               broadcast({ kind: 'update', ...state })
@@ -1312,6 +1321,14 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
             // Restart to update quits as Cmd+Q does: through the quit guard, whose preparation lets Claude and Codex
             // runs go before the install (installOnQuit, in before-quit) restarts Orbit.
             quit: () => app.quit(),
+            confirmRestart: async (version, signal) => {
+              if (quitGuard.quitting) throw new Error('Orbit is quitting')
+              const win = BrowserWindow.getFocusedWindow()
+              if (!win || !app.isActive()) throw new Error('Bring the Orbit window to the front to confirm a restart')
+              const { response } = await dialog.showMessageBox(win, { ...restartDialog(version), signal })
+              return response === 1
+            },
+            restartWhenIdle: (cancel) => quitGuard.restartWhenIdle(() => managed.busy || restartBusy(), cancel),
             // The install starts only once its quit was prepared: the runs are let go and new starts refused, so Orbit
             // cannot carry on. After saying why, the quit goes through as a plain quit, and the next launch takes the
             // runs back.
@@ -1322,10 +1339,11 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
             onRestartAbandoned: () => quitGuard.standDown(),
             log: (message) => console.error(message),
           })
-          updater.start()
+          loaded.start()
+          updater = loaded
           // Orbit's window coming to the front looks again, at most every ten minutes (Updater.checkIfStale).
           app.on('browser-window-focus', () => !quitGuard.quitting && updater?.checkIfStale())
-          return updater
+          return loaded
         })
         .catch((err: unknown) => {
           console.error(`[orbit] updates are off: ${errorMessage(err)}`)
@@ -1413,7 +1431,6 @@ app.on('before-quit', (event) => {
   sideSessionWaits?.close()
   sessionTools?.close()
   renames?.dispose()
-  updater?.dispose()
   teardown.start(event, cleanup)
 })
 
@@ -1422,6 +1439,7 @@ app.on('before-quit', (event) => {
  * stopped, then each adapter's runs let go, bounded. A system shutdown does not wait for the letting go.
  */
 async function prepareQuit(): Promise<void> {
+  updater?.dispose()
   // The next launch reads a session written after now, with no keeper to account for it, as written elsewhere.
   if (db) {
     try {

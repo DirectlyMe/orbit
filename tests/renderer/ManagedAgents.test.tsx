@@ -132,7 +132,7 @@ const CONFIG = { folder: '/fixture/project', provider: 'codex' as const, model: 
 
 function localExecution() {
   const state: ManagedState = {
-    binding: null, models: [{ provider: CONFIG.provider, id: CONFIG.model, label: 'Fixture Model' }],
+    binding: null, models: [{ provider: CONFIG.provider, id: CONFIG.model, label: 'Fixture Model', efforts: ['medium', 'high'] }],
     nextAt: null, timeZone: 'America/New_York', runId: null, busy: false, canRun: false,
     status: null, history: [], lastAttempt: null, lastAt: null, error: null,
   }
@@ -174,7 +174,7 @@ it('approves a saved revision, enables and pauses explicitly, and opens the real
   fireEvent.click(await screen.findByRole('option', { name: /Fixture Model/ }))
   fireEvent.change(screen.getByLabelText('Schedule time'), { target: { value: CONFIG.time } })
   await click('Approve revision 1')
-  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith({ id: 'a', revision: 1 }, null, { ...CONFIG, cadence: 'daily' }))
+  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith({ id: 'a', revision: 1 }, null, { ...CONFIG, effort: null, cadence: 'daily' }))
   expect(managed.runNow).not.toHaveBeenCalled()
   expect(managed.schedule).not.toHaveBeenCalled()
   state.binding = { ...CONFIG, token: 'approved', revision: 1, approved: true, enabled: false }
@@ -259,12 +259,38 @@ it('edits selected days and opens the session from an older attempt', async () =
   expect(days.getByRole('button', { name: 'Mon' })).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(approve)
   await waitFor(() => expect(managed.configure).toHaveBeenCalledWith(
-    { id: 'a', revision: 1 }, 'scheduled', { ...CONFIG, cadence: 'custom', days: [1, 6] },
+    { id: 'a', revision: 1 }, 'scheduled', { ...CONFIG, effort: null, cadence: 'custom', days: [1, 6] },
   ))
   const history = within(screen.getByRole('region', { name: 'Recent runs' }))
   expect(history.getByText('Scheduled · Parent turn completed')).toBeVisible()
   fireEvent.click(history.getByRole('button', { name: /Open session for scheduled run/ }))
   expect(openRun).toHaveBeenCalledWith('old-parent')
+})
+
+it('saves the selected effort and resets the choice when switching to a model without effort', async () => {
+  const { state, managed, chatDraft, refresh } = localExecution()
+  state.binding = { ...CONFIG, token: 'saved', revision: 1, approved: true, enabled: false }
+  state.models.push({ provider: 'codex', id: 'without-effort', label: 'Without effort', efforts: [] })
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reasoning effort: Provider default' }))
+  expect(screen.queryByRole('option', { name: 'Low' })).toBeNull()
+  fireEvent.click(await screen.findByRole('option', { name: 'High' }))
+  await click('Approve revision 1')
+  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith(
+    { id: 'a', revision: 1 }, 'saved', { ...CONFIG, effort: 'high', cadence: 'daily' },
+  ))
+
+  state.binding = { ...state.binding, token: 'updated', effort: 'high' }
+  await refresh()
+  expect(await screen.findByRole('button', { name: 'Reasoning effort: High' })).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: /Provider and model: .*Fixture Model/ }))
+  fireEvent.click(await screen.findByRole('option', { name: /Without effort/ }))
+  expect(screen.queryByRole('button', { name: /Reasoning effort/ })).toBeNull()
+  await click('Approve revision 1')
+  await waitFor(() => expect(managed.configure).toHaveBeenLastCalledWith(
+    { id: 'a', revision: 1 }, 'updated', { ...CONFIG, model: 'without-effort', effort: null, cadence: 'daily' },
+  ))
 })
 
 it('shows the saved legacy handoff when recent runs are empty', async () => {

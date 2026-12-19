@@ -68,7 +68,7 @@ import { parseCommandTarget, type CommandCatalog } from './skills/catalog'
 import { oneDiscoveryPerAction } from './skills/discover'
 import { ManagedAgentConversation } from './sessionTools/managedAgents'
 import type { SessionToolsServer } from './sessionTools/server'
-import { type ReadUsage, sessionToolHandlers } from './sessionTools/tools'
+import { type OrbitUpdateTools, type ReadUsage, orbitUpdateHandler, sessionToolHandlers } from './sessionTools/tools'
 import type { TurnWaits } from './sessionTools/waits'
 import type { ShowNotice } from './notices'
 import { warmTerminalEnv, type ShellRuns } from './shell'
@@ -89,7 +89,7 @@ import { SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../shared/housekeepi
 import type { HousekeeperJobs } from './housekeeper-jobs'
 import { groupSimilar, screenGroup, sendGroup, sendPreview, type TaskGroupsDeps } from './taskGroups'
 import { createTaskGroup, dissolveTaskGroup, getTaskGroup, listTaskGroups, moveTodo, passRate, renameTaskGroup, setTaskGroupExtraFolders, setTaskGroupFolder, TASKS_EXTRA_FOLDERS_KEY, taskExtraFolderDefaults, undoBatch } from './store/taskGroups'
-import { isFolder, type RunSupervisor } from './supervisor'
+import { isFolder, QUITTING, type RunSupervisor } from './supervisor'
 import type { Agents } from './agents'
 import type { ModelService } from './models/service'
 import type { UsageService } from './usage/service'
@@ -334,7 +334,7 @@ export interface IpcOptions {
    * The `orbit` MCP server's socket end, whose tools are bound here once the sessions are, and the side session waits
    * they block in, told of run changes by the supervisor's owner.
    */
-  sessionTools?: { server: Pick<SessionToolsServer, 'bind'>; waits: TurnWaits }
+  sessionTools?: { server: Pick<SessionToolsServer, 'bind'>; waits: TurnWaits; updates?: OrbitUpdateTools }
   /** Shows a session's notification (the notify tool); without it, notify says Orbit cannot show notifications. */
   showNotice?: ShowNotice
   pushRename?: PushRename
@@ -610,6 +610,7 @@ export function registerIpc(
   // runs joins it, rather than two writing the same files at once.
   const cliKey = (provider: CliProvider) => `cli:${provider}`
   handle('orbit:agents:install', (_e, p: unknown) => {
+    if (quitting()) throw new Error(QUITTING)
     const provider = providerArg(p)
     return agentRuns.run(cliKey(provider), async (stop) => {
       const result = await install(provider, async () => (await detectFresh()).detected, stop)
@@ -620,6 +621,7 @@ export function registerIpc(
   // Updating an installed agent CLI (Settings > Providers' Update), in the same run as an install, with the same Stop. One
   // that worked reads that CLI's models again. Codex has none: the ChatGPT app keeps its bundled CLI current.
   handle('orbit:agents:update', (_e, p: unknown) => {
+    if (quitting()) throw new Error(QUITTING)
     const provider = providerArg(p)
     if (!isUpdatable(provider)) throw new Error(`${PROVIDER_NAME[provider]} updates with its own app`)
     return agentRuns.run(cliKey(provider), async (stop) => {
@@ -629,7 +631,10 @@ export function registerIpc(
     })
   })
   handle('orbit:agents:claudeAuth', () => claudeAuth.status())
-  handle('orbit:agents:claudeSignIn', () => agentRuns.run('signIn:claude', (stop) => claudeAuth.signIn(stop)))
+  handle('orbit:agents:claudeSignIn', () => {
+    if (quitting()) throw new Error(QUITTING)
+    return agentRuns.run('signIn:claude', (stop) => claudeAuth.signIn(stop))
+  })
   handle('orbit:agents:stop', (_e, p: unknown) => {
     const provider = providerArg(p)
     agentRuns.stop(cliKey(provider))
@@ -1053,6 +1058,7 @@ export function registerIpc(
   // wait after it is not part of it.
   if (sessionTools) {
     const tools = sessionToolHandlers(sessions, outside.readUsage, sessionTools.waits, showNotice)
+    const update = sessionTools.updates && orbitUpdateHandler(db, sessionTools.updates)
     sessionTools.server.bind({
       start: (runId, args, signal) => ready.then(() => tools.start(runId, args, signal)),
       send: (runId, args, signal) => ready.then(() => tools.send(runId, args, signal)),
@@ -1075,6 +1081,7 @@ export function registerIpc(
         }),
       managed: (runId, tool, args) => ready.then(() => managedConversation.call(runId, tool, args)),
       notify: (runId, args) => ready.then(() => tools.notify(runId, args)),
+      update: update && ((runId, tool, args, signal) => ready.then(() => update(runId, tool, args, signal))),
     })
   }
   early('orbit:sessions:list', (_e, ids?: unknown) => boardRows(db, outside.sources, {
@@ -1180,6 +1187,7 @@ export function registerIpc(
     if (typeof id === 'string') shells?.dismiss(shellKey(sessions, parseSessionRef(ref)), id)
   })
   handle('orbit:sessions:shell', (_e, ref: unknown, command: unknown, watched: unknown) => {
+    if (quitting()) throw new Error(QUITTING)
     if (!shells) throw new Error('Shell commands are not available')
     if (typeof command !== 'string' || !command.trim()) throw new Error(EMPTY_COMMAND)
     const from = parseSessionRef(ref)

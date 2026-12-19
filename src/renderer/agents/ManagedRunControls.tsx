@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
 import { ArrowUpRight, CalendarClock, FolderOpen } from 'lucide-react'
-import type { ManagedBridge, ManagedCadence } from '../../shared/managedRuns'
+import { managedModelError, type ManagedBridge, type ManagedCadence } from '../../shared/managedRuns'
 import type { Revision } from '../../shared/portableAgents'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import type { OrbitBridge } from '../../shared/types'
@@ -9,7 +9,7 @@ import { useAction } from '../state/useAction'
 import boardStyles from '../board/Board.module.css'
 import styles from './ManagedAgents.module.css'
 import { ManagedRunHistory } from './ManagedRunHistory'
-import { ManagedDays, managedDate, ManagedRepeat } from './ManagedScheduleFields'
+import { MANAGED_SESSION_CHANGE, ManagedDays, managedDate, ManagedEffort, ManagedRepeat } from './ManagedScheduleFields'
 import { useManagedState } from './useManagedState'
 
 const modelKey = (provider: string, id: string) => provider + '/' + id
@@ -22,7 +22,7 @@ export function ManagedRunControls({
   openRun?: (id: string) => void
 }) {
   const { state, readError } = useManagedState(api, { id, revision }, onChange)
-  const [form, setForm] = useState<{ token: string | null; folder: string; model: string; time: string; cadence: ManagedCadence; days: number[] }>()
+  const [form, setForm] = useState<{ token: string | null; folder: string; model: string; effort: string | null; time: string; cadence: ManagedCadence; days: number[] }>()
   const [confirmReset, setConfirmReset] = useState(false)
   const settings = useAction()
   const launch = useAction()
@@ -32,6 +32,8 @@ export function ManagedRunControls({
   const savedModel = saved ? modelKey(saved.provider, saved.model) : ''
   const folder = form?.folder ?? saved?.folder ?? ''
   const model = form?.model ?? savedModel
+  const savedEffort = saved?.effort ?? null
+  const effort = form ? form.effort : savedEffort
   const time = form?.time ?? saved?.time ?? ''
   const cadence = form?.cadence ?? saved?.cadence ?? 'daily'
   const days = form?.days ?? saved?.days ?? []
@@ -39,15 +41,17 @@ export function ManagedRunControls({
   const options = state?.models.map((m) => ({ value: modelKey(m.provider, m.id), label: PROVIDER_NAME[m.provider] + ' · ' + m.label })) ?? []
   const selected = state?.models.find((m) => modelKey(m.provider, m.id) === model)
   options.unshift({ value: '', label: 'Choose a model' })
-  if (model && !selected && saved) options.push({ value: model, label: PROVIDER_NAME[saved.provider] + ' · ' + saved.model + ' (unavailable)' })
-  const dirty = folder !== (saved?.folder ?? '') || model !== savedModel || time !== (saved?.time ?? '') || cadence !== (saved?.cadence ?? 'daily') ||
+  if (model && !selected && saved && model === savedModel) options.push({ value: model, label: PROVIDER_NAME[saved.provider] + ' · ' + saved.model + ' (unavailable)' })
+  const newSession = folder !== (saved?.folder ?? '') || model !== savedModel || effort !== savedEffort
+  const dirty = newSession || time !== (saved?.time ?? '') || cadence !== (saved?.cadence ?? 'daily') ||
     (custom && days.join() !== saved?.days?.join())
   const stale = !saved?.approved
   const formStale = !!form && form.token !== token
   const edit = (patch: Partial<Omit<NonNullable<typeof form>, 'token'>>) =>
-    setForm({ token: form ? form.token : token, folder, model, time, cadence, days, ...patch })
-  const error = readError ?? settings.error ?? state?.error ?? launch.error
-  const ready = !dirty && !changed && !stale && !readError
+    setForm({ token: form ? form.token : token, folder, model, effort, time, cadence, days, ...patch })
+  const modelError = model ? managedModelError(selected, effort) : null
+  const error = readError ?? settings.error ?? modelError ?? state?.error ?? launch.error
+  const ready = !dirty && !changed && !stale && !formStale && !readError && !modelError
   return (
     <section aria-label="Local execution" className={styles.execution}>
       <strong className={boardStyles.band}>
@@ -71,11 +75,17 @@ export function ManagedRunControls({
               name="Provider and model"
               options={options}
               value={model}
-              onValueChange={(value) => edit({ model: value })}
+              onValueChange={(value) => { if (value !== model) edit({ model: value, effort: null }) }}
               hierarchy="secondary"
               disabled={!state.models.length || settings.busy}
             />
           </div>
+          {selected && (selected.efforts.length > 0 || effort !== null) && (
+            <div className={styles.executionField}>
+              Reasoning effort
+              <ManagedEffort model={selected} effort={effort} disabled={settings.busy} onChange={(effort) => edit({ effort })} />
+            </div>
+          )}
           <div className={styles.executionSettings}>
             <label>
               Schedule time
@@ -94,12 +104,12 @@ export function ManagedRunControls({
         </Text>
         {changed && <span>Save your draft changes before approving this revision. {saved?.enabled && 'The approved revision remains scheduled until you save or pause.'}</span>}
         {formStale && <span>Run settings changed while you were editing. <Button hierarchy="ghost" onClick={() => setForm(undefined)}>Reload settings</Button></span>}
-        {dirty && state.runId && (model !== savedModel || folder !== saved?.folder) && <span>Changing the folder or model starts a new session on the next run.</span>}
+        {newSession && state.runId && <span>{MANAGED_SESSION_CHANGE}</span>}
         <div className={styles.actions}>
           {(!saved || stale || dirty) && (
-            <Button hierarchy="secondary" disabled={changed || !selected || !folder || (custom && !days.length) || settings.busy || formStale || !!readError}
+            <Button hierarchy="secondary" disabled={changed || !selected || !!modelError || !folder || (custom && !days.length) || settings.busy || formStale || !!readError}
               onClick={() => selected && void settings.run(async () => {
-                await api.configure(ref, token, { folder, provider: selected.provider, model: selected.id, time: time || null, cadence, ...(custom && { days }) })
+                await api.configure(ref, token, { folder, provider: selected.provider, model: selected.id, effort, time: time || null, cadence, ...(custom && { days }) })
                 setForm(undefined)
               })}>
               Approve revision {revision}

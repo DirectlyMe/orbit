@@ -31,6 +31,27 @@ export interface ManagedConfig extends ManagedTiming {
   folder: string
   provider: CliProvider
   model: string
+  /** Null or absent leaves effort to the provider. */
+  effort?: string | null
+}
+
+export interface ManagedModel {
+  provider: CliProvider
+  id: string
+  label: string
+  efforts: readonly string[]
+}
+
+export function managedEffort(value: unknown): ManagedConfig['effort'] {
+  if (value === undefined || value === null || (typeof value === 'string' && value)) return value
+  throw new Error('Choose a valid reasoning effort or use the provider default.')
+}
+
+export function managedModelError(model: ManagedModel | undefined, effort: ManagedConfig['effort']): string | null {
+  if (!model) return 'The selected provider or model is unavailable. Review run settings.'
+  if (effort != null && !model.efforts.includes(effort))
+    return 'The selected reasoning effort is unavailable for this model. Review run settings.'
+  return null
 }
 
 export type ManagedOutcome = 'starting' | 'handed_off' | 'completed' | 'failed' | 'interrupted'
@@ -57,7 +78,7 @@ export interface ManagedBinding extends ManagedConfig {
 
 export interface ManagedState {
   binding: ManagedBinding | null
-  models: { provider: CliProvider; id: string; label: string }[]
+  models: ManagedModel[]
   nextAt: number | null
   timeZone: string
   runId: string | null

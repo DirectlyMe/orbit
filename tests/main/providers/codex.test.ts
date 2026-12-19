@@ -727,6 +727,23 @@ describe('CodexAdapter', () => {
     expect(server().sent('turn/start').map((m) => (m['params'] as Json)['model'])).toEqual([undefined, undefined])
   })
 
+  it('withholds a guarded turn if its captured effort changes before the write', async () => {
+    const { adapter, server, types, waitFor } = setup('simple')
+    await adapter.start(cfg({ effort: 'high' }), msg('first'))
+    await waitFor(() => types().includes('turn.completed'))
+    server().handlers.set('thread/settings/update', () => ({}))
+    await adapter.setEffort('run-1', 'low')
+    const call = adapter.call.bind(adapter)
+    vi.spyOn(adapter, 'call').mockImplementation(async (method, params, beforeRequest) => {
+      if (method === 'turn/start') await adapter.setEffort('run-1', 'high')
+      return call(method, params, beforeRequest)
+    })
+    const beforeWrite = vi.fn()
+    await expect(adapter.send('run-1', { ...msg('scheduled'), beforeWrite })).rejects.toThrow('reasoning effort changed')
+    expect(beforeWrite).not.toHaveBeenCalled()
+    expect(server().sent('turn/start')).toHaveLength(1)
+  })
+
   it('an effort the thread refuses rejects, and the session keeps its own', async () => {
     const { adapter, server, types, waitFor } = setup('simple')
     await adapter.start(cfg({ effort: 'medium' }), msg('first'))

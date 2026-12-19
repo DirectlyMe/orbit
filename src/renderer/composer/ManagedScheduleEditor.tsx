@@ -1,12 +1,12 @@
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
 import { ArrowUpRight, FolderOpen } from 'lucide-react'
 import { useState } from 'react'
-import { type ManagedBridge, type ManagedConfig, type ManagedDraft, type ManagedProject, type ManagedState } from '../../shared/managedRuns'
+import { managedModelError, type ManagedBridge, type ManagedConfig, type ManagedDraft, type ManagedProject, type ManagedState } from '../../shared/managedRuns'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import { folderName } from '../board/folders'
 import type { useAction } from '../state/useAction'
 import { ManagedRunHistory } from '../agents/ManagedRunHistory'
-import { ManagedDays, ManagedRepeat } from '../agents/ManagedScheduleFields'
+import { MANAGED_SESSION_CHANGE, ManagedDays, ManagedEffort, ManagedRepeat } from '../agents/ManagedScheduleFields'
 import { ManagedInstructions, ManagedScheduleReview } from './ManagedScheduleReview'
 import styles from './ManagedScheduleCard.module.css'
 
@@ -26,15 +26,17 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
   const saved = state.binding
   const token = saved?.token ?? null
   const savedModel = saved ? modelKey({ provider: saved.provider, id: saved.model }) : ''
+  const savedEffort = saved?.effort ?? null
   const [form, setForm] = useState(() => ({
-    token, folder: saved?.folder ?? '', model: savedModel, time: saved?.time ?? '', cadence: saved?.cadence ?? 'daily', days: saved?.days ?? [],
+    token, folder: saved?.folder ?? '', model: savedModel, effort: savedEffort,
+    time: saved?.time ?? '', cadence: saved?.cadence ?? 'daily', days: saved?.days ?? [],
   }))
   const [review, setReview] = useState<{ config: ManagedConfig; project: ManagedProject } | null>(null)
   const [reset, setReset] = useState(false)
   const stale = token !== form.token
   const custom = form.cadence === 'custom'
-  const dirty = form.folder !== (saved?.folder ?? '') || form.model !== savedModel ||
-    form.time !== (saved?.time ?? '') || form.cadence !== (saved?.cadence ?? 'daily') ||
+  const newSession = form.folder !== (saved?.folder ?? '') || form.model !== savedModel || form.effort !== savedEffort
+  const dirty = newSession || form.time !== (saved?.time ?? '') || form.cadence !== (saved?.cadence ?? 'daily') ||
     (custom && form.days.join() !== saved?.days?.join())
   const selected = state.models.find((m) => modelKey(m) === form.model)
   const options = [{ value: '', label: 'Choose a model' }, ...state.models.map((m) => ({
@@ -42,7 +44,8 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
   }))]
   if (saved && form.model === savedModel && !selected)
     options.push({ value: savedModel, label: `${PROVIDER_NAME[saved.provider]} · ${saved.model} (unavailable)` })
-  const error = readError ?? action.error ?? (stale ? 'Run settings changed. Close and reopen to use the latest settings.' : null)
+  const modelError = form.model ? managedModelError(selected, form.effort) : null
+  const error = readError ?? action.error ?? (stale ? 'Run settings changed. Close and reopen to use the latest settings.' : modelError)
   const unavailable = !!readError || stale || action.busy
   const apply = (work: () => Promise<void>) => void action.run(async () => {
     await work()
@@ -57,7 +60,7 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
       {error && <Text variant="body-sm" tone="system-destructive" role="alert">{error}</Text>}
       <div className={styles.footer}>
         <Button hierarchy="ghost" disabled={action.busy} onClick={() => setReview(null)} autoFocus>Back to editing</Button>
-        <Button hierarchy="primary" disabled={unavailable} onClick={() => apply(() => api.configure(draft, token, review.config, review.project))}>
+        <Button hierarchy="primary" disabled={unavailable || !!modelError} onClick={() => apply(() => api.configure(draft, token, review.config, review.project))}>
           Approve revision {draft.revision}
         </Button>
       </div>
@@ -99,8 +102,15 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
           <Text variant="body-emphasis-sm" as="span">Model</Text>
           <DropdownSelect name="Model" options={options} hierarchy="secondary" value={form.model}
             disabled={unavailable || !state.models.length}
-            onValueChange={(model) => setForm((prev) => ({ ...prev, model }))} />
+            onValueChange={(model) => setForm((prev) => model === prev.model ? prev : { ...prev, model, effort: null })} />
         </div>
+        {selected && (selected.efforts.length > 0 || form.effort !== null) && (
+          <div className={styles.field}>
+            <Text variant="body-emphasis-sm" as="span">Reasoning effort</Text>
+            <ManagedEffort model={selected} effort={form.effort} disabled={unavailable}
+              onChange={(effort) => setForm((prev) => ({ ...prev, effort }))} />
+          </div>
+        )}
         <div className={styles.repeat}>
           <div className={styles.field}>
             <Text variant="body-emphasis-sm" as="span">Repeat</Text>
@@ -131,21 +141,20 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
         </section>
       )}
       <ManagedRunHistory state={state} openRun={openRun} />
-      {dirty && state.runId && (form.model !== savedModel || form.folder !== saved?.folder) &&
-        <Text variant="body-sm" tone="secondary">Changing the folder or model starts a new session on the next run.</Text>}
+      {newSession && state.runId && <Text variant="body-sm" tone="secondary">{MANAGED_SESSION_CHANGE}</Text>}
       {(error ?? state.error) && <Text variant="body-sm" tone="system-destructive" role="alert">{error ?? state.error}</Text>}
       <div className={styles.footer}>
         <Button hierarchy="ghost" disabled={action.busy} onClick={close}>{dirty ? 'Cancel' : 'Close'}</Button>
         {saved?.time && !dirty && (saved.enabled || saved.approved) &&
-          <Button hierarchy={saved.enabled ? 'secondary' : 'primary'} disabled={unavailable || (!saved.enabled && !selected)}
+          <Button hierarchy={saved.enabled ? 'secondary' : 'primary'} disabled={unavailable || (!saved.enabled && (!selected || !!modelError))}
             onClick={() => apply(() => api.schedule(draft, saved.token, !saved.enabled))}>
             {saved.enabled ? 'Pause schedule' : 'Enable schedule'}
           </Button>}
         {(!saved?.approved || dirty) && (
-          <Button hierarchy="primary" disabled={unavailable || !selected || !form.folder || (custom && !form.days.length)}
+          <Button hierarchy="primary" disabled={unavailable || !selected || !!modelError || !form.folder || (custom && !form.days.length)}
             onClick={() => selected && void action.run(async () => {
               const config = {
-                folder: form.folder, provider: selected.provider, model: selected.id,
+                folder: form.folder, provider: selected.provider, model: selected.id, effort: form.effort,
                 time: form.time || null, cadence: form.cadence, ...(custom && { days: form.days }),
               }
               const project = await api.reviewFolder(config.folder)

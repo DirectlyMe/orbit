@@ -40,6 +40,7 @@ const { FakeAdapter } = await import('../../src/main/providers/fake')
 const { WriterHeldError } = await import('../../src/main/providers/types')
 const { getRun, listEventsForRun } = await import('../../src/main/store/runs')
 const { ShellRuns } = await import('../../src/main/shell')
+const { UPDATE_STATUS_TOOL } = await import('../../src/main/sessionTools/mcp')
 const { stoppableByKey } = await import('../../src/main/serial')
 const { commandCall } = await import('../../src/shared/commands')
 const { DEFAULT_MODEL } = await import('../../src/shared/models')
@@ -100,6 +101,27 @@ describe('registerIpc before the launch check finishes', () => {
     )
     return seen
   }
+
+  it('waits for launch before reading Orbit update status from the bound connector', async () => {
+    const { createRun } = await import('../../src/main/store/runs')
+    const { TurnWaits } = await import('../../src/main/sessionTools/waits')
+    const run = createRun(db, { instruction: 'Read the running version', provider: 'codex', model: 'gpt-6.2-sol', effort: null, permissionProfile: 'auto', folder: '' })
+    const ready = deferred()
+    const load = vi.fn(async () => undefined)
+    let bound!: import('../../src/main/sessionTools/mcp').SessionToolHandlers
+    registerIpc(db, supervisor(), NO_JOBS, {
+      agents: AGENTS, ready: ready.promise,
+      sessionTools: {
+        server: { bind: (tools) => { bound = tools } }, waits: new TurnWaits(db, () => false),
+        updates: { runningVersion: '1.2.3', load },
+      },
+    })
+    const status = bound.update!(run.id, UPDATE_STATUS_TOOL, {})
+    expect(load).not.toHaveBeenCalled()
+    ready.resolve()
+    expect(JSON.parse(await status)).toMatchObject({ runningVersion: '1.2.3', supported: false })
+    expect(load).toHaveBeenCalledOnce()
+  })
 
   it('saves from a known session and exports only the reviewed definition, even with housekeeping off', async () => {
     const { dialog } = await import('electron')

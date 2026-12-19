@@ -43,6 +43,14 @@ Use **Approve?** on a card in **Needs you** to approve a pending request. Open t
 
 The bell lists session alerts, available updates and release notes newest first. The menu bar icon opens waiting sessions and recent alerts while the Orbit window is closed. Orbit posts desktop notifications when a session needs you or an update is ready, subject to your macOS notification settings. Opening a session or marking it done clears its existing alerts.
 
+In the Mac app, ask a session to check for Orbit updates. Orbit downloads an available release in the background. Once it’s ready, ask to restart when idle and confirm the version in Orbit. Orbit waits for active work to finish and for open terminals in Orbit to exit. Switching back to Orbit while it waits cancels the pending restart. After Orbit reopens, ask which version is running to verify the update.
+
+## Choose a managed agent’s reasoning effort
+
+Open a plan in **Agents › Orbit Managed** or choose **Edit schedule** in its conversation. Pick a model, then choose **Reasoning effort** if the model supports it. **Provider default** leaves the choice to the provider. To use High from the first run, select **High** before approving the settings.
+
+Changing the model or effort starts a new session on the next run. Review the settings and enable the schedule after approval. Scheduled runs follow the Mac’s local time. If Orbit was closed, it can catch up once later that same day.
+
 ## Delegate and finish a session
 
 Use **Settings › Delegation** to choose a default and allow individual models to lead, execute or review. The prompt box's **Delegation** menu lets you override the mode for an eligible session.

@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmS
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sessionLink } from '../../../src/shared/orbitLinks'
 import { macOSBlocks } from '../../../src/main/folderGrant'
 import { runRows } from '../../../src/main/outside/file'
@@ -11,9 +11,9 @@ import { dbPath } from '../../../src/main/paths'
 import { FakeAdapter } from '../../../src/main/providers/fake'
 import { assertCommandsOnPath } from '../../../src/main/providers/common'
 import { type SessionsDeps, startSession } from '../../../src/main/sessions'
-import { listSideSessions, MAX_LIVE_SIDE_SESSIONS, REPLY_CHARS, liveUnder, sessionCostText, sessionToolHandlers, topOf } from '../../../src/main/sessionTools/tools'
+import { listSideSessions, MAX_LIVE_SIDE_SESSIONS, REPLY_CHARS, liveUnder, orbitUpdateHandler, sessionCostText, sessionToolHandlers, topOf } from '../../../src/main/sessionTools/tools'
 import { TurnWaits } from '../../../src/main/sessionTools/waits'
-import { NOTICE_BODY_CHARS, NOTICE_TITLE_CHARS } from '../../../src/main/sessionTools/mcp'
+import { NOTICE_BODY_CHARS, NOTICE_TITLE_CHARS, UPDATE_CHECK_TOOL, UPDATE_RESTART_TOOL, UPDATE_STATUS_TOOL } from '../../../src/main/sessionTools/mcp'
 import type { NoticeOutcome, SessionNotice, ShowNotice } from '../../../src/main/notices'
 import { scanSessionUsage } from '../../../src/main/cost/scan'
 import { NO_TOKENS } from '../../../src/main/cost/types'
@@ -812,6 +812,61 @@ describe('notify', () => {
     const run = await session()
     const refuse = () => Promise.reject(new Error('macOS did not show the notification'))
     await expect(notifier('shown', refuse).notify(run.id, { title: 'x' })).rejects.toThrow('macOS did not show the notification')
+  })
+})
+
+describe('Orbit update tools', () => {
+  it('reports the actual running and download versions and checks only the configured updater', async () => {
+    const run = await session()
+    const state = { ready: '1.2.4', downloading: null as string | null, failed: null }
+    const checkNow = vi.fn(async () => {
+      state.downloading = '1.2.5'
+      return state
+    })
+    const update = orbitUpdateHandler(db, {
+      runningVersion: '1.2.3',
+      load: async () => ({ state: () => state, stagedVersion: '1.2.4', restartRequestedVersion: null, checkNow, requestRestart: async () => false }),
+    })
+    expect(JSON.parse(await update(run.id, UPDATE_STATUS_TOOL, {}))).toEqual({
+      runningVersion: '1.2.3', supported: true, stagedVersion: '1.2.4', downloadingVersion: null, downloadError: null, restartRequestedVersion: null,
+    })
+    expect(checkNow).not.toHaveBeenCalled()
+    await expect(update(run.id, UPDATE_CHECK_TOOL, { url: 'https://example.invalid/update.zip' })).rejects.toThrow('takes no arguments')
+    expect(checkNow).not.toHaveBeenCalled()
+    expect(JSON.parse(await update(run.id, UPDATE_CHECK_TOOL, {}))).toMatchObject({ downloadingVersion: '1.2.5' })
+    expect(checkNow).toHaveBeenCalledOnce()
+    checkNow.mockRejectedValueOnce(new Error('offline'))
+    await expect(update(run.id, UPDATE_CHECK_TOOL, {})).rejects.toThrow('offline')
+  })
+
+  it('reports the running version on a build without updates and refuses mutations', async () => {
+    const run = await session()
+    const update = orbitUpdateHandler(db, { runningVersion: '1.2.3-dev', load: async () => undefined })
+    expect(JSON.parse(await update(run.id, UPDATE_STATUS_TOOL, {}))).toMatchObject({ runningVersion: '1.2.3-dev', supported: false, stagedVersion: null })
+    await expect(update(run.id, UPDATE_CHECK_TOOL, {})).rejects.toThrow('unavailable')
+    await expect(update(run.id, UPDATE_RESTART_TOOL, { version: '1.2.4' })).rejects.toThrow('unavailable')
+  })
+
+  it('forwards only an exact restart request from an active top-level session', async () => {
+    const parent = await session()
+    await start(parent.id, { prompt: 'Check progress' })
+    const child = newestRun()
+    const requestRestart = vi.fn(async () => true)
+    const update = orbitUpdateHandler(db, {
+      runningVersion: '1.2.3',
+      load: async () => ({ state: () => ({ ready: '1.2.4', downloading: null, failed: null }), stagedVersion: '1.2.4',
+        restartRequestedVersion: null, checkNow: async () => { throw new Error('unexpected check') }, requestRestart }),
+    })
+    const args = { version: '1.2.4' }
+    await expect(update(child.id, UPDATE_RESTART_TOOL, args)).rejects.toThrow('top-level session')
+    await expect(update(parent.id, UPDATE_RESTART_TOOL, { ...args, force: true })).rejects.toThrow('Pass only the exact staged version')
+    await expect(update('missing', UPDATE_RESTART_TOOL, args)).rejects.toThrow('Unknown session')
+    expect(requestRestart).not.toHaveBeenCalled()
+    const signal = new AbortController().signal
+    await expect(update(parent.id, UPDATE_RESTART_TOOL, args, signal)).resolves.toContain('check the running version')
+    expect(requestRestart).toHaveBeenCalledWith('1.2.4', signal)
+    setStatus(parent.id, 'completed')
+    await expect(update(parent.id, UPDATE_RESTART_TOOL, args)).rejects.toThrow('active session turn')
   })
 })
 

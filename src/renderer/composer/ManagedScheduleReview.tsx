@@ -1,8 +1,8 @@
 import { Text } from '@orbit/design-system'
-import { modelLabel } from '../../shared/models'
+import { effortLabel, modelLabel } from '../../shared/models'
 import type { ManagedConfig, ManagedDraft } from '../../shared/managedRuns'
 import { PROVIDER_NAME } from '../../shared/providerNames'
-import { managedDaysLabel } from '../agents/ManagedScheduleFields'
+import { MANAGED_DEFAULT_EFFORT, managedDaysLabel } from '../agents/ManagedScheduleFields'
 import { folderName } from '../board/folders'
 import styles from './ManagedScheduleCard.module.css'
 
@@ -43,6 +43,7 @@ export function ManagedScheduleReview({ draft, config, timeZone, showAgent = tru
         <dt>Model</dt><dd>{PROVIDER_NAME[config.provider]} · {model}
           {model !== config.model && <code className={styles.exact}>{config.model}</code>}
         </dd>
+        <dt>Reasoning effort</dt><dd>{config.effort == null ? MANAGED_DEFAULT_EFFORT : effortLabel(config.effort)}</dd>
         <dt>Project folder</dt><dd>{folderName(config.folder)}<span className={styles.exact}>{config.folder}</span></dd>
         <dt>Permissions</dt><dd>Auto</dd>
       </dl>

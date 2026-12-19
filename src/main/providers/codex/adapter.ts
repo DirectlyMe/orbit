@@ -9,7 +9,7 @@ import { isFile, textWithoutFileLines, withFileLines, type UserMessage } from '.
 import { CODEX_COMMANDS, type ReportedCommand, type SlashCall } from '../../../shared/commands'
 import { assertCommandsOnPath, collectStderr, EventHub, STDERR_TAIL, withStderr } from '../common'
 import type { ChildLike } from '../common'
-import { assertNotStopped, CODEX_DISPOSE_MARGIN_MS, CODEX_DISPOSE_MS, HISTORY_READ_TIMEOUT_MS, QUIT_MS, RequestChangedError, RequestGoneError, skillsFolder, StoppedBeforeSendError, WRITER_HELD_RE, WriterHeldError } from '../types'
+import { assertNotStopped, CODEX_DISPOSE_MARGIN_MS, CODEX_DISPOSE_MS, DeliveryCancelledError, HISTORY_READ_TIMEOUT_MS, QUIT_MS, RequestChangedError, RequestGoneError, skillsFolder, StoppedBeforeSendError, WRITER_HELD_RE, WriterHeldError } from '../types'
 import type { InjectSkills, NormalizedEvent, ProviderAdapter, ProviderHistory, ProviderHistoryTurn, ReattachResult, RequestAnswer, RunConfig, StopOutcome, StoredTurn, TerminalLaunch } from '../types'
 import { assertCodexBin, codexBinPath } from './binary'
 import { JsonRpcClient, JsonRpcError } from '../jsonrpc'
@@ -2559,7 +2559,14 @@ export class CodexAdapter implements ProviderAdapter {
     session.starting++
     let turn: TurnStartResponse['turn']
     try {
-      ;({ turn } = await this.sendPrompt<TurnStartResponse>(session, 'turn/start', params, beforeWrite, requestId))
+      // A pending settings change can roll back while call() connects. Compare the actual request before
+      // the delivery guard records dispatch, even if the stored settings have already returned to the approved ones.
+      const guard = beforeWrite && (() => {
+        if (session.model !== model || session.effort !== effort)
+          throw new DeliveryCancelledError('The model or reasoning effort changed while preparing this turn.')
+        beforeWrite()
+      })
+      ;({ turn } = await this.sendPrompt<TurnStartResponse>(session, 'turn/start', params, guard, requestId))
     } catch (err) {
       // Not sent: the thread keeps its tier, and the change waits for the next turn. Its roots may have landed (a
       // turn/start that timed out), so they are named again whatever the run's list is by then.

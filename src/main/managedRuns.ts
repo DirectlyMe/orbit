@@ -5,8 +5,8 @@ import { AGENT_DEFAULT_KEY, AGENT_PREFERRED_KEY, parseAgentDefault } from '../sh
 import { todayLocal } from '../shared/dates'
 import { errorMessage } from '../shared/errors'
 import { isRecord } from '../shared/guards'
-import { managedTiming, type ManagedBinding, type ManagedConfig, type ManagedProject, type ManagedState } from '../shared/managedRuns'
-import { effectiveModelVisibility, listedModels, MODELS_SHOWN_KEY, parseShown } from '../shared/models'
+import { managedEffort, managedModelError, managedTiming, type ManagedBinding, type ManagedConfig, type ManagedProject, type ManagedState } from '../shared/managedRuns'
+import { effectiveModelVisibility, effortsFor, listedModels, MODELS_SHOWN_KEY, parseShown } from '../shared/models'
 import { isObserved } from '../shared/outside'
 import type { AgentDraft, AgentPlan, DraftList, Revision } from '../shared/portableAgents'
 import { runHeader } from '../shared/runs'
@@ -56,7 +56,8 @@ function configOf(raw: unknown): ManagedConfig {
   if (!isRecord(raw) || typeof raw.folder !== 'string' || !isAbsolute(raw.folder) || raw.folder.includes('\0') ||
       !isCliProvider(raw.provider) || typeof raw.model !== 'string' || !raw.model)
     throw new Error('Choose a project folder and an available model.')
-  return { folder: raw.folder, provider: raw.provider, model: raw.model, ...managedTiming(raw) }
+  const effort = managedEffort(raw.effort)
+  return { folder: raw.folder, provider: raw.provider, model: raw.model, ...(effort !== undefined && { effort }), ...managedTiming(raw) }
 }
 
 function decode(raw: string): LocalRun {
@@ -106,6 +107,11 @@ export class ManagedRuns {
   private timer: ReturnType<typeof setInterval> | undefined
   private stopped = false
 
+  /** A scheduled date can already be claimed before its session has a turn to count. */
+  get busy(): boolean {
+    return this.preparing.size > 0
+  }
+
   constructor(
     private readonly agents: PortableAgents,
     private readonly sessions: SessionsDeps,
@@ -133,7 +139,7 @@ export class ManagedRuns {
     const geminiDefault = getSetting(db, AGENT_PREFERRED_KEY) === 'gemini' ? parseAgentDefault(getSetting(db, AGENT_DEFAULT_KEY))?.model : undefined
     const shown = effectiveModelVisibility(parseShown(getSetting(db, MODELS_SHOWN_KEY)), !available('claude'), !available('gemini'), geminiDefault)
     return CLI_PROVIDERS.filter(available).flatMap((provider) =>
-      listedModels(provider, shown).filter((model) => !model.route).map(({ id, label }) => ({ provider, id, label })),
+      listedModels(provider, shown).filter((model) => !model.route).map(({ id, label }) => ({ provider, id, label, efforts: effortsFor(id, provider) })),
     )
   }
 
@@ -195,9 +201,9 @@ export class ManagedRuns {
     return { binding, plan }
   }
 
-  private checkModel(config: ManagedConfig) {
-    if (!this.models().some((m) => m.provider === config.provider && m.id === config.model))
-      throw new Error('The selected provider or model is unavailable. Review run settings.')
+  private checkModel(config: ManagedConfig, models = this.models()) {
+    const error = managedModelError(models.find((m) => m.provider === config.provider && m.id === config.model), config.effort)
+    if (error) throw new Error(error)
   }
 
   private target(binding: LocalRun) {
@@ -213,8 +219,10 @@ export class ManagedRuns {
     return run
   }
 
-  private checkSessionSettings(run: Run, binding: LocalRun) {
-    if (run.origin !== 'orbit' || run.provider !== binding.provider || run.model !== binding.model || run.folder !== binding.folder)
+  // Schedules without a named effort can keep a level the user picked in the existing session.
+  private checkSessionSettings(run: Run, binding: LocalRun, expectedEffort: ManagedConfig['effort'] = binding.effort ?? undefined) {
+    if (run.origin !== 'orbit' || run.provider !== binding.provider || run.model !== binding.model || run.folder !== binding.folder ||
+        (expectedEffort !== undefined && run.effort !== expectedEffort))
       throw new Error('The managed session settings changed. Open it or choose a new session.')
     if (run.permissionProfile !== 'auto' || run.extraFolders.length || run.extraFoldersError)
       throw new Error('The managed session has unexpected permissions or folders. Restore its settings or choose a new session.')
@@ -230,7 +238,7 @@ export class ManagedRuns {
     if (expectedProject && (project.folder !== expectedProject.folder || project.folderId !== expectedProject.folderId))
       throw new Error('The project folder changed. Review it again.')
     const sameSession = prior?.folder === project.folder && prior.folderId === project.folderId &&
-      prior.provider === config.provider && prior.model === config.model
+      prior.provider === config.provider && prior.model === config.model && (prior.effort ?? null) === (config.effort ?? null)
     if (!sameSession) this.assertIdle(ref.id, prior?.runId)
     this.write(ref.id, {
       ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt: null,
@@ -334,8 +342,8 @@ export class ManagedRuns {
         result.nextAt = this.dueDay(b, due, now) ? due : nextWorkdayStart(schedule, Math.max(now, afterClaim))
       }
       if (!preparing && !folderError) {
+        this.checkModel(b, models)
         this.target(b)
-        this.checkModel(b)
         result.canRun = !working
       }
       return result
@@ -460,7 +468,7 @@ export class ManagedRuns {
           if (!current || current.nativeRef !== run.nativeRef) throw new Error('The managed session changed during handoff.')
           if (dispatch && this.sideSessionsWorking(current)) throw new Error('A managed side session is working. Open the parent and wait for it to finish.')
         }
-        guard.beforeResume = verify
+        guard.beforeResume = guard
         guard.existingSessionOnly = true
         guard.requiresFreshInputs = true
         guard.onDispatch = onDispatch
@@ -472,7 +480,7 @@ export class ManagedRuns {
             if (first) {
               const created = getRun(this.sessions.db, first.runId)
               if (!created) throw new Error('The managed session was removed during handoff.')
-              this.checkSessionSettings(created, binding)
+              this.checkSessionSettings(created, binding, binding.effort ?? null)
               if (dispatch) first.delivery = 'started'
             }
           } catch (err) {
@@ -485,7 +493,8 @@ export class ManagedRuns {
         guard.requiresFreshInputs = true
         guard.onDispatch = onDispatch
         await startSession(this.sessions, {
-          provider: binding.provider, model: binding.model, folder: binding.folder, fast: false, permissionProfile: 'auto', text,
+          provider: binding.provider, model: binding.model, effort: binding.effort ?? null,
+          folder: binding.folder, fast: false, permissionProfile: 'auto', text,
         }, undefined, (created) => {
           first = { runId: created.id, delivery: 'pending' }
           this.write(ref.id, { ...attempt, runId: created.id })

@@ -4,8 +4,8 @@ import { sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isUuid } from '../../shared/guards'
 import {
-  managedTiming, MANAGED_ACTIONS, type ManagedAction, type ManagedConfig, type ManagedConversation,
-  type ManagedDraft, type ManagedRequest,
+  managedEffort, managedModelError, managedTiming, MANAGED_ACTIONS, type ManagedAction, type ManagedConfig, type ManagedConversation,
+  type ManagedDraft, type ManagedModel, type ManagedRequest,
 } from '../../shared/managedRuns'
 import type { AgentDraft, Revision } from '../../shared/portableAgents'
 import { isCliProvider } from '../../shared/types'
@@ -128,7 +128,7 @@ export class ManagedAgentConversation {
       only(args, [])
       return JSON.stringify(this.drafts(runId, project).map(({ id, revision, definition }) => ({ id, revision, name: definition.name })))
     }
-    if (tool === 'request') only(args, ['id', 'revision', 'bindingVersion', 'action', 'provider', 'model', 'time', 'cadence', 'days'])
+    if (tool === 'request') only(args, ['id', 'revision', 'bindingVersion', 'action', 'provider', 'model', 'effort', 'time', 'cadence', 'days'])
     else only(args, ['id', 'revision'])
     if (!isUuid(args.id) || typeof args.revision !== 'number' || !Number.isSafeInteger(args.revision) || args.revision < 1)
       throw new Error('List managed agents and use a current agent ID and revision.')
@@ -173,17 +173,22 @@ export class ManagedAgentConversation {
 
   private requestConfig(
     action: ManagedAction, args: Record<string, unknown>, project: Project, binding: ManagedConfig | null,
-    models: ReturnType<ManagedRuns['state']>['models'],
+    models: readonly ManagedModel[],
   ): ManagedConfig {
     if (action === 'configure') {
       const model = models.find((m) => m.provider === args.provider && m.id === args.model)
       if (!model) throw new Error('Choose an available provider and model.')
-      return { folder: project.folder, provider: model.provider, model: model.id, ...managedTiming(args) }
+      // An older caller can edit timing alone. Explicit null requests the provider default.
+      const savedEffort = binding?.provider === model.provider && binding.model === model.id ? binding.effort : undefined
+      const effort = args.effort === undefined ? savedEffort : managedEffort(args.effort)
+      const error = managedModelError(model, effort)
+      if (error) throw new Error(error)
+      return { folder: project.folder, provider: model.provider, model: model.id, effort, ...managedTiming(args) }
     }
     only(args, ['id', 'revision', 'bindingVersion', 'action'])
     if (!binding) throw new Error('Configure this agent in Orbit first.')
-    const { folder, provider, model, time, cadence, days } = binding
-    return { folder, provider, model, time, cadence, ...(days && { days }) }
+    const { folder, provider, model, effort, time, cadence, days } = binding
+    return { folder, provider, model, effort, time, cadence, ...(days && { days }) }
   }
 
   async answer(runId: string, requestId: string, accept: boolean) {

@@ -854,6 +854,11 @@ export class RunSupervisor {
     if (this.quitting) throw new Error(QUITTING)
   }
 
+  private assertSendOpen(signal: AbortSignal): void {
+    this.assertOpen()
+    if (signal.aborted) throw new StopUnderWayError()
+  }
+
   /**
    * What became of the run's last turn, per its provider record. A run with no session id has no record. A read
    * that fails or times out is interrupted, and only a definitive read (a record, or definitely none) is a check.
@@ -1325,17 +1330,6 @@ export class RunSupervisor {
     // Refused before anything else happens, what waits included.
     const target = this.requireRun(runId)
     this.checkMessage(target.provider, message)
-    // What waited for it on its unread record goes by the restart rule first, read or not: his message ends the turn
-    // the record knows.
-    if (this.unread.has(runId)) {
-      // Not before provider detection finished: what waits must not go to a provider it will find missing.
-      await this.opts.providersKnown?.catch(() => {})
-      await this.reread(runId)
-      this.resumeOne(runId)
-      // A Stop or quit begun meanwhile refuses it, as one begun before.
-      this.assertOpen()
-      this.outbox.assertOpen(runId)
-    }
     const { command } = message
     // Refused now, visibly, even when it would only queue behind a turn or command (released, it is checked again). On
     // its way from here, so a Stop begun during the check, even one done by its end, refuses it; checked in send order,
@@ -1343,9 +1337,17 @@ export class RunSupervisor {
     const handle = this.outbox.sendSignal(runId)
     let run: Run
     try {
+      // What waited for it on its unread record goes by the restart rule first, read or not: his message ends the turn
+      // the record knows. Count this send while it waits for detection and the read, too.
+      if (this.unread.has(runId)) {
+        await this.opts.providersKnown?.catch(() => {})
+        this.assertSendOpen(handle.signal)
+        await this.reread(runId)
+        this.assertSendOpen(handle.signal)
+        this.resumeOne(runId)
+      }
       await this.folderChecks(runId, () => this.assertExtraFolders(this.requireRun(runId)))
-      this.assertOpen()
-      if (handle.signal.aborted) throw new StopUnderWayError()
+      this.assertSendOpen(handle.signal)
       run = this.requireRun(runId)
       if (beforeDelivery) {
         if (command || isActive(run.status) || this.outbox.list(runId).length) throw new Error('A delegated correction cannot be queued. Wait for the worker to finish.')
@@ -1424,6 +1426,11 @@ export class RunSupervisor {
       if (run) n += this.outbox.list(runId).filter((e) => unrecorded(e) || this.adapters[run.provider].reattach).length
     }
     return n
+  }
+
+  /** Keep a connector restart from cutting off work between turns, including cancellation of a scheduled loop. */
+  get hasPendingOperations(): boolean {
+    return this.outbox.hasPendingOperations
   }
 
   /**
@@ -1506,32 +1513,31 @@ export class RunSupervisor {
         setRunFast(this.db, runId, takenOver.run.fast, takenOver.run.fastKnown)
       })
     }
+    let unsent: UserEvent[] | null
     try {
       this.assertResumable(run)
       await this.takeBack(run, true)
       // A quit that began while the check ran refuses the send, as one before it would have; so does a Stop. One released
       // from behind a command is the Stop's to drop with the rest, in order, once it resolves (sendEntry).
-      this.assertOpen()
-      if (signal.aborted) throw new StopUnderWayError()
+      this.assertSendOpen(signal)
       beforeDelivery?.()
+      // Taking the run back can replay a turn end. Read it again before checking for a never-created conversation.
+      run = this.requireRun(runId)
+      unsent = await this.neverStarted(run)
+      // A null result resumes the existing session, so it needs the same quit and Stop checks as a fresh start.
+      this.assertSendOpen(signal)
+      if (unsent) {
+        if (beforeDelivery?.existingSessionOnly) throw new Error('This session never started.')
+        // A command must lead its message, so it cannot carry the text that never arrived.
+        if (message.command && unsent.some((m) => !m.command)) throw new Error(NEVER_STARTED_COMMAND)
+        beforeDelivery?.()
+      }
     } catch (err) {
       undoTakeover()
       this.broadcast()
       throw err
     }
-    // A check that took the run back may have moved it (a replayed turn end): what follows starts from now.
-    run = this.requireRun(runId)
-    // A Claude run whose conversation was never created (its start failed before Claude had the first message) has
-    // nothing to resume: it starts fresh, with what was sent to it that never arrived ahead of this message.
-    const unsent = await this.neverStarted(run)
     if (unsent) {
-      if (beforeDelivery?.existingSessionOnly) throw new Error('This session never started.')
-      // The check took a moment: a quit or Stop begun meanwhile refuses the send, as the checks above do.
-      this.assertOpen()
-      if (signal.aborted) throw new StopUnderWayError()
-      // A command must lead its message, so it cannot carry the text that never arrived; that goes first, on its own.
-      if (message.command && unsent.some((m) => !m.command)) throw new Error(NEVER_STARTED_COMMAND)
-      beforeDelivery?.()
       return this.startFresh(run, withUnsent(unsent, message), unsent[0]?.forkedFrom, entry, beforeDelivery && (() => beforeDelivery(true)))
     }
     const steer = isActive(run.status)

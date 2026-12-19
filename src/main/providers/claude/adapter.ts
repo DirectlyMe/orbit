@@ -38,7 +38,7 @@ import {
 import type { KeeperLaunch } from '../../keeper/mode'
 import type { KeeperExit, KeptLine } from '../../keeper/protocol'
 import { sleep, waitAtMost } from '../../timeout'
-import { assertNotStopped, CLAUDE_DISPOSE_MARGIN_MS, HISTORY_READ_TIMEOUT_MS, ProcessAwayError, processAwayMessage, QUIT_MS, RequestGoneError, skillsFolder, StoppedBeforeSendError } from '../types'
+import { assertNotStopped, CLAUDE_DISPOSE_MARGIN_MS, DeliveryCancelledError, HISTORY_READ_TIMEOUT_MS, ProcessAwayError, processAwayMessage, QUIT_MS, RequestGoneError, skillsFolder, StoppedBeforeSendError } from '../types'
 import type { AdapterHold, InjectSkills, NormalizedEvent, ProviderAdapter, ProviderHistory, ReattachResult, RequestAnswer, RunConfig, StopOutcome, TerminalLaunch } from '../types'
 import { buildClaudeArgs, buildStopLoopArgs, keptChildOf, type ClaudeLaunch } from './args'
 import { claudeProjectsDir, findTranscript, pendingClaudeJobs, readClaudeHistory } from './history'
@@ -586,8 +586,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     assertNotStopped(signal)
     // A child blind to the skills, kept for what holds it, takes the message without them: the run says why (M3, N4).
     const held = session.busy || session.dropping || proc.requests.size > 0 || proc.unstarted > 0
-    if (held && message.beforeWrite) throw new Error('The worker is still busy. Wait for it to finish.')
-    message.beforeWrite?.()
+    if (message.beforeWrite) {
+      if (held) throw new Error('The worker is still busy. Wait for it to finish.')
+      const pendingSettings = waitNotice(session, proc)
+      if (pendingSettings) throw new DeliveryCancelledError(pendingSettings)
+      message.beforeWrite()
+    }
     const wait = !proc.blind ? null : held ? 'turn' : session.jobsPending ? 'jobs' : 'quiet'
     for (const p of byPath) session.sentFiles.add(p)
     this.write(session, line)
@@ -630,8 +634,8 @@ export class ClaudeAdapter implements ProviderAdapter {
    * A child that must be relaunched (launchStale: another speed or effort than its session asks, or blind to the skills
    * folder), while nothing holds it (no turn, open request, message queued in its last turn, or background job), takes
    * the message in a new child: it is stopped now rather than after STALE_GRACE_MS, which is only for a message queued
-   * in its last turn. With a job still running, the message goes to the old child, and a speed or effort change says
-   * the wait (SPEED_WAITS).
+   * in its last turn. With a job still running, the old child stays and reports any pending launch settings. Only
+   * unguarded sends may use the old settings.
    */
   private async dropStaleIdle(session: Session): Promise<void> {
     const proc = session.proc
