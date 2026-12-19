@@ -344,12 +344,17 @@ const CHROME_FALLBACK =
   'If Chrome reports "The browser access host is unavailable", use native Computer Use in cua_repl with ' +
   'await cua.getApp("Google Chrome") and its window controls for permitted Chrome tasks. ' +
   'Keep the same site and permission limits. Never switch after a denial or when the user requires the extension. ' +
-  'Use a new window for new work and leave existing tabs alone.'
+  'Use a new window for new work and leave existing tabs alone. '
+
+// Shell checks can launch a separate app even when the browser integration is off.
+const CODEX_GUI_LAUNCH =
+  'For local Playwright checks, the macOS Codex shell sandbox can crash Chrome (even headless) and Electron at startup. ' +
+  'If a shell launch is necessary, request GUI launch permission before the first attempt where allowed. Respect any denial. '
 
 /** The `orbit` server of run `runId`: Orbit's session tools. */
-const sessionToolsSpec = (runId: string, tools: SessionToolHandlers, codexChrome: boolean): McpServerSpec => ({
+const sessionToolsSpec = (runId: string, tools: SessionToolHandlers, codexChrome?: boolean): McpServerSpec => ({
   name: SESSION_TOOLS_SERVER,
-  instructions: codexChrome ? CHROME_FALLBACK + ' ' + INSTRUCTIONS : INSTRUCTIONS,
+  instructions: (codexChrome ? CHROME_FALLBACK : '') + (codexChrome !== undefined ? CODEX_GUI_LAUNCH : '') + INSTRUCTIONS,
   tools: TOOLS,
   call(name, args, signal) {
     if (name === START_TOOL) return tools.start(runId, args, signal)
@@ -373,7 +378,7 @@ const sessionToolsSpec = (runId: string, tools: SessionToolHandlers, codexChrome
  * The answer to one MCP message from run `runId`'s CLI to its `orbit` server, or null for a notification (nothing is
  * sent back). A tool that fails answers with its reason as an error result the model reads, never a protocol error.
  */
-export function answerMcp(runId: string, message: unknown, tools: SessionToolHandlers, version: string, signal?: AbortSignal, calls?: ToolCalls, codexChrome = false): Promise<object | null> {
+export function answerMcp(runId: string, message: unknown, tools: SessionToolHandlers, version: string, signal?: AbortSignal, calls?: ToolCalls, codexChrome?: boolean): Promise<object | null> {
   return answerMcpWith(sessionToolsSpec(runId, tools, codexChrome), message, version, signal, calls)
 }
 

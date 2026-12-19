@@ -82,6 +82,9 @@ policy and Gitleaks rules still require maintainer review.
   tests, wait with `waitUntil` (tests/processes.ts), passing the process's exit when there is one, and set no per-test
   limit under the processes stage's 30 s (vitest.config.ts).
 - `pnpm build`, `pnpm dev` build and run the app.
+- On macOS the Codex shell sandbox can block LaunchServices and abort a new Electron or Chrome process at startup.
+  This includes Playwright, even headless Chrome. When a check needs a GUI launch, request the required permission
+  for that command before the first attempt if allowed. Respect a denial. Keep the temporary profiles described below.
 - `pnpm test:live`, `pnpm acceptance`, `pnpm bakeoff` hit real CLIs and are slow; run them when the change
   touches what they cover, not as a dev-loop gate.
 - A worktree `pnpm dev` on the real data root takes Orbit's single-instance lock, so while Chad's Orbit runs, check

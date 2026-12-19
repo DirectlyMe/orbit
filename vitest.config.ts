@@ -71,6 +71,8 @@ export default defineConfig({
     css: { include: [/tokens\.css/, /renderer\/theme\.css/] },
     // Each project names its own files: a project that extends the root adds to its include rather than replacing it.
     exclude: EXCLUDE,
+    pool: 'forks',
+    poolOptions: { forks: { execArgv: [`--require=${resolve(__dirname, 'tests/fixtures/vitestWorkerLifetime.cjs')}`] } },
     // A quarter of the cores: each real-process test's worker starts children that need CPU of their own. Measured
     // 2026-12-03 on 14 cores: one worker per core failed 40 of these on time limits, half the cores 40, four workers 4
     // (the keeper races since fixed), and four took no longer in all (198 s against 195 s).

@@ -62,7 +62,7 @@ export interface McpStdioServer {
 export function sessionToolsServer(runId: string, provider: CliProvider, chrome?: boolean): McpStdioServer {
   if (!isRunId(runId)) throw new Error(`Run id ${JSON.stringify(runId)} is not one the session tools take`)
   const args = [sessionToolsRelayPath(), sessionToolsSocketPath(), runId, String(relayWaitS(provider))]
-  if (provider === 'codex' && chrome === true) args.push('codex-chrome')
+  if (provider === 'codex') args.push(chrome ? 'codex-chrome' : 'codex')
   return { command: '/usr/bin/perl', args }
 }
 
