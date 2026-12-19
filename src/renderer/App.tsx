@@ -56,7 +56,6 @@ import type { Draft } from './composer/drafts'
 import { familyPanelProps } from './thread/FamilyTabs'
 import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
-import { useThreadNavigation } from './thread/useThreadNavigation'
 import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
@@ -305,9 +304,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // The open session's title for the top strip, as its tab names it: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
-  // An outside session can still be open after its run takes over its board row and card key.
-  const viewedCardKey = viewedRow?.cardKey ?? (viewedId ? orbit.outside.find((r) => r.id === viewedId)?.cardKey : null) ?? null
-  const threadNavigation = useThreadNavigation(view, viewedCardKey, families, orbit.boardLayout, now, viewRow)
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
   // What the open session's side sessions cost, which its composer adds to its own as its card does.
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
@@ -710,7 +706,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             sessionRef={view.ref}
                             visit={orbit.currentVisit}
                             opened={orbit.opened}
-                            navigation={threadNavigation}
                             drafts={threadDrafts}
                             sideCosts={sideCosts}
                             shift={{

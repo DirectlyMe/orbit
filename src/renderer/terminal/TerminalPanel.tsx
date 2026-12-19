@@ -22,7 +22,6 @@ const savedHeight = (): number => {
 }
 
 export interface TerminalPanelProps {
-  className?: string
   bridge: OrbitBridge
   sessionRef: SessionRef
   /** The session's key as main's terminal events name it (terminalKey). */
@@ -49,7 +48,7 @@ function loadContent(): Promise<PanelContent> {
 }
 
 /** Reserves the terminal's space while its screen and keyboard code load on first open. */
-export function TerminalPanel({ className = '', onHide, ...props }: TerminalPanelProps) {
+export function TerminalPanel({ onHide, ...props }: TerminalPanelProps) {
   const { agent, attach, terminalKey } = props
   // A run that gains an agent during the import keeps the shell it opened with.
   const [chosen, setChosen] = useState<TerminalKind>(() => {
@@ -130,7 +129,7 @@ export function TerminalPanel({ className = '', onHide, ...props }: TerminalPane
   )
 
   return (
-    <section ref={panel} className={`${styles.panel} ${className}`} style={{ height: shownHeight }} aria-label="Terminal">
+    <section ref={panel} className={styles.panel} style={{ height: shownHeight }} aria-label="Terminal">
       <div className={styles.handle} role="separator" aria-orientation="horizontal" aria-label="Resize terminal" onPointerDown={drag} />
       {Content ? (
         <Content {...props} kind={kind} onKindChange={setChosen} hideButton={hideButton} />
