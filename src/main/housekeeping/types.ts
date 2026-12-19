@@ -12,6 +12,7 @@ import { withDeadline } from '../timeout'
 export type HousekeepingTask =
   | 'title'
   | 'waiting'
+  | 'directed_child'
   | 'tickets'
   | 'group_tasks'
   | 'screen_tasks'

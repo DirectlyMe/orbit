@@ -123,6 +123,49 @@ describe('registerIpc before the launch check finishes', () => {
     expect(load).toHaveBeenCalledOnce()
   })
 
+  it('checks a Mac composer reply when the session tool requests a different project', async () => {
+    const { TurnWaits } = await import('../../src/main/sessionTools/waits')
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
+    const claude = new FakeAdapter('claude')
+    const codex = new FakeAdapter('codex')
+    const sup = new RunSupervisor(db, { claude, codex, gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    const waits = new TurnWaits(db, () => false)
+    const requests: unknown[] = []
+    const jobs: IpcJobs = {
+      ...NO_JOBS,
+      housekeeper: () => ({
+        async run<T>(task: string, input: string, atSend?: () => string) {
+          expect(task).toBe('directed_child')
+          expect(atSend?.()).toBe(input)
+          requests.push(JSON.parse(input))
+          return { value: { agent: 'Astra', project: 'Field Notes' } as T, model: 'fixture', backend: 'claude', ms: 1 }
+        },
+      }),
+    }
+    let bound!: import('../../src/main/sessionTools/mcp').SessionToolHandlers
+    registerIpc(db, sup, jobs, { agents: AGENTS, sessionTools: { waits, server: { bind: (tools) => { bound = tools } } } })
+    try {
+      const parentFolder = join(root, 'work')
+      const project = join(root, 'field-notes')
+      mkdirSync(parentFolder)
+      mkdirSync(project)
+      const options = { provider: 'claude', model: 'claude-opus-5-5', effort: null, fast: false, permissionProfile: 'auto', text: 'Summarize the export.' }
+      await call('orbit:sessions:start', { ...options, folder: project })
+      const parent = await call('orbit:sessions:start', { ...options, folder: parentFolder }) as { id: string }
+      claude.emit(parent.id, { type: 'turn.completed' })
+      const text = 'Have an Astra child review the export tests in Field Notes.'
+      await call('orbit:sessions:reply', { type: 'run', id: parent.id }, text)
+      claude.emit(parent.id, { type: 'turn.started' })
+      await expect(bound.start(parent.id, {
+        provider: 'codex', model: 'gpt-6.2-astra', folder: 'Field Notes', prompt: 'Review the export tests.',
+      })).resolves.toContain(realpathSync(project))
+      expect(requests).toEqual([expect.objectContaining({ composerRequest: text })])
+      expect(codex.callsOf('start')[0]?.cfg).toMatchObject({ folder: realpathSync(project), permissionProfile: 'auto' })
+    } finally {
+      waits.close()
+    }
+  })
+
   it('saves from a known session and exports only the reviewed definition, even with housekeeping off', async () => {
     const { dialog } = await import('electron')
     const { createRun } = await import('../../src/main/store/runs')

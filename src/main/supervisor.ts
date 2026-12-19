@@ -233,6 +233,7 @@ function withRequestId(provider: Provider, message: UserMessage, guard?: Deliver
 
 /** A message event's `requestId` field: the id it was posted with (withRequestId), when it has one. */
 const requestIdField = (message: { requestId?: string }): { requestId?: string } => (message.requestId ? { requestId: message.requestId } : {})
+const composerRequestField = ({ composerRequest }: Pick<UserMessage, 'composerRequest'>) => composerRequest ? { composerRequest } : {}
 
 export { STOP_UNDER_WAY }
 
@@ -277,7 +278,8 @@ export const NEVER_STARTED_COMMAND = 'This session never started, so a command c
 export function withUnsent(unsent: UserEvent[], message: UserMessage): UserMessage {
   if (message.command) return message
   const prior = unsent.filter((m) => !m.command)
-  return { text: joinParagraphs(...prior.map((m) => m.text), message.text), images: [...prior.flatMap((m) => m.images ?? []), ...message.images] }
+  return { text: joinParagraphs(...prior.map((m) => m.text), message.text), images: [...prior.flatMap((m) => m.images ?? []), ...message.images],
+    ...composerRequestField(message) }
 }
 
 /** An entry its run has not recorded yet (one on its way loses its row as the run records it): shown and counted as waiting. */
@@ -1244,6 +1246,7 @@ export class RunSupervisor {
       ...(guard?.requiresFreshInputs && { requiresFreshInputs: true }),
       ...(opts.forkFrom ? { forkedFrom: opts.forkFrom.nativeRef } : {}),
       ...withCommand(message),
+      ...composerRequestField(message),
       ...requestIdField(firstMessage),
     })
     this.broadcast()
@@ -1257,7 +1260,11 @@ export class RunSupervisor {
       guard(true)
       guard.onDispatch?.(run.id, seq)
     } : workerGuard
-    await this.launch(run, cfg, firstMessage, seq, beforeWrite, guard, guard?.requiresFreshInputs)
+    const beforeCreate = guard && (() => {
+      guard()
+      guard.onNativeCreate?.()
+    })
+    await this.launch(run, cfg, firstMessage, seq, beforeWrite, beforeCreate, guard?.requiresFreshInputs)
     return getRun(this.db, run.id)!
   }
 
@@ -1555,6 +1562,7 @@ export class RunSupervisor {
         ...(beforeDelivery?.requiresFreshInputs && { requiresFreshInputs: true }),
         ...(steer ? { steer: true as const } : {}),
         ...withCommand(message),
+        ...composerRequestField(message),
         ...requestIdField(posted),
       })
       if (entry) this.outbox.recorded(entry)
@@ -1777,7 +1785,8 @@ export class RunSupervisor {
         return { resend, sent: open.message! }
       })
       if (open === null) return { ok: false }
-      const message: UserMessage = { text: open.sent.text, images: open.sent.images ?? [], ...withCommand(open.sent), ...requestIdField(open.sent) }
+      const message: UserMessage = { text: open.sent.text, images: open.sent.images ?? [], ...withCommand(open.sent),
+        ...composerRequestField(open.sent), ...requestIdField(open.sent) }
       if (action === 'dismiss') this.broadcast()
       else if (open.resend === 'fresh') await this.startFresh(run, message, open.sent.forkedFrom)
       else await this.continueRun(runId, message)
@@ -1812,6 +1821,7 @@ export class RunSupervisor {
         ...(forkedFrom ? { forkedFrom } : {}),
         ...(beforeWrite ? { automaticCorrection: true as const } : {}),
         ...withCommand(message),
+        ...composerRequestField(message),
         ...requestIdField(posted),
       })
       if (entry) this.outbox.recorded(entry)

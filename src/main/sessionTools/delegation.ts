@@ -118,6 +118,7 @@ export function delegationMessage(db: DatabaseSync, run: Run, message: UserMessa
       ? 'Define acceptance criteria and edge cases first. Handle trivial work directly. Respect the user’s scope and permissions.'
       : 'Define acceptance criteria and important edge cases first. Keep trivial, tightly coupled or already cached work local. Avoid duplicating worker context.',
     'Use only Orbit start_side_session for delegation, never native subagents. Supply exact provider, model, role (execute or review), a self-contained prompt with scope, constraints and checks, and wait=true or wait_for_session. Share only necessary context. Never assign overlapping writes.',
+    ...(!session?.shift && !message.shiftRepair ? ['If the current user message explicitly directs a cross-provider child in another project, use the requested provider or model and project and omit role. Orbit checks the user’s request before allowing that start.'] : []),
     'At most two concurrent workers and four total per request. Each worker can receive one follow-up.',
     ...(message.shiftRepair ? [] : [
       'Prefer the least costly capable executor.',
@@ -155,7 +156,7 @@ export function workerStartGuard(db: DatabaseSync, run: Run, availability: Avail
 
 /** Enforced inside the card's serialized start/send, again when the new run is committed. */
 export function authorizeWorker(db: DatabaseSync, lead: Run, choice: Pick<AgentChoice, 'model' | 'provider'>, requested: unknown, availability: Availability, signal?: AbortSignal, targetId?: string) {
-  if (worker(db, lead.id)) throw new Error('A delegated worker cannot start or message another session. Return your result to the lead.')
+  assertNotWorker(db, lead.id)
   const active = turn(db, lead.id)
   const seq = active?.seq
   const previous = targetId ? worker(db, targetId) : undefined
@@ -182,4 +183,8 @@ export function authorizeWorker(db: DatabaseSync, lead: Run, choice: Pick<AgentC
     if (Number(count?.n) >= 4) throw new Error('Four workers already started for this request. Finish with the available results.')
   }
   return { seq: requestSeq, turnSeq: active.seq, role }
+}
+
+export function assertNotWorker(db: DatabaseSync, runId: string): void {
+  if (worker(db, runId)) throw new Error('A delegated worker cannot start or message another session. Return your result to the lead.')
 }

@@ -1420,7 +1420,11 @@ export async function replyToSession(deps: SessionsDeps, ref: SessionRef, reply:
   // The `/name` words read from Chad's words where they entered main (mentioned) stay with them, shell output or not.
   const message: UserMessage = command
     ? { text: reply.text, images: reply.images, ...withCommand(reply) }
-    : { text: withShellContext([...heldShells, ...(reply.shells ?? [])], reply.text), images: reply.images, ...withCommand(reply) }
+    : {
+      text: withShellContext([...heldShells, ...(reply.shells ?? [])], reply.text),
+      images: reply.images, ...withCommand(reply),
+      ...(reply.composerRequest && { composerRequest: reply.composerRequest }),
+    }
   // Only human replies enter the terminal. Agent sends continue through sendInOrbit. A detached live
   // composer must never silently start a replacement session, or retry an uncertain post via another route.
   const target = 'run' in resolved ? resolved.run : resolved.outside
@@ -1750,8 +1754,9 @@ export class HeldReplies {
  * folder inside Orbit's data root (its Scratch and Tasks folders, shift items' worktrees: none a user picks) aside. A folder
  * `access` may not touch (for `background`: mayTouchInBackground) is listed unchecked; the composer asks as it mounts,
  * and picking one starts a session there, which is Chad's own access.
+ * A supplied name filter runs before any filesystem checks, including when the caller checks all of session history.
  */
-export function recentFolders(db: DatabaseSync, access: Access, limit = RECENT_FOLDERS): string[] {
+export function recentFolders(db: DatabaseSync, access: Access, limit = RECENT_FOLDERS, matches?: (folder: string) => boolean): string[] {
   const rows = db
     .prepare(
       `SELECT folder, max(at) AS at FROM (
@@ -1764,6 +1769,7 @@ export function recentFolders(db: DatabaseSync, access: Access, limit = RECENT_F
   const dataRoot = orbitHome()
   for (const { folder } of rows) {
     if (out.length >= limit) break
+    if (matches && !matches(folder)) continue
     if (isScratchName(basename(folder)) || isInside(dataRoot, folder)) continue
     if (!mayTouch(access, folder) || existsSync(folder)) out.push(folder)
   }

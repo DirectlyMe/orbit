@@ -1201,6 +1201,8 @@ export type NormalizedEvent = (
       role: 'assistant' | 'user'
       text: string
       final: boolean
+      /** Original Mac composer text captured by Orbit, before shell history or other context was added. */
+      composerRequest?: string
       /** Images sent with a user message, as main saved them under Orbit's attachments folder. */
       images?: StoredAttachment[]
       /** Read from the provider's own record after a restart: the turn finished while Orbit was closed. */

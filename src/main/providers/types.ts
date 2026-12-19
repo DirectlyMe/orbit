@@ -14,6 +14,8 @@ export interface DeliveryGuard {
   existingSessionOnly?: boolean
   /** Revalidate project access after preparation, before launching a provider in the folder. */
   beforeResume?: () => void
+  /** The provider passed the creation guard and is about to create its native session. */
+  onNativeCreate?: () => void
   /** Record which stored prompt this dispatch owns, after the guard accepts it. */
   onDispatch?: (runId: string, messageSeq: number) => void
 }

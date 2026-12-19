@@ -868,7 +868,19 @@ CREATE TABLE IF NOT EXISTS delegation_workers (
 );
 CREATE INDEX IF NOT EXISTS idx_delegation_lead ON delegation_workers(lead_id, seq);
 
--- Only an agent-created Scratch child gets the exception to the project folder check.
+-- A user-directed launch permits later sends only into this child, in the same project.
+CREATE TABLE IF NOT EXISTS directed_child_projects (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  parent_key TEXT NOT NULL,
+  request_run_id TEXT NOT NULL,
+  request_seq INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  identity TEXT NOT NULL,
+  UNIQUE (request_run_id, request_seq, provider, folder)
+);
+
+-- An agent-created Scratch child has its own workspace and transfer rules.
 CREATE TABLE IF NOT EXISTS side_workspaces (
   run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
   parent_key TEXT NOT NULL,

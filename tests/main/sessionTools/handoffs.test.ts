@@ -9,9 +9,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { macOSBlocks } from '../../../src/main/folderGrant'
 import { retireScratch } from '../../../src/main/sessionTools/scratch'
+import type { ChildRequestIntent } from '../../../src/main/sessionTools/directedChild'
 import { dbPath, scratchRoot } from '../../../src/main/paths'
 import { FakeAdapter } from '../../../src/main/providers/fake'
-import { type SessionsDeps, sessionThread, startSession } from '../../../src/main/sessions'
+import { RECENT_FOLDERS, recentFolders, type SessionsDeps, sessionThread, startSession } from '../../../src/main/sessions'
 import { listSideSessions, MAX_LIVE_SIDE_SESSIONS, outcomeText, sessionToolHandlers } from '../../../src/main/sessionTools/tools'
 import { waitBudgetMs } from '../../../src/main/sessionTools/launch'
 import { TRANSCRIPT_CHARS, transcriptPage } from '../../../src/main/sessionTools/read'
@@ -21,15 +22,16 @@ import { openDb } from '../../../src/main/store/db'
 import { markContinuedElsewhere, setTrackedRecord, upsertExternalSession } from '../../../src/main/store/external'
 import { appendEvent, deliverySince, finalAnswerSince, getRun, lastMessageSeq, openDelivery } from '../../../src/main/store/runs'
 import { RunSupervisor } from '../../../src/main/supervisor'
-import { WriterHeldError } from '../../../src/main/providers/types'
+import { StoppedBeforeSendError, WriterHeldError } from '../../../src/main/providers/types'
 import { delegationRunKey, DELEGATION_KEY, parseDelegation } from '../../../src/shared/delegation'
 import { withoutDelegation } from '../../../src/shared/orbitContext'
 import { setSetting } from '../../../src/main/store/settings'
-import { DEFAULT_MODEL } from '../../../src/shared/models'
+import { DEFAULT_MODEL, setDiscovered } from '../../../src/shared/models'
 import { runTurnLive } from '../../../src/shared/runs'
 import { sessionLink } from '../../../src/shared/orbitLinks'
 import type { ThreadItem } from '../../../src/shared/thread'
 import type { Provider, Run } from '../../../src/shared/types'
+import { deferred } from '../../deferred'
 import { fakeSource } from '../outside/fakeSources'
 
 let root: string
@@ -49,7 +51,7 @@ const probed: string[] = []
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'orbit-handoffs-'))
-  process.env['ORBIT_HOME'] = root
+  process.env['ORBIT_HOME'] = join(root, 'orbit-data')
   folder = join(root, 'work')
   mkdirSync(folder)
   db = openDb(dbPath())
@@ -738,6 +740,315 @@ describe('transcriptPage', () => {
   it('says when there is nothing before the given message', () => {
     expect(transcriptPage([item(1, 1)], 1)).toBe('Its transcript has 1 message; there are none before message 1.')
     expect(transcriptPage([])).toBe('Its transcript is empty.')
+  })
+})
+
+describe('user-directed cross-provider projects', () => {
+  const task = { provider: 'codex', model: 'gpt-6.2-astra', folder: 'Field Notes', prompt: 'Review the export tests.' }
+  const request = 'Have an Astra child review the export tests in the Field Notes repo.'
+
+  async function composerSession(text = request, over: Record<string, unknown> = {}) {
+    const parent = await startSession(deps, {
+      provider: 'claude', model: 'claude-opus-5-5', fast: false, folder, permissionProfile: 'auto', text, ...over,
+    }, async (_target, message) => ({ ...message, composerRequest: message.text }))
+    adapterOf(parent).emit(parent.id, { type: 'turn.started' })
+    return parent
+  }
+
+  async function recentProject(path = join(root, 'field-notes')) {
+    mkdirSync(path, { recursive: true })
+    await session({ folder: path })
+    return realpathSync(path)
+  }
+
+  const intent = { agent: 'Astra', project: 'Field Notes' }
+  const withJudge = (judge = vi.fn(async (_input: string): Promise<ChildRequestIntent | null> => intent)) =>
+    ({ judge, tools: sessionToolHandlers(deps, async () => {}, waits, undefined, judge) })
+
+  it('opens Astra in the user-named sibling and sends later turns to that exact child', async () => {
+    const project = await recentProject()
+    setSetting(db, DELEGATION_KEY, JSON.stringify({ ...parseDelegation(null), strategy: 'balanced', crossProvider: false }))
+    const parent = await composerSession()
+    const { tools, judge } = withJudge()
+    await expect(tools.start(parent.id, task)).resolves.toContain('Started side session')
+    const child = newestRun()
+    expect(child).toMatchObject({ provider: 'codex', model: task.model, folder: project, permissionProfile: 'auto', extraFolders: [] })
+    expect(JSON.parse(judge.mock.calls[0]![0])).toEqual({ composerRequest: request })
+    expect(db.prepare('SELECT run_id FROM delegation_workers').all()).toEqual([])
+    await expect(tools.start(parent.id, { ...task, folder: project })).rejects.toThrow('already started a child')
+    finish(child, 'The export tests need a missing-data case.')
+    expect(await tools.wait(parent.id, { session: linkOf(child) })).toContain('missing-data case')
+    await expect(tools.list(parent.id)).resolves.toContain(linkOf(child))
+    for (const prompt of ['Add that case.', 'Run the export tests.']) {
+      await expect(tools.send(parent.id, { session: linkOf(child), prompt })).resolves.toContain('Sent to')
+      expect(adapters.codex.callsOf('send').at(-1)).toMatchObject({ runId: child.id, text: prompt })
+      finish(child, 'Done')
+    }
+    await expect(tools.send(child.id, { session: linkOf(parent), prompt: 'Try a new approach.' })).rejects.toThrow('further than this session may reach')
+  })
+
+  it('checks a human-supplied path even when the project has no session history', async () => {
+    const path = join(root, 'new-project')
+    mkdirSync(path)
+    const target = '~/new-project'
+    const parent = await composerSession(`Start an Astra child in ${target} to review the export tests.`)
+    const { tools } = withJudge(vi.fn(async () => ({ ...intent, project: target })))
+    await expect(tools.start(parent.id, { ...task, folder: target })).resolves.toContain(realpathSync(path))
+  })
+
+  it('requires the complete versioned model mention and honors a model discovered by the CLI', async () => {
+    const model = 'gpt-6.3-astra'
+    setDiscovered({ codex: [{ id: model, provider: 'codex', label: model }] })
+    await recentProject()
+    const parent = await composerSession('Start a GPT-6.3 Astra child in Field Notes.')
+    const { tools, judge } = withJudge()
+    // A truncated verdict cannot authorize either version. A complete one authorizes exactly 6.3.
+    await expect(tools.start(parent.id, task)).rejects.toThrow('explicitly requested')
+    await expect(tools.start(parent.id, { ...task, model })).rejects.toThrow('explicitly requested')
+    judge.mockResolvedValue({ ...intent, agent: 'GPT-6.3 Astra' })
+    await expect(tools.start(parent.id, task)).rejects.toThrow('explicitly requested')
+    await expect(tools.start(parent.id, { ...task, model })).resolves.toContain(model)
+    expect(adapters.codex.callsOf('start').map(({ cfg }) => cfg.model)).toEqual([model])
+  })
+
+  it.each(['GPT-6.3 Astra', 'Astra', '"Astra"'])('does not let a provider-only verdict discard a selection of %s', async (model) => {
+    await recentProject()
+    const parent = await composerSession(`Start a Codex child using ${model} in Field Notes.`)
+    const { tools } = withJudge(vi.fn(async () => ({ ...intent, agent: 'Codex' })))
+    await expect(tools.start(parent.id, { ...task, model: 'gpt-6.2-sol' })).rejects.toThrow('explicitly requested')
+    expect(adapters.codex.sessionsCreated).toBe(0)
+  })
+
+  it.each(['review the GPT-6.3 Astra release notes', 'compare the release notes with Astra’s documentation'])(
+    'distinguishes task text from agent selection (%s)', async (work) => {
+      await recentProject()
+      const parent = await composerSession(`Start a Codex child in Field Notes to ${work}.`)
+      const { tools } = withJudge(vi.fn(async () => ({ ...intent, agent: 'Codex' })))
+      await expect(tools.start(parent.id, { ...task, model: 'gpt-6.2-sol' })).resolves.toContain('Started side session')
+    })
+
+  it('checks for a longer unquoted absolute path even without project history', async () => {
+    const prefix = join(root, 'Field Notes')
+    mkdirSync(prefix)
+    mkdirSync(prefix + ' for Work')
+    const parent = await composerSession(`Start an Astra child in ${prefix} for Work.`)
+    const { tools } = withJudge(vi.fn(async () => ({ ...intent, project: prefix })))
+    await expect(tools.start(parent.id, { ...task, folder: prefix })).rejects.toThrow('explicitly requested')
+  })
+
+  it('does not truncate a known project at a connecting word', async () => {
+    await recentProject()
+    await recentProject(join(root, 'field-notes-for-work'))
+    const parent = await composerSession('Start an Astra child in Field Notes for Work.')
+    const { tools } = withJudge()
+    await expect(tools.start(parent.id, task)).rejects.toThrow('explicitly requested')
+  })
+
+  it.each(['Field Notes', '~/field-notes'])('requires the entire unquoted project following %s', async (project) => {
+    await recentProject()
+    const target = project + ' Archive'
+    await recentProject(join(root, 'field-notes Archive'))
+    const parent = await composerSession(`Start an Astra child in ${target} to review the tests.`)
+    const { tools, judge } = withJudge(vi.fn(async () => ({ ...intent, project })))
+    await expect(tools.start(parent.id, { ...task, folder: project })).rejects.toThrow('explicitly requested')
+    judge.mockResolvedValue({ ...intent, project: target })
+    await expect(tools.start(parent.id, { ...task, folder: target })).resolves.toContain('Started side session')
+  })
+
+  it.each(['-old', '/archive', '.old', ' archive'])('cannot use a prefix of a path ending in %s to authorize a different folder', async (suffix) => {
+    const prefix = '~/exports'
+    const project = join(root, 'exports')
+    mkdirSync(project)
+    mkdirSync(join(root, 'exports' + suffix), { recursive: true })
+    const target = prefix + suffix
+    const parent = await composerSession(`Start an Astra child in \`${target}\`.`)
+    const { tools, judge } = withJudge(vi.fn(async () => ({ ...intent, project: prefix })))
+    await expect(tools.start(parent.id, { ...task, folder: project })).rejects.toThrow('explicitly requested')
+    judge.mockResolvedValue({ ...intent, project: target })
+    await expect(tools.start(parent.id, { ...task, folder: target })).resolves.toContain(realpathSync(join(root, 'exports' + suffix)))
+  })
+
+  it('honors a verified nested-project request even when Balanced disallows the model for autonomous work', async () => {
+    const project = await recentProject(join(folder, 'field-notes'))
+    setSetting(db, DELEGATION_KEY, JSON.stringify({ ...parseDelegation(null), strategy: 'balanced', crossProvider: false }))
+    const parent = await composerSession()
+    const { tools, judge } = withJudge()
+    await expect(tools.start(parent.id, { ...task, role: 'execute' })).rejects.toThrow('not enabled')
+    await expect(tools.start(parent.id, { ...task, folder })).rejects.toThrow('not enabled')
+    expect(judge).not.toHaveBeenCalled()
+    judge.mockResolvedValueOnce(null)
+    await expect(tools.start(parent.id, task)).rejects.toThrow('not enabled')
+    await expect(tools.start(parent.id, task)).resolves.toContain(project)
+    const child = newestRun()
+    expect(db.prepare('SELECT run_id FROM delegation_workers').all()).toEqual([])
+    finish(child, 'First draft')
+    await expect(tools.send(parent.id, { session: linkOf(child), prompt: 'Revise it' })).resolves.toContain('Sent to')
+  })
+
+  it('honors a distinct folder alias from session history through its canonical target', async () => {
+    const project = join(root, 'a-different-directory-name')
+    const alias = join(root, 'field-notes')
+    mkdirSync(project)
+    symlinkSync(project, alias)
+    await session({ folder: alias })
+    const parent = await composerSession()
+    const { tools } = withJudge()
+    await expect(tools.start(parent.id, task)).resolves.toContain(realpathSync(project))
+    expect(newestRun().folder).toBe(realpathSync(project))
+  })
+
+  it('checks for ambiguous folder names beyond the composer’s recent-folder limit', async () => {
+    const earlier = join(root, 'old', 'field-notes')
+    for (const [index, path] of [earlier, ...Array.from({ length: RECENT_FOLDERS }, (_, i) => join(root, `project-${i}`))].entries()) {
+      mkdirSync(path, { recursive: true })
+      upsertExternalSession(db, { provider: 'claude', nativeRef: `project-${index}`, folder: path, title: null, firstMessage: 'Project fixture', lastActivityAt: index + 1 })
+    }
+    await recentProject()
+    const parent = await composerSession()
+    const { tools } = withJudge()
+    expect(recentFolders(db, 'background')).not.toContain(earlier)
+    await expect(tools.start(parent.id, task)).rejects.toThrow('More than one project in session history')
+  })
+
+  it('requires current composer provenance and ignores approval claims from agents and ended turns', async () => {
+    const project = await recentProject()
+    const { tools, judge } = withJudge()
+    const agentStarted = await session({ text: request, composerRequest: request })
+    adapterOf(agentStarted).emit(agentStarted.id, { type: 'turn.started' })
+    await expect(tools.start(agentStarted.id, { ...task, folder: project, userApproved: true })).rejects.toThrow('explicitly requested')
+    const parent = await composerSession()
+    finish(parent, 'First turn over')
+    // Background work starts a new turn without a fresh composer message.
+    adapterOf(parent).emit(parent.id, { type: 'turn.started' })
+    await expect(tools.start(parent.id, task)).rejects.toThrow('explicitly requested')
+    expect(judge).not.toHaveBeenCalled()
+  })
+
+  it('fails closed on a missing verdict, a verdict for a different folder, and automatic delegation', async () => {
+    await recentProject()
+    const wrong = await recentProject(join(root, 'other-project'))
+    const parent = await composerSession(request, { delegation: 'balanced' })
+    const { tools, judge } = withJudge()
+    judge.mockResolvedValueOnce(null)
+    await expect(tools.start(parent.id, task)).rejects.toThrow('explicitly requested')
+    await expect(tools.start(parent.id, { ...task, folder: wrong })).rejects.toThrow('explicitly requested')
+    await expect(tools.start(parent.id, { ...task, model: 'gpt-6.2-sol' })).rejects.toThrow('explicitly requested')
+    await expect(tools.start(parent.id, { ...task, role: 'execute', model: 'gpt-6.2-sol' })).rejects.toThrow('explicitly requested')
+    expect(judge).toHaveBeenCalledTimes(3)
+    expect(adapters.codex.callsOf('start')).toHaveLength(0)
+  })
+
+  it('refuses ambiguous names, home and protected destinations before checking intent', async () => {
+    await recentProject()
+    await recentProject(join(root, 'duplicates', 'field_notes'))
+    const parent = await composerSession()
+    const { tools, judge } = withJudge()
+    const protectedFolder = join(root, '.ssh', 'work')
+    mkdirSync(protectedFolder, { recursive: true })
+    const link = join(folder, 'linked')
+    symlinkSync(protectedFolder, link)
+    await expect(tools.start(parent.id, task)).rejects.toThrow('More than one project in session history')
+    await expect(tools.start(parent.id, { ...task, folder: root })).rejects.toThrow('home folder or above')
+    await expect(tools.start(parent.id, { ...task, folder: link })).rejects.toThrow('protected location')
+    expect(judge).not.toHaveBeenCalled()
+  })
+
+  it('rechecks both the turn and the project at dispatch', async () => {
+    const project = await recentProject()
+    const parent = await composerSession()
+    const { tools, judge } = withJudge()
+    judge.mockImplementationOnce(async () => {
+      finish(parent, 'Turn ended before the verdict')
+      return intent
+    })
+    await expect(tools.start(parent.id, task)).rejects.toThrow('request changed')
+    const next = await composerSession()
+    adapters.codex.checkModel = async () => {
+      renameSync(project, project + '-original')
+      mkdirSync(project)
+    }
+    await expect(tools.start(next.id, task)).rejects.toThrow('project folder changed')
+    expect(adapters.codex.sessionsCreated).toBe(0)
+  })
+
+  it('releases a pre-create failure for retry and blocks the old creation callback if it arrives late', async () => {
+    await recentProject()
+    const parent = await composerSession()
+    const { tools } = withJudge()
+    const preparing = deferred()
+    const stopped = deferred()
+    let lateCreate: (() => void) | undefined
+    vi.spyOn(adapters.codex, 'start').mockImplementationOnce(async (_cfg, first) => {
+      lateCreate = first.beforeCreate
+      preparing.resolve()
+      await stopped.promise
+      throw new StoppedBeforeSendError()
+    })
+    const attempt = expect(tools.start(parent.id, task)).rejects.toBeInstanceOf(StoppedBeforeSendError)
+    await preparing.promise
+    try {
+      await expect(tools.start(parent.id, task)).rejects.toThrow('already started a child')
+    } finally {
+      stopped.resolve()
+      await attempt
+    }
+    const failed = newestRun()
+    expect(failed.nativeRef).toBeNull()
+    expect(openDelivery(db, failed.id)?.event.resend).toBe('none')
+    await expect(tools.start(parent.id, task)).resolves.toContain('Started side session')
+    expect(lateCreate).toBeTypeOf('function')
+    expect(lateCreate).toThrow('earlier side session launch ended')
+    await expect(tools.start(parent.id, task)).rejects.toThrow('already started a child')
+    expect(adapters.codex.sessionsCreated).toBe(1)
+  })
+
+  it('retains a reservation when the provider may have created a child without returning a native ref', async () => {
+    await recentProject()
+    const parent = await composerSession()
+    const { tools } = withJudge()
+    const start = vi.spyOn(adapters.codex, 'start').mockImplementationOnce(async (_cfg, first) => {
+      first.beforeCreate?.()
+      throw new Error('Creation response lost')
+    })
+    await expect(tools.start(parent.id, task)).rejects.toThrow('Creation response lost')
+    const failed = newestRun()
+    expect(failed.nativeRef).toBeNull()
+    expect(openDelivery(db, failed.id)?.event.resend).toBe('none')
+    await expect(tools.start(parent.id, task)).rejects.toThrow('already started a child')
+    expect(start).toHaveBeenCalledOnce()
+  })
+
+  it('keeps Shift workers in their workspace, even with a marked composer request', async () => {
+    const project = await recentProject()
+    const parent = await composerSession('Start a Sol child in Field Notes.', { delegation: 'balanced' })
+    db.prepare('INSERT INTO shift_items(id, task, folder, position, run_id) VALUES (?, ?, ?, ?, ?)')
+      .run('fixture-shift-item', 'Check the export', folder, 0, parent.id)
+    const { tools, judge } = withJudge(vi.fn(async () => ({ agent: 'Sol', project: 'Field Notes' })))
+    const args = { ...task, model: 'gpt-6.2-sol' }
+    await expect(tools.start(parent.id, { ...args, folder: project })).rejects.toThrow('Shift workers must use the shift workspace')
+    await expect(tools.start(parent.id, { ...args, folder: undefined, workspace: 'scratch' })).rejects.toThrow('Shift workers must use the shift workspace')
+    expect(judge).not.toHaveBeenCalled()
+  })
+
+  it('does not confer access to another child or a replacement directory', async () => {
+    const project = await recentProject()
+    const parent = await composerSession()
+    const { tools } = withJudge()
+    const manual = await session({
+      provider: 'codex', model: task.model, folder: project, parent: { ref: { type: 'run', id: parent.id }, fork: false },
+    })
+    finish(manual, 'First draft')
+    await expect(tools.send(parent.id, { session: linkOf(manual), prompt: 'Revise it' })).rejects.toThrow('explicitly requested')
+    await tools.start(parent.id, task)
+    const child = newestRun()
+    finish(child, 'First draft')
+    db.prepare('UPDATE runs SET extra_folders = ? WHERE id = ?').run(JSON.stringify([folder]), child.id)
+    await expect(tools.send(parent.id, { session: linkOf(child), prompt: 'Revise it' })).rejects.toThrow('access changed')
+    db.prepare("UPDATE runs SET extra_folders = '[]' WHERE id = ?").run(child.id)
+    renameSync(project, project + '-original')
+    symlinkSync(project + '-original', project)
+    await expect(tools.send(parent.id, { session: linkOf(child), prompt: 'Revise it' })).rejects.toThrow('project folder changed')
+    expect(adapters.codex.callsOf('send')).toHaveLength(0)
   })
 })
 

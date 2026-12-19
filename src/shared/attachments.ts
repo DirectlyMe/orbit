@@ -63,6 +63,8 @@ export const EMPTY_MESSAGE = 'Write a message or attach a file'
 
 /** A message to an agent once main has saved its attachments: what every send path carries. */
 export interface UserMessage {
+  /** Original Mac composer text, marked in main before adding context. Never taken from provider transcripts. */
+  composerRequest?: string
   /** Set only by the shift runner for its one check repair. Never inferred from prompt text. */
   shiftRepair?: true
   text: string

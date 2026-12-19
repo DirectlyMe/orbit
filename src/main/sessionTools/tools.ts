@@ -3,7 +3,7 @@
  * thread view's + does, lists the ones it started, and says what it and they cost. A side session starts on its
  * parent's provider, model, effort, speed and folder, picked again by the + button's rule (choiceForModel) when the
  * agent names another provider or model (any provider), and always on its parent's permission profile and within the
- * folders it reaches or an Orbit-created Scratch workspace.
+ * folders it reaches, a project the user explicitly requested, or an Orbit-created Scratch workspace.
  */
 import { realpath } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
@@ -36,7 +36,8 @@ import { parseSessionLink, readSessionText, THEIR_WORDS } from './read'
 import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
 import { oneDiscoveryPerAction } from '../skills/discover'
-import { authorizeWorker } from './delegation'
+import { assertNotWorker, authorizeWorker } from './delegation'
+import { approveChildProject, currentComposerRequest, directedChildGuard, resolveChildProject, type JudgeChildRequest } from './directedChild'
 import { waitBudgetMs } from './launch'
 import type { ShowNotice } from '../notices'
 import { trimmedText } from '../../shared/guards'
@@ -70,7 +71,9 @@ function parseStartArgs(args: Record<string, unknown>): StartArgs {
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('prompt is required: the side session\'s whole task')
   if (provider !== undefined && !isCliProvider(provider)) throw new Error(`provider must be one of claude, codex or gemini, not ${JSON.stringify(provider)}`)
   if (model !== undefined && (typeof model !== 'string' || !model)) throw new Error('model must be a model id')
-  if (folder !== undefined && (typeof folder !== 'string' || !folder.startsWith('/'))) throw new Error('folder must be an absolute path')
+  if (folder !== undefined && (typeof folder !== 'string' || !folder.trim() || folder.includes('\0'))) {
+    throw new Error('folder must be an absolute path or a recent project’s name')
+  }
   const { workspace = 'project' } = args
   if (workspace !== 'project' && workspace !== 'scratch') throw new Error('workspace must be project or scratch')
   if (workspace === 'scratch' && folder !== undefined) throw new Error('Omit folder for a Scratch workspace')
@@ -222,8 +225,8 @@ function startItYourself(parent: { provider: Provider; nativeRef: string }, requ
  * - A `full` parent reaches everywhere already, so any folder goes.
  * - In the parent's own folder or below (both resolved through symlinks), any side session goes, except a fenced one
  *   from an unfenced parent in the home folder or above (tooBroad): it would write anywhere there unchecked.
- * - Outside it, only a Claude side session of a Claude parent (another repo, another worktree), never the home folder
- *   or above, and never a folder that is itself a protected location (~/.ssh, a repo's .git).
+ * - Outside it, a Claude side session of a Claude parent (another repo, another worktree), or an exact project the
+ *   user directed a cross-provider child to use. Exclude the home folder, its ancestors and protected locations.
  * - Never a protected location (.git, agent settings, CI and the like) below the parent's folder either: edits there ask
  *   the user, and from inside one its name would no longer be in the path those checks read.
  * Each refusal says how the user starts it there themselves, from the parent's + in Orbit.
@@ -234,8 +237,9 @@ async function childFolder(
   requested: string | undefined,
   home: string,
   shift = false,
-): Promise<string> {
-  if (!shift && parent.permissionProfile === 'full') return requested ?? parent.folder
+  directed = false,
+): Promise<{ folder: string; differentFolder?: boolean; outsideFence?: Error }> {
+  if (!shift && parent.permissionProfile === 'full') return { folder: requested ?? parent.folder }
   const fenced = FOLDER_FENCE[parent.provider] ?? FOLDER_FENCE[childProvider]
   const root = await realpath(parent.folder).catch(() => {
     // A Claude side session of a Claude parent may still go elsewhere; anything else needs the parent's folder.
@@ -254,16 +258,15 @@ async function childFolder(
     }
     const parts = relative(root, target).split(sep)
     if (isProtectedFolder(parts) && !(await isChildWorktree(root, parts))) throw refuse(protectedWhy(named))
-    return target
+    return { folder: target, differentFolder: root !== target }
   }
   if (shift) throw new Error('Shift workers must use the shift workspace.')
-  if (fenced) {
-    throw refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} can work only in this session's folder (${parent.folder}) or a folder inside it: ${fenced}.`)
-  }
+  const outsideFence = fenced && refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} can work only in this session's folder (${parent.folder}) or a folder inside it unless the user explicitly requested this cross-provider start and project: ${fenced}.`)
+  if (outsideFence && !directed) throw outsideFence
   if (broad) throw refuse(`${named} is the home folder or above it, too wide a reach for a side session an agent starts.`)
   if (isProtectedFolder(belowWorktree(target.split(sep).filter(Boolean)))) throw refuse(protectedWhy(named))
   // The folder as checked, so a link swapped in after the check cannot move the side session elsewhere.
-  return target
+  return { folder: target, differentFolder: true, ...(outsideFence && { outsideFence }) }
 }
 
 const protectedWhy = (folder: string) =>
@@ -302,26 +305,37 @@ async function startSideSession(
   runId: string,
   raw: Record<string, unknown>,
   signal: AbortSignal | undefined,
+  judge: JudgeChildRequest | undefined,
 ): Promise<string> {
   const arrived = Date.now()
   const args = parseStartArgs(raw)
   const parent = callingRun(deps.db, runId)
-  // Any provider (Chad, 2026-12-04: a Codex session may start a Claude one, without asking), on the parent's permission
-  // profile, in a folder it reaches or a fresh Scratch workspace.
   const choice = childChoice(deps.db, parent, args)
-  const access = authorizeWorker(deps.db, parent, choice, raw.role, deps, signal)
-  if (access && !args.model) throw new Error('Automatic delegation requires an explicit eligible model.')
-  const shift = access && stmt(deps.db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(parent.id)
-  if (shift && args.scratch) throw new Error('Shift workers must use the shift workspace.')
-  const folder = args.scratch ? 'scratch' : resolve(args.folder ?? parent.folder)
-  const key = JSON.stringify([parent.provider, parent.nativeRef, choice.provider, choice.model, folder])
+  const shift = !!stmt(deps.db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(parent.id)
+  const request = judge && args.folder && raw.role === undefined && !shift && parent.permissionProfile === 'auto' &&
+    choice.provider !== parent.provider ? currentComposerRequest(deps.db, parent) : undefined
+  const requested = args.folder === undefined ? undefined : resolveChildProject(deps.db, args.folder, deps.home)
+  const key = JSON.stringify([parent.provider, parent.nativeRef, choice.provider, choice.model, args.scratch ? 'scratch' : resolve(requested ?? parent.folder)])
   const child = await withLaunchRecovery(launchFailures, key, signal, async () => {
+    const accessFor = () => {
+      const access = authorizeWorker(deps.db, parent, choice, raw.role, deps, signal)
+      if (access && !args.model) throw new Error('Automatic delegation requires an explicit eligible model.')
+      return access
+    }
+    const automatic = request ? null : accessFor()
+    if (automatic && shift && args.scratch) throw new Error('Shift workers must use the shift workspace.')
+    const project = args.scratch ? null : await childFolder(parent, choice.provider, requested, deps.home, shift && !!automatic, !!request)
+    const directed = project?.differentFolder && request && judge
+      ? await approveChildProject(deps.db, parent, choice, request, project.folder, deps.home, judge, signal)
+      : undefined
+    if (project?.outsideFence && !directed) throw project.outsideFence
+    const access = request && !directed ? accessFor() : automatic
     const scratch = args.scratch ? await prepareScratch(parent, args.prompt, args.inputs) : null
     const launch = async () => {
       const input = {
         ...choice,
         ...(access ? { fast: false } : {}),
-        folder: scratch?.folder ?? await childFolder(parent, choice.provider, args.folder, deps.home, !!shift),
+        folder: scratch?.folder ?? project!.folder,
         permissionProfile: parent.permissionProfile,
         text: scratch?.text ?? args.prompt,
         images: [],
@@ -345,15 +359,19 @@ async function startSideSession(
               if (current?.turnSeq !== access.turnSeq) throw new Error('The request changed before the worker started.')
               stmt(deps.db, 'INSERT INTO delegation_workers(run_id, lead_id, seq, role) VALUES (?, ?, ?, ?)').run(run.id, runId, access.seq, access.role)
             }
+            directed?.claim(run)
             scratch?.claim(deps.db, run)
             written()
-          }, signal)
+          }, signal, directed?.guard)
           started.then(() => written(), () => written())
         }))
         return started!
       })
     }
-    const launched = await launch().finally(() => scratch?.discard())
+    const launched = await launch().catch((error: unknown) => {
+      directed?.releaseBeforeCreate()
+      throw error
+    }).finally(() => scratch?.discard())
     if (launched.status === 'failed') throw new Error(`The side session did not start: ${launched.error ?? 'its CLI failed to start'}`)
     const undelivered = openDelivery(deps.db, launched.id)
     if (undelivered?.event.resend === 'fresh') throw new Error('The side session was stopped before its task was sent, so nothing reached it')
@@ -443,10 +461,10 @@ function starterOf(db: DatabaseSync, caller: Run & { nativeRef: string }): (Run 
  * end of a handoff can take the next turn. Its newest run. Rejects with why for any other link, so an agent never
  * drives a session outside its own handoffs.
  */
-function reachable(db: DatabaseSync, caller: Run & { nativeRef: string }, link: unknown): { target: Run; starter: boolean } {
+function reachable(db: DatabaseSync, caller: Run & { nativeRef: string }, link: unknown): { target: Run & { nativeRef: string }; starter: boolean } {
   if (typeof link !== 'string' || !link.trim()) throw new Error(`session is required: the session's orbit:// link, from ${START_TOOL} or ${LIST_TOOL}`)
   const parsed = parseSessionLink(link.trim())
-  const named = (r: Run | null): r is Run => r !== null && r.provider === parsed.provider && r.nativeRef === parsed.ref
+  const named = (r: Run | null): r is Run & { nativeRef: string } => r !== null && r.provider === parsed.provider && r.nativeRef === parsed.ref
   const child = listChildRuns(db, sessionRefKey(caller.provider, caller.nativeRef)).findLast(named)
   if (child) return { target: child, starter: false }
   const starter = starterOf(db, caller)
@@ -471,7 +489,7 @@ function assertNotWaitedOnBy(waits: TurnWaits, caller: Run, target: Run, name: s
  * the user's reply from its thread view would, so a draft, review and revise loop stays one conversation per agent and
  * either end can take the next turn. A message to the starter says which side session sent it. The guards a start has
  * hold here too: the card's cap of live side sessions (the card's own top session takes no place), a session reaching
- * no further than its caller (its permission profile and folder, as childFolder rules a new one's), never into a turn
+ * no further than its caller unless it is the exact project child the user authorized, never into a turn
  * that is still running (wait for it first), and never to a session waiting on the caller. With `wait`, resolves once
  * its turn ends (TurnWaits) to its reply.
  */
@@ -497,6 +515,8 @@ async function sendToSession(
     throw new Error(`${name} runs with full permissions and this session does not, so it cannot send to it. ${instead}`)
   }
   const scratch = starter ? undefined : workspaceFor(deps.db, caller, target)
+  const project = starter ? undefined : directedChildGuard(deps.db, caller, target)
+  if (project) assertNotWorker(deps.db, caller.id)
   if (!scratch && raw.inputs !== undefined) throw new Error('inputs require your own Scratch side session')
   const inputs = inputPaths(raw.inputs)
   if (starter) {
@@ -504,6 +524,8 @@ async function sendToSession(
     await childFolder(caller, target.provider, target.folder, deps.home).catch(() => {
       throw new Error(`${name} works in ${target.folder}, further than this session may reach from ${caller.folder}, so it cannot send to it. ${instead}`)
     })
+  } else if (project) {
+    project()
   } else if (!scratch) {
     await childFolder(caller, target.provider, target.folder, deps.home)
   }
@@ -531,7 +553,7 @@ async function sendToSession(
         }
         return grant
       }
-      const access = check(current)
+      const access = project ? null : check(current)
       assertRoomUnder(deps.db, top, current, access ? caller : undefined)
       if (scratch) verifyWorkspace(scratch, current)
       const batch = scratch ? await revision(scratch, caller, text, inputs) : null
@@ -540,6 +562,7 @@ async function sendToSession(
       // Only as a turn Orbit runs: the folder and permission checks above, and the wait below, hold for no other.
       const guard = (dispatch?: boolean) => {
         if (scratch) verifyWorkspace(scratch, callingRun(deps.db, current.id))
+        project?.()
         if (access) check()
         if (!dispatch) return
         // Codex can still refuse turn/start for another writer. Keep its files staged until acceptance.
@@ -547,8 +570,10 @@ async function sendToSession(
         if (access) stmt(deps.db, 'UPDATE delegation_workers SET corrected = 1 WHERE run_id = ?').run(current.id)
       }
       guard.requiresFreshInputs = inputs.length > 0
+      guard.beforeResume = project
+      guard.existingSessionOnly = !!project
       try {
-        await sendInOrbit(deps, current, { text: batch?.text ?? text, images: [] }, access || scratch ? guard : undefined)
+        await sendInOrbit(deps, current, { text: batch?.text ?? text, images: [] }, access || scratch || project ? guard : undefined)
         if (current.provider === 'codex') batch?.deliver?.()
       } catch (err) {
         if (err instanceof HeldElsewhereError) {
@@ -806,12 +831,14 @@ export function orbitUpdateHandler(db: DatabaseSync, updates: OrbitUpdateTools):
  * The tools for the MCP server, bound to Orbit's sessions; session_cost reads usage through `readUsage`, and notify
  * shows its notification through `show`.
  */
-export function sessionToolHandlers(deps: SessionsDeps, readUsage: ReadUsage, waits: TurnWaits, show: ShowNotice = NO_NOTICES): SessionToolHandlers {
+export function sessionToolHandlers(
+  deps: SessionsDeps, readUsage: ReadUsage, waits: TurnWaits, show: ShowNotice = NO_NOTICES, judge?: JudgeChildRequest,
+): SessionToolHandlers {
   const oneAtATime = serialByKey<string>()
   // Remember the latest failure for a caller and launch target. A later successful start clears it.
   const launchFailures = new Map<string, string>()
   return {
-    start: (runId, args, signal) => startSideSession(deps, waits, oneAtATime, launchFailures, runId, args, signal),
+    start: (runId, args, signal) => startSideSession(deps, waits, oneAtATime, launchFailures, runId, args, signal, judge),
     send: (runId, args, signal) => sendToSession(deps, waits, oneAtATime, runId, args, signal),
     wait: (runId, args, signal) => waitForSession(deps, waits, runId, args, signal),
     // Only a session Orbit runs reads others: a call from a run Orbit has no record of is refused, as every tool's is.

@@ -32,6 +32,7 @@ import { ThreadUpdates } from '../shared/threadUpdates'
 import { SCRATCH, sessionFromKey, sessionKey as threadKey, type SessionRef } from '../shared/thread'
 import { acceptMessage, isRecorded, sendOrDiscard } from './attachments'
 import { mentioned } from '../shared/attachments'
+import type { ChildRequestIntent } from './sessionTools/directedChild'
 import { type ApprovalHookPaths, approvalHookInfo, setApprovalHook } from './hooks/approvalHook'
 import { chromeInstalled } from './chrome'
 import type { ApprovalServer } from './approvals/server'
@@ -531,7 +532,7 @@ export function registerIpc(
   const typed: TypedMessage = async (target, message, picked) => {
     const command = commands ? await commands.call(target, message.text) : null
     if (picked !== undefined && command?.name !== picked) throw new Error(`The command /${picked} is no longer available here`)
-    return mentioned(command ? { ...message, command } : message)
+    return mentioned(command ? { ...message, command } : { ...message, composerRequest: message.text })
   }
 
   // The supervisor claims the request atomically, so the CLI gets one answer however many arrive.
@@ -1057,7 +1058,18 @@ export function registerIpc(
   // before its runs are reconciled). The tools make a start or send one action for skill discovery themselves, so a
   // wait after it is not part of it.
   if (sessionTools) {
-    const tools = sessionToolHandlers(sessions, outside.readUsage, sessionTools.waits, showNotice)
+    const tools = sessionToolHandlers(sessions, outside.readUsage, sessionTools.waits, showNotice, (input, check) =>
+      jobs.limited(async () => {
+        check()
+        const housekeeper = jobs.housekeeper()
+        if (!housekeeper) return null
+        const { value } = await housekeeper.run<ChildRequestIntent>('directed_child', input, () => {
+          check()
+          return input
+        })
+        return value
+      }),
+    )
     const update = sessionTools.updates && orbitUpdateHandler(db, sessionTools.updates)
     sessionTools.server.bind({
       start: (runId, args, signal) => ready.then(() => tools.start(runId, args, signal)),
