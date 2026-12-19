@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS runs (
   -- The session a run was started under from Orbit's thread view, as provider:native_ref (the shape of
   -- external_sessions.parent_ref); null for a session of its own.
   parent_ref TEXT,
+  -- An agent launched this child through the session tools. A user can also start a child with a parent_ref.
+  agent_started INTEGER NOT NULL DEFAULT 0,
   -- When housekeeping judged the run's latest completed turn to end on a question or choice written as text (ms; no
   -- question card records it); null when not, and once any later turn ends (RUN_WAITS_ON_YOU_SQL).
   waits_on_you_at INTEGER,
@@ -185,6 +187,8 @@ CREATE TABLE IF NOT EXISTS external_sessions (
   followups_through TEXT,
   -- The native ref of the session (same provider) that started it as a side session; null when none is known.
   parent_ref TEXT,
+  -- A provider can report a spawn before it resolves the parent session.
+  agent_started INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   UNIQUE (provider, native_ref)
 );

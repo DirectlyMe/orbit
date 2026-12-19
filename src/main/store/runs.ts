@@ -172,12 +172,14 @@ const DRIVEN_ACTIVE_SQL = `r.status IN (${sqlList(ACTIVE_STATUSES)}) AND NOT ${O
 /** SQL true when the session row `es` joined to a run (RUN_SESSION_JOIN) is a filed outside session Orbit only observes. */
 const observedSessionSql = (es: string): string => `(${es}.state = 'filed' AND ${es}.driven_at IS NULL)`
 
+const REPORTS_TO_AGENT = '(r.agent_started = 1 OR es.agent_started IS 1)'
+
 /**
  * SQL 1 when a run (alias `r`, its session row `es` by RUN_SESSION_JOIN) waits on Chad in text (Run.waitsOnYou), else 0,
  * by whoever owns its turns now: observed, its record judged so (waitsOnYouSql; Orbit's judgment of its own earlier
  * turn was answered or overtaken where it runs); otherwise its own latest turn was judged so as it ended.
  */
-export const RUN_WAITS_ON_YOU_SQL = `COALESCE(CASE WHEN ${observedSessionSql('es')}
+export const RUN_WAITS_ON_YOU_SQL = `NOT ${REPORTS_TO_AGENT} AND COALESCE(CASE WHEN ${observedSessionSql('es')}
     THEN ${waitsOnYouSql('es')} ELSE r.waits_on_you_at IS NOT NULL END, 0)`
 
 /**
@@ -301,6 +303,11 @@ export function setRunEffort(db: DatabaseSync, runId: string, effort: string | n
 /** Housekeeping's write: a generated title. */
 export function setGeneratedTitle(db: DatabaseSync, runId: string, title: string): void {
   stmt(db, 'UPDATE runs SET generated_title = ? WHERE id = ?').run(title, runId)
+}
+
+export function reportsToAgent(db: DatabaseSync, runId: string): boolean {
+  return !!stmt(db, `SELECT 1 FROM runs r LEFT JOIN external_sessions es ON ${RUN_SESSION_JOIN}
+    WHERE r.id = ? AND ${REPORTS_TO_AGENT}`).get(runId)
 }
 
 /** Records whether the run's latest turn waits on Chad in text (see Run.waitsOnYou). Returns true when it changed. */

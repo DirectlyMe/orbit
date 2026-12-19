@@ -111,6 +111,13 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('housekeeper (live)', () => {
   const answered = 'You chose refresh on demand, so I implemented it and verified the setting. All checks pass.'
 
   for (const backend of ['claude', 'codex', 'gemini'] as const) {
+    it(`${backend} distinguishes an observation from a recommended next step`, async () => {
+      const hk = createHousekeeper(backend)
+      const report = 'Investigation complete. Refreshing the list resets the selected filter.'
+      expect(await judgeWaiting(hk, report)).toBe(false)
+      expect(await judgeWaiting(hk, report + ' I recommend you have me fix the filter reset before shipping.')).toBe(true)
+    })
+
     it(`${backend} judges questions and open review follow-ups as waiting`, async () => {
       const hk = createHousekeeper(backend)
       const got = await Promise.all(

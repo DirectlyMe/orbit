@@ -93,6 +93,8 @@ export const INSTRUCTIONS =
   'Orbit runs this session. When the user asks you to start, spin up or hand work to child, side or parallel sessions, ' +
   `call ${START_TOOL} once per session: each runs on its own, shows under this session in Orbit, and starts knowing only ` +
   `the prompt you give it. Use ${LIST_TOOL} to see how the sessions you started are doing and what they answered. ` +
+  'You own follow-ups from sessions you start. Evaluate their recommendations and handle them within scope. ' +
+  'If anything still needs the user, state the decision or recommended next step in your own final answer. ' +
   'To hand work back and forth between agents (one drafts, another builds, the first reviews), start the side session ' +
   `with wait set to true, then continue that same session with ${SEND_TOOL} (wait true) for each round: each returns ` +
   `the side session's whole reply once its turn ends. ${WAIT_TOOL} waits on one you started or sent to without waiting. ` +

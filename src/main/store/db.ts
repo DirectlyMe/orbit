@@ -103,6 +103,7 @@ const ADDED_RUN_COLUMNS: { column: string; decl: string }[] = [
   { column: 'followups_through', decl: 'TEXT' },
   { column: 'done_at', decl: 'INTEGER' },
   { column: 'parent_ref', decl: 'TEXT' },
+  { column: 'agent_started', decl: 'INTEGER NOT NULL DEFAULT 0' },
   { column: 'waits_on_you_at', decl: 'INTEGER' },
   { column: 'fast', decl: 'INTEGER NOT NULL DEFAULT 0' },
   { column: 'fast_known', decl: 'INTEGER NOT NULL DEFAULT 0' },
@@ -131,6 +132,7 @@ const ADDED_EXTERNAL_COLUMNS: { column: string; decl: string }[] = [
   { column: 'marked_done_at', decl: 'INTEGER' },
   { column: 'followups_through', decl: 'TEXT' },
   { column: 'parent_ref', decl: 'TEXT' },
+  { column: 'agent_started', decl: 'INTEGER NOT NULL DEFAULT 0' },
   { column: 'desktop_running', decl: 'INTEGER' },
   { column: 'background_job_list', decl: 'TEXT' },
   { column: 'session_step', decl: 'TEXT' },
@@ -299,9 +301,19 @@ export function migrate(db: DatabaseSync): void {
   addMissingColumns(db, 'weekly_hours', [{ column: 'version', decl: 'INTEGER' }, { column: 'capacity_ms', decl: 'INTEGER' }])
   // The built-in Night shift group, always there (it is never removed or renamed).
   db.prepare("INSERT OR IGNORE INTO shift_groups (id, name, kind, created_at) VALUES (?, 'Night shift', 'night', 0)").run(NIGHT_GROUP_ID)
-  addMissingColumns(db, 'runs', ADDED_RUN_COLUMNS)
-  // external_sessions shipped on build/outside before these columns; a database made then lacks them.
-  addMissingColumns(db, 'external_sessions', ADDED_EXTERNAL_COLUMNS)
+  transaction(db, () => {
+    const backfillRuns = !columnNames(db, 'runs').has('agent_started')
+    const backfillSessions = !columnNames(db, 'external_sessions').has('agent_started')
+    addMissingColumns(db, 'runs', ADDED_RUN_COLUMNS)
+    addMissingColumns(db, 'external_sessions', ADDED_EXTERNAL_COLUMNS)
+    // A parent link in Orbit also covers user-created branches. Only backfill recorded agent launches.
+    if (backfillRuns) db.exec(`UPDATE runs SET agent_started = 1 WHERE id IN (
+      SELECT run_id FROM delegation_workers UNION SELECT run_id FROM directed_child_projects UNION SELECT run_id FROM side_workspaces
+    )`)
+    // Keep desktop_awaiting until the provider refreshes it. It may represent an open approval.
+    if (backfillSessions) db.exec(`UPDATE external_sessions SET agent_started = 1
+      WHERE parent_ref IS NOT NULL OR run_id IN (SELECT id FROM runs WHERE agent_started = 1)`)
+  })
   // The watcher takes only the first few records in each state. Older databases just gained the signature above.
   db.exec(`CREATE INDEX IF NOT EXISTS idx_external_sessions_observe ON external_sessions(state, ${OBSERVE_ORDER})`)
   // todos shipped before task groups and sends.

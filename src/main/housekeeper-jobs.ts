@@ -9,7 +9,7 @@ import type { Housekeeper, HousekeepingBackend } from './housekeeping'
 import { HousekeepingOffError, type TitleOutput } from './housekeeping/types'
 import { ContextualReplies } from './housekeeping/contextualReplies'
 import { assessWaiting } from './housekeeping/waiting'
-import { fitsRunTitle, hasNewerTurnActivity, listEventsForRun, previousTurnEndSeq, runInstruction, setGeneratedTitle, setWaitsOnYou } from './store/runs'
+import { fitsRunTitle, hasNewerTurnActivity, listEventsForRun, previousTurnEndSeq, reportsToAgent, runInstruction, setGeneratedTitle, setWaitsOnYou } from './store/runs'
 import { getSetting } from './store/settings'
 import type { RunHooks } from './supervisor'
 
@@ -194,7 +194,7 @@ export class HousekeeperJobs implements RunHooks {
   /** Assess the latest completed turn once a shared model-call slot opens. */
   private async waiting(run: Run, endSeq: number, messages: NormalizedEvent[], stillLatest: () => boolean): Promise<boolean> {
     const { answer, request } = turnMessages(messages)
-    if (!answer?.trim()) return false
+    if (!answer?.trim() || reportsToAgent(this.db, run.id)) return false
     return this.limited(async () => {
       const scope = this.replies.scope()
       const hk = scope.housekeeper

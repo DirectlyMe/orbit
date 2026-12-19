@@ -361,6 +361,28 @@ describe('HousekeeperJobs: a turn that ends waiting on Chad in text', () => {
     expect(boardRunOf(done.id).waitingReason).toBeUndefined()
   })
 
+  it('leaves agent-started reviews and follow-up questions to the parent, even if the classifier would flag them', async () => {
+    const hk = new FakeHousekeeper(asking)
+    const { jobs, sup } = setup(hk)
+    const options = { folder: root, parentRef: 'codex:parent' }
+    const worker = await sup.startRun('claude', msg('Review the changes'), {
+      ...options, onCreated: (run) => { db.prepare('UPDATE runs SET agent_started = 1 WHERE id = ?').run(run.id) },
+    })
+    finishTurn(worker.id, OPEN_REVIEW)
+    await jobs.idle()
+    expect(boardRunOf(worker.id).waitingReason).toBeUndefined()
+    await sup.continueRun(worker.id, msg('Any blockers?'))
+    finishTurn(worker.id, QUESTION)
+    await jobs.idle()
+    expect(hk.calls).toEqual([])
+    expect(boardRunOf(worker.id).waitingReason).toBeUndefined()
+
+    const manual = await sup.startRun('claude', msg('Review it for me'), options)
+    finishTurn(manual.id, OPEN_REVIEW)
+    await jobs.idle()
+    expect(boardRunOf(manual.id).waitingReason).toBe('text')
+  })
+
   it('surfaces a review handoff judged waiting and clears it when a later turn resolves the findings', async () => {
     const hk = new FakeHousekeeper({ ...asking })
     const { jobs, sup } = setup(hk)

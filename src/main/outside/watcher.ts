@@ -13,7 +13,7 @@ import { recordRevision } from './thread/tail'
 import { stmt } from '../store/db'
 import type { SessionRef } from '../store/scans'
 import {
-  getExternalSession, ownRunIds, setAppStates, setWaitingJudgment, touchFiled, upsertExternalSession, waitingDue,
+  canJudgeWaiting, getExternalSession, ownRunIds, setAppStates, setWaitingJudgment, touchFiled, upsertExternalSession, waitingDue,
 } from '../store/external'
 import { observeAppTitles, type TitleChange } from '../store/sessionTitles'
 import { getSetting, setSetting } from '../store/settings'
@@ -396,6 +396,7 @@ export class SessionWatcher {
     const reads = await Promise.all(sources.map((source) => this.readSource(source)))
     // Each source's app state moves the board too (focused, waiting on Chad); its listing read titles and flags from it.
     let appChanged = false
+    let filedParentChanged = false
     for (const { source, appState } of reads) {
       if (appState && setAppStates(this.db, source.provider, appState)) appChanged = true
     }
@@ -432,12 +433,13 @@ export class SessionWatcher {
         if (s.provider === 'codex' && (!reason || reason === 'orbit run')) relistedCodex.add(s.nativeRef)
         if (reason) {
           // A filed session is an Orbit run's: its listed activity tells observation whether to read it again.
-          if (reason === 'orbit run') touchFiled(this.db, s.provider, s.nativeRef, s.lastActivityAt)
+          if (reason === 'orbit run' && touchFiled(this.db, s)) filedParentChanged = true
           removed += this.removeNew(s.provider, s.nativeRef)
           continue
         }
         const row = upsertExternalSession(this.db, s)
         if (row.created) created++
+        if (row.parentChanged) appChanged = true
       }
       // The newest activity listed, excluded sessions included, capped by the source's own rule at the listing's
       // start; never backwards.
@@ -454,7 +456,7 @@ export class SessionWatcher {
     // a first read of a whole log can name dozens of sessions at once.
     const titled = reads.flatMap((read) => this.observeAppTitles(read))
     if (titled.length > 0) this.deps.onTitleChange?.(titled)
-    if (created > 0 || removed > 0 || appChanged || titled.length > 0) this.deps.onChange()
+    this.announce({ runs: filedParentChanged, tracked: created > 0 || removed > 0 || appChanged || titled.length > 0 })
     // Each source's app state, by native ref, so a queued turn ending carries the app's summary of the latest turn.
     const appStates = new Map(reads.flatMap(({ source, appState }) => (appState ? [[source.provider, appState] as const] : [])))
     await this.observe(listed, sources, appStates, relistedCodex)
@@ -749,7 +751,8 @@ export class SessionWatcher {
             const hk = scope ? scope.housekeeper : this.deps.housekeeper()
             if (!hk || this.disposed) throw new HousekeepingOffError()
             this.used.add(hk)
-            const current = () => !this.disposed && (scope ? replies?.scope() === scope : this.deps.housekeeper() === hk)
+            const current = () => !this.disposed && (scope ? replies?.scope() === scope : this.deps.housekeeper() === hk) &&
+              canJudgeWaiting(this.db, s.id)
             const replyRevision = replies?.revision
             // A token-count append during readHistory invalidates the revision. Codex can still match by turn id.
             const identified = !!revision || !!(before && s.turnId)

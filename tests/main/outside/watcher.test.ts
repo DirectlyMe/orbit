@@ -1388,6 +1388,54 @@ describe('SessionWatcher waiting checks', () => {
     }
   })
 
+  it('leaves a provider-spawned session to its parent without classifying its answer', async () => {
+    const s = claude({ lastActivityAt: NOW - 30_000, parentRef: 'parent' })
+    const records = new Map([[s.nativeRef, record('completed', NOW - 30_000)]])
+    const { hk, inputs } = waitingHousekeeper(() => true)
+    const { scan, needsYou } = setup([s], records, { housekeeper: () => hk })
+    await scan()
+    expect(inputs).toEqual([])
+    expect(needsYou(s)).toBe(false)
+  })
+
+  it.each([false, true])('announces a newly listed parent on an unchanged answer (filed %s)', async (filed) => {
+    const s = claude({ lastActivityAt: NOW - 30_000 })
+    const records = new Map([[s.nativeRef, record('completed', s.lastActivityAt)]])
+    const { hk } = waitingHousekeeper(() => true)
+    let runs = 0
+    const { scan, needsYou, changes, idOf } = setup([s], records, { housekeeper: () => hk, onRunChange: () => runs++ })
+    await scan()
+    expect(needsYou(s)).toBe(true)
+    const id = idOf(s)
+    if (filed) {
+      const child = createRun(db, {
+        instruction: s.firstMessage, provider: s.provider, nativeRef: s.nativeRef, origin: 'external', status: 'idle',
+        folder: FOLDER, model: 'placeholder-model', effort: null, permissionProfile: 'auto',
+      })
+      expect(markFiled(db, id, child.id)).toBe(true)
+      expect(getRun(db, child.id)?.waitsOnYou).toBe(true)
+    }
+    const before = filed ? runs : changes.length
+    s.parentRef = 'parent'
+    await scan()
+    expect(getExternalSession(db, id)).toMatchObject({ parentRef: 'parent', waitsOnYou: false })
+    expect(filed ? runs : changes.length).toBeGreaterThan(before)
+  })
+
+  it('skips a queued check when the provider identifies a child before dispatch', async () => {
+    const s = claude({ lastActivityAt: NOW - 30_000 })
+    const records = new Map([[s.nativeRef, record('completed', NOW - 30_000)]])
+    const { hk, inputs } = waitingHousekeeper(() => true)
+    const { free, limit } = heldSlot()
+    const { w, needsYou } = setup([s], records, { housekeeper: () => hk, limit })
+    await w.scan()
+    upsertExternalSession(db, { ...s, parentRef: 'parent' })
+    free()
+    await w.waitingSettled()
+    expect(inputs).toEqual([])
+    expect(needsYou(s)).toBe(false)
+  })
+
   it('a completed last turn judged waiting puts the session in Needs you, judged once per record', async () => {
     const s = claude({ lastActivityAt: NOW - 30_000 })
     const records = new Map([[s.nativeRef, record('completed', NOW - 30_000)]])

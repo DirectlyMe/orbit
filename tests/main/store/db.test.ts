@@ -9,8 +9,9 @@ import { searchSessions } from '../../../src/main/outside/sessionSearch'
 import { dbPath, orbitHome } from '../../../src/main/paths'
 import { afterCommit, iso, onRollback, openDb, transaction } from '../../../src/main/store/db'
 import { makeGroup, setPinned } from '../../../src/main/store/board'
-import { upsertExternalSession } from '../../../src/main/store/external'
-import { createRun } from '../../../src/main/store/runs'
+import { getExternalSession, setAppStates, upsertExternalSession } from '../../../src/main/store/external'
+import { DOT_PARENT_REF } from '../../../src/shared/dot'
+import { createRun, getRun } from '../../../src/main/store/runs'
 import { ensureSessionIndex } from '../../../src/main/store/sessionIndex'
 
 let root: string
@@ -585,7 +586,7 @@ function expectGoalEraMigrated(prepare: (db: DatabaseSync) => void): void {
     'r-opinion': { done_at: expect.any(Number) },
   }
   const runs = db.prepare('SELECT rowid, * FROM runs ORDER BY rowid').all()
-  expect(runs).toEqual(without(before.runs, GOAL_RUN_COLUMNS).map((r) => ({ ...r, fast_known: 0, extra_folders: null, ...changed[r['id'] as string] })))
+  expect(runs).toEqual(without(before.runs, GOAL_RUN_COLUMNS).map((r) => ({ ...r, agent_started: 0, fast_known: 0, extra_folders: null, ...changed[r['id'] as string] })))
   expect(runs.find((r) => (r as { id: string }).id === 'r-memo')).toMatchObject({ waits_on_you_at: 1500, done_at: null })
   expect(runs.map((r) => [(r as { rowid: number }).rowid, (r as { id: string }).id, (r as { instruction: string }).instruction])).toEqual([
     [10, 'r-memo', 'Draft the quokkafish memo'],
@@ -596,7 +597,7 @@ function expectGoalEraMigrated(prepare: (db: DatabaseSync) => void): void {
   // The filed session of a run that was in a goal waits on no one either; the board run's session still does.
   expect(db.prepare('SELECT * FROM external_sessions ORDER BY id').all()).toEqual(
     without(before.externalSessions, GOAL_SESSION_COLUMNS).map((e) => ({
-      ...e, waiting_turn_id: null, ...(e['id'] === 'e-invoices' ? { waits_on_you: 0 } : {}),
+      ...e, agent_started: 0, waiting_turn_id: null, ...(e['id'] === 'e-invoices' ? { waits_on_you: 0 } : {}),
     })),
   )
   expect(db.prepare("SELECT waits_on_you FROM external_sessions WHERE id = 'e-memo'").get()).toEqual({ waits_on_you: 1 })
@@ -650,6 +651,35 @@ function expectGoalEraMigrated(prepare: (db: DatabaseSync) => void): void {
 }
 
 describe('store', () => {
+  it('stops showing old worker follow-ups while keeping a user-started child waiting', () => {
+    const old = openDb(dbPath())
+    const child = upsertExternalSession(old, {
+      nativeRef: 'local-task', provider: 'codex', parentRef: DOT_PARENT_REF, folder: null,
+      title: null, firstMessage: 'Check', lastActivityAt: 1000,
+    })
+    old.exec(`ALTER TABLE runs DROP COLUMN agent_started;
+      ALTER TABLE external_sessions DROP COLUMN agent_started;
+      UPDATE external_sessions SET desktop_awaiting = 1, waits_on_you = 1, waiting_judged_at = 1000, record_activity_at = 1000, last_turn = 'completed';
+      INSERT INTO runs (id, provider, status, instruction, parent_ref, waits_on_you_at) VALUES
+        ('lead', 'claude', 'idle', 'Review', NULL, NULL),
+        ('worker', 'claude', 'idle', 'Check', 'claude:lead', 1000),
+        ('manual', 'claude', 'idle', 'Check', 'claude:lead', 1000);
+      INSERT INTO delegation_workers (run_id, lead_id, seq, role) VALUES ('worker', 'lead', 1, 'review')`)
+    old.close()
+    const db = openDb(dbPath())
+    try {
+      expect(getExternalSession(db, child.id)).toMatchObject({ waitsOnYou: false, desktopAwaiting: true })
+      setAppStates(db, 'codex', new Map([['local-task', {
+        desktopSessionId: null, lastFocusedAt: null, awaitingPerson: false, parentRef: DOT_PARENT_REF,
+      }]]))
+      expect(getExternalSession(db, child.id)?.desktopAwaiting).toBe(false)
+      expect(getRun(db, 'worker')?.waitsOnYou).toBe(false)
+      expect(getRun(db, 'manual')?.waitsOnYou).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+
   it('migrate creates all tables', () => {
     const db = openDb(dbPath())
     const names = (

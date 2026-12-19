@@ -134,6 +134,26 @@ describe('waits on you', () => {
   const record = (id: string, lastTurn: string, recordActivityAt: number) =>
     setTrackedRecord(db, id, { lastTurn, recordActivityAt, awaitingUser: false, jobsText: null, sig: null })
 
+  it('excludes a desktop child even before its parent resolves, preserving open requests', () => {
+    const id = upsertExternalSession(db, session()).id
+    record(id, 'completed', 5_000)
+    const state = { spawned: true, desktopSessionId: null, lastFocusedAt: null, awaitingPerson: true, parentRef: null }
+    setAppStates(db, 'claude', new Map([[session().nativeRef, state]]))
+    expect(waitingDue(db, 0, 1)).toEqual([])
+    expect(getExternalSession(db, id)?.desktopAwaiting).toBe(true)
+  })
+
+  it('ignores existing and in-flight judgments once the provider reveals a parent', () => {
+    const id = upsertExternalSession(db, session()).id
+    record(id, 'completed', 5_000)
+    expect(setWaitingJudgment(db, id, 5_000, true)).toBe(true)
+    upsertExternalSession(db, session({ parentRef: 'parent' }))
+    expect(getExternalSession(db, id)?.waitsOnYou).toBe(false)
+    expect(setWaitingJudgment(db, id, 5_000, true)).toBe(false)
+    record(id, 'completed', 6_000)
+    expect(waitingDue(db, 0, 1)).toEqual([])
+  })
+
   it('counts only while the record it was judged for is still the one shown', () => {
     const id = upsertExternalSession(db, session()).id
     record(id, 'completed', 5_000)

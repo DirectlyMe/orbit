@@ -110,7 +110,7 @@ describe('claudeSource', () => {
       cliSessionId: child,
       spawnedFrom: { sessionId: 'local_parent', taskId: 'task_1', title: 'Placeholder child', sideSession: true, name: 'child' },
     })
-    desktopFile('local_orphan', { sessionId: 'local_orphan', cliSessionId: orphan, spawnedFrom: { sessionId: 'local_gone' } })
+    desktopFile('local_orphan', { sessionId: 'local_orphan', cliSessionId: orphan, spawnedFrom: { sessionId: 'local_gone' }, turnWrapUp: { needsUser: 'Fix this' } })
     transcript(parent, 1_000)
     transcript(child, 1_000)
     const source = make()
@@ -118,6 +118,7 @@ describe('claudeSource', () => {
     expect(state.get(child)?.parentRef).toBe(parent)
     expect(state.get(parent)?.parentRef).toBeNull()
     expect(state.get(orphan)?.parentRef).toBeNull()
+    expect(state.get(orphan)).toMatchObject({ spawned: true, awaitingPerson: false })
     const listed = await source.list(0, { appState: state })
     expect(listed.find((s) => s.nativeRef === child)?.parentRef).toBe(parent)
     expect(listed.find((s) => s.nativeRef === parent)?.parentRef).toBeNull()

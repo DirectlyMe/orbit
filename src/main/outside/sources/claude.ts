@@ -180,14 +180,17 @@ async function readDesktopFile(path: string): Promise<DesktopEntry | null> {
   const summary = readSummary(meta.postTurnSummary)
   const wrapUp = asRecord(meta.turnWrapUp)
   const scheduledTaskId = nonEmpty(meta.scheduledTaskId)
+  const parentDesktopId = nonEmpty(asRecord(meta.spawnedFrom)?.['sessionId'])
   return {
     cliSessionId: meta.cliSessionId,
-    parentDesktopId: nonEmpty(asRecord(meta.spawnedFrom)?.['sessionId']),
+    parentDesktopId,
     meta: {
+      ...(parentDesktopId && { spawned: true }),
       title: nonEmpty(meta.title),
       desktopSessionId: typeof meta.sessionId === 'string' && /^local_[\w-]+$/.test(meta.sessionId) ? meta.sessionId : null,
       lastFocusedAt: typeof meta.lastFocusedAt === 'number' ? meta.lastFocusedAt : null,
-      awaitingPerson: (meta.interruptedAwaitingPerson === true && typeof meta.interruptedByQuitAt === 'number') || endedWaitingOnChad(meta, summary, wrapUp),
+      awaitingPerson: (meta.interruptedAwaitingPerson === true && typeof meta.interruptedByQuitAt === 'number') ||
+        (!parentDesktopId && endedWaitingOnChad(meta, summary, wrapUp)),
       cwd: nonEmpty(meta.cwd),
       scheduledTaskId,
       scheduled: scheduledTaskId !== null,

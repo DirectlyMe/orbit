@@ -113,6 +113,7 @@ describe('start_side_session with wait', () => {
     await blocked()
     const child = newestRun()
     expect(child.provider).toBe('codex')
+    expect(db.prepare('SELECT agent_started FROM runs WHERE id = ?').get(child.id)).toEqual({ agent_started: 1 })
     const reply = `Proposal\n\n${'x'.repeat(5000)}`
     finish(child, reply)
     const text = await call

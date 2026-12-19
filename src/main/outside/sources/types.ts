@@ -31,6 +31,8 @@ export interface OutsideSession {
 
 /** What the app knows about one session: its desktop metadata plus the latest turn's summary fields. */
 export interface AppState {
+  /** The desktop app knows a parent exists even if its native session id is unavailable. */
+  spawned?: boolean
   title: string | null
   /** The desktop app's own id for the session (local_…), which its claude://code links take; null when absent. */
   desktopSessionId: string | null

@@ -361,6 +361,7 @@ async function startSideSession(
           assertRoomUnder(deps.db, top, undefined, access ? parent : undefined)
           assertNotStopped(signal)
           started = startSession(deps, input, undefined, (run) => {
+            stmt(deps.db, 'UPDATE runs SET agent_started = 1 WHERE id = ?').run(run.id)
             if (access) {
               const current = authorizeWorker(deps.db, callingRun(deps.db, runId), choice, raw.role, deps, signal)
               if (current?.turnSeq !== access.turnSeq) throw new Error('The request changed before the worker started.')

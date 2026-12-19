@@ -79,6 +79,7 @@ interface Row {
   seen_at: number | null
   marked_done_at: number | null
   parent_ref: string | null
+  agent_started: number
   session_title: string | null
   session_sync: SyncState | null
   session_sync_error: string | null
@@ -134,7 +135,7 @@ const fromRow = (r: Row): ExternalSession => ({
   startedIn: r.started_in,
   awaitingUser: r.awaiting_user === 1,
   desktopAwaiting: r.desktop_awaiting === 1,
-  waitsOnYou: r.waits_on_you === 1 && r.waiting_judged_at === r.record_activity_at && r.last_turn === 'completed',
+  waitsOnYou: r.agent_started === 0 && r.waits_on_you === 1 && r.waiting_judged_at === r.record_activity_at && r.last_turn === 'completed',
   jobs: liveJobs(r.background_job_list, r.desktop_running),
   step: parseJsonObject<SessionStep>(r.session_step),
   processRunning: processRunningOf(r.desktop_running),
@@ -154,28 +155,29 @@ const SESSION_SELECT = `SELECT es.*, st.title AS session_title, st.sync AS sessi
  * activity refreshed (activity never moves back, a known title or parent is kept when the listing has none) and keeps its state, so a rescan never revives a dismissed session
  * or refiles a filed one.
  */
-export function upsertExternalSession(db: DatabaseSync, s: OutsideSession): { id: string; created: boolean } {
+export function upsertExternalSession(db: DatabaseSync, s: OutsideSession): { id: string; created: boolean; parentChanged?: true } {
   const where = s.startedIn ?? startedIn(s.provider)
+  const spawned = s.parentRef ? 1 : 0
   return transaction(db, () => {
-    const existing = stmt(db, 'SELECT id FROM external_sessions WHERE provider = ? AND native_ref = ?').get(s.provider, s.nativeRef) as
-      | { id: string }
+    const existing = stmt(db, 'SELECT id, parent_ref FROM external_sessions WHERE provider = ? AND native_ref = ?').get(s.provider, s.nativeRef) as
+      | { id: string; parent_ref: string | null }
       | undefined
     if (existing) {
       stmt(
         db,
         `UPDATE external_sessions SET folder = ?, title = coalesce(?, title), first_message = ?, last_activity_at = max(last_activity_at, ?),
-           started_in = ?, session_started_at = coalesce(?, session_started_at), parent_ref = coalesce(?, parent_ref)
+           started_in = ?, session_started_at = coalesce(?, session_started_at), parent_ref = coalesce(?, parent_ref), agent_started = max(agent_started, ?)
          WHERE id = ?`,
-      ).run(s.folder, s.title, s.firstMessage, s.lastActivityAt, where, s.startedAt ?? null, s.parentRef ?? null, existing.id)
-      return { id: existing.id, created: false }
+      ).run(s.folder, s.title, s.firstMessage, s.lastActivityAt, where, s.startedAt ?? null, s.parentRef ?? null, spawned, existing.id)
+      return { id: existing.id, created: false, ...(s.parentRef && s.parentRef !== existing.parent_ref && { parentChanged: true }) }
     }
     const id = randomUUID()
     stmt(
       db,
       `INSERT INTO external_sessions (id, provider, native_ref, folder, title, first_message, last_activity_at, started_in,
-         session_started_at, created_at, parent_ref)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, s.provider, s.nativeRef, s.folder, s.title, s.firstMessage, s.lastActivityAt, where, s.startedAt ?? null, Date.now(), s.parentRef ?? null)
+         session_started_at, created_at, parent_ref, agent_started)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, s.provider, s.nativeRef, s.folder, s.title, s.firstMessage, s.lastActivityAt, where, s.startedAt ?? null, Date.now(), s.parentRef ?? null, spawned)
     return { id, created: true }
   })
 }
@@ -303,7 +305,14 @@ export function setTrackedRecord(
  * Orbit's own turns, judged as they end (runs.waits_on_you_at), and a turn written elsewhere makes it observed
  * (markContinuedElsewhere).
  */
-const waitingJudgedSql = (es: string): string => `(${es}.state = 'new' OR (${es}.state = 'filed' AND ${es}.driven_at IS NULL))`
+const waitingJudgedSql = (es: string): string => `${es}.agent_started = 0
+  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = ${es}.run_id AND r.agent_started = 1)
+  AND (${es}.state = 'new' OR (${es}.state = 'filed' AND ${es}.driven_at IS NULL))`
+
+// A later scan may discover the parent while the answer waits for a housekeeping slot.
+export function canJudgeWaiting(db: DatabaseSync, id: string): boolean {
+  return !!stmt(db, `SELECT 1 FROM external_sessions es WHERE es.id = ? AND ${waitingJudgedSql('es')}`).get(id)
+}
 
 /**
  * SQL true while a session row's judgment (alias `es`) is current and waiting: judged waiting for the record it still
@@ -399,12 +408,16 @@ export function setRecordSignature(db: DatabaseSync, runId: string, sig: string 
   stmt(db, 'UPDATE external_sessions SET record_sig = ? WHERE run_id = ?').run(sig, runId)
 }
 
-/** A filed session listed again: its listed activity moves forward (never back). Only a filed row is touched. */
-export function touchFiled(db: DatabaseSync, provider: OutsideSession['provider'], nativeRef: string, at: number): void {
+/** Refresh listed activity and report whether a filed session acquired a parent. */
+export function touchFiled(db: DatabaseSync, s: OutsideSession): boolean {
   stmt(
     db,
     "UPDATE external_sessions SET last_activity_at = max(last_activity_at, ?) WHERE provider = ? AND native_ref = ? AND state = 'filed'",
-  ).run(at, provider, nativeRef)
+  ).run(s.lastActivityAt, s.provider, s.nativeRef)
+  if (!s.parentRef) return false
+  return Number(stmt(db, `UPDATE external_sessions SET parent_ref = ?1, agent_started = 1
+    WHERE provider = ?2 AND native_ref = ?3 AND state = 'filed' AND parent_ref IS NOT ?1`)
+    .run(s.parentRef, s.provider, s.nativeRef).changes) > 0
 }
 
 /** The filed session behind runId, when Orbit only observes it (not continued in Orbit); null otherwise. */
@@ -539,7 +552,7 @@ export function markDriven(db: DatabaseSync, runId: string, at: number): boolean
 }
 
 /** What a provider's app state says of a session that the board uses. */
-export type BoardAppState = Pick<AppState, 'desktopSessionId' | 'lastFocusedAt' | 'awaitingPerson' | 'parentRef' | 'hostRunning'>
+export type BoardAppState = Pick<AppState, 'desktopSessionId' | 'lastFocusedAt' | 'awaitingPerson' | 'parentRef' | 'hostRunning' | 'spawned'>
 
 /**
  * Records a provider app's view of each of that provider's sessions it has: its own id, whether it waits on Chad
@@ -551,15 +564,16 @@ export function setAppStates(db: DatabaseSync, provider: Provider, states: Map<s
     db,
     `UPDATE external_sessions
      SET desktop_session_id = ?1, desktop_awaiting = ?2, seen_at = CASE WHEN ?3 IS NULL THEN seen_at ELSE max(coalesce(seen_at, 0), ?3) END,
-       parent_ref = coalesce(?6, parent_ref), desktop_running = ?7
+       parent_ref = coalesce(?6, parent_ref), desktop_running = ?7, agent_started = max(agent_started, ?8)
      WHERE provider = ?5 AND native_ref = ?4
        AND (desktop_session_id IS NOT ?1 OR coalesce(desktop_awaiting, 0) != ?2 OR (?3 IS NOT NULL AND coalesce(seen_at, 0) < ?3)
-         OR (?6 IS NOT NULL AND parent_ref IS NOT ?6) OR desktop_running IS NOT ?7)`,
+         OR (?6 IS NOT NULL AND parent_ref IS NOT ?6) OR desktop_running IS NOT ?7 OR agent_started < ?8)`,
   )
   let changed = false
   for (const [nativeRef, s] of states) {
     const running = s.hostRunning == null ? null : s.hostRunning ? 1 : 0
-    if (Number(update.run(s.desktopSessionId, s.awaitingPerson ? 1 : 0, s.lastFocusedAt, nativeRef, provider, s.parentRef, running).changes) > 0) changed = true
+    const spawned = s.spawned || s.parentRef ? 1 : 0
+    if (Number(update.run(s.desktopSessionId, s.awaitingPerson ? 1 : 0, s.lastFocusedAt, nativeRef, provider, s.parentRef, running, spawned).changes) > 0) changed = true
   }
   return changed
 }
