@@ -64,6 +64,7 @@ import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
 import { BOARD, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
+import composerStyles from './composer/SessionComposer.module.css'
 import styles from './App.module.css'
 
 /** The fixture bridge marks itself; checked here so the fixture module stays out of the production bundle. */
@@ -143,7 +144,7 @@ function StartDock({
   return (
     <div className={styles.boardView}>
       <div className={styles.boardScroll}>{children}</div>
-      <div ref={dockRef} className={styles.dock}>
+      <div ref={dockRef} className={composerStyles.dock}>
         <div className={styles.measure}>{composer}</div>
       </div>
     </div>
@@ -162,7 +163,7 @@ function AgentInterview({ draft, mode, voice, cancel }: {
     dock.current?.querySelector('textarea')?.focus()
   }, [])
   return (
-    <div className={styles.dock} ref={dock}>
+    <div className={composerStyles.dock} ref={dock}>
       <div className={styles.measure}>
         <div className={styles.interview}>
           <Text as="h2" variant="body-emphasis-sm">What would you like your agent to do?</Text>

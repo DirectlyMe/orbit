@@ -52,6 +52,7 @@ import { FolderAccessNotice } from './FolderAccessNotice'
 import { attachmentsTitle, type Attachment, type StoredAttachment } from '../../shared/attachments'
 import { TaskList } from './TaskList'
 import { historyPages, PAGE_SIZE, type HistoryPage } from './historyPages'
+import composerStyles from '../composer/SessionComposer.module.css'
 import styles from './ThreadView.module.css'
 import { ToolIcon } from './ToolIcon'
 import { filePath, toolsSummary, toolView } from './toolViews'
@@ -869,7 +870,7 @@ export function ThreadView({ bridge, visit, sessionRef, onBack, backTo = 'Home',
         </div>
       </div>
       {composerProps && (
-        <div className={styles.dock}>
+        <div className={composerStyles.dock}>
           <div className={styles.measure}>
             {data && (data.approvals.length > 0 || nextStep) && (
               // What the session waits on where it runs, answered from here, right above the composer: its tool approvals,

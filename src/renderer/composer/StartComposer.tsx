@@ -147,12 +147,12 @@ export function StartComposer({ mode, blocked = null, note = null, draft, ...she
             </HStack>
           )}
           {folderCheck.suggested && picks.folder && traits.local && (
-            <HStack gap="gap-sm" align="center" justify="between" className={styles.lead} role="status">
+            <HStack gap="gap-sm" align="center" justify="between" className={styles.lead} role="status" wrap>
               <Text variant="body-sm" tone="secondary" as="span">
                 This reads like work in {folderName(folderCheck.suggested)}
               </Text>
               {/* Folder names read exactly as on disk. */}
-              <HStack gap="gap-xs" align="center">
+              <HStack gap="gap-xs" align="center" wrap>
                 <Button hierarchy="secondary" size="xs" onClick={folderCheck.switchFolder} disabled={sending}>
                   Start in {folderName(folderCheck.suggested)}
                 </Button>

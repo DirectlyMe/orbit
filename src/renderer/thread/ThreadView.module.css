@@ -279,12 +279,6 @@
   scroll-margin-top: var(--padding-md);
 }
 
-.dock {
-  flex: none;
-  padding: var(--padding-md) 0 var(--padding-xl);
-  background: var(--bg-base);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chevron,
   .chevronOpen {
