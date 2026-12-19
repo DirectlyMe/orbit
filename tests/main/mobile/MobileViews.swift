@@ -103,7 +103,9 @@ struct MobileRoot: View {
                 } else {
                     Conversation(session: device.session, mode: device.mode, checking: device.checking) { action, target in
                         Task { await device.submit(action, shown: target) }
-                    }.id(device.threadID.map { Data($0.utf8) })
+                    }
+                    .modifier(SessionSwipe(back: device.backToHome))
+                    .id(device.threadID.map { Data($0.utf8) })
                 }
             }
         }
