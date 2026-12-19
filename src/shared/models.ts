@@ -499,6 +499,21 @@ const TOP_FAMILIES: readonly (readonly [CliProvider, string])[] = [
   ['codex', 'astra'],
 ]
 
+/**
+ * What naming a provider alone ("codex", "claude") means: its newest current model of the families that top the picker
+ * (TOP_FAMILIES), the earlier family on a tie, or for a provider with none there (Gemini), its newest current model.
+ */
+export function newestTopModel(provider: CliProvider): ModelInfo | undefined {
+  const listed = providerCatalog(provider).filter((m) => !m.retired && m.current !== false)
+  const { top } = inPickerOrder((p) => (p === provider ? listed : []))
+  const ranked = (top.length ? top : listed).flatMap((model) => {
+    const parsed = parseModelId(provider, model.id)
+    return parsed ? [{ model, version: parsed.version }] : []
+  })
+  // A stable sort keeps the earlier family first on a tie.
+  return ranked.sort((a, b) => compareVersions(b.version, a.version))[0]?.model ?? findModel(availableDefault(provider), provider)
+}
+
 /** Claude's families listed first under More, in this order, ahead of its others. */
 const MORE_FIRST = ['fable', 'sonnet', 'haiku']
 

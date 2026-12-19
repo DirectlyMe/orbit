@@ -22,6 +22,6 @@ tool. Cancellation or expiry withdraws a pending proposal.
   future runs and leaving the conversation alone. Never inject into busy work.
 - With automatic delegation off, allow a role-free follow-up to the lead's
   own former worker under the ordinary side-session rules. Keep automatic
-  worker budgets and folder fences. Explain that a cross-provider exception
-  requires one fresh composer request naming the provider or model and the
-  project. A short retry cannot establish which earlier choices the user meant.
+  worker budgets and folder fences. A cross-provider child in another project
+  follows docs/cross-provider-handoffs.md: the user naming its model and
+  project anywhere in the conversation approves it.

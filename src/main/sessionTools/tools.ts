@@ -9,7 +9,8 @@ import { realpath } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { parseCardKey, sessionRefKey } from '../../shared/board'
-import { choiceForModel, findModel, startingChoice } from '../../shared/models'
+import { choiceForModel, findModel, type ModelInfo, startingChoice } from '../../shared/models'
+import { resolveModelName } from '../../shared/modelNames'
 import { runDisplayTitle, runState, runTurnLive } from '../../shared/runs'
 import { DOT_PARENT_REF } from '../../shared/dot'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
@@ -37,7 +38,7 @@ import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
 import { oneDiscoveryPerAction } from '../skills/discover'
 import { assertNotWorker, authorizeWorker, isDelegatedWorker } from './delegation'
-import { approveChildProject, currentComposerRequest, directedChildGuard, resolveChildProject, type JudgeChildRequest } from './directedChild'
+import { directedChildGuard, directedStart, resolveChildProject, userChosenModel, userNamedModel, type UserWords, userWords } from './directedChild'
 import { waitBudgetMs } from './launch'
 import type { ShowNotice } from '../notices'
 import { trimmedText } from '../../shared/guards'
@@ -225,8 +226,9 @@ function startItYourself(parent: { provider: Provider; nativeRef: string }, requ
  * - A `full` parent reaches everywhere already, so any folder goes.
  * - In the parent's own folder or below (both resolved through symlinks), any side session goes, except a fenced one
  *   from an unfenced parent in the home folder or above (tooBroad): it would write anywhere there unchecked.
- * - Outside it, a Claude side session of a Claude parent (another repo, another worktree), or an exact project the
- *   user directed a cross-provider child to use. Exclude the home folder, its ancestors and protected locations.
+ * - Outside it, a Claude side session of a Claude parent (another repo, another worktree), or, with `deferFence`, a
+ *   fenced one whose caller decides (outsideFence): a cross-provider child on a model and in a project the user named.
+ *   Exclude the home folder, its ancestors and protected locations either way.
  * - Never a protected location (.git, agent settings, CI and the like) below the parent's folder either: edits there ask
  *   the user, and from inside one its name would no longer be in the path those checks read.
  * Each refusal says how the user starts it there themselves, from the parent's + in Orbit.
@@ -237,8 +239,8 @@ async function childFolder(
   requested: string | undefined,
   home: string,
   shift = false,
-  directed = false,
-): Promise<{ folder: string; differentFolder?: boolean; outsideFence?: Error }> {
+  deferFence = false,
+): Promise<{ folder: string; outsideFence?: Error }> {
   if (!shift && parent.permissionProfile === 'full') return { folder: requested ?? parent.folder }
   const fenced = FOLDER_FENCE[parent.provider] ?? FOLDER_FENCE[childProvider]
   const root = await realpath(parent.folder).catch(() => {
@@ -258,15 +260,15 @@ async function childFolder(
     }
     const parts = relative(root, target).split(sep)
     if (isProtectedFolder(parts) && !(await isChildWorktree(root, parts))) throw refuse(protectedWhy(named))
-    return { folder: target, differentFolder: root !== target }
+    return { folder: target }
   }
   if (shift) throw new Error('Shift workers must use the shift workspace.')
-  const outsideFence = fenced && refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} can work only in this session's folder (${parent.folder}) or a folder inside it unless the user explicitly requested this cross-provider start and project: ${fenced}. For a different provider, ask the user to start a new turn with one message naming the provider or model and the project (unique folder name or absolute path). A retry alone is insufficient. Omit role.`)
-  if (outsideFence && !directed) throw outsideFence
+  const outsideFence = fenced && refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} works only in this session's folder (${parent.folder}) or inside it, since ${fenced}.`)
+  if (outsideFence && !deferFence) throw outsideFence
   if (broad) throw refuse(`${named} is the home folder or above it, too wide a reach for a side session an agent starts.`)
   if (isProtectedFolder(belowWorktree(target.split(sep).filter(Boolean)))) throw refuse(protectedWhy(named))
   // The folder as checked, so a link swapped in after the check cannot move the side session elsewhere.
-  return { folder: target, differentFolder: true, ...(outsideFence && { outsideFence }) }
+  return { folder: target, ...(outsideFence && { outsideFence }) }
 }
 
 const protectedWhy = (folder: string) =>
@@ -274,21 +276,28 @@ const protectedWhy = (folder: string) =>
 
 /**
  * The provider, model, effort and speed a side session starts on: the parent's own when the agent names none (a model
- * Orbit no longer lists gives way to its provider's starting model), else the named model (its provider, when none is
- * named), or the named provider's starting model (startingChoice: the Settings default when it is that provider's),
- * picked from the parent's as the + button does (choiceForModel: effort carries when the model takes it, to another
+ * Orbit no longer lists gives way to its provider's starting model), else the named model, read as people name models
+ * (resolveModelName: an id, a family for its newest model, a provider for its newest top one; its provider, when none
+ * is named), or for another provider named alone, the model the user's newest message naming one of its models names
+ * (userChosenModel), else its starting model (startingChoice: the Settings default when it is that provider's), picked
+ * from the parent's as the + button does (choiceForModel: effort carries when the model takes it, to another
  * provider's too, fast when the model offers it).
  */
-function childChoice(db: DatabaseSync, parent: Run, args: Pick<StartArgs, 'provider' | 'model'>) {
-  const provider = args.provider ?? (args.model ? (findModel(args.model, parent.provider) ?? findModel(args.model))?.provider : undefined) ?? parent.provider
+function childChoice(db: DatabaseSync, parent: Run, args: Pick<StartArgs, 'provider' | 'model'>, words: UserWords | undefined) {
+  let model: ModelInfo | undefined
+  if (args.model !== undefined) model = resolveModelName(args.model, args.provider, parent.provider)
+  const provider = args.provider ?? model?.provider ?? parent.provider
   if (PROVIDER_TRAITS[provider].oneConversation) throw new Error('A side session runs on claude, codex or gemini, never the dot')
-  const saved = savedAgentDefault(db)
-  const starting = (p: Provider) => startingChoice(p, saved?.model.provider === p ? saved.saved : null).model
-  const own = findModel(parent.model, parent.provider)?.id ?? starting(parent.provider)
-  const model = args.model ?? (provider === parent.provider ? own : starting(provider))
-  const found = findModel(model, provider)
-  if (!found) throw new Error(`${model} is not a ${provider} model Orbit knows`)
-  return choiceForModel(found.id, parent.fast, parent, provider)
+  if (!model && words && provider !== parent.provider) model = userChosenModel(words, provider)
+  if (!model) {
+    const saved = savedAgentDefault(db)
+    const starting = (p: Provider) => startingChoice(p, saved?.model.provider === p ? saved.saved : null).model
+    const own = provider === parent.provider ? findModel(parent.model, provider) : undefined
+    const id = starting(provider)
+    model = own ?? findModel(id, provider)
+    if (!model) throw new Error(`${id} is not a ${provider} model Orbit knows`)
+  }
+  return choiceForModel(model.id, parent.fast, parent, provider)
 }
 
 /**
@@ -305,31 +314,29 @@ async function startSideSession(
   runId: string,
   raw: Record<string, unknown>,
   signal: AbortSignal | undefined,
-  judge: JudgeChildRequest | undefined,
 ): Promise<string> {
   const arrived = Date.now()
   const args = parseStartArgs(raw)
   const parent = callingRun(deps.db, runId)
-  const choice = childChoice(deps.db, parent, args)
   const shift = !!stmt(deps.db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(parent.id)
-  const request = judge && args.folder && raw.role === undefined && !shift && parent.permissionProfile === 'auto' &&
-    choice.provider !== parent.provider ? currentComposerRequest(deps.db, parent) : undefined
+  // What the user typed in this conversation, while they began the live turn: naming a model there approves it.
+  const words = shift ? undefined : userWords(deps.db, parent)
+  const choice = childChoice(deps.db, parent, args, words)
+  const userNamed = !!words && userNamedModel(words, choice)
   const requested = args.folder === undefined ? undefined : resolveChildProject(deps.db, args.folder, deps.home)
   const key = JSON.stringify([parent.provider, parent.nativeRef, choice.provider, choice.model, args.scratch ? 'scratch' : resolve(requested ?? parent.folder)])
   const child = await withLaunchRecovery(launchFailures, key, signal, async () => {
-    const accessFor = () => {
-      const access = authorizeWorker(deps.db, parent, choice, raw.role, deps, signal)
-      if (access && !args.model) throw new Error('Automatic delegation requires an explicit eligible model.')
-      return access
-    }
-    const automatic = request ? null : accessFor()
-    if (automatic && shift && args.scratch) throw new Error('Shift workers must use the shift workspace.')
-    const project = args.scratch ? null : await childFolder(parent, choice.provider, requested, deps.home, shift && !!automatic, !!request)
-    const directed = project?.differentFolder && request && judge
-      ? await approveChildProject(deps.db, parent, choice, request, project.folder, deps.home, judge, signal)
+    // A model the user named is an ordinary side session whatever role the agent gave: delegation's policy is for
+    // the agent's own choices.
+    let access: ReturnType<typeof authorizeWorker> = null
+    if (userNamed) assertNotWorker(deps.db, parent.id)
+    else access = authorizeWorker(deps.db, parent, choice, raw.role, deps, signal)
+    if (access && !args.model) throw new Error('Automatic delegation requires an explicit eligible model.')
+    if (access && shift && args.scratch) throw new Error('Shift workers must use the shift workspace.')
+    const project = args.scratch ? null : await childFolder(parent, choice.provider, requested, deps.home, shift && !!access, true)
+    const directed = project?.outsideFence
+      ? directedStart(deps.db, parent, choice, words, { folder: project.folder, given: args.folder, home: deps.home, outsideFence: project.outsideFence }, signal)
       : undefined
-    if (project?.outsideFence && !directed) throw project.outsideFence
-    const access = request && !directed ? accessFor() : automatic
     const scratch = args.scratch ? await prepareScratch(parent, args.prompt, args.inputs) : null
     const launch = async () => {
       const input = {
@@ -553,8 +560,19 @@ async function sendToSession(
         }
         return grant
       }
-      const access = project ? null : check(current)
-      const guardedWorker = !!access || (!project && isDelegatedWorker(deps.db, current.id))
+      const worker = isDelegatedWorker(deps.db, current.id)
+      let access: ReturnType<typeof check> = null
+      if (!project) {
+        try {
+          access = check(current)
+        } catch (error) {
+          // A side session on a model the user named in this conversation takes follow-ups as it took its start,
+          // outside delegation's policy; a delegated worker keeps its limits.
+          const words = worker ? undefined : userWords(deps.db, callingRun(deps.db, runId))
+          if (!words || !userNamedModel(words, current)) throw error
+        }
+      }
+      const guardedWorker = !!access || (!project && worker)
       assertRoomUnder(deps.db, top, current, access ? caller : undefined)
       if (scratch) verifyWorkspace(scratch, current)
       const batch = scratch ? await revision(scratch, caller, text, inputs) : null
@@ -834,13 +852,13 @@ export function orbitUpdateHandler(db: DatabaseSync, updates: OrbitUpdateTools):
  * shows its notification through `show`.
  */
 export function sessionToolHandlers(
-  deps: SessionsDeps, readUsage: ReadUsage, waits: TurnWaits, show: ShowNotice = NO_NOTICES, judge?: JudgeChildRequest,
+  deps: SessionsDeps, readUsage: ReadUsage, waits: TurnWaits, show: ShowNotice = NO_NOTICES,
 ): SessionToolHandlers {
   const oneAtATime = serialByKey<string>()
   // Remember the latest failure for a caller and launch target. A later successful start clears it.
   const launchFailures = new Map<string, string>()
   return {
-    start: (runId, args, signal) => startSideSession(deps, waits, oneAtATime, launchFailures, runId, args, signal, judge),
+    start: (runId, args, signal) => startSideSession(deps, waits, oneAtATime, launchFailures, runId, args, signal),
     send: (runId, args, signal) => sendToSession(deps, waits, oneAtATime, runId, args, signal),
     wait: (runId, args, signal) => waitForSession(deps, waits, runId, args, signal),
     // Only a session Orbit runs reads others: a call from a run Orbit has no record of is refused, as every tool's is.

@@ -32,7 +32,6 @@ import { ThreadUpdates } from '../shared/threadUpdates'
 import { SCRATCH, sessionFromKey, sessionKey as threadKey, type SessionRef } from '../shared/thread'
 import { acceptMessage, isRecorded, sendOrDiscard } from './attachments'
 import { mentioned } from '../shared/attachments'
-import type { ChildRequestIntent } from './sessionTools/directedChild'
 import { type ApprovalHookPaths, approvalHookInfo, setApprovalHook } from './hooks/approvalHook'
 import { chromeInstalled } from './chrome'
 import type { ApprovalServer } from './approvals/server'
@@ -1058,18 +1057,7 @@ export function registerIpc(
   // before its runs are reconciled). The tools make a start or send one action for skill discovery themselves, so a
   // wait after it is not part of it.
   if (sessionTools) {
-    const tools = sessionToolHandlers(sessions, outside.readUsage, sessionTools.waits, showNotice, (input, check) =>
-      jobs.limited(async () => {
-        check()
-        const housekeeper = jobs.housekeeper()
-        if (!housekeeper) return null
-        const { value } = await housekeeper.run<ChildRequestIntent>('directed_child', input, () => {
-          check()
-          return input
-        })
-        return value
-      }),
-    )
+    const tools = sessionToolHandlers(sessions, outside.readUsage, sessionTools.waits, showNotice)
     const update = sessionTools.updates && orbitUpdateHandler(db, sessionTools.updates)
     sessionTools.server.bind({
       start: (runId, args, signal) => ready.then(() => tools.start(runId, args, signal)),

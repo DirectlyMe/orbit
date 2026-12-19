@@ -331,8 +331,8 @@ describe('the folder a side session works in', () => {
     const outside = outsideWithLink()
     const before = runCount()
     const message = await start(parent.id, { prompt: 'x', folder: outside, provider }).then(() => 'started', (err: Error) => err.message)
-    expect(message).toMatch(/started by, or running on, Codex or Antigravity can work only in this session's folder/)
-    expect(message).toContain(`choose ${outside} as the child's folder`)
+    // Nothing the user typed began this turn, so the one sentence says what would make it work.
+    expect(message).toMatch(/side session can start outside this session's folder only in a turn the user began from Orbit's composer, so ask the user to reply there\.$/)
     expect(runCount()).toBe(before)
     // Inside its folder, a Codex or Antigravity side session still goes.
     await expect(start(parent.id, { prompt: 'x', folder, provider })).resolves.toMatch(/^Started side session/)
@@ -391,15 +391,15 @@ describe('the folder a side session works in', () => {
     const outside = outsideWithLink()
     const before = runCount()
     const message = await start(parent.id, { prompt: 'x', folder: outside }).then(() => 'started', (err: Error) => err.message)
-    expect(message).toMatch(/can work only in this session's folder/)
+    expect(message).toMatch(/works only in this session's folder/)
     expect(message).toMatch(why)
     // The next step the agent relays: the parent's thread, its +, and the folder to pick.
     expect(message).toContain(sessionLink(provider, getRun(db, parent.id)!.nativeRef!))
     expect(message).toContain(`click + (New child session) at the top of its thread, choose ${outside} as the child's folder, and send it the task`)
-    await expect(start(parent.id, { prompt: 'x', folder: join(folder, 'link') })).rejects.toThrow(/can work only in this session's folder/)
+    await expect(start(parent.id, { prompt: 'x', folder: join(folder, 'link') })).rejects.toThrow(/works only in this session's folder/)
     // A sibling whose name starts with the parent folder's is outside it, not a prefix match.
     mkdirSync(`${folder}-sibling`)
-    await expect(start(parent.id, { prompt: 'x', folder: `${folder}-sibling` })).rejects.toThrow(/can work only in this session's folder/)
+    await expect(start(parent.id, { prompt: 'x', folder: `${folder}-sibling` })).rejects.toThrow(/works only in this session's folder/)
     expect(runCount()).toBe(before)
   })
 

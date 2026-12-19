@@ -115,7 +115,7 @@ export function delegationMessage(db: DatabaseSync, run: Run, message: UserMessa
     message.shiftRepair ? repairInstructions(db, run, requestSeq, plan) : `The user enabled ${plan.strategy} automatic delegation in Orbit. ${STRATEGY[plan.strategy]}`,
     ...(session?.shift ? ["Keep workers in this task's folder. Wait for their results and finish review before ending your turn."] : []),
     `Use only Orbit ${START_TOOL} for delegation, never native subagents. Give automatic workers an exact provider, model and role (execute or review). Supply a self-contained prompt with scope, constraints and checks. Share only necessary context. Never assign overlapping writes.`,
-    ...(!session?.shift && !message.shiftRepair ? ['If the current user message explicitly directs a cross-provider child in another project, use the requested provider or model and project and omit role. Orbit checks the user’s request before allowing that start.'] : []),
+    ...(!session?.shift && !message.shiftRepair ? ['When the user names a model, family or provider for a side session, pass that name as model and any project they named as folder: their words approve it, and this policy does not apply to it.'] : []),
     'At most two concurrent workers and four total per request. Each worker can receive one follow-up.',
     ...(message.shiftRepair ? [] : ['Prefer the least costly capable executor.']),
     ...(balanced ? [] : [

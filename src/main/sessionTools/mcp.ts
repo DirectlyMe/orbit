@@ -138,8 +138,8 @@ const TOOLS = [
       'provider, model and folder; choose another provider or model when asked or authorized by Orbit automatic delegation. It runs with this session\'s ' +
       'permissions. For a standalone deliverable (a site, document or analysis), use workspace="scratch" with optional inputs. ' +
       'Orbit makes a fresh working folder for any provider and returns copies of output/ with the reply. Use the returned paths for links. ' +
-      'For project work keep the default workspace. When the current user message explicitly asks for a child on another provider in a named project, ' +
-      'set folder to that project’s name or exact path, specify the requested provider or model including any version, and omit role. Orbit checks the user’s request. ' +
+      'For project work keep the default workspace. When the user names a model, family or provider for it ("send this to Astra", "use Opus"), ' +
+      'pass that name as model (and the project they named as folder): the user’s own words in this conversation approve that model and project. ' +
       `Autonomous starts on or from ${FENCED_PROVIDERS} stay within this session’s folder in Auto. Auto starts cannot move into the home folder ` +
       'or above it, or into a protected location (git, agent settings, CI). When a refusal gives the user a next step (start it ' +
       'from this session\'s + in Orbit), tell the user that step. Returns its orbit:// link, which opens it in Orbit.',
@@ -148,11 +148,11 @@ const TOOLS = [
       properties: {
         prompt: { type: 'string', description: 'The side session\'s first message: its whole task, self-contained.' },
         provider: { type: 'string', enum: [...CLI_PROVIDERS], description: 'The agent to run it on (gemini is Antigravity). Default: this session\'s.' },
-        role: { type: 'string', enum: WORKER_ROLES, description: 'Supply a role and eligible model for automatic delegation. Omit role for a user-directed cross-provider start in another project.' },
-        model: { type: 'string', description: 'A model id of that provider. Default: this session\'s model, or the provider\'s default.' },
+        role: { type: 'string', enum: WORKER_ROLES, description: 'Supply a role and eligible model for automatic delegation. Not needed for a model the user named.' },
+        model: { type: 'string', description: 'A model id, a family name for its newest model ("astra", "opus") or a provider name for its newest top model ("codex", "claude"). Default: this session\'s model; for another provider, the model the user named for it, else its default.' },
         workspace: { type: 'string', enum: ['project', 'scratch'], description: 'Default project. Scratch creates a dedicated folder. Omit folder for Scratch.' },
         inputs: INPUTS,
-        folder: { type: 'string', description: 'An absolute path, ~/ path, or unambiguous project folder name from session history. For a user-directed start, use the folder the user named. Default: this session’s folder.' },
+        folder: { type: 'string', description: 'An absolute path, ~/ path, or unambiguous project folder name from session history. For a project the user named, use that name or path. Default: this session’s folder.' },
         requiredCommands: { type: 'array', maxItems: 16, items: { type: 'string' }, description: 'Executable names that must already be on the selected provider\'s PATH. Include only hard requirements, without paths or arguments.' },
         requiredCapabilities: {
           type: 'array', maxItems: 16, items: { type: 'string' },

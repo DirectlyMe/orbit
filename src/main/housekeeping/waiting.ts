@@ -1,6 +1,7 @@
 import { parseFileLines } from '../../shared/attachments'
 import { CONTEXTUAL_REPLY_MAX, contextualReplyText, maskCredentials } from '../../shared/contextualReply'
 import { splitShellBlocks } from '../../shared/shell'
+import { FENCED_BLOCK } from '../../shared/parseMarkdown'
 import { AGENT_MESSAGE_CHARS, agentMessageBlock, endOf, safeBlock } from '../../shared/untrusted'
 import { DOCUMENT_PROMPT, FILE_PROMPT, IMAGE_PROMPT, PDF_PROMPT, typedText } from '../providers/claude/history'
 import { unwrapDelegation } from '../providers/codex/delegation'
@@ -12,7 +13,6 @@ const MAX_TRANSCRIPT_CHARS = 64 * 1024
 const ATTACHMENT_PROMPTS = new Set([DOCUMENT_PROMPT, FILE_PROMPT, IMAGE_PROMPT, PDF_PROMPT])
 const PRIVATE_BLOCK = /<(orbit_context|oai-mem-citation|environment_context|user_instructions|permissions instructions|tool_result|tool_output|bash-input|bash-stdout|bash-stderr|system-reminder)(?:\s[^>]*)?>[\s\S]*?(?:<\/\1>|$)/gi
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi
-const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^`~\S]*(?:\n|$)|$(?![\s\S]))/gm
 
 function transcriptText(text: string): string {
   if (text.length > MAX_TRANSCRIPT_CHARS) return ''
@@ -21,7 +21,7 @@ function transcriptText(text: string): string {
     : text
   const typed = splitShellBlocks(typedText(raw)).text
   const withoutFiles = parseFileLines(parseFileLines(typed, 'start').text, 'end').text
-  return maskCredentials(withoutFiles.replace(PRIVATE_BLOCK, '').replace(PRIVATE_KEY, '').replace(CODE_FENCE, ''))
+  return maskCredentials(withoutFiles.replace(PRIVATE_BLOCK, '').replace(PRIVATE_KEY, '').replace(FENCED_BLOCK, ''))
     .replace(/data:[^\s;,]+;base64,[^\s]+/gi, '[attachment omitted]').trim()
 }
 

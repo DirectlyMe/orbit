@@ -1,16 +1,12 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { sessionRefKey } from '../../shared/board'
-import { SOURCE_LABEL } from '../../shared/commands'
-import { maskCredentials } from '../../shared/contextualReply'
-import { parseModelId } from '../../shared/modelFamilies'
-import { catalog, findModel } from '../../shared/models'
+import { type ModelMention, modelMentions } from '../../shared/modelNames'
+import { type ModelInfo, modelKey, modelLabel } from '../../shared/models'
+import { FENCED_BLOCK } from '../../shared/parseMarkdown'
 import { expandHome, isOrbitDriven } from '../../shared/outside'
-import { escapeRegExp } from '../../shared/text'
-import type { AgentChoice, Run } from '../../shared/types'
-import { tooBroad } from '../approvals/protocol'
+import type { AgentChoice, Provider, Run } from '../../shared/types'
 import { mayTouchInBackground } from '../backgroundAccess'
 import { directoryIdentity, isInside, orbitHome, realOrSelf } from '../paths'
 import type { DeliveryGuard } from '../providers/types'
@@ -18,14 +14,6 @@ import { recentFolders } from '../sessions'
 import { stmt } from '../store/db'
 import { getRun } from '../store/runs'
 import { assertNotWorker } from './delegation'
-
-export interface ChildRequestIntent {
-  agent: string | null
-  project: string | null
-}
-
-/** The host's separate, tool-free judgment, given only the marked composer request. */
-export type JudgeChildRequest = (input: string, check: () => void) => Promise<ChildRequestIntent | null>
 
 // Case and word separators let "Field Notes" name "field-notes". Folder contents and activity do not vote.
 const projectKey = (name: string) => name.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, '')
@@ -45,7 +33,7 @@ export function resolveChildProject(db: DatabaseSync, folder: string, home: stri
 
 /** Only a Mac composer message that began the current turn can authorize a start. A steer supersedes it without
  * granting a new start, since some providers may queue steers or continue on their own. */
-export function currentComposerRequest(db: DatabaseSync, run: Run) {
+function currentComposerRequest(db: DatabaseSync, run: Run) {
   if (run.status !== 'running' || run.stopping || !isOrbitDriven(run)) return
   const events = stmt(db, `SELECT seq, type, json_extract(payload, '$.composerRequest') AS request,
       json_extract(payload, '$.steer') AS steer, json_extract(payload, '$.replayed') AS replayed FROM events
@@ -54,7 +42,7 @@ export function currentComposerRequest(db: DatabaseSync, run: Run) {
     ORDER BY seq DESC LIMIT 2`).all(run.id) as { seq: number; type: string; request: string | null; steer: number | null; replayed: number | null }[]
   const [start, message] = events
   if (start?.type === 'turn.started' && !start.replayed && message?.type === 'message' && !message.steer && message.request?.trim()) {
-    return { seq: message.seq, turnSeq: start.seq, text: message.request }
+    return { seq: message.seq, turnSeq: start.seq }
   }
 }
 
@@ -76,94 +64,145 @@ function checkProject(grant: ProjectGrant) {
   if (projectIdentity(grant.folder) !== grant.identity) throw new Error('The approved project folder changed. Choose the folder again in Orbit.')
 }
 
-// Avoid truncating away a condition, and bound the data sent to the model.
-const MAX_INTENT_TEXT = 12_000
-
-// These characters join identifiers and path components. A period also joins when followed by an identifier,
-// as in a model version or a file extension, and can otherwise end a sentence.
-const MENTION_CHAR = String.raw`[\p{L}\p{M}\p{N}\p{Pd}_+/~@%\\]`
-function wholeMentions(text: string, mention: string) {
-  if (!mention.trim() || mention !== mention.trim()) return []
-  const literal = escapeRegExp(mention)
-  const pattern = new RegExp(`(?<!${MENTION_CHAR})(?<!${MENTION_CHAR}\\.)${literal}(?!${MENTION_CHAR}|\\.${MENTION_CHAR})`, 'gu')
-  return [...text.matchAll(pattern)]
+/**
+ * What the user typed in Orbit's composer in this conversation, while the live turn is one such message began
+ * (currentComposerRequest). Only these words approve a side session: its project from any of the texts (oldest first),
+ * its model from `mentions`, the model names in the message that began the turn and, when that one is a short
+ * reaffirmation ("try now", "yes, do it"), in the ones it reaffirms, newest first. Fenced code, quoted lines and
+ * pasted_content blocks are left out: they are someone else's words the user carried in.
+ */
+export interface UserWords {
+  seq: number
+  turnSeq: number
+  texts: string[]
+  mentions: ModelMention[][]
 }
 
-const CLOSE_QUOTE = new Map([['"', '"'], ["'", "'"], ['`', '`'], ['“', '”'], ['‘', '’']])
-function requestedProject(db: DatabaseSync, text: string, project: string, home: string): boolean {
-  return wholeMentions(text, project).some(({ index }) => {
-    const close = CLOSE_QUOTE.get(text.charAt(index - 1))
-    const after = text.slice(index + project.length)
-    if (close) return after.startsWith(close)
-    if (/^[ \t]*(?:$|[.,;:!?\n)\]}])/u.test(after)) return true
-    // A connector may also belong to a longer project (e.g. "Notes for Work"). Refuse a truncated
-    // extraction when the longer name is in session history, even if the shorter one is unique.
-    if (!/^[ \t]+(?:to|and|for|with|using|on|in|from|under|so|then|repo|repository|project|folder|directory)\b/iu.test(after)) return false
-    const path = expandHome(project, home)
-    if (isAbsolute(path)) {
-      // A path need not be in history. Check only possible continuations of its last component,
-      // without listing the parent folder or following the task text into another directory.
-      const rest = after.slice(0, 255).split(/[/\n]/, 1)[0]!
-      for (const end of rest.matchAll(/\S(?=\s|[.,;:!?)]|$)/gu)) {
-        if (existsSync(path + rest.slice(0, end.index + 1))) return false
+/** A message that only says to go ahead: no model names, a few words. */
+const REAFFIRMS_WORDS = 6
+const reaffirms = (text: string, mentions: ModelMention[]) => !mentions.length && text.trim().split(/\s+/).length <= REAFFIRMS_WORDS
+
+/** The newest message's model names, and those of each message a run of reaffirmations right after it points back to. */
+function approvingMentions(texts: string[]): ModelMention[][] {
+  const approving: ModelMention[][] = []
+  for (let i = texts.length - 1; i >= 0; i--) {
+    const mentions = modelMentions(texts[i]!)
+    approving.push(mentions)
+    if (!reaffirms(texts[i]!, mentions)) break
+  }
+  return approving
+}
+
+const CARRIED = [FENCED_BLOCK, /^[ \t]*>.*$/gmu, /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content>|$)/giu]
+const ownWords = (text: string) => CARRIED.reduce((left, pattern) => left.replace(pattern, ' '), text)
+
+export function userWords(db: DatabaseSync, run: Run): UserWords | undefined {
+  const current = currentComposerRequest(db, run)
+  if (!current) return
+  // The instr() test skips parsing the payloads (assistant replies above all) that carry no composer text.
+  const rows = stmt(db, `SELECT json_extract(payload, '$.composerRequest') AS request FROM events
+    WHERE run_id = ? AND seq <= ? AND type = 'message' AND instr(payload, '"composerRequest"') > 0
+      AND json_extract(payload, '$.role') = 'user' AND json_extract(payload, '$.historical') IS NULL
+      AND json_extract(payload, '$.composerRequest') IS NOT NULL
+    ORDER BY seq`).all(run.id, current.seq) as { request: string }[]
+  const texts = rows.map(({ request }) => ownWords(request))
+  return { ...current, texts, mentions: approvingMentions(texts) }
+}
+
+/** Whether the user named exactly this provider's model, by any of its names (modelNames.ts). */
+export function userNamedModel(words: UserWords, choice: Pick<AgentChoice, 'provider' | 'model'>): boolean {
+  const key = modelKey(choice.model, choice.provider)
+  return words.mentions.some((mentions) => mentions.some(({ provider, model }) => provider === choice.provider && model && modelKey(model.id, provider) === key))
+}
+
+/**
+ * The model the user means for a start the agent gave only a provider: the one their newest message naming that
+ * provider's models names. Throws the question to ask when that message names more than one, or one Orbit lacks.
+ */
+export function userChosenModel(words: UserWords, provider: Provider): ModelInfo | undefined {
+  for (const mentions of words.mentions) {
+    const own = mentions.filter((m) => m.provider === provider)
+    if (!own.length) continue
+    const unknown = own.find((m) => !m.model)
+    if (unknown) throw new Error(unknown.question)
+    const models = [...new Map(own.map(({ model }) => [modelKey(model!.id, provider), model!])).values()]
+    if (models.length === 1) return models[0]
+    throw new Error(`The user named ${models.map((m) => m.label).join(' and ')}: ask which one to use, then pass it as model.`)
+  }
+}
+
+/** Paths as written: after a space or opening bracket, starting at ~ or /, or whole inside quotes. */
+const PATHS = /(?:^|[\s(\[])((?:~|\/)[^\s"'`“”‘’)\]]*)|["'`“‘]((?:~|\/)[^"'`”’\n]+)["'`”’]/gu
+
+/**
+ * Whether the user's words name the project folder: one of `names` in any case, with or without the spaces, hyphens or
+ * underscores between its words, or a path that resolves to it.
+ */
+function userNamedProject(words: UserWords, folder: string, names: string[], home: string): boolean {
+  const keys = new Set(names.map((name) => projectKey(basename(name))).filter((key) => key.length > 1))
+  const longest = Math.max(0, ...[...keys].map((key) => key.length))
+  const named = words.texts.some((text) => {
+    const parts = text.split(/[^\p{L}\p{M}\p{N}_.-]+/u).map((part) => projectKey(part.replace(/^[.-]+|[.-]+$/gu, ''))).filter(Boolean)
+    // A name of several words, joined as projectKey joins them, no longer than the longest name.
+    return parts.some((_, i) => {
+      let joined = ''
+      for (const part of parts.slice(i)) {
+        joined += part
+        if (joined.length > longest) return false
+        if (keys.has(joined)) return true
       }
-      return true
+      return false
+    })
+  })
+  if (named) return true
+  const paths = new Set(words.texts.flatMap((text) => [...text.matchAll(PATHS)].map((m) => (m[1] ?? m[2])!.replace(/[.,;:!?]+$/u, ''))))
+  return [...paths].some((path) => {
+    try {
+      return realpathSync.native(expandHome(path, home)) === folder
+    } catch {
+      return false // Not a folder that exists: it names nothing here.
     }
-    const key = projectKey(basename(project))
-    const continuation = projectKey(after.slice(0, 512))
-    return !recentFolders(db, 'background', 1, (path) => {
-      const other = projectKey(basename(path))
-      return other.length > key.length && other.startsWith(key) && continuation.startsWith(other.slice(key.length))
-    }).length
   })
 }
 
-// A family name or provider returned on its own cannot discard an adjacent version, including an undiscovered one.
-const VERSION_BEFORE = /\d[\s\[("'“‘`*]+$/u
-const VERSION_AFTER = /^[\s\[("'“‘`*,]+(?:(?:gpt|gemini)[ -]|v(?:ersion\s+)?)?\d/iu
-const modelSpelling = (name: string) => name.toLowerCase().replace(/\s+/g, '-')
-
-function requestedAgent(text: string, agent: string, choice: AgentChoice): boolean {
-  const mentions = wholeMentions(text, agent)
-  if (!mentions.length || mentions.some(({ index }) =>
-    VERSION_BEFORE.test(text.slice(0, index)) || VERSION_AFTER.test(text.slice(index + agent.length)))) return false
-
-  const name = modelSpelling(agent)
-  const model = findModel(choice.model, choice.provider)
-  if (name === modelSpelling(choice.model) || (model && name === modelSpelling(model.label))) return true
-  if (model?.route) return false
-  if (name === choice.provider || name === modelSpelling(SOURCE_LABEL[choice.provider]) ||
-      (choice.provider === 'claude' && name === 'claude-code')) {
-    // Do not infer a model from the task subject (e.g. "review the GPT release notes"). A model
-    // selection in the launch instructions requires a model verdict, even without a version.
-    const families = new Set(['gpt', 'gemini'])
-    for (const { provider, id } of catalog()) {
-      const parsed = parseModelId(provider, id)
-      if (parsed) families.add(parsed.family)
-    }
-    const models = [...families].map(escapeRegExp).join('|')
-    const selection = new RegExp(String.raw`\b(?:using|use|with|on|via|model|${escapeRegExp(agent)})[\s:=("'“‘\x60]+(?:${models})\b(?!['’]s\b)`, 'iu')
-    return !selection.test(text)
-  }
-  const parsed = parseModelId(choice.provider, choice.model)
-  if (parsed && (name === parsed.family || name === `${parsed.family}-${parsed.version.join('.')}`)) return true
-  return /^\p{L}{3,}$/u.test(name) && model?.label.toLowerCase().split(/\s+/).includes(name) === true
-}
-
-export async function approveChildProject(
+/**
+ * Starts a fenced side session outside its parent's folder, or refuses in one sentence saying what would make it work:
+ * a cross-provider child, in a turn the user began from Orbit's composer, on a model and in a project the user named in
+ * this conversation. Returns the grant, rechecked before creating the child and before every turn delivered to it (the
+ * same user turn, the same folder) and recorded for the parent's later sends (directedChildGuard).
+ */
+export function directedStart(
   db: DatabaseSync,
   parent: Run & { nativeRef: string },
-  choice: AgentChoice,
-  accepted: NonNullable<ReturnType<typeof currentComposerRequest>>,
-  folder: string,
-  home: string,
-  judge: JudgeChildRequest,
+  choice: Pick<AgentChoice, 'provider' | 'model'>,
+  words: UserWords | undefined,
+  start: { folder: string; given?: string; home: string; outsideFence: Error },
   signal?: AbortSignal,
 ) {
-  if (accepted.text.length > MAX_INTENT_TEXT || isInside(realOrSelf(orbitHome()), folder)) return
+  const { folder, given, home, outsideFence } = start
+  if (choice.provider === parent.provider) throw outsideFence
+  const side = `a ${modelLabel(choice.model, choice.provider)} side session`
+  if (!words) throw new Error(`${side} can start outside this session's folder only in a turn the user began from Orbit's composer, so ask the user to reply there.`)
+  if (!userNamedModel(words, choice)) throw new Error(`${folder} is outside this session's folder, so ${side} can start there only if the user named that model in their request: ask the user which model to use.`)
+  // A name counts only for a folder in session history (the folder's own, or the bare name the agent gave, which
+  // resolveChildProject matched to it, perhaps through an alias); any other folder the user must give by its path.
+  const known = recentFolders(db, 'background', Infinity, (path) => realOrSelf(path) === folder).length > 0
+  const names = known ? [folder, ...(given && !/^[~/]/.test(given) ? [given] : [])] : []
+  if (!userNamedProject(words, folder, names, home)) {
+    throw new Error(`${folder} is outside this session's folder, so ${side} can start there only once the user names that project in this conversation: ask the user to confirm it by name or path.`)
+  }
+  const directed = approveChildProject(db, parent, words, folder, signal)
+  if (!directed) throw outsideFence
+  return directed
+}
+
+/** The grant for a directed start; undefined for Orbit's own data folder or a folder whose identity cannot be read. */
+function approveChildProject(db: DatabaseSync, parent: Run & { nativeRef: string }, words: UserWords, folder: string, signal?: AbortSignal) {
+  if (isInside(realOrSelf(orbitHome()), folder)) return
   const identity = projectIdentity(folder)
   if (!identity) return
   const grant = { folder, identity }
+  const { seq, turnSeq } = words
   let creation: 'pending' | 'creating' | 'cancelled' = 'pending'
   const check = () => {
     signal?.throwIfAborted()
@@ -171,25 +210,14 @@ export async function approveChildProject(
     const live = getRun(db, parent.id)
     const current = live && currentComposerRequest(db, live)
     if (!live || live.nativeRef !== parent.nativeRef || live.folder !== parent.folder ||
-        live.permissionProfile !== parent.permissionProfile || current?.turnSeq !== accepted.turnSeq ||
-        current.seq !== accepted.seq || stmt(db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(parent.id)) {
+        live.permissionProfile !== parent.permissionProfile || current?.turnSeq !== turnSeq ||
+        current.seq !== seq || stmt(db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(parent.id)) {
       throw new Error('The user request changed before the side session started.')
     }
     assertNotWorker(db, parent.id)
     checkProject(grant)
   }
   check()
-  const intent = await judge(JSON.stringify({ composerRequest: maskCredentials(accepted.text) }), check).catch(() => null)
-  check()
-  const { agent, project } = intent ?? {}
-  if (typeof agent !== 'string' || !requestedAgent(accepted.text, agent, choice) ||
-      typeof project !== 'string' || !requestedProject(db, accepted.text, project, home)) return
-  try {
-    const reference = resolveChildProject(db, project, home)
-    if (tooBroad(reference, home) || await realpath(reference) !== folder) return
-  } catch {
-    return
-  }
   let reserved: string | undefined
   const guard: DeliveryGuard = Object.assign(check, {
     requiresFreshInputs: true,
@@ -202,7 +230,7 @@ export async function approveChildProject(
       const inserted = stmt(db, `INSERT INTO directed_child_projects
         (run_id, parent_key, request_run_id, request_seq, provider, folder, identity) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (request_run_id, request_seq, provider, folder) DO NOTHING`)
-        .run(child.id, sessionRefKey(parent.provider, parent.nativeRef), parent.id, accepted.seq, child.provider, folder, identity)
+        .run(child.id, sessionRefKey(parent.provider, parent.nativeRef), parent.id, seq, child.provider, folder, identity)
       if (inserted.changes === 0) throw new Error('This request already started a child for this provider and project. Check its session in Orbit.')
       reserved = child.id
     },

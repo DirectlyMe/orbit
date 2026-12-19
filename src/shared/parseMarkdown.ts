@@ -33,6 +33,9 @@ export type Block =
   | { t: 'details'; open: boolean; summary: Inline[]; c: Block[] }
 
 const FENCE_MARK_RE = /^ {0,3}(`{3,}|~{3,})/
+
+/** A whole fenced code block, its fences included; an unclosed one runs to the end of the text. */
+export const FENCED_BLOCK = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^`~\S]*(?:\n|$)|$(?![\s\S]))/gm
 /** Read the marker and info string separately so an invalid suffix cannot backtrack over both. */
 export function fenceOf(line: string) {
   const prefix = FENCE_MARK_RE.exec(line)
