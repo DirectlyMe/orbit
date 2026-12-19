@@ -11,6 +11,7 @@ import { TASKS, validate } from '../../../src/main/housekeeping/prompts'
 import { assessWaiting, judgeWaiting } from '../../../src/main/housekeeping/waiting'
 import type { Housekeeper } from '../../../src/main/housekeeping/types'
 import { AGENT_MESSAGE_CHARS } from '../../../src/shared/untrusted'
+import { OPEN_REVIEW, RESOLVED_REVIEW } from '../../fixtures/reviewFollowUp'
 import { useTempOrbitHome } from '../../processes'
 
 useTempOrbitHome()
@@ -340,12 +341,53 @@ describe('judgeWaiting', () => {
     expect(input.match(/<\/agent_message>/g)).toHaveLength(1)
   })
 
+  it('keeps opening findings or their resolution before long passing checks, and a resolution at the end', async () => {
+    const inputs: string[] = []
+    const hk = fake(false, inputs)
+    const checks = Array.from({ length: 125 }, (_, i) => `Verified list refresh and state restoration ${i}`).join('\n')
+    await judgeWaiting(hk, `${OPEN_REVIEW}\n\n${checks}`)
+    await judgeWaiting(hk, `${RESOLVED_REVIEW}\n\n${checks}`)
+    await judgeWaiting(hk, `${OPEN_REVIEW}\n\n${checks}\n\n${RESOLVED_REVIEW}`)
+
+    expect(inputs[0]).toContain(`<agent_message>\n${OPEN_REVIEW}`)
+    expect(inputs[1]).toContain(`<agent_message>\n${RESOLVED_REVIEW}`)
+    expect(inputs[2]).toContain(`<agent_message>\n${OPEN_REVIEW}`)
+    expect(inputs[2]).toContain(`\n\n${RESOLVED_REVIEW}\n</agent_message>`)
+    for (const input of inputs) expect(input).toContain('\n\n[Middle of message omitted]\n\n')
+  })
+
+  it('keeps a resolution between two long lists of passing checks and any failing check', async () => {
+    const inputs: string[] = []
+    const checks = 'PASS list refresh and state restoration\n'.repeat(125)
+    const handoff = 'PASS typecheck. Please choose the release target.'
+    await judgeWaiting(fake(false, inputs), `${OPEN_REVIEW}\n${checks}${handoff}\n${checks}${RESOLVED_REVIEW}\n${checks}FAIL export`)
+    expect(inputs[0]).toContain(OPEN_REVIEW)
+    expect(inputs[0]).toContain(handoff)
+    expect(inputs[0]).toContain(RESOLVED_REVIEW)
+    expect(inputs[0]).toContain('FAIL export')
+  })
+
+  it('retains a required question near the start of the original tail', async () => {
+    const inputs: string[] = []
+    await judgeWaiting(fake(true, inputs), 'a'.repeat(2000) + '\nWhich format should I use?\n' + 'b'.repeat(3600))
+    expect(inputs[0]).toContain('Which format should I use?')
+  })
+
+  it('preserves the opening when a question already fits there, including check-marked prose', async () => {
+    const inputs: string[] = []
+    const head = 'P2: Saved drafts disappear.\n' + 'a'.repeat(260) +
+      '\n✓ Build passed.\n✓ Tests passed. Which target should I use?\n✓ Docs ready.\n'
+    await judgeWaiting(fake(true, inputs), head + 'b'.repeat(3850))
+    expect(inputs[0]).toContain(head)
+  })
+
   it('cuts a long message at a whole character, never inside a surrogate pair', async () => {
     const inputs: string[] = []
-    // A cut by code units would land on the low half of an emoji here: 4000 emoji then one more unit is 8001 units.
-    await judgeWaiting(fake(true, inputs), `${'\u{1F600}'.repeat(4000)}x`)
-    expect(inputs[0]).not.toMatch(/^waiting:<agent_message>\n[\uDC00-\uDFFF]/)
-    expect(inputs[0]).toMatch(/^waiting:<agent_message>\n\u{1F600}/u)
+    await judgeWaiting(fake(true, inputs), `${'\u{1F600}'.repeat(AGENT_MESSAGE_CHARS)}x`)
+    const body = inputs[0]!.slice('waiting:<agent_message>\n'.length, -'\n</agent_message>'.length)
+    expect(Array.from(body)).toHaveLength(AGENT_MESSAGE_CHARS)
+    expect(body).not.toMatch(/[\uD800-\uDFFF]/u)
+    expect(body.endsWith('x')).toBe(true)
   })
 
   it('uses a required nullable reply field for strict providers and accepts old waiting results', () => {
@@ -428,12 +470,13 @@ describe('judgeWaiting', () => {
 
   it('still judges the end of oversized answers without requesting a draft', async () => {
     const inputs: string[] = []
-    const result = await assessWaiting(fake(true, inputs), 'x'.repeat(100_000) + ' Pick one?', 'Private request')
+    const answer = 'x'.repeat(100_000) + 'Earlier transcript text. ' + 'y'.repeat(7500) + ' Pick one?'
+    const result = await assessWaiting(fake(true, inputs), answer, 'Private request')
     expect(result).toEqual({ waiting: true, reply: null })
     expect(inputs).toHaveLength(1)
     expect(inputs[0]).toContain('<reply_disabled/>')
     expect(inputs[0]).toContain('Pick one?')
-    expect(inputs[0]).not.toContain('Private request')
+    expect(inputs[0]).not.toMatch(/Private request|Earlier transcript text|Middle of message omitted/)
   })
 
   it('omits an oversized request rather than cutting through a private block', async () => {

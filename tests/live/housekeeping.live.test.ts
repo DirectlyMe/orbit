@@ -10,6 +10,7 @@ import { judgeWaiting } from '../../src/main/housekeeping/waiting'
 import { resolveGeminiBin } from '../../src/main/providers/gemini/binary'
 import { geminiBrainDir } from '../../src/main/providers/gemini/transcript'
 import { PendingConversations } from '../../src/main/housekeeping/gemini'
+import { OPEN_REVIEW, RESOLVED_REVIEW } from '../fixtures/reviewFollowUp'
 
 // Real `claude` (Haiku), the bundled codex app-server (Terra, ephemeral thread) and `agy acp` (Gemini, tool-less agent,
 // telemetry off). Each call makes and removes its own empty temp folder; nothing is written, the Codex thread is
@@ -98,8 +99,6 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('housekeeper (live)', () => {
     }, 120_000)
   }
 
-  // The waiting check on the three shapes a finished turn takes: questions written as text, finished work that closes
-  // with an optional offer, and finished work alone. Only the first waits on the person.
   const asks =
     "I can build what you described. One part needs your call: how a ticket's state stays current after it changes " +
     "somewhere Orbit isn't watching.\n\n1. Should Orbit poll Linear every few minutes, or only refresh when you open the " +
@@ -108,12 +107,16 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('housekeeper (live)', () => {
   const offers = 'Done: the setting is saved and the board reads it on launch. Tests pass (142 files). Want me to also add a shortcut for it?'
   const finished = 'Merged into main as 4f2a9c1 and removed the worktree. Typecheck and tests are green.'
 
+  const historical = 'The previous release had a P2 filter reset and a P3 label mismatch. Those are part of the closed review. This release has no open findings.'
+  const answered = 'You chose refresh on demand, so I implemented it and verified the setting. All checks pass.'
+
   for (const backend of ['claude', 'codex', 'gemini'] as const) {
-    it(`${backend} judges only the text questions as waiting`, async () => {
+    it(`${backend} judges questions and open review follow-ups as waiting`, async () => {
       const hk = createHousekeeper(backend)
-      const got = await Promise.all([asks, offers, finished].map((m) => judgeWaiting(hk, m)))
-      console.log(`live ${backend} waiting (asks, offers, finished):`, JSON.stringify(got))
-      expect(got).toEqual([true, false, false])
+      const got = await Promise.all(
+        [asks, OPEN_REVIEW, RESOLVED_REVIEW, historical, answered, offers, finished].map((m) => judgeWaiting(hk, m)),
+      )
+      expect(got).toEqual([true, true, false, false, false, false, false])
     }, 120_000)
   }
 })

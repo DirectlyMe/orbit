@@ -1,7 +1,7 @@
 import { parseFileLines } from '../../shared/attachments'
 import { CONTEXTUAL_REPLY_MAX, contextualReplyText, maskCredentials } from '../../shared/contextualReply'
 import { splitShellBlocks } from '../../shared/shell'
-import { AGENT_MESSAGE_CHARS, agentMessageBlock, safeBlock } from '../../shared/untrusted'
+import { AGENT_MESSAGE_CHARS, agentMessageBlock, endOf, safeBlock } from '../../shared/untrusted'
 import { DOCUMENT_PROMPT, FILE_PROMPT, IMAGE_PROMPT, PDF_PROMPT, typedText } from '../providers/claude/history'
 import { unwrapDelegation } from '../providers/codex/delegation'
 import { HousekeepingOffError, type Housekeeper, type WaitingOutput } from './types'
@@ -30,6 +30,12 @@ export interface TurnAssessment {
   reply: string | null
 }
 
+// Repeated log lines can push a later correction out of the excerpt. Keep one copy of each run.
+function compactRepeats(text: string): string {
+  if (text.length <= AGENT_MESSAGE_CHARS) return text
+  return text.replace(/^([^\n]+\n)(?:\1){2,}/gm, '$1[Repeated lines omitted]\n')
+}
+
 const words = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
 /** Both judgments use the same existing call. A failed classification gets the existing retry. */
@@ -37,11 +43,11 @@ export async function assessWaiting(
   housekeeper: Housekeeper, finalMessage: string, request?: string | null,
   { current = () => true, suggest = () => true }: { current?(): boolean; suggest?(): boolean } = {},
 ): Promise<TurnAssessment> {
-  // Preserve the existing Needs You check on long answers. Never add request context to a clipped transcript.
+  // An oversized transcript is clipped before sanitizing. Keep its original tail-only excerpt and omit the request.
   const oversized = finalMessage.length > MAX_TRANSCRIPT_CHARS
   const answerText = transcriptText(oversized ? finalMessage.slice(-AGENT_MESSAGE_CHARS * 2) : finalMessage)
   if (!answerText) return { waiting: false, reply: null }
-  const answer = agentMessageBlock(answerText)
+  const answer = agentMessageBlock(oversized ? endOf(answerText, AGENT_MESSAGE_CHARS) : compactRepeats(answerText))
   let user: string | undefined
   const once = async (): Promise<TurnAssessment> => {
     if (!current()) throw new HousekeepingOffError()

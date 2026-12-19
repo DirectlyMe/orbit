@@ -3093,7 +3093,7 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
         id: `session:${n}`, kind: 'session', title, body, session, link: sessionLink(provider, `fixture-${row}`), at: ago(min), read, needsYou,
       })
       return [
-        fromSession(3, 'o12', 'claude', 'Orbit: todo due dates', 'Needs you', 'Asked in text', 1, true, true),
+        fromSession(3, 'o12', 'claude', 'Orbit: todo due dates', 'Needs you', 'Follow-up', 1, true, true),
         fromSession(2, 'o12', 'claude', 'Orbit: todo due dates', 'Due date editor fixed', 'The picker keeps the day you chose across time zones. Ready for review.', 4, false),
         newest!,
         fromSession(1, 'o5', 'codex', 'Pull the public pricing pages into a table', 'Pricing table ready', '', 24 * 60, true),

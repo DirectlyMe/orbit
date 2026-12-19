@@ -32,8 +32,8 @@ import type { OrbitNotification, ReleaseNotes, ShownThrough } from './notificati
 export type StatusKind = 'ready' | 'working' | 'needs_you' | 'ready_to_review' | 'done'
 
 /**
- * Why a card in Needs you waits on Chad: a tool approval, a question card, or a question housekeeping judged its last
- * message to ask in text. When several apply the most explicit wins (needsYouReason).
+ * Why a card in Needs you waits on Chad: a tool approval, a question card, or a follow-up in text that housekeeping
+ * identified in its latest answer. When several apply the most explicit wins (needsYouReason).
  */
 export type NeedsYouReason = 'approval' | 'question' | 'text'
 
@@ -436,8 +436,8 @@ export interface OutsideRow {
   /** The command that resumes it in a terminal; null when its id is not a plain one. */
   resumeCommand: string | null
   /**
-   * It waits on Chad: a tool approval open in Orbit, a question card or open request, a last turn judged to ask in
-   * text, or Claude desktop saying it waits.
+   * It waits on Chad: a tool approval open in Orbit, a question card or open request, a follow-up in text from the
+   * latest turn, or Claude desktop saying it waits.
    */
   needsYou: boolean
   /** Why it waits, while needsYou and the reason is known; absent otherwise (Claude desktop's own flag names none). */
@@ -1110,8 +1110,8 @@ export interface Run {
    */
   stopUnfinished?: true
   /**
-   * Housekeeping judged its latest completed turn to end on a question or choice written as text (no question card
-   * records it); false once a later turn ends, and never set while housekeeping is off. For a filed session Orbit only
+   * Housekeeping judged its latest completed turn to leave a follow-up in text.
+   * False once a later turn ends, and never set while housekeeping is off. For a filed session Orbit only
    * observes, only its record's judgment counts (RUN_WAITS_ON_YOU_SQL). It counts only while no turn runs and the run
    * did not fail (waitsOnYou in status.ts).
    */

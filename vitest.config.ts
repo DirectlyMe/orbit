@@ -42,7 +42,8 @@ const NATIVE_SERVER = ['tests/main/providers/codex.server.test.ts']
 // Measures registry unlink notifications with a real child process. Keep the process limits and isolate file writes.
 const REGISTRY_WATCH = ['tests/main/outside/liveness.test.ts']
 // These exercise real macOS folder notifications, including the delay from a write to its scan.
-// Keep other suites’ filesystem churn out of that measurement, with the normal unit test limits.
+// Run before the other suites. Even after their workers exit, queued filesystem activity can
+// delay native folder notifications until after the assertion deadline.
 const FOLDER_WATCHES = [
   'tests/main/outside/watcher.test.ts',
   'tests/main/outside/appTitles.test.ts',
@@ -78,10 +79,10 @@ export default defineConfig({
     // (the keeper races since fixed), and four took no longer in all (198 s against 195 s).
     maxWorkers: '25%',
     projects: [
-      { extends: true, test: { name: 'unit', include: ['tests/**/*.test.{ts,tsx}'], exclude: [...EXCLUDE, ...REAL_PROCESSES, ...NATIVE_SERVER, ...REGISTRY_WATCH, ...FOLDER_WATCHES] } },
-      { extends: true, test: { name: 'processes', include: REAL_PROCESSES, sequence: { groupOrder: 1 }, ...PROCESS_TIMEOUTS } },
-      { extends: true, test: { name: 'native-server', include: NATIVE_SERVER, sequence: { groupOrder: 2 }, ...PROCESS_TIMEOUTS } },
-      { extends: true, test: { name: 'folder-watches', include: FOLDER_WATCHES, sequence: { groupOrder: 3 }, poolOptions: { forks: { singleFork: true } } } },
+      { extends: true, test: { name: 'folder-watches', include: FOLDER_WATCHES, poolOptions: { forks: { singleFork: true } } } },
+      { extends: true, test: { name: 'unit', include: ['tests/**/*.test.{ts,tsx}'], sequence: { groupOrder: 1 }, exclude: [...EXCLUDE, ...REAL_PROCESSES, ...NATIVE_SERVER, ...REGISTRY_WATCH, ...FOLDER_WATCHES] } },
+      { extends: true, test: { name: 'processes', include: REAL_PROCESSES, sequence: { groupOrder: 2 }, ...PROCESS_TIMEOUTS } },
+      { extends: true, test: { name: 'native-server', include: NATIVE_SERVER, sequence: { groupOrder: 3 }, ...PROCESS_TIMEOUTS } },
       { extends: true, test: { name: 'registry-watch', include: REGISTRY_WATCH, sequence: { groupOrder: 4 }, ...PROCESS_TIMEOUTS } },
     ],
   },

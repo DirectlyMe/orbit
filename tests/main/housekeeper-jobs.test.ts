@@ -15,6 +15,7 @@ import { RUN_TITLE_LENGTH, appendEvent, getRun, lastEventSeq, listBoardRuns, set
 import { getSetting, setSetting } from '../../src/main/store/settings'
 import { analyzedOnly, RunSupervisor } from '../../src/main/supervisor'
 import { AGENT_PREFERRED_KEY, type DetectedAgents, everyAgent } from '../../src/shared/agents'
+import { OPEN_REVIEW, RESOLVED_REVIEW } from '../fixtures/reviewFollowUp'
 import { msg } from './helpers'
 
 type Reply = unknown | Error | 'hang'
@@ -358,6 +359,27 @@ describe('HousekeeperJobs: a turn that ends waiting on Chad in text', () => {
     await jobs.idle()
     expect(flag(done.id)).toBe(false)
     expect(boardRunOf(done.id).waitingReason).toBeUndefined()
+  })
+
+  it('surfaces a review handoff judged waiting and clears it when a later turn resolves the findings', async () => {
+    const hk = new FakeHousekeeper({ ...asking })
+    const { jobs, sup } = setup(hk)
+    const run = await sup.startRun('claude', msg('Check the latest fixes'), { folder: root })
+    finishTurn(run.id, OPEN_REVIEW)
+    await jobs.idle()
+    expect(hk.calls[0]!.input).toContain(OPEN_REVIEW)
+    expect(boardRunOf(run.id).waitingReason).toBe('text')
+
+    await sup.continueRun(run.id, msg('Fix the outstanding findings'))
+    expect(boardRunOf(run.id).waitingReason).toBeUndefined()
+    hk.replies.waiting = { waiting: false }
+    finishTurn(run.id, RESOLVED_REVIEW)
+    await jobs.idle()
+    const latest = hk.calls.at(-1)!.input
+    expect(latest).toContain(RESOLVED_REVIEW)
+    expect(latest).not.toContain('Four additional findings remain open')
+    expect(boardRunOf(run.id).waitingReason).toBeUndefined()
+    expect(flag(run.id)).toBe(false)
   })
 
   it('a run judged not waiting stays ready to review', async () => {

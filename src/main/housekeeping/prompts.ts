@@ -60,10 +60,13 @@ export const TASKS: Record<HousekeepingTask, TaskSpec> = {
   },
   waiting: {
     prompt: (input) =>
-      "Does this coding agent's turn end waiting on the person: a question they must answer, or a choice they must " +
-      'make, before the work can go on? waiting true. waiting false when the work is finished, or carries on without ' +
-      'them, even if the message closes with an optional offer ("want me to also...?"), a suggestion, or a summary. ' +
-      'Classify waiting from the answer. When waiting is true or <reply_disabled/> is present, set reply to null. ' +
+      'Classify whether the latest agent answer leaves a follow-up for the person. Set waiting to true for a ' +
+      'question they must answer, a choice they must make, or a concrete unresolved issue handed back for them to ' +
+      'address or direct the agent to address. Open, actionable review findings count without a question, even ' +
+      'when the review is complete and checks pass. Set waiting to false for routine completions, optional offers ' +
+      'or suggestions, and work the agent is already handling. Judge what remains open at the end of the answer. ' +
+      'Ignore answered questions, resolved or dismissed findings, and past issues recapped for context. ' +
+      'When waiting is true or <reply_disabled/> is present, set reply to null. ' +
       'Write reply as the person typing TO the agent. It is the short next message they would most likely send, ' +
       'in the language and tone of their request (use the answer’s language if the request is absent). ' +
       'Never write the agent’s side or ask the person for details. Identify what is still missing from their goal. ' +

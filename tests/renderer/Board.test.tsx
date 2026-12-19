@@ -1663,7 +1663,7 @@ describe('Board names why a Needs you card waits', () => {
   const at = (minsAgo: number) => new Date(NOW - minsAgo * 60_000).toISOString()
   const session = (id: string, title: string, over: Partial<OutsideRow> = {}): OutsideRow =>
     outsideRow({ id, title, lastActivityAt: at(2), recordActivityAt: at(2), ...over })
-  const CHIPS = ['Approval', 'Question', 'Asked in text']
+  const CHIPS = ['Approval', 'Question', 'Follow-up']
   /** The reason chips a card shows, by their words. */
   const chips = (card: HTMLElement) => CHIPS.filter((text) => within(card).queryAllByText(text, { exact: true }).length > 0)
   const needsYou = () => within(screen.getByRole('region', { name: 'Needs you' }))
@@ -1686,7 +1686,7 @@ describe('Board names why a Needs you card waits', () => {
     )
     expect(chips(needsYou().getByRole('listitem', { name: 'Approve the push' }))).toEqual(['Approval'])
     expect(chips(needsYou().getByRole('listitem', { name: 'Pick a schema' }))).toEqual(['Question'])
-    expect(chips(needsYou().getByRole('listitem', { name: 'Which vendor next' }))).toEqual(['Asked in text'])
+    expect(chips(needsYou().getByRole('listitem', { name: 'Which vendor next' }))).toEqual(['Follow-up'])
     expect(chips(needsYou().getByRole('listitem', { name: 'Desktop says waiting' }))).toEqual([])
     expect(chips(within(screen.getByRole('region', { name: 'Previous work' })).getByRole('listitem', { name: 'Left a day' }))).toEqual([])
     expect(chips(within(screen.getByRole('region', { name: 'Working' })).getByRole('listitem', { name: 'Still working' }))).toEqual([])
@@ -1723,7 +1723,7 @@ describe('Board names why a Needs you card waits', () => {
     render(<App bridge={createFixtureBridge(sampleSeed())} />)
     const column = await screen.findByRole('region', { name: 'Needs you' })
     const group = await within(column).findByRole('listitem', { name: 'Orbit UI' })
-    expect(chips(group)).toEqual(['Asked in text'])
+    expect(chips(group)).toEqual(['Follow-up'])
     expect(chips(within(column).getByRole('listitem', { name: 'Draft the pushback email on the renewal notice' }))).toEqual(['Question'])
     expect(within(column).getAllByRole('button', { name: /^Approve\?/ }).length).toBeGreaterThan(0)
     for (const name of ['Previous work', 'Recent · Idle', 'Working']) expect(chips(screen.getByRole('region', { name }))).toEqual([])
