@@ -23,6 +23,9 @@ describe('the orbit MCP server', () => {
     expect(known.result['instructions']).toMatch(/start_side_session/)
     // Files the user should look at come as Markdown links to their absolute paths, which Orbit shows as images.
     expect(known.result['instructions']).toMatch(/Markdown link to its absolute path: Orbit shows linked images in the thread\. /)
+    expect(known.result['instructions']).toContain('standing approval to track this task')
+    expect(known.result['instructions']).toContain('Linear, Jira, Notion ticket databases, GitHub Issues, GitLab Issues or any equivalent tracker')
+    expect(known.result['instructions']).toContain('Respect user restrictions, including read-only requests')
     // A session writes its cost to a ticket itself, only one it created and is closing: every provider's model
     // reads it here (agy's through its session's system prompt, providers/gemini/adapter.ts).
     expect(known.result['instructions']).toMatch(

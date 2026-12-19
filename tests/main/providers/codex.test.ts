@@ -9,6 +9,7 @@ import { FakeAppServer, HOLD, loadFixture, noSkills, Reject, serveThreadHistory 
 import { msg } from '../helpers'
 import { openDb } from '../../../src/main/store/db'
 import { appendEvent, createRun, finalAnswerSince } from '../../../src/main/store/runs'
+import { TICKET_WORKFLOW } from '../../../src/main/sessionTools/mcp'
 import { CALL_LIMIT_S, sessionToolsServer } from '../../../src/main/sessionTools/launch'
 import { setDiscovered } from '../../../src/shared/models'
 import { useTempOrbitHome } from '../../processes'
@@ -19,6 +20,12 @@ import { describePending } from '../../../src/shared/pendingPrompt'
 useTempOrbitHome()
 
 type Json = Record<string, unknown>
+
+const ticketText = `<orbit_context>\nOrbit ticket workflow\n\n${TICKET_WORKFLOW}\n</orbit_context>`
+const ticketContext = {
+  type: 'text', text: ticketText,
+  text_elements: [{ byteRange: { start: 0, end: Buffer.byteLength(ticketText) }, placeholder: 'Orbit ticket workflow' }],
+}
 
 const cfg = (over: Partial<RunConfig> = {}): RunConfig => ({
   runId: 'run-1',
@@ -103,7 +110,7 @@ describe('CodexAdapter', () => {
     })
     const turnStart = server().sent('turn/start')[0]!['params'] as Json
     expect(turnStart['threadId']).toBe(nativeRef)
-    expect(turnStart['input']).toEqual([{ type: 'text', text: 'Reply with exactly: ORBIT-CODEX-OK', text_elements: [] }])
+    expect(turnStart['input']).toEqual([{ type: 'text', text: 'Reply with exactly: ORBIT-CODEX-OK', text_elements: [] }, ticketContext])
     // Reasoning items carry a readable summary, for the thread's live headline.
     expect(turnStart['summary']).toBe('auto')
     expect(turnStart['approvalsReviewer']).toBe('auto_review')
@@ -161,6 +168,33 @@ describe('CodexAdapter', () => {
       ],
     } })))
     expect((await adapter.readHistory(threadId))?.turns.map((turn) => turn.assistantFinal)).toEqual(['Done.', null])
+  })
+
+  it('keeps the ticket policy out of recovered requests, including delegated and image-only turns', async () => {
+    const threadId = fixtureThreadId('simple')
+    const quoted = 'Explain this policy.\n' + ticketContext.text
+    const delegated = 'Build it\n\n<orbit_context>\nOrbit delegation for this request\n\nPlan\n</orbit_context>'
+    const prompts = [
+      [{ type: 'text', text: delegated }, ticketContext],
+      [{ type: 'localImage', path: '/tmp/example.png' }, ticketContext],
+      [{ type: 'text', text: quoted }],
+      [{ type: 'localImage', path: '/tmp/example.png' }, { type: 'text', text: ticketText, text_elements: [] }],
+    ]
+    const { adapter } = setup('simple', {}, (server) => serveThreadHistory(server, () => ({ thread: {
+      id: threadId, status: { type: 'idle' }, createdAt: 1, updatedAt: 3,
+      turns: prompts.map((content, i) => ({
+        id: String(i), status: 'completed', startedAt: 1, completedAt: 2, items: [{ type: 'userMessage', content }, finalItem('a', 'Done.')],
+      })),
+    } })))
+    expect((await adapter.readHistory(threadId))?.turns.map((turn) => turn.userText)).toEqual(['Build it', '', quoted, ticketContext.text])
+  })
+
+  it('leaves manual review, full access and tool-free work without the automatic ticket context', async () => {
+    for (const [config, env] of [[cfg(), { ORBIT_FORCE_PROMPTS: '1' }], [cfg({ permissionProfile: 'full' }), {}], [cfg({ tools: 'none' }), {}]] as const) {
+      const { adapter, server } = setup('simple', {}, (s) => s.handlers.set('mcpServerStatus/list', () => ({ data: [] })), { env })
+      await adapter.start(config, msg('hi'))
+      expect((server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([{ type: 'text', text: 'hi', text_elements: [] }])
+    }
   })
 
   it('passes a preassigned prompt ID through to Codex when starting a guarded turn', async () => {
@@ -365,7 +399,7 @@ describe('CodexAdapter', () => {
     expect(steer[0]!['params']).toEqual({
       threadId: fixtureThreadId('simple'),
       expectedTurnId: fixtureTurnId('simple'),
-      input: [{ type: 'text', text: 'also this', text_elements: [] }],
+      input: [{ type: 'text', text: 'also this', text_elements: [] }, ticketContext],
       clientUserMessageId: expect.stringMatching(V7),
     })
     expect(server().sent('turn/start')).toHaveLength(1)
@@ -685,7 +719,7 @@ describe('CodexAdapter', () => {
     )
     const clientId = await adapter.queueMessage(id, msg('Also the tests'))
     const params = server().sent('thread/queue/add')[0]!['params'] as Json
-    expect(params).toEqual({ threadId: id, input: [{ type: 'text', text: 'Also the tests', text_elements: [] }], clientUserMessageId: clientId })
+    expect(params).toEqual({ threadId: id, input: [{ type: 'text', text: 'Also the tests', text_elements: [] }, ticketContext], clientUserMessageId: clientId })
     expect(clientId).toMatch(V7)
     // Nothing resumed or started a turn beside the holder.
     expect(server().sent('thread/resume')).toHaveLength(0)
@@ -1868,6 +1902,7 @@ describe('CodexAdapter final review', () => {
     expect(servers[1]!.sent('thread/resume')).toHaveLength(1)
     expect((servers[1]!.sent('turn/start')[0]!['params'] as Json)['input']).toEqual([
       { type: 'text', text: 'carry on', text_elements: [] },
+      ticketContext,
     ])
   })
 
@@ -2102,13 +2137,13 @@ describe('CodexAdapter images', () => {
     { type: 'localImage', path: '/orbit/attachments/b.jpg' },
   ]
 
-  it('starts the first turn with each image as a local file before the text; an image-only message has no text input', async () => {
+  it('starts the first turn with each image as a local file before the text; an image-only message adds only the policy after the image', async () => {
     const first = setup('simple')
     await first.adapter.start(cfg(), { text: 'What is in these?', images: images })
-    expect((first.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([...local, { type: 'text', text: 'What is in these?', text_elements: [] }])
+    expect((first.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([...local, { type: 'text', text: 'What is in these?', text_elements: [] }, ticketContext])
     const imageOnly = setup('simple')
     await imageOnly.adapter.start(cfg(), { text: '', images: [images[0]!] })
-    expect((imageOnly.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([local[0]])
+    expect((imageOnly.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([local[0], ticketContext])
   })
 
   it('sends PDFs, which the app-server has no input for, as lines naming their saved paths, ahead of the text in its one part', async () => {
@@ -2122,11 +2157,12 @@ describe('CodexAdapter images', () => {
     expect((mixed.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([
       local[0],
       { type: 'text', text: `${lines}\n\nCompare these`, text_elements: [] },
+      ticketContext,
     ])
-    // A PDF-only message is the PDF lines alone.
+    // A PDF-only message has just the file lines before the policy.
     const pdfOnly = setup('simple')
     await pdfOnly.adapter.start(cfg(), { text: '', images: [pdfs[0]!] })
-    expect((pdfOnly.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([{ type: 'text', text: lines.split('\n')[0], text_elements: [] }])
+    expect((pdfOnly.server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([{ type: 'text', text: lines.split('\n')[0], text_elements: [] }, ticketContext])
   })
 
   it('sends any other file the same way, as an Attached file line in attach order with the PDFs; an image of another type is one too', async () => {
@@ -2144,6 +2180,7 @@ describe('CodexAdapter images', () => {
         text: 'Attached file "Q3 report.pdf": /orbit/attachments/c.pdf\nAttached file "q3.csv": /orbit/attachments/e.csv\nAttached file "IMG_1.HEIC": /orbit/attachments/f.heic\n\nCompare these',
         text_elements: [],
       },
+      ticketContext,
     ])
   })
 
@@ -2153,12 +2190,12 @@ describe('CodexAdapter images', () => {
     await waitFor(() => types().includes('turn.started'))
     server().handlers.set('turn/steer', (p) => ({ turnId: p['expectedTurnId'] }))
     await adapter.send('run-1', { text: 'also this', images: images })
-    expect((server().sent('turn/steer')[0]!['params'] as Json)['input']).toEqual([...local, { type: 'text', text: 'also this', text_elements: [] }])
+    expect((server().sent('turn/steer')[0]!['params'] as Json)['input']).toEqual([...local, { type: 'text', text: 'also this', text_elements: [] }, ticketContext])
     server().release()
     await waitFor(() => types().includes('turn.completed'))
     server().handlers.set('turn/start', () => ({ turn: { id: 'turn-2', status: 'inProgress', items: [], error: null } }))
     await adapter.send('run-1', { text: 'next', images: [images[1]!] })
-    expect((server().sent('turn/start')[1]!['params'] as Json)['input']).toEqual([local[1], { type: 'text', text: 'next', text_elements: [] }])
+    expect((server().sent('turn/start')[1]!['params'] as Json)['input']).toEqual([local[1], { type: 'text', text: 'next', text_elements: [] }, ticketContext])
   })
 
   it('queues the images on a thread another process holds', async () => {
@@ -2167,7 +2204,7 @@ describe('CodexAdapter images', () => {
       s.handlers.set('thread/queue/add', (p) => ({ queuedSubmission: { id: 'q1', input: p['input'], clientUserMessageId: p['clientUserMessageId'], responsesapiClientMetadata: null } })),
     )
     await adapter.queueMessage(id, { text: 'See these', images: images })
-    expect((server().sent('thread/queue/add')[0]!['params'] as Json)['input']).toEqual([...local, { type: 'text', text: 'See these', text_elements: [] }])
+    expect((server().sent('thread/queue/add')[0]!['params'] as Json)['input']).toEqual([...local, { type: 'text', text: 'See these', text_elements: [] }, ticketContext])
   })
 })
 
@@ -2328,6 +2365,7 @@ describe('CodexAdapter skills and commands', () => {
     expect((server().sent('turn/start')[1]!['params'] as Json)['input']).toEqual([
       { type: 'skill', name: 'probe-beta', path: '/private/x/probe-beta/SKILL.md' },
       { type: 'text', text: '/probe-beta hello', text_elements: [] },
+      ticketContext,
     ])
     // The path is looked up under the folder's roots (set at the start, unchanged since), in the same hold as the turn.
     expect(order().slice(-2)).toEqual(['list /w/a', 'turn/start thr-1'])
@@ -2341,6 +2379,7 @@ describe('CodexAdapter skills and commands', () => {
     expect((server().sent('turn/start')[0]!['params'] as Json)['input']).toEqual([
       { type: 'skill', name: 'probe-beta', path: '/private/x/probe-beta/SKILL.md' },
       { type: 'text', text: '/probe-beta', text_elements: [] },
+      ticketContext,
     ])
   })
 
@@ -2369,7 +2408,7 @@ describe('CodexAdapter skills and commands', () => {
       await adapter.interrupt('run-1')
       const said = '/probe-beta then /code-review the diff, then /simplify, and /code-review again; also /probe-beta.'
       await adapter.send('run-1', typed(said, { name: 'probe-beta', args: said.slice('/probe-beta '.length) }))
-      expect(turnInputs(server)[1]).toEqual([input('probe-beta'), input('code-review'), input('simplify'), text(said)])
+      expect(turnInputs(server)[1]).toEqual([input('probe-beta'), input('code-review'), input('simplify'), text(said), ticketContext])
       expect(order().slice(-2)).toEqual(['list /w/a', 'turn/start thr-1'])
     })
 
@@ -2377,7 +2416,7 @@ describe('CodexAdapter skills and commands', () => {
       const { adapter, server } = skillSetup(SKILLS)
       await adapter.start(cfg({ folder: '/w/a' }), msg('hi'))
       await adapter.send('run-1', typed('and /simplify it'))
-      expect((server().sent('turn/steer')[0]!['params'] as Json)['input']).toEqual([input('simplify'), text('and /simplify it')])
+      expect((server().sent('turn/steer')[0]!['params'] as Json)['input']).toEqual([input('simplify'), text('and /simplify it'), ticketContext])
     })
 
     it('a /word that names no skill, and a path or URL, stay text with no skill input and no error', async () => {
@@ -2386,7 +2425,7 @@ describe('CodexAdapter skills and commands', () => {
       await adapter.interrupt('run-1')
       const said = 'read /usr/bin/env and a/b at http://x/simplify, then /nope or /etc/hosts'
       await adapter.send('run-1', typed(said))
-      expect(turnInputs(server)[1]).toEqual([text(said)])
+      expect(turnInputs(server)[1]).toEqual([text(said), ticketContext])
       // /nope is a candidate, so the folder's skills were listed, once.
       expect(server().sent('skills/list')).toHaveLength(1)
     })
@@ -2396,13 +2435,13 @@ describe('CodexAdapter skills and commands', () => {
       await adapter.start(cfg({ folder: '/w/a' }), typed('fix a/b and see http://x/simplify'))
       await adapter.send('run-1', typed('and src/main/x.ts too'))
       expect(server().sent('skills/list')).toHaveLength(0)
-      expect(turnInputs(server)[0]).toEqual([text('fix a/b and see http://x/simplify')])
+      expect(turnInputs(server)[0]).toEqual([text('fix a/b and see http://x/simplify'), ticketContext])
     })
 
     it("a new session's first message gets them", async () => {
       const { adapter, server } = skillSetup(SKILLS)
       await adapter.start(cfg({ folder: '/w/a' }), typed('please run /simplify on the diff then /code-review.'))
-      expect(turnInputs(server)[0]).toEqual([input('simplify'), input('code-review'), text('please run /simplify on the diff then /code-review.')])
+      expect(turnInputs(server)[0]).toEqual([input('simplify'), input('code-review'), text('please run /simplify on the diff then /code-review.'), ticketContext])
     })
 
     it('a skills list that fails never holds back a message that calls no skill; it still fails one that does', async () => {
@@ -2413,7 +2452,7 @@ describe('CodexAdapter skills and commands', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
         await adapter.send('run-1', typed('put it in /tmp then /simplify'))
-        expect(turnInputs(server)[1]).toEqual([text('put it in /tmp then /simplify')])
+        expect(turnInputs(server)[1]).toEqual([text('put it in /tmp then /simplify'), ticketContext])
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('go as text: skills folder unreadable'))
         await adapter.interrupt('run-1')
         await expect(adapter.send('run-1', { text: '/simplify now', images: [], command: { name: 'simplify', args: 'now' } })).rejects.toThrow('skills folder unreadable')
@@ -2430,14 +2469,14 @@ describe('CodexAdapter skills and commands', () => {
       // Mentions are read before the context joins: Chad's words named none.
       const sent = { ...typed('look at the output'), text: '$ cat notes\nuse /simplify here\n\nlook at the output' }
       await adapter.send('run-1', sent)
-      expect(turnInputs(server)[1]).toEqual([text(sent.text)])
+      expect(turnInputs(server)[1]).toEqual([text(sent.text), ticketContext])
       expect(server().sent('skills/list')).toHaveLength(0)
     })
 
     it('of two skills with one name, the first Codex lists is the one handed over, as the menu shows it', async () => {
       const { adapter, server } = skillSetup([skill('simplify'), { ...skill('simplify'), path: '/private/y/simplify/SKILL.md' }])
       await adapter.start(cfg({ folder: '/w/a' }), typed('then /simplify'))
-      expect(turnInputs(server)[0]).toEqual([input('simplify'), text('then /simplify')])
+      expect(turnInputs(server)[0]).toEqual([input('simplify'), text('then /simplify'), ticketContext])
     })
 
     it("only the called skill's absence fails the send", async () => {

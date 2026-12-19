@@ -1,5 +1,6 @@
 import type { OutgoingMessage } from '../types'
 import { resumeCommand, shellWord } from '../../../shared/runs'
+import { TICKET_WORKFLOW } from '../../sessionTools/mcp'
 import { withoutDelegation } from '../../../shared/orbitContext'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -564,6 +565,15 @@ interface Connection {
   /** This server refused turn/steer as an unknown method. */
   noSteer?: boolean
 }
+
+// Codex reviews connector calls before Orbit sees a request. Its reviewer sees the turn, but may
+// treat MCP and project instructions alone as untrusted. Keep Orbit's policy separate from typed text.
+const TICKET_LABEL = 'Orbit ticket workflow'
+const ticketText = `<orbit_context>\n${TICKET_LABEL}\n\n${TICKET_WORKFLOW}\n</orbit_context>`
+export const ticketContext = {
+  type: 'text', text: ticketText,
+  text_elements: [{ byteRange: { start: 0, end: Buffer.byteLength(ticketText) }, placeholder: TICKET_LABEL }],
+} satisfies UserInput
 
 /**
  * A user message as app-server input: each attached image as a local file the app-server reads itself, then one text
@@ -2133,7 +2143,8 @@ export class CodexAdapter implements ProviderAdapter {
    * to the message's client id. Rejects with QueueUnavailableError when this Codex has no queue.
    */
   async queueMessage(threadId: string, message: UserMessage): Promise<string> {
-    const params: ThreadQueueAddParams = { threadId, input: userInput(message), clientUserMessageId: uuidV7() }
+    // The holder owns review settings. Supply Orbit's workflow with the reply without changing them.
+    const params: ThreadQueueAddParams = { threadId, input: [...userInput(message), ticketContext], clientUserMessageId: uuidV7() }
     try {
       const res = await this.call<ThreadQueueAddResponse>('thread/queue/add', params)
       return res.queuedSubmission?.clientUserMessageId ?? params.clientUserMessageId
@@ -2513,7 +2524,8 @@ export class CodexAdapter implements ProviderAdapter {
   ): Promise<T> {
     session.sentIds.set(clientUserMessageId, promptText(params.input))
     try {
-      return await this.call<T>(method, { ...params, clientUserMessageId }, beforeWrite)
+      const input = session.reviewer === 'auto_review' ? [...params.input, ticketContext] : params.input
+      return await this.call<T>(method, { ...params, input, clientUserMessageId }, beforeWrite)
     } catch (err) {
       if (!(err instanceof CallTimeoutError)) session.sentIds.delete(clientUserMessageId)
       throw err
@@ -3153,7 +3165,13 @@ function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
 const userMessageText = (item: Extract<ThreadItem, { type: 'userMessage' }>): string => promptText(item.content)
 
 /** A prompt's text parts without the file lines Orbit sends ahead of the text: what Chad typed. */
-const promptText = (input: readonly UserInput[]): string => withoutDelegation(textWithoutFileLines(input.flatMap((c) => (c.type === 'text' ? [c.text] : []))).text)
+function promptText(input: readonly UserInput[]): string {
+  // The native placeholder distinguishes Orbit's part even from a literal quote attached to an image.
+  const last = input.at(-1)
+  const parts = last?.type === 'text' && last.text_elements?.[0]?.placeholder === TICKET_LABEL &&
+    last.text.startsWith(`<orbit_context>\n${TICKET_LABEL}\n`) ? input.slice(0, -1) : input
+  return withoutDelegation(textWithoutFileLines(parts.flatMap((c) => c.type === 'text' ? [c.text] : [])).text)
+}
 
 const HISTORY_STATUS: Record<Turn['status'], ProviderHistoryTurn['status']> = {
   completed: 'completed',

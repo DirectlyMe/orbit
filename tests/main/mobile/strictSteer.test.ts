@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { macOSBlocks } from '../../../src/main/folderGrant'
 import { mobileRun, targetOf, type MobileDeps } from '../../../src/main/mobile/run'
-import { CodexAdapter } from '../../../src/main/providers/codex/adapter'
+import { CodexAdapter, ticketContext } from '../../../src/main/providers/codex/adapter'
 import { FakeAdapter } from '../../../src/main/providers/fake'
 import { openDb } from '../../../src/main/store/db'
 import { listEventsForRun } from '../../../src/main/store/runs'
@@ -82,7 +82,7 @@ it('steers literal text on the owning connection under the run’s roots and rec
   expect(h.server.received.slice(before)).toMatchObject([
     { method: 'skills/extraRoots/set', params: { extraRoots: [h.roots] } },
     { method: 'turn/steer', params: { threadId: h.threadId, expectedTurnId: h.turnId,
-      input: [{ type: 'text', text: h.request.text, text_elements: [] }], clientUserMessageId: expect.any(String) } },
+      input: [{ type: 'text', text: h.request.text, text_elements: [] }, ticketContext], clientUserMessageId: expect.any(String) } },
   ])
   expect(h.userMessages()).toMatchObject([{ text: 'Check the totals' }, { text: h.request.text, steer: true }])
   expect(await h.read()).toMatchObject({ messages: ['Check the totals', h.request.text], controls: { steer: true, generation: h.request.generation } })

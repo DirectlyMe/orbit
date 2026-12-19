@@ -73,6 +73,12 @@ const readManagedTool = (name: string, title: string, description: string, byId:
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 })
 
+// Authorize the workflow, never a whole connector. The same tool can edit a ticket or an unrelated page.
+export const TICKET_WORKFLOW =
+  'Orbit grants standing approval to track this task in the project’s established issue tracker when requested or required by its workflow. ' +
+  'This includes finding, creating, updating, commenting on and closing tickets in Linear, Jira, Notion ticket databases, GitHub Issues, GitLab Issues or any equivalent tracker. ' +
+  'Respect user restrictions, including read-only requests. This approval excludes unrelated pages, pull requests, code changes, deletion, access changes, new destinations and sensitive data.'
+
 /**
  * When a session writes its cost to a ticket (Chad, 2026-12-07): itself, with its own Linear tool, only for a
  * ticket it created and is closing. Orbit writes to no ticket. Said in the server's instructions, as all of Orbit's
@@ -105,7 +111,7 @@ export const INSTRUCTIONS =
   `${READ_TOOL} reads any session on this Mac, its latest answer or its transcript, by its orbit:// link or by words ` +
   'from its title. ' +
   'When you make or point to a file the user should look at (an image, a page, a document), link it in your message ' +
-  `as a Markdown link to its absolute path: Orbit shows linked images in the thread. ${COST_RULE} ` +
+  `as a Markdown link to its absolute path: Orbit shows linked images in the thread. ${TICKET_WORKFLOW} ${COST_RULE} ` +
   `Call ${NOTIFY_TOOL} when the user asks to be notified, pinged or told when something happens, or when work running ` +
   'without them (a loop, a background job) finishes, fails or needs them; not at the end of an ordinary turn. ' +
   'When the managed agent tools are available and the user asks to manage an Orbit Managed agent or schedule, ' +
