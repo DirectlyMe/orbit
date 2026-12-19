@@ -61,6 +61,7 @@ import type { ModelListParams } from './protocol/v2/ModelListParams'
 import type { ModelListResponse } from './protocol/v2/ModelListResponse'
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot'
 import type { RemoteControlStatusChangedNotification } from './protocol/v2/RemoteControlStatusChangedNotification'
+import { withoutMemoryCitation } from './memoryCitation'
 import { mergeRateLimits } from './rateLimits'
 import type { ThreadQueueAddParams } from './protocol/v2/ThreadQueueAddParams'
 import type { ThreadQueueAddResponse } from './protocol/v2/ThreadQueueAddResponse'
@@ -375,7 +376,7 @@ interface Landing {
 
 interface Session {
   /** A resumed turn can complete without repeating the user item from the thread read. */
-  resumedPrompt?: { turnId: string; requestId?: string }
+  resumedPrompt?: { identity: ReturnType<typeof turnIdentity>; hadFinal: boolean }
   /** One private listener for this live thread, created only when the thread view needs a terminal command. */
   externalRelay?: Promise<TerminalRelay | null>
   /** Terminal turns awaiting our notification, by id (null for a command answered without one) and deadline. */
@@ -1947,7 +1948,7 @@ export class CodexAdapter implements ProviderAdapter {
         emitted ||= e !== null
       }
       if (running) {
-        session.resumedPrompt = turnIdentity(turn)
+        session.resumedPrompt = { identity: turnIdentity(turn), hadFinal: finalStored(turn, stored) }
         this.setActiveTurn(session, turn.id)
         continue
       }
@@ -2019,7 +2020,14 @@ export class CodexAdapter implements ProviderAdapter {
     const held = s.heldAnswer
     if (!held || held.id === itemId) return
     s.heldAnswer = null
-    if (this.firstTime(s, held.id)) this.emit(s.runId, answerEvent(held))
+    this.emitAnswer(s, held)
+  }
+
+  private emitAnswer(s: Session, item: AgentMessageItem): void {
+    if (!this.firstTime(s, item.id)) return
+    const event = answerEvent(item)
+    if (event) this.emit(s.runId, event)
+    else this.heartbeat(s)
   }
 
   /**
@@ -2790,9 +2798,9 @@ export class CodexAdapter implements ProviderAdapter {
         if (live) this.applyRoots(live)
         if (!s || ended) return
         this.flushHeldAnswer(s)
-        const resumed = s.resumedPrompt?.turnId === turn.id ? s.resumedPrompt : undefined
+        const resumed = s.resumedPrompt?.identity.turnId === turn.id ? s.resumedPrompt : undefined
         if (resumed) delete s.resumedPrompt
-        this.emit(s.runId, { ...resumed, ...turnEndEvent(turn) })
+        this.emit(s.runId, { ...resumed?.identity, ...turnEndEvent(turn, resumed?.hadFinal) })
         return
       }
       case 'item/started': {
@@ -2818,7 +2826,7 @@ export class CodexAdapter implements ProviderAdapter {
         if (item.type === 'agentMessage') {
           this.flushHeldAnswer(s, item.id)
           if (s.heldAnswer?.id === item.id) s.heldAnswer = null
-          if (this.firstTime(s, item.id)) this.emit(s.runId, answerEvent(item))
+          this.emitAnswer(s, item)
         } else {
           const e = item.type === 'reasoning' ? thoughtEvent(item) : null
           if (e && this.firstTime(s, item.id) && (s.lastThought?.itemId !== item.id || s.lastThought.text !== e.text)) {
@@ -2991,8 +2999,8 @@ function historyTurn(turn: Turn): ProviderHistoryTurn {
     if (at !== null && (lastMs === null || at > lastMs)) lastMs = at
     if (item.type === 'userMessage') {
       userText = unwrapDelegation(userMessageText(item))
-    } else if (item.type === 'agentMessage' && item.phase !== 'commentary' && item.phase !== 'partial_answer') {
-      answer = item.text
+    } else if (item.type === 'agentMessage' && isFinalAnswer(item)) {
+      answer = answerText(item) ?? answer
     }
   }
   const status = HISTORY_STATUS[turn.status]
@@ -3034,8 +3042,16 @@ function thoughtEvent(item: Extract<ThreadItem, { type: 'reasoning' }>): Extract
 /** An answer that is not commentary; phase is null for models that do not classify, which counts as a real answer. */
 const isFinalAnswer = (item: AgentMessageItem): boolean => item.phase !== 'commentary' && item.phase !== 'partial_answer'
 
-/** A finished answer. */
-const answerEvent = (item: AgentMessageItem): NormalizedEvent => ({ type: 'message', role: 'assistant', text: item.text, final: isFinalAnswer(item), itemId: item.id })
+/** The app-server can supply provenance in its own field or leave it in the text. */
+function answerText(item: AgentMessageItem): string | null {
+  const text = withoutMemoryCitation(item.text)
+  return (text !== item.text || item.memoryCitation != null) && !text.trim() ? null : text
+}
+
+function answerEvent(item: AgentMessageItem): NormalizedEvent | null {
+  const text = answerText(item)
+  return text === null ? null : { type: 'message', role: 'assistant', text, final: isFinalAnswer(item), itemId: item.id }
+}
 
 /**
  * A turn's end. `hadFinal` marks a completed turn whose final answer Orbit stored before it saw the end (a replay), so
@@ -3071,7 +3087,7 @@ const turnStarted = (turnId: string, startedAt?: string | null): NormalizedEvent
 
 /** Whether the turn's final answer (its last answer that is not commentary) is among the item ids Orbit stored. */
 function finalStored(turn: Turn, stored: Set<string>): boolean {
-  const final = turn.items.findLast((item): item is AgentMessageItem => item.type === 'agentMessage' && isFinalAnswer(item))
+  const final = turn.items.findLast((item): item is AgentMessageItem => item.type === 'agentMessage' && isFinalAnswer(item) && answerText(item) !== null)
   return final !== undefined && stored.has(final.id)
 }
 

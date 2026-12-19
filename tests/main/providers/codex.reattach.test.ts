@@ -485,6 +485,25 @@ describe('CodexAdapter.reattach', () => {
     expect(of('run-f')).toEqual(replayed([{ type: 'turn.completed', turnId: 'turn-1', hadFinal: true, completedAt: '1970-01-01T00:00:02.000Z' }]))
   })
 
+  it.each(['completed', 'inProgress'])('skips a footer-only final when reattaching a %s turn', async (status) => {
+    const fake = await control()
+    const id = `t-footer-${status}`
+    const footer = '<oai-mem-citation><citation_entries></citation_entries><rollout_ids></rollout_ids></oai-mem-citation>'
+    const items = [user('user'), said('answer', 'Done.', 'final_answer'), said('footer', footer, 'final_answer')]
+    const running = status === 'inProgress'
+    await fake('fake/thread', { thread: { id, status: running ? active() : idle, turns: [turn('turn-footer', status, items)] } })
+    const stored: NormalizedEvent[] = [turnStarted('turn-footer'), { type: 'message', role: 'assistant', text: 'Done.', final: true, itemId: 'answer' }]
+    const { adapter, of } = launch({ 'run-footer': stored })
+    await expect(adapter.reattach(cfg('run-footer', id))).resolves.toBe(running ? 'attached' : 'replayed')
+    if (running) {
+      await fake('fake/emit', { threadId: id, message: { method: 'turn/completed', params: { threadId: id, turn: turn('turn-footer', 'completed', []) } } })
+      await waitFor(() => of('run-footer').some((e) => e.type === 'turn.completed'))
+    }
+    expect(of('run-footer')).toEqual(running
+      ? [{ type: 'turn.completed', turnId: 'turn-footer', hadFinal: true }]
+      : replayed([{ type: 'turn.completed', turnId: 'turn-footer', hadFinal: true, completedAt: '1970-01-01T00:00:02.000Z' }]))
+  })
+
   it('a reattach that finds nothing to take back lets the thread go: no later message reaches the run, and the thread is unsubscribed', async () => {
     const fake = await control()
     await fake('fake/thread', { thread: { id: 't-gone', status: idle, turns: [turn('turn-1', 'interrupted', [user('u')])] } })

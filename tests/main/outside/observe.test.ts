@@ -250,6 +250,31 @@ describe('observing filed outside sessions', () => {
     expect(messages(run.id).map((m) => m.type === 'message' && m.text)).toEqual([wrapped, 'First answer', 'Quick follow-up', 'Quick answer'])
   })
 
+  it('matches an already imported Codex answer with a memory footer against the normalized history', async () => {
+    const at = iso(Math.floor((Date.now() - 10 * 60_000) / 1000) * 1000)
+    const first = turn({ userText: 'First question', assistantFinal: 'First answer', endedAt: at })
+    const stored = `${first.assistantFinal}<oai-mem-citation><citation_entries></citation_entries><rollout_ids></rollout_ids></oai-mem-citation>`
+    const run = await fileWith(
+      { turns: [{ ...first, assistantFinal: stored }], lastActivityAt: at, precision: 's' },
+      { provider: 'codex', nativeRef: '019a0000-0000-7000-8000-0000000000cc', startedIn: 'terminal' },
+    )
+    const next = turn({ userText: 'Follow-up', assistantFinal: 'Next answer', endedAt: at })
+    const history: ProviderHistory = { turns: [first, next], lastActivityAt: at, precision: 's' }
+    applyRecord(db, run.id, history)
+    applyRecord(db, run.id, history)
+    expect(messages(run.id).map((m) => m.type === 'message' && m.text)).toEqual(['First question', stored, 'Follow-up', 'Next answer'])
+  })
+
+  it('does not import a clean reply ending with a literal citation example twice', async () => {
+    const at = iso(Math.floor((Date.now() - 60_000) / 1000) * 1000)
+    const text = 'Example: <oai-mem-citation><citation_entries></citation_entries><rollout_ids></rollout_ids></oai-mem-citation>'
+    const history: ProviderHistory = { turns: [turn({ userText: 'Show me', assistantFinal: text, endedAt: at })], lastActivityAt: at, precision: 's' }
+    const run = await fileWith(history, { provider: 'codex', nativeRef: '019a0000-0000-7000-8000-0000000000cc', startedIn: 'terminal' })
+    applyRecord(db, run.id, history)
+    applyRecord(db, run.id, history)
+    expect(messages(run.id).map((m) => m.type === 'message' && m.text)).toEqual(['Show me', text])
+  })
+
   it('the same question and answer asked again hours later is imported again', async () => {
     const first = Date.now() - 5 * 3_600_000
     const run = await fileWith({ turns: [turn({ endedAt: iso(first) })], lastActivityAt: iso(first) })

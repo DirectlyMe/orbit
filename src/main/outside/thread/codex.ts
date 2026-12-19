@@ -4,6 +4,7 @@ import { readSteps, type TaskCall } from '../../../shared/taskList'
 import { addShellItems, addToolCall, imageFromDataUrl, withFiles, type ParsedThread, type ThreadItem, type ThreadToolCall } from '../../../shared/thread'
 import { firstTargetString, TOOL_TARGET_KEYS } from '../../../shared/toolTarget'
 import { unwrapDelegation } from '../../providers/codex/delegation'
+import { withoutMemoryCitation } from '../../providers/codex/memoryCitation'
 import { resultTexts } from '../../tickets/parse'
 import { isoAt, itemId, oneLine, parseJsonObject, TOOL_SUMMARY_MAX, type RecordLine } from './tail'
 
@@ -51,13 +52,6 @@ export function webSearchTarget(action: unknown): string | null {
   const named = Array.isArray(queries) ? queries.filter((q): q is string => typeof q === 'string' && q !== '') : []
   return firstTargetString(action, ['query']) ?? (named.length > 0 ? named.join(', ') : null) ?? firstTargetString(action, ['url'])
 }
-
-/**
- * Codex's memory provenance footer: an `<oai-mem-citation>` line through `</oai-mem-citation>` that ends the reply.
- * The rollout keeps it in the message text (the app-server moves it to a separate field); it is not part of the answer.
- * Anchored to its own lines at the end, so a reply that only mentions the tag keeps its text.
- */
-const MEM_CITATION_RE = /(?:^|\n)<oai-mem-citation>\n[\s\S]*?<\/oai-mem-citation>\s*$/
 
 /** The text parts of a message's content, joined. */
 const messageText = (content: unknown): string =>
@@ -228,7 +222,7 @@ export function parseCodexThread(lines: RecordLine[]): ParsedThread {
           toolOutputs = []
         }
       } else if (p.role === 'assistant') {
-        const answer = text.replace(MEM_CITATION_RE, '').trim()
+        const answer = withoutMemoryCitation(text)
         if (answer) {
           hasAnswer = p.phase !== 'commentary' && p.phase !== 'partial_answer'
           if (answerComplete || !hasAnswer) answerComplete = false

@@ -5,6 +5,7 @@ import { isActive } from '../../shared/status'
 import type { BackgroundJob, Provider, Run, SessionStep } from '../../shared/types'
 import { queueTurnEndings, runTarget, sessionTarget, type QueueTarget } from '../foryou/queue'
 import { unwrapDelegation } from '../providers/codex/delegation'
+import { withoutMemoryCitation } from '../providers/codex/memoryCitation'
 import { SUBAGENT_QUIET_MS } from '../providers/codex/subagents'
 import type { ProviderHistory, ProviderHistoryTurn } from '../providers/types'
 import { stmt, transaction } from '../store/db'
@@ -59,6 +60,9 @@ const answered = (t: ProviderHistoryTurn): boolean => t.status === 'completed' &
 /** A turn's text pair, as imported: the user's message (null when the record lost it) and the final answer. */
 const pairKey = (user: string | null, answer: string): string => JSON.stringify([user, answer])
 
+/** Compare older stored replies in the same form as the provider history now supplies. */
+const historyAnswer = (provider: Provider, text: string): string => provider === 'codex' ? withoutMemoryCitation(text) : text
+
 /**
  * Each turn's time: its recorded end, else (no end recorded) the record's last activity when nothing after it ended,
  * or just before the next turn that did end. Fallback for a record with no activity either: now.
@@ -80,14 +84,18 @@ function turnTimes(turns: ProviderHistoryTurn[], activity: number | null): numbe
  * The text pairs imported into the run, in import order. A user message is compared as records now read it: a Codex
  * live voice delegation imported before records unwrapped it was stored with its wrapper.
  */
-function importedPairs(db: DatabaseSync, runId: string): string[] {
-  const pairs: string[] = []
+function importedPairs(db: DatabaseSync, run: Run): string[][] {
+  const pairs: string[][] = []
   let user: string | null = null
-  for (const e of listEventsForRun(db, runId)) {
+  for (const e of listEventsForRun(db, run.id)) {
     if (e.type !== 'message') continue
     if (e.role === 'user') user = unwrapDelegation(e.text)
     else {
-      pairs.push(pairKey(user, e.text))
+      // The stored text may already be clean and end with a literal example. Keep the exact match too.
+      const answer = historyAnswer(run.provider, e.text)
+      const keys = [pairKey(user, e.text)]
+      if (answer !== e.text) keys.push(pairKey(user, answer))
+      pairs.push(keys)
       user = null
     }
   }
@@ -100,10 +108,10 @@ function importedPairs(db: DatabaseSync, runId: string): string[] {
  * turn with no recorded end whose time moved) come first and were the last ones imported; a turn matching an older
  * import, like the same question asked hours later, is new.
  */
-function alreadyImported(candidates: string[], imported: string[]): number {
+function alreadyImported(candidates: string[], imported: string[][]): number {
   for (let k = Math.min(candidates.length, imported.length); k > 0; k--) {
     const tail = imported.length - k
-    if (candidates.slice(0, k).every((c, i) => c === imported[tail + i])) return k
+    if (candidates.slice(0, k).every((c, i) => imported[tail + i]!.includes(c))) return k
   }
   return 0
 }
@@ -150,7 +158,7 @@ export function applyRecord(db: DatabaseSync, runId: string, history: ProviderHi
     } else {
       const candidates = turns.flatMap((t, i) => (answered(t) && times[i]! >= since ? [{ turn: t, at: times[i]! }] : []))
       const keys = candidates.map(({ turn }) => pairKey(turn.userText, turn.assistantFinal!))
-      fresh = candidates.length > 0 ? candidates.slice(alreadyImported(keys, importedPairs(db, runId))) : []
+      fresh = candidates.length > 0 ? candidates.slice(alreadyImported(keys, importedPairs(db, run))) : []
     }
     // Imported from the record, not seen live: replayed, so the week's agent hours never end a turn at their time.
     for (const { turn: t } of fresh) {
@@ -366,7 +374,14 @@ function continuedElsewhere(db: DatabaseSync, run: Run, history: ProviderHistory
   if (activity === null || activity <= lastEvent) return false
   if (otherHolder) return true
   const ours = { user: new Set<string>(), answers: new Set<string>() }
-  for (const e of listEventsForRun(db, run.id)) if (e.type === 'message') (e.role === 'user' ? ours.user : ours.answers).add(e.text)
+  for (const e of listEventsForRun(db, run.id)) {
+    if (e.type !== 'message') continue
+    if (e.role === 'user') ours.user.add(e.text)
+    else {
+      ours.answers.add(e.text)
+      ours.answers.add(historyAnswer(run.provider, e.text))
+    }
+  }
   // Completed turns after `after` whose answer Orbit never stored, by when they ended.
   const foreign = history.turns.flatMap((t) =>
     answered(t) && t.endedAt !== null && Date.parse(t.endedAt) > lastEvent && !ours.answers.has(t.assistantFinal!) ? [Date.parse(t.endedAt)] : [],

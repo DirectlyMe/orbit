@@ -655,30 +655,33 @@ describe('sessionThread', () => {
     expect((await sessionThread(view, ref)).contextualReply).toBeUndefined()
   })
 
-  it('keeps a Codex draft through token counts but drops it on a new turn with identical text', async () => {
+  it('matches a Codex draft to the clean answer through token counts until a new turn with identical text', async () => {
     const ref = '019a0000-0000-7000-8000-0000000000bc'
     const target = { type: 'outside' as const, id: outsideSession('codex', ref, { quietMs: 0 }) }
     const hk: Housekeeper = { run: vi.fn() }
     const { replies } = new HousekeeperJobs(db, () => hk, () => {})
     const sources = deps.sources.map((s) => s.provider === 'codex' ? { ...s, parseThread: parseCodexThread } : s)
-    const read = async () => (await sessionThread({ ...deps, sources, contextualReplies: replies }, target)).contextualReply
+    const read = () => sessionThread({ ...deps, sources, contextualReplies: replies }, target)
     const text = 'Two migrations remain.'
+    const recorded = `${text}<oai-mem-citation><citation_entries></citation_entries><rollout_ids></rollout_ids></oai-mem-citation>`
     const event = (type: string, turn_id: string) => ({ type: 'event_msg', payload: { type, turn_id } })
     const turn = (id: string) => [
       event('task_started', id),
       { type: 'response_item', timestamp: new Date(NOW).toISOString(),
-        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } },
+        payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: recorded }] } },
       event('task_complete', id),
     ]
     const lines = [...turn('first'), event('token_count', 'first')]
     const write = () => writeFileSync(recordOf(ref), lines.map((line) => JSON.stringify(line)).join('\n') + '\n')
     replies.scope()
-    replies.keep(target, { recordRevision: 'before-token-count', turnId: 'first' }, text, 'Which migrations?')
+    replies.keep(target, { recordRevision: 'before-token-count', turnId: 'first' }, recorded, 'Which migrations?')
     write()
-    expect(await read()).toMatchObject({ text: 'Which migrations?' })
+    const first = await read()
+    expect(first.thread?.items).toEqual([expect.objectContaining({ kind: 'assistant', text })])
+    expect(first.contextualReply).toMatchObject({ text: 'Which migrations?' })
     lines.push(...turn('second'))
     write()
-    expect(await read()).toBeUndefined()
+    expect((await read()).contextualReply).toBeUndefined()
   })
 
   it('refreshes a non-waiting outside thread and binds the reply to the same file revision', async () => {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { SessionRef, Thread, ThreadItem } from '../../shared/thread'
 import { sessionKey } from '../../shared/thread'
+import { withoutMemoryCitation } from '../providers/codex/memoryCitation'
 import type { Housekeeper } from './types'
 
 const MAX_REPLIES = 128
@@ -9,15 +10,13 @@ const FINGERPRINT_EDGE = 2048
 
 /** The turn boundary is checked separately. Compare bounded answer excerpts to confirm the visible item. */
 function answerHash(text: string): string {
-  const tail = text.slice(-FINGERPRINT_EDGE * 2)
-  // Codex omits its memory citation in the displayed answer.
-  const citation = tail.lastIndexOf('\n<oai-mem-citation>')
-  const end = citation >= 0 && tail.trimEnd().endsWith('</oai-mem-citation>') ? text.length - tail.length + citation : text.length
+  // Previously stored Codex events can still carry the footer omitted from the visible reply.
+  const answer = withoutMemoryCitation(text)
   const normalized = (part: string) => part.trim().replace(/\s+/g, ' ')
   const hash = createHash('sha256')
-  if (end <= FINGERPRINT_EDGE * 2) return hash.update(normalized(text.slice(0, end))).digest('hex')
-  return hash.update(normalized(text.slice(0, FINGERPRINT_EDGE)))
-    .update('\0').update(normalized(text.slice(end - FINGERPRINT_EDGE, end))).digest('hex')
+  if (answer.length <= FINGERPRINT_EDGE * 2) return hash.update(normalized(answer)).digest('hex')
+  return hash.update(normalized(answer.slice(0, FINGERPRINT_EDGE)))
+    .update('\0').update(normalized(answer.slice(-FINGERPRINT_EDGE))).digest('hex')
 }
 
 type Turn = { endSeq: number; endedAt: string | null } | { recordRevision: string | undefined; turnId?: string }

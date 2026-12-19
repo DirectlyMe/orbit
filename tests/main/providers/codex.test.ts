@@ -5,8 +5,10 @@ import { mentioned, type UserMessage } from '../../../src/shared/attachments'
 import { RequestGoneError, StoppedBeforeSendError, WriterHeldError } from '../../../src/main/providers/types'
 import type { RelayAnswer, RelayGate } from '../../../src/main/providers/codex/terminalRelay'
 import type { NormalizedEvent, RunConfig } from '../../../src/main/providers/types'
-import { FakeAppServer, HOLD, loadFixture, noSkills, Reject } from './fakeAppServer'
+import { FakeAppServer, HOLD, loadFixture, noSkills, Reject, serveThreadHistory } from './fakeAppServer'
 import { msg } from '../helpers'
+import { openDb } from '../../../src/main/store/db'
+import { appendEvent, createRun, finalAnswerSince } from '../../../src/main/store/runs'
 import { CALL_LIMIT_S, sessionToolsServer } from '../../../src/main/sessionTools/launch'
 import { setDiscovered } from '../../../src/shared/models'
 import { useTempOrbitHome } from '../../processes'
@@ -103,6 +105,60 @@ describe('CodexAdapter', () => {
     expect(turnStart['input']).toEqual([{ type: 'text', text: 'Reply with exactly: ORBIT-CODEX-OK', text_elements: [] }])
     // Reasoning items carry a readable summary, for the thread's live headline.
     expect(turnStart['summary']).toBe('auto')
+  })
+
+  it('emits a clean completed answer when the app-server streams a memory footer', async () => {
+    const { adapter, server, events, types, waitFor } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
+    await adapter.start(cfg(), msg('Check the release plan'))
+    await waitFor(() => types().includes('turn.started'))
+    const threadId = fixtureThreadId('simple')
+    const turnId = fixtureTurnId('simple')
+    const itemId = 'synthetic-answer'
+    const answer = '**Done.**'
+    const chunks = [`${answer}<oai-mem-`, 'citation><citation_entries></citation_entries><rollout_ids></rollout_ids></oai-mem-citation>']
+    for (const delta of chunks) server().emitLine({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId, delta } })
+    server().emitLine({ method: 'item/completed', params: {
+      threadId, turnId, item: { type: 'agentMessage', id: itemId, text: chunks.join(''), phase: 'final_answer' },
+    } })
+    await waitFor(() => types().includes('message'))
+    expect(events.filter(({ e }) => e.type === 'message')).toEqual([
+      { runId: 'run-1', e: { type: 'message', role: 'assistant', text: answer, final: true, itemId } },
+    ])
+  })
+
+  const memoryFooter = '<oai-mem-citation><citation_entries></citation_entries><rollout_ids>00000001-0000-7000-8000-000000000008</rollout_ids></oai-mem-citation>'
+  const finalItem = (id: string, text: string) => ({ type: 'agentMessage', id, text, phase: 'final_answer' })
+
+  it('keeps the latest stored live answer when a footer-only final follows it', async () => {
+    const { adapter, server, types, waitFor } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' })
+    using db = openDb(':memory:')
+    const run = createRun(db, { instruction: 'Check the release plan', provider: 'codex', model: 'gpt-6.1-terra', effort: null, folder: '/tmp', permissionProfile: 'auto' })
+    adapter.onEvent((_runId, event) => appendEvent(db, run.id, event))
+    await adapter.start(cfg({ runId: run.id }), msg('Check the release plan'))
+    await waitFor(() => types().includes('turn.started'))
+    const threadId = fixtureThreadId('simple')
+    const turnId = fixtureTurnId('simple')
+    for (const item of [finalItem('answer', 'Done.'), finalItem('footer', memoryFooter), {
+      ...finalItem('split-footer', ''), memoryCitation: { entries: [], threadIds: ['00000001-0000-7000-8000-000000000008'] },
+    }]) {
+      server().emitLine({ method: 'item/completed', params: { threadId, turnId, item } })
+    }
+    server().emitLine({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [] } } })
+    await waitFor(() => types().includes('turn.completed'))
+    expect(types()).toEqual(['run.started', 'turn.started', 'message', 'turn.completed'])
+    expect(finalAnswerSince(db, run.id, 0)).toBe('Done.')
+  })
+
+  it('normalizes historical finals and skips a trailing footer-only item without losing the real answer', async () => {
+    const threadId = fixtureThreadId('simple')
+    const { adapter } = setup('simple', {}, (server) => serveThreadHistory(server, () => ({ thread: {
+      id: threadId, status: { type: 'idle' }, createdAt: 1, updatedAt: 3,
+      turns: [
+        { id: 'answered', status: 'completed', startedAt: 1, completedAt: 2, items: [finalItem('a', `Done.${memoryFooter}`), finalItem('f', memoryFooter)] },
+        { id: 'metadata-only', status: 'completed', startedAt: 2, completedAt: 3, items: [finalItem('f2', memoryFooter)] },
+      ],
+    } })))
+    expect((await adapter.readHistory(threadId))?.turns.map((turn) => turn.assistantFinal)).toEqual(['Done.', null])
   })
 
   it('passes a preassigned prompt ID through to Codex when starting a guarded turn', async () => {
