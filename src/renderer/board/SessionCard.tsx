@@ -5,12 +5,13 @@ import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode, Re
 import { costLines } from '../../shared/cost'
 import { activityAt, familyOpens, isLive, rowTitle } from '../../shared/outside'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
-import { formatAgo, NEEDS_YOU_LABEL } from '../../shared/status'
+import { formatAgo, NEEDS_YOU_LABEL, sameAge } from '../../shared/status'
 import { SESSION_TITLE_MAX } from '../../shared/thread'
 import type { BoardColumn, Placement, SessionFamily } from '../../shared/outside'
 import type { NeedsYouReason, OutsideRow, SessionStep } from '../../shared/types'
 import { PROVIDER_LABEL } from '../composer/send'
 import { MoreMenu, type MenuItem } from '../MenuList'
+import { sameData } from '../state/shareRows'
 import { useAction } from '../state/useAction'
 import { useInlineEdit } from '../state/useInlineEdit'
 import styles from './Board.module.css'
@@ -188,6 +189,26 @@ type CardViewProps = Omit<SessionCardProps, 'now' | 'activeAt' | 'cardDone' | 'o
   liveStep?: SessionStep
 }
 
+// Board placement rebuilds the job names and side rows. Compare their content and the ages a
+// side list would display, keeping React's identity check for every other prop, including actions.
+function sameCard(a: CardViewProps, b: CardViewProps): boolean {
+  const keys = Object.keys(a) as (keyof CardViewProps)[]
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys) {
+    if (!Object.hasOwn(b, key)) return false
+    if (key !== 'jobs' && key !== 'family' && !Object.is(a[key], b[key])) return false
+  }
+  if (!sameData(a.jobs, b.jobs)) return false
+  const before = a.family, after = b.family
+  if (!before || !after) return before === after
+  return before.rows.length === after.rows.length && before.rows.every(({ row, placement }, i) => {
+    const next = after.rows[i]!
+    if (row !== next.row || !sameData(placement, next.placement)) return false
+    if (before.now === after.now || liveTurn(placement, [next])) return true
+    return sameAge(activityAt(row), before.now, after.now)
+  })
+}
+
 const CardView = memo(function CardView({
   row,
   family,
@@ -359,7 +380,7 @@ const CardView = memo(function CardView({
       )}
     </li>
   )
-})
+}, sameCard)
 
 /**
  * "Waiting on you in X" under a card's title: X is the session that needs Chad, a link that opens its thread. Its

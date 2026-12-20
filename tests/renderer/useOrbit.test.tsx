@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
+import { shareRows } from '../../src/renderer/state/shareRows'
 import { keep, useOrbit } from '../../src/renderer/state/useOrbit'
 import type { ChangeEvent } from '../../src/shared/types'
 import { deferred } from '../deferred'
@@ -47,6 +48,7 @@ describe('useOrbit refresh', () => {
     const a = run('a', 1)
     const b = run('b', 2)
     const list = vi.fn().mockResolvedValueOnce([b, a]).mockResolvedValueOnce([run('a', 2)]).mockResolvedValueOnce([run('a', 2)])
+      .mockResolvedValueOnce([run('a', 3), run('b', 2)])
     bridge.sessions.list = list
     const { result } = renderHook(() => useOrbit(bridge))
     await waitFor(() => expect(result.current.sessionRows).toEqual([b, a]))
@@ -57,6 +59,9 @@ describe('useOrbit refresh', () => {
     expect(rows[1]).toBe(b)
     await fire({ kind: 'sessions', runIds: ['a'] })
     expect(result.current.sessionRows).toBe(rows)
+    await fire({ kind: 'sessions', runIds: ['a', 'b'] })
+    expect(result.current.sessionRows).toEqual([run('a', 3), b])
+    expect(result.current.sessionRows[1]).toBe(b)
   })
 
   it('rereads untouched cards if a shift link expires during a patch', async () => {
@@ -339,6 +344,37 @@ describe("useOrbit and main's launch", () => {
     await settle()
     expect(result.current.view).toEqual({ kind: 'board' })
     expect(result.current.awaitsLaunch).toBe(false)
+  })
+})
+
+describe('shareRows', () => {
+  const a = { id: 'a', jobs: [{ name: 'Build' }] }
+  const b = { id: 'b', jobs: [] }
+  const held = [a, b]
+
+  it('keeps the list for equal snapshots and replaces only rows whose content changed', () => {
+    expect(shareRows(held, structuredClone(held))).toBe(held)
+    const next = structuredClone(held)
+    next[0]!.jobs[0]!.name = 'Check'
+    const rows = shareRows(held, next)
+    expect(rows[0]).toBe(next[0])
+    expect(rows[1]).toBe(b)
+    expect(shareRows([{ id: 'a', n: null }], [{ id: 'a', n: NaN }])[0]!.n).toBeNaN()
+  })
+
+  it('follows ids through reorders, additions and removals', () => {
+    const added = { id: 'c', jobs: [] }
+    const reordered = shareRows(held, structuredClone([b, a]))
+    expect(reordered[0]).toBe(b)
+    expect(reordered[1]).toBe(a)
+    const longer = shareRows(held, [added, ...structuredClone(held)])
+    expect(longer[0]).toBe(added)
+    expect(longer[1]).toBe(a)
+    expect(longer[2]).toBe(b)
+    const shorter = shareRows(held, [structuredClone(b)])
+    expect(shorter).toHaveLength(1)
+    expect(shorter[0]).toBe(b)
+    expect(shareRows(held, [])).toEqual([])
   })
 })
 

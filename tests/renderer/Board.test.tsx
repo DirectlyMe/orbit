@@ -1,3 +1,4 @@
+import { Profiler } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -10,6 +11,7 @@ import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orb
 import { EMPTY_LAYOUT, pinnedOnBoard } from '../../src/shared/board'
 import { sessionFamilies } from '../../src/shared/outside'
 import type { BoardGroup, BoardLayout, ChangeEvent, OutsideRow, SessionStep } from '../../src/shared/types'
+import * as signals from '../../src/renderer/state/signals'
 import * as cost from '../../src/shared/cost'
 import { dt, memorySettings, outsideRow } from './helpers'
 import { fakeJobs } from '../fakeJobs'
@@ -96,6 +98,20 @@ describe('Board tracks outside sessions', () => {
     } finally {
       costs.mockRestore()
     }
+  })
+
+  it('updates a side age independently of its parent and shows changes to a job name', () => {
+    const parent = session({ id: 'top', title: 'Top', recordActivityAt: at(0) })
+    const child = session({ id: 'side', parentId: parent.id, recordActivityAt: at(2) })
+    const job = session({ id: 'job', jobs: [{ ...fakeJobs(1)[0]!, name: 'Build' }] })
+    const { rerender } = render(<BoardOf outside={[parent, child, job]} now={NOW - 100} />)
+    fireEvent.click(screen.getByLabelText('1 side session'))
+    const list = screen.getByRole('list', { name: 'Side sessions' })
+    expect(list).toHaveTextContent('1m ago')
+    const renamed = { ...job, jobs: [{ ...job.jobs![0]!, name: 'Compile' }] }
+    rerender(<BoardOf outside={[parent, child, renamed]} now={NOW} />)
+    expect(list).toHaveTextContent('2m ago')
+    expect(screen.getByTitle(/Working in background: .*Compile/)).toBeInTheDocument()
   })
 
   it("the dot's card reads as Chad's own: first in Recent however old, OpenAI's mark, New while its answers wait, no Pin, Done or drag", () => {
@@ -830,6 +846,59 @@ describe('Board tracks outside sessions', () => {
 })
 
 describe('Board on the fixture bridge', () => {
+  function broadcasts(bridge: ReturnType<typeof createFixtureBridge>) {
+    const listeners = new Set<(event: ChangeEvent) => void>()
+    const onChange = bridge.onChange
+    bridge.onChange = (listener) => {
+      const off = onChange(listener)
+      listeners.add(listener)
+      return () => {
+        off()
+        listeners.delete(listener)
+      }
+    }
+    return (event: ChangeEvent) => act(async () => listeners.forEach((listener) => listener(event)))
+  }
+
+  it.each(['outside', 'run'] as const)('renders only the changed %s card and skips an unchanged broadcast', async (kind) => {
+    const now = Date.now()
+    vi.useFakeTimers({ now })
+    onTestFinished(() => { vi.useRealTimers() })
+    const bridge = createFixtureBridge()
+    const fire = broadcasts(bridge)
+    const rows = Array.from({ length: 118 }, (_, i) => outsideRow({ kind, id: `row-${i}`, title: `Card ${i}` }))
+    rows[0]!.jobs = [{ ...fakeJobs(1)[0]!, name: 'Build project' }]
+    rows[2]!.parentId = rows[1]!.id
+    if (kind === 'outside') bridge.outside.list = async () => structuredClone(rows)
+    else bridge.sessions.list = async (ids) => structuredClone(ids ? rows.filter((row) => ids.includes(row.id)) : rows)
+
+    // Every CardView renders one CardSignals, with the card's own row first.
+    const cards = vi.spyOn(signals, 'CardSignals')
+    const commits = vi.fn()
+    onTestFinished(() => cards.mockRestore())
+    // Drain the initial bridge reads before counting, with unrelated clock ticks held still.
+    await act(async () => {
+      render(<Profiler id="Home" onRender={commits}><App bridge={bridge} /></Profiler>)
+    })
+    expect(screen.getByText('Card 117')).toBeInTheDocument()
+    const rendered = () => cards.mock.calls.map(([{ rows }]) => rows[0]!.id)
+    expect(commits).toHaveBeenCalled()
+    expect(new Set(rendered()).size).toBe(117)
+    expect(screen.getByTitle(/Working in background: .*Build project/)).toBeInTheDocument()
+    expect(screen.getByLabelText('1 side session')).toBeInTheDocument()
+    cards.mockClear()
+    commits.mockClear()
+    await fire({ kind: 'outside' })
+    expect(commits).not.toHaveBeenCalled()
+    expect(rendered()).toEqual([])
+
+    vi.setSystemTime(now + 100)
+    rows[4]!.title = 'Updated card'
+    await fire({ kind: kind === 'run' ? 'sessions' : 'outside' })
+    expect(rendered()).toEqual([rows[4]!.id])
+    expect(screen.getByText('Updated card')).toBeInTheDocument()
+  })
+
   it('updates two streaming cards between Home edits without rerendering the start controls', async () => {
     const now = Date.now()
     const active = new Date(now).toISOString()
@@ -841,16 +910,7 @@ describe('Board on the fixture bridge', () => {
       settings: { 'ui.selected': 'board', 'composer.openStarted': 'stay' },
       outside: quiet,
     })
-    const listeners = new Set<(event: ChangeEvent) => void>()
-    const onChange = bridge.onChange
-    bridge.onChange = (listener) => {
-      const off = onChange(listener)
-      listeners.add(listener)
-      return () => {
-        off()
-        listeners.delete(listener)
-      }
-    }
+    const fire = broadcasts(bridge)
     bridge.sessions.list = async (ids) => ids ? live.filter((row) => ids.includes(row.id)) : live
     const renderStart = vi.spyOn(startComposer, 'StartComposer')
     onTestFinished(() => renderStart.mockRestore())
@@ -871,7 +931,7 @@ describe('Board on the fixture bridge', () => {
         ...row, lastActivityAt: written, recordActivityAt: written,
         step: { tool: null, text: `Update ${index + 1} for ${row.id}.` },
       }))
-      await act(async () => listeners.forEach((listener) => listener({ kind: 'sessions', runIds: ['a', 'b'] })))
+      await fire({ kind: 'sessions', runIds: ['a', 'b'] })
       for (const id of ['a', 'b']) {
         expect(working.getByRole('listitem', { name: `Streaming ${id}` })).toHaveTextContent(`Update ${index + 1} for ${id}.`)
       }

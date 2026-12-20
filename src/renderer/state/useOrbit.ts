@@ -16,6 +16,7 @@ import { RELEASE_NOTES_PLACE } from '../../shared/navigate'
 import { initialHistory, visit, destination, moveVisits } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
 import type { Layout, NavLabels, ThreadWidth, View, ViewIntent, VoiceStart } from '../views'
+import { shareRows } from './shareRows'
 import { useSettingsChoice } from './useSettingsChoice'
 import { clampRailWidth, RAIL_DEFAULT } from '../tabs/railSize'
 
@@ -55,8 +56,9 @@ export function keep<T>(old: T | undefined, next: T): T {
 /** Match listBoardRuns: a run's lastActivityAt is its last event or start, with equal times ordered by id. */
 function patchRuns(old: OutsideRow[], ids: Set<string>, rows: OutsideRow[]): OutsideRow[] {
   const previous = old.filter((row) => ids.has(row.id))
-  if (keep(previous, rows) === previous) return old
-  return old.filter((row) => !ids.has(row.id)).concat(rows).sort((a, b) => {
+  const patch = shareRows(previous, rows)
+  if (patch === previous) return old
+  return old.filter((row) => !ids.has(row.id)).concat(patch).sort((a, b) => {
     if (a.lastActivityAt !== b.lastActivityAt) return a.lastActivityAt > b.lastActivityAt ? -1 : 1
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
@@ -191,7 +193,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     // Outside sessions tracked on the board: loaded now and again whenever main lists, reads, files or updates one.
     const loadOutside = () =>
       bridge.outside.list().then(
-        (rows) => live && setOutside((old) => keep(old, rows)),
+        (rows) => live && setOutside((old) => shareRows(old, rows)),
         (err: unknown) => live && setRefreshError(errorMessage(err)),
       )
     void loadOutside()
@@ -220,7 +222,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
           }
           if (!changed) linkExpiry = Infinity
           for (const row of rows) if (row.shift?.expiresAt !== undefined) linkExpiry = Math.min(linkExpiry, row.shift.expiresAt)
-          setSessionRows((old) => changed ? patchRuns(old, changed, rows) : keep(old, rows))
+          setSessionRows((old) => changed ? patchRuns(old, changed, rows) : shareRows(old, rows))
         } catch (err) {
           if (live) setRefreshError(errorMessage(err))
           const again = full || pending.size > 0
@@ -234,7 +236,11 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     // Follow-ups: loaded now and again whenever main (or Tasks) changes one.
     const loadTodos = () =>
       bridge.todos.list().then(
-        (next) => live && setFollowUps((old) => ({ todos: keep(old.todos, next.todos), suggestions: keep(old.suggestions, next.suggestions) })),
+        (next) => live && setFollowUps((old) => {
+          const todos = shareRows(old.todos, next.todos)
+          const suggestions = shareRows(old.suggestions, next.suggestions)
+          return todos === old.todos && suggestions === old.suggestions ? old : { todos, suggestions }
+        }),
         (err: unknown) => live && setRefreshError(errorMessage(err)),
       )
     void loadTodos()
