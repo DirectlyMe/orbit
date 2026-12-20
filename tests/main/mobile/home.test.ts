@@ -9,11 +9,11 @@ import { mobileAlerts } from '../../../src/main/mobile/alerts'
 import { boardRows } from '../../../src/main/outside/file'
 import { mobileHome } from '../../../src/main/mobile/home'
 import { boardLayout, makeGroup, setPinned, ungroup } from '../../../src/main/store/board'
-import { getRun, listBoardRuns, setNativeRef, setRunDone } from '../../../src/main/store/runs'
+import { createRun, getRun, listBoardRuns, markOutputSeen, setNativeRef, setRunDone } from '../../../src/main/store/runs'
 import { renameInOrbit } from '../../../src/main/store/sessionTitles'
 import { choiceForModel, listedModels } from '../../../src/shared/models'
 import { arrangeBoard, boardFamilies, childPinKey, groupCardKey, sessionRefKey } from '../../../src/shared/board'
-import { PREVIOUS_MS } from '../../../src/shared/outside'
+import { PREVIOUS_MS, RECENT_MS } from '../../../src/shared/outside'
 import { pinnedTabs } from '../../../src/renderer/tabs/pinnedTabs'
 import type { CliProvider } from '../../../src/shared/types'
 import { pilot } from './host'
@@ -33,6 +33,10 @@ type Board = {
     parentTitle?: string
     sideSession?: boolean
     differentFolder?: boolean
+    provider?: CliProvider | 'openrouter'
+    priorityRequest?: boolean
+    unseen?: boolean
+    workingSince?: number
   }[]
   revision: string
   boardDigest?: string
@@ -89,6 +93,62 @@ it('sends only bounded resolved colors for the active file theme', async () => {
   expect((await h.board()).theme).toEqual({ id: 'slate' })
 })
 
+it('sends unseen only for a recent row with output the Mac has not seen', async () => {
+  const h = await setup()
+  const { db } = h.deps
+  const run = getRun(db, h.runId)!
+  expect(h.page.cards[0]).toMatchObject({ section: 'Recent · Idle', unseen: true })
+  expect(h.page.cards[0]?.workingSince).toBeUndefined()
+
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(run.lastEventAt!) + RECENT_MS)
+  onTestFinished(() => { clock.mockRestore() })
+  const older = (await h.board()).cards[0]!
+  expect(older).toMatchObject({ section: 'Previous work' })
+  expect(older.unseen).toBeUndefined()
+
+  setPinned(db, sessionRefKey(run.provider, run.nativeRef!), true)
+  expect((await h.board()).cards[0]).toMatchObject({ section: 'Recent · Idle', unseen: true })
+  expect(markOutputSeen(db, run.id)).toBe(true)
+  expect((await h.board()).cards[0]!.unseen).toBeUndefined()
+})
+
+it('sends the desktop host and turn start for the live row without its step details', async () => {
+  const h = await setup()
+  const { db } = h.deps
+  const parent = getRun(db, h.runId)!
+  const sentAt = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(sentAt)
+  onTestFinished(() => { clock.mockRestore() })
+  const child = await h.deps.supervisor.startRun('codex', { text: 'Review the checkout', images: [] }, {
+    folder: h.root, parentRef: sessionRefKey(parent.provider, parent.nativeRef!), model: 'openrouter/auto-code',
+  })
+  clock.mockReturnValue(sentAt + 1200)
+  h.codex.emit(child.id, { type: 'turn.started' })
+  h.codex.emit(child.id, { type: 'tool.started', name: 'Read', summary: 'private-step.txt' })
+  const untimed = createRun(db, {
+    instruction: 'Untimed run', provider: 'gemini', model: 'gemini-4-hydrogen', effort: null, folder: h.root,
+    status: 'running', nativeRef: 'untimed-run', permissionProfile: 'auto',
+  })
+
+  const cardFor = (cards: Board['cards'], id: string) => cards.find(card => card.session.startsWith(id + ':'))!
+  const { cards } = await h.board()
+  const live = cardFor(cards, child.id)
+  expect(live).toMatchObject({ section: 'Working', provider: 'openrouter', workingSince: sentAt })
+  expect(live.unseen).toBeUndefined()
+  expect(JSON.stringify(live)).not.toMatch(/private-step\.txt|openrouter\/auto-code/)
+  expect(cardFor(cards, parent.id)).toMatchObject({ section: 'Recent · Idle', provider: 'claude', unseen: true })
+  expect(cardFor(cards, parent.id).workingSince).toBeUndefined()
+  const withoutStart = cardFor(cards, untimed.id)
+  expect(withoutStart).toMatchObject({ section: 'Working', provider: 'gemini' })
+  expect(withoutStart.workingSince).toBeUndefined()
+
+  h.codex.emit(child.id, { type: 'request.opened', providerRequestId: 'test', kind: 'approval', prompt: {} })
+  const waiting = cardFor((await h.board()).cards, child.id)
+  expect(waiting).toMatchObject({ section: 'Needs you', provider: 'openrouter', priorityRequest: true })
+  expect(waiting.workingSince).toBeUndefined()
+  expect(waiting.unseen).toBeUndefined()
+})
+
 it.each(['claude', 'codex', 'gemini'] as const)('starts and continues one %s card across reconnects', async provider => {
   const h = await setup(provider)
   const bytes = Buffer.alloc(24_000, 42)
@@ -111,7 +171,7 @@ it.each(['claude', 'codex', 'gemini'] as const)('starts and continues one %s car
   expect(await readFile(stored.path)).toEqual(bytes)
   expect(listBoardRuns(h.deps.db)).toHaveLength(2)
   expect(getRun(h.deps.db, id)).toMatchObject({ provider, folder: h.root, permissionProfile: 'auto' })
-  expect((await h.board()).cards.map(c => c.session)).toContain(session)
+  expect((await h.board()).cards.find(c => c.session === session)).toMatchObject({ provider })
   const read = { action: 'read', session }
   const page = await h.send(read)
   expect(page).toMatchObject({ status: 'ok', session, attachments: true, messages: [''],
@@ -163,7 +223,7 @@ it('directs managed approvals to the Mac without offering a phone decision', asy
   const h = await setup()
   const review = vi.spyOn(reviews, 'hasManagedReview').mockImplementation((db, id) => db === h.deps.db && id === h.runId)
   try {
-    expect((await h.board()).cards).toMatchObject([{ section: 'Needs you', detail: 'Review on Mac' }])
+    expect((await h.board()).cards).toMatchObject([{ section: 'Needs you', detail: 'Review on Mac', priorityRequest: true }])
   } finally {
     review.mockRestore()
   }

@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { arrangeBoard, boardFamilies, childPinKey, sessionToOpen } from '../../shared/board'
 import { isRecord } from '../../shared/guards'
 import { defaultEffort, effectiveModelVisibility, effortsFor, listedModels, MODELS_SHOWN_KEY, parseShown, visibleChoice } from '../../shared/models'
-import { familyMembers, rowTitle } from '../../shared/outside'
+import { familyMembers, isLive, rowTitle } from '../../shared/outside'
 import { isActive, runWaitingReason } from '../../shared/status'
 import { isScratchName, SCRATCH } from '../../shared/thread'
 import { CLI_PROVIDERS, type Provider, type Run } from '../../shared/types'
@@ -174,9 +174,13 @@ function homeCards(deps: MobileDeps, runs: BoardRun[]) {
         const familyPinned = !foldedGroup && pins.has(card.key)
         const rootId = cardId(root)
         const rootTitle = boardLabel(rowTitle(family.row), 140)
-        return familyMembers(family).map(member => ({ ...member, root, rootId, rootTitle, group, familyPinned }))
+        return familyMembers(family).map(member => ({
+          ...member, root, rootId, rootTitle, group, familyPinned,
+          // Preserve desktop priority across mobile pin sorting and pagination.
+          priorityRequest: member.placement.column === 'needs_you' ? member.row === (family.waitingOn ?? family.row) : undefined,
+        }))
       }).sort((a, b) => Number(b.row === first) - Number(a.row === first))
-        .map(({ row, placement, root, rootId, rootTitle, group, familyPinned }) => {
+        .map(({ row, placement, root, rootId, rootTitle, group, familyPinned, priorityRequest }) => {
           const { run, parentRef } = byId.get(row.id)!
           const isRoot = run === root
           const parentTitle = isRoot ? undefined : rootTitle
@@ -191,11 +195,15 @@ function homeCards(deps: MobileDeps, runs: BoardRun[]) {
             pinned: pins.has(key),
             ...(key === card.key && group !== undefined ? { group } : {}),
           }
+          const startedAt = isLive(placement) ? Date.parse(row.step?.startedAt ?? '') : NaN
           const wire = {
             session, parent: isRoot ? undefined : rootId,
             parentTitle, sideSession: parentRef ? true : undefined,
             differentFolder: run.folder !== root.folder ? true : undefined,
             section: sections[placement.column], pinned: familyPinned || pins.has(direct), pin,
+            provider: row.route ?? row.provider, priorityRequest,
+            unseen: placement.column === 'recent' && placement.unseen ? true : undefined,
+            workingSince: Number.isFinite(startedAt) ? startedAt : undefined,
             title: isRoot ? rootTitle : boardLabel(rowTitle(row), 140),
             folder: isScratchName(basename(run.folder)) ? 'Scratch' : boardLabel(basename(run.folder), 80),
             group: label === undefined ? undefined : boardLabel(label, 80),

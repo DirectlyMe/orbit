@@ -353,9 +353,14 @@ describe('app titles reach Orbit (Codex session index)', () => {
   })
 
   it('by default the index is watched through its folder, for its own name only', async () => {
-    let codexLists = 0
     const [claude, codex] = sources()
-    const counted: SessionSource = { ...codex!, list: async (since, ctx) => (codexLists++, codex!.list(since, ctx)) }
+    const list = vi.fn(codex!.list)
+    const counted: SessionSource = {
+      ...codex!,
+      list,
+      // The watch only needs the index path. Other tests exercise the reader against the disk.
+      appTitles: { ...codex!.appTitles!, read: async () => ({ titles: new Map(), next: 0, malformed: 0 }) },
+    }
     const timers: (() => void)[] = []
     const { w } = watcher({
       sources: [claude!, counted],
@@ -363,6 +368,7 @@ describe('app titles reach Orbit (Codex session index)', () => {
       setTimeout: (fn) => (timers.push(fn), 0 as unknown as NodeJS.Timeout),
       clearTimeout: () => {},
     })
+    const scan = vi.spyOn(w, 'scan')
     vi.mocked(watch).mockClear()
     w.watchFolders()
     try {
@@ -372,11 +378,13 @@ describe('app titles reach Orbit (Codex session index)', () => {
       const folder = vi.mocked(watch).mock.results[0]!.value
       folder.emit('change', 'change', 'logs_2.sqlite')
       expect(timers).toHaveLength(0)
-      expect(codexLists).toBe(0)
+      expect(scan).not.toHaveBeenCalled()
       folder.emit('change', 'rename', basename(index()))
       expect(timers).toHaveLength(1)
       timers.shift()!()
-      await vi.waitFor(() => expect(codexLists).toBe(1))
+      expect(scan.mock.calls).toEqual([[new Set(['codex'])]])
+      await scan.mock.results[0]!.value
+      expect(list).toHaveBeenCalledTimes(1)
     } finally {
       w.stop()
     }
