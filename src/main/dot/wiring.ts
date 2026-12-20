@@ -172,8 +172,9 @@ export function wireDot(deps: DotWiringDeps): DotWiring {
       tasks: {
         // The dot's row (its jobs), the Codex threads folded under it, and its Agents entry changed.
         onChange: () => {
+          // A task snapshot can remove previously folded children. The callback has no delta.
           deps.broadcast({ kind: 'sessions' })
-          deps.broadcast({ kind: 'outside' })
+          deps.broadcast({ kind: 'outside', pairedWithSessions: true })
           standingChanged()
         },
         onError: (message) => service.warn('tasks', message),
@@ -259,8 +260,9 @@ export function wireDot(deps: DotWiringDeps): DotWiring {
       deps.broadcast({ kind: 'dot' })
       const key = boardKey(service.status())
       if (key === boardSeen) return
+      // Switching rooms can change task ownership and parent links on either list.
       boardSeen = key
-      deps.broadcast({ kind: 'outside' })
+      deps.broadcast({ kind: 'outside', pairedWithSessions: true })
       deps.broadcast({ kind: 'sessions' })
     },
     notice: tell,

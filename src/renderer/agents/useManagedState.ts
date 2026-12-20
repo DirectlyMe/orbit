@@ -25,7 +25,7 @@ export function useManagedState(api: ManagedBridge, draft: Revision, onChange: O
     }
     const off = onChange((event) => {
       if (event.kind === 'managed' || event.kind === 'portable' || event.kind === 'settings' || event.kind === 'models' ||
-          (hasSession && (event.kind === 'outside' || (event.kind === 'sessions' && !event.heartbeatIds)))) refresh()
+          (hasSession && ((event.kind === 'outside' && !event.pairedWithSessions) || (event.kind === 'sessions' && event.runIds?.length !== 0)))) refresh()
     })
     refresh()
     return () => {

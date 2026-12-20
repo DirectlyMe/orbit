@@ -1231,7 +1231,7 @@ describe('outside session channels', () => {
       expect(out.started.map((s) => s.todoId).sort()).toEqual([a, b].sort())
       expect(out.boardGroupId).toEqual(expect.any(String))
       expect(claude.callsOf('start').map((s) => s.cfg.folder)).toEqual([root, root])
-      expect(sent).toEqual(expect.arrayContaining([{ kind: 'todos' }, { kind: 'board' }, { kind: 'sessions' }]))
+      expect(sent).toEqual(expect.arrayContaining([{ kind: 'todos' }, { kind: 'board' }, { kind: 'sessions', runIds: out.started.map(s => s.runId) }]))
       const preview = await call('orbit:tasks:sendPreview', g.id)
       expect(preview).toEqual({ rows: [], groupFolderGone: false })
     })
@@ -2031,7 +2031,7 @@ describe('session channels', () => {
       await call('orbit:outside:open', codexRun.id)
       expect(openExternal.mock.calls.map((c) => c[0])).toEqual(['codex://threads/019a0000-0000-7000-8000-00000000cd01'])
       expect(getRun(db, codexRun.id)!.outputSeenAt).not.toBeNull()
-      expect(sent).toEqual([{ kind: 'sessions' }])
+      expect(sent).toEqual([{ kind: 'sessions', runIds: [codexRun.id] }])
 
       // Just started, its turn runs: it goes to the Claude app only once that turn ends (one writer at a time).
       const { CLAUDE_HANDOFF_BUSY } = await import('../../src/main/sessions')
@@ -2091,7 +2091,7 @@ describe('board channels', () => {
       expect(closeIdle).not.toHaveBeenCalled()
 
       await call('orbit:board:markDone', refs)
-      expect(sent).toEqual([{ kind: 'todos' }, { kind: 'outside' }, { kind: 'sessions' }])
+      expect(sent).toEqual([{ kind: 'todos' }, { kind: 'outside', outsideIds: sides.map(s => s.id) }, { kind: 'sessions', runIds: [parent.id] }])
       expect(closeIdle).toHaveBeenCalledTimes(1)
       expect(closeIdle).toHaveBeenCalledWith(new Set(refs.map((ref) => `${ref.type}:${ref.id}`)))
     }, { terminals: { closeIdle, closeInside: async () => 0 } })
@@ -2418,15 +2418,19 @@ describe('board channels', () => {
     mkdirSync(claudeTranscriptFile(projects, repo, unreadable), { recursive: true })
     const row = (nativeRef: string) =>
       upsertExternalSession(db, { provider: 'claude', nativeRef, folder: repo, title: 'T', firstMessage: 'x', lastActivityAt: 1_000 }).id
+    const { createRun } = await import('../../src/main/store/runs')
     const id = row(moved)
+    const run = createRun(db, {
+      provider: 'claude', nativeRef: moved, instruction: 'Sample', folder: repo, model: 'sample', effort: null, permissionProfile: 'auto',
+    })
     const unreadableId = row(unreadable)
     const old = join(repoRoot, 'old')
     await git(repo, 'worktree', 'add', '-q', '-b', 'old', old)
     // An unreadable transcript leaves the folder last stored.
     setWorkFolder(db, unreadable, repo, old)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const heard: string[] = []
-    const off = onBroadcast((e) => heard.push(e.kind))
+    const heard: unknown[] = []
+    const off = onBroadcast((e) => heard.push(e))
     try {
       await withBoard(async (call) => {
         expect(await call('orbit:board:worktreeOf', 'outside', unreadableId)).toEqual({ name: 'old', path: old })
@@ -2437,7 +2441,7 @@ describe('board channels', () => {
         expect(await call('orbit:board:worktreeOf', 'outside', id)).toEqual({ name: 'wt', path: wt })
         // What it read is stored, and both lists told (its run's card too), so the card's badge shows the worktree.
         expect(workFolderOf(db, 'claude', moved, repo)).toBe(wt)
-        expect(heard).toEqual(['sessions', 'outside'])
+        expect(heard).toEqual([{ kind: 'sessions', runIds: [run.id] }, { kind: 'outside', outsideIds: [id] }])
         expect(await call('orbit:board:cleanUpWorktree', 'outside', id, false)).toEqual({ status: 'removed', name: 'wt', branch: 'feat' })
         expect(existsSync(wt)).toBe(false)
         expect(existsSync(old)).toBe(true)
@@ -2590,7 +2594,7 @@ describe('orbit:sessions:rename', () => {
     let settle!: (v: RenameReach) => void
     const push = vi.fn((_provider: string, _ref: string) => new Promise<RenameReach>((resolve) => (settle = resolve)))
     const { sent, call } = await setup(push)
-    const told = [{ kind: 'thread', key: `outside:${id}` }, { kind: 'outside' }, { kind: 'sessions' }]
+    const told = [{ kind: 'thread', key: `outside:${id}` }, { kind: 'outside', outsideIds: [id] }]
 
     const renamed = call('orbit:sessions:rename', { type: 'outside', id }, '  Harbor release notes ')
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith('claude', REF))
@@ -2611,7 +2615,7 @@ describe('orbit:sessions:rename', () => {
     const { sent, call } = await setup()
     expect(await call('orbit:sessions:rename', { type: 'run', id: run.id }, 'Docs theme switch')).toEqual({ orbitOnly: false })
     expect((await titleOf('codex', CODEX_REF))!.title).toBe('Docs theme switch')
-    expect(sent).toContainEqual({ kind: 'sessions' })
+    expect(sent).toContainEqual({ kind: 'sessions', runIds: [run.id] })
     expect(sent).toContainEqual({ kind: 'thread', key: `run:${run.id}` })
   })
 

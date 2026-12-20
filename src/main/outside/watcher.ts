@@ -10,7 +10,8 @@ import type { ContextualReplies } from '../housekeeping/contextualReplies'
 import { assessWaiting, type TurnAssessment } from '../housekeeping/waiting'
 import { rolloutTurnMarker } from '../providers/codex/rollout'
 import { recordRevision } from './thread/tail'
-import { stmt } from '../store/db'
+import { refsOfSessions } from '../store/runs'
+import { stmt, transaction } from '../store/db'
 import type { SessionRef } from '../store/scans'
 import {
   canJudgeWaiting, getExternalSession, ownRunIds, setAppStates, setWaitingJudgment, touchFiled, upsertExternalSession, waitingDue,
@@ -91,14 +92,14 @@ export interface WatcherDeps {
   /** Runs one housekeeping call in the shared model-call slots (HousekeeperJobs.limited). Default: unlimited. */
   limit?: <T>(fn: () => Promise<T>) => Promise<T>
   /** New rows landed, or a tracked session moved (told as soon as its record was read). */
-  onChange: () => void
+  onChange: (outsideIds?: string[], sourcesChanged?: boolean) => void
   /**
    * What rows carry from their records changed, saying which: a session's Linear tickets (a new one, or a state) or
    * its cost (more tokens used, a record replaced or forgotten, or read through). Told once per scan pass however many
    * of them changed, after a tracked session's onChange, never in its place: a moved session reaches the board without
    * waiting on these reads. A working agent moves its cost on every pass, so the caller may hold cost-only changes back.
    */
-  onRowDataChange?: (changed: RowDataChange) => void
+  onRowDataChange?: (changed: RowDataChange, sessions: SessionRef[]) => void
   /** A session's RemoteTrigger results changed what Orbit knows of the Claude cloud routines (told after onRowDataChange). */
   onRoutinesChange?: () => void
   /** A session's artifact calls changed what Orbit knows of the Claude artifacts published (told after onRoutinesChange). */
@@ -113,9 +114,9 @@ export interface WatcherDeps {
    * The names Orbit shows for these sessions changed because their app named them ('changed'), or the app now shows
    * the rename Orbit pushed ('landed'). Called at most once per scan, with every such session, before onChange.
    */
-  onTitleChange?: (changes: TitleChange[]) => void
+  onTitleChange?: (changes: TitleChange[], rows: ReturnType<typeof refsOfSessions>) => void
   /** An observed run changed (new turns, status, or what its record shows). */
-  onRunChange?: () => void
+  onRunChange?: (ids: string[]) => void
   /**
    * Orbit's own hold on a run's session (the supervisor's): a session Orbit drives is read for what happens there while
    * no process of Orbit's holds it. Absent: such sessions read as held, so none reads as continued elsewhere.
@@ -358,9 +359,10 @@ export class SessionWatcher {
   async readUsage(sessions: readonly SessionRef[]): Promise<void> {
     const failures: string[] = []
     if (!this.disposed) {
-      const opts = { log: this.log, stopped: () => this.disposed, sessions, failed: (why: string) => void failures.push(why) }
+      const updated: SessionRef[] = []
+      const opts = { log: this.log, stopped: () => this.disposed, updated, sessions, failed: (why: string) => void failures.push(why) }
       const changed = await scanSessionUsage(this.db, this.deps.sources, opts)
-      if (changed && !this.disposed) this.deps.onRowDataChange?.({ tickets: false, costs: true })
+      if (changed && !this.disposed) this.deps.onRowDataChange?.({ tickets: false, costs: true }, updated)
     }
     if (this.disposed) failures.push('Orbit quit before it finished reading')
     if (failures.length) throw new Error(failures.join('; '))
@@ -395,10 +397,12 @@ export class SessionWatcher {
     // in a fixed order: app states, then archived removals, then each source's listing in source order.
     const reads = await Promise.all(sources.map((source) => this.readSource(source)))
     // Each source's app state moves the board too (focused, waiting on Chad); its listing read titles and flags from it.
-    let appChanged = false
-    let filedParentChanged = false
+    const updated: SessionRef[] = []
     for (const { source, appState } of reads) {
-      if (appState && setAppStates(this.db, source.provider, appState)) appChanged = true
+      if (!appState) continue
+      const refs: string[] = []
+      setAppStates(this.db, source.provider, appState, refs)
+      for (const nativeRef of refs) updated.push({ provider: source.provider, nativeRef })
     }
     for (const { source, archived } of reads) {
       for (const ref of archived) removed += this.removeNew(source.provider, ref)
@@ -424,23 +428,38 @@ export class SessionWatcher {
       if (this.disposed) return created
       // Loaded once per listing: excluding Orbit's sessions is then pure computation.
       const orbitRefs = orbitNativeRefs(this.db)
-      for (const [i, s] of sessions.entries()) {
-        if (i > 0 && i % STORE_BATCH === 0) {
+      let failed = false
+      for (let i = 0; i < sessions.length; i += STORE_BATCH) {
+        if (i > 0) {
           await yieldToEventLoop()
           if (this.disposed) return created
         }
-        const reason = exclusionReason(s, orbitRefs, roots)
-        if (s.provider === 'codex' && (!reason || reason === 'orbit run')) relistedCodex.add(s.nativeRef)
-        if (reason) {
-          // A filed session is an Orbit run's: its listed activity tells observation whether to read it again.
-          if (reason === 'orbit run' && touchFiled(this.db, s)) filedParentChanged = true
-          removed += this.removeNew(s.provider, s.nativeRef)
-          continue
-        }
-        const row = upsertExternalSession(this.db, s)
-        if (row.created) created++
-        if (row.parentChanged) appChanged = true
+        transaction(this.db, () => {
+          for (const s of sessions.slice(i, i + STORE_BATCH)) {
+            // A filed row may take several writes. Roll back just that row and retry the listing next scan.
+            this.db.exec('SAVEPOINT listed_row')
+            try {
+              const reason = exclusionReason(s, orbitRefs, roots)
+              if (s.provider === 'codex' && (!reason || reason === 'orbit run')) relistedCodex.add(s.nativeRef)
+              if (reason) {
+                if (reason === 'orbit run' && touchFiled(this.db, s)) updated.push(s)
+                removed += this.removeNew(s.provider, s.nativeRef)
+              } else {
+                const row = upsertExternalSession(this.db, s)
+                if (row.created) created++
+                if (row.parentChanged) updated.push(s)
+              }
+            } catch (err) {
+              this.db.exec('ROLLBACK TO listed_row')
+              failed = true
+              this.log(`[orbit] storing outside ${provider} session failed: ${errorMessage(err)}`)
+            } finally {
+              this.db.exec('RELEASE listed_row')
+            }
+          }
+        })
       }
+      if (failed) continue
       // The newest activity listed, excluded sessions included, capped by the source's own rule at the listing's
       // start; never backwards.
       const newest = Math.min(
@@ -455,8 +474,17 @@ export class SessionWatcher {
     // After the listings, so a session listed for the first time this scan is one Orbit lists. Told once for the scan:
     // a first read of a whole log can name dozens of sessions at once.
     const titled = reads.flatMap((read) => this.observeAppTitles(read))
-    if (titled.length > 0) this.deps.onTitleChange?.(titled)
-    this.announce({ runs: filedParentChanged, tracked: created > 0 || removed > 0 || appChanged || titled.length > 0 })
+    const titleRows = refsOfSessions(this.db, titled)
+    if (titled.length > 0) this.deps.onTitleChange?.(titled, titleRows)
+    const { runs, outside } = refsOfSessions(this.db, updated)
+    if (runs.size) this.deps.onRunChange?.([...runs])
+    // New and removed parents can change links on either list. Bulk removal returns only a count.
+    if (created || removed) this.deps.onChange()
+    else if (updated.length || titled.length) {
+      for (const id of titleRows.outside) outside.add(id)
+      // Desktop attachment and title changes can also change a todo's source link.
+      this.deps.onChange([...outside], true)
+    }
     // Each source's app state, by native ref, so a queued turn ending carries the app's summary of the latest turn.
     const appStates = new Map(reads.flatMap(({ source, appState }) => (appState ? [[source.provider, appState] as const] : [])))
     await this.observe(listed, sources, appStates, relistedCodex)
@@ -468,11 +496,12 @@ export class SessionWatcher {
     // Linear tickets sessions created, the cloud routines they saw and the Claude artifacts they published, then the
     // tokens they used (what each card says its work cost). Told once for tickets and costs, routines and artifacts
     // each on their own. Each ends where it is once the watcher is disposed (Orbit quits), between sessions or records.
-    const opts = { log: this.log, stopped: () => this.disposed }
+    const rowData: SessionRef[] = []
+    const opts = { log: this.log, stopped: () => this.disposed, updated: rowData }
     const records = await this.readRowData('tickets', () => scanSessionTickets(this.db, sources, opts), { tickets: false, routines: false, artifacts: false })
     const costs = await this.readRowData('usage', () => scanSessionUsage(this.db, sources, opts), false)
     const { tickets, routines, artifacts } = records
-    if (!this.disposed && (tickets || costs)) this.deps.onRowDataChange?.({ tickets, costs })
+    if (!this.disposed && (tickets || costs || rowData.length)) this.deps.onRowDataChange?.({ tickets, costs }, rowData)
     if (!this.disposed && routines) this.deps.onRoutinesChange?.()
     if (!this.disposed && artifacts) this.deps.onArtifactsChange?.()
     if (!this.disposed) this.deps.onScanned?.(appStates, this.readAll())
@@ -540,7 +569,9 @@ export class SessionWatcher {
       this.codexRevisions.set(ref, observed)
       if (this.codexRevisions.size > CODEX_REVISIONS_MAX) this.codexRevisions.delete(this.codexRevisions.keys().next().value!)
     }
+    const changes: ScanChanges = { runs: new Set(), tracked: new Set() }
     const deps = {
+      changes,
       // Only the scanned sources' providers are observed, so each record is read through its own source.
       readHistory: async (provider: Provider, nativeRef: string) => {
         const observed = await revisionOf(provider, nativeRef)
@@ -579,13 +610,9 @@ export class SessionWatcher {
     }
     // Sessions Orbit drives come first: one continued elsewhere is observed from then, and read again below as such.
     this.ownUnread ??= new Set(ownRunIds(this.db, OBSERVE_PER_SCAN))
-    const own = await observeOwnRuns(this.db, { ...deps, readOnce: this.ownUnread }, () => this.disposed)
-    const filed = await observeFiledRuns(this.db, deps, () => this.disposed)
-    const changes = {
-      runs: own || filed,
-      // Sessions not filed are tracked on the board by their own record.
-      tracked: await observeTrackedSessions(this.db, deps, () => this.disposed),
-    }
+    await observeOwnRuns(this.db, { ...deps, readOnce: this.ownUnread }, () => this.disposed)
+    await observeFiledRuns(this.db, deps, () => this.disposed)
+    await observeTrackedSessions(this.db, deps, () => this.disposed)
     // Background jobs move on in their own records (a subagent's transcript), which the session's record never shows:
     // each still running whose record this scan did not read is read again, so the board and thread view follow it.
     await refreshJobs(this.db, deps, changes, () => this.disposed)
@@ -608,8 +635,8 @@ export class SessionWatcher {
 
   /** One broadcast for runs, and one for tracked sessions. */
   private announce(changes: ScanChanges): void {
-    if (changes.runs) this.deps.onRunChange?.()
-    if (changes.tracked) this.deps.onChange()
+    if (changes.runs.size) this.deps.onRunChange?.([...changes.runs])
+    if (changes.tracked.size) this.deps.onChange([...changes.tracked])
   }
 
   /** Deletes the session's row when it is still 'new' (Chad has not filed or dismissed it); 1 when it did. */
@@ -720,7 +747,7 @@ export class SessionWatcher {
     const limit = this.deps.limit ?? ((fn) => fn())
     const replies = this.deps.replies
     const due = waitingDue(this.db, this.now() - RECENT_MS, WAITING_PER_SCAN)
-    const changes: ScanChanges = { runs: false, tracked: false }
+    const changes: ScanChanges = { runs: new Set(), tracked: new Set() }
     await inBatches(due, () => this.disposed, async (s) => {
       let assessment: TurnAssessment | undefined
       let answer: string | undefined
@@ -774,7 +801,7 @@ export class SessionWatcher {
       const reply = canKeepReply() ? assessment?.reply : null
       if (answer && reply) replies?.keep(ref, { recordRevision: revision, turnId: s.turnId }, answer, reply)
       if (waits || reply) {
-        noteSessionChange(changes, getExternalSession(this.db, s.id)?.runId ?? null)
+        noteSessionChange(changes, s.id, getExternalSession(this.db, s.id)?.runId ?? null)
       }
     })
     // A reply also refreshes the thread when the waiting flag stays false.

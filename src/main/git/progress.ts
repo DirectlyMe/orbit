@@ -37,7 +37,7 @@ export interface GitProgressDeps {
   /** Drops a folder now in no repository; true when it had a row (forgetGitProgress). */
   forget: (folder: string) => boolean
   /** Drops the rows, not gone, of folders not in `listed`; true when any went (pruneGitProgress). */
-  prune: (listed: string[]) => boolean
+  prune: (listed: string[], removed: Set<string>) => boolean
   /** Default: probeGit. */
   probe?: (folder: string) => Promise<GitReading | null>
   /** Default: landedAfterRemoval. */
@@ -76,7 +76,7 @@ export class GitProgressPoller {
   private log: (message: string) => void
 
   constructor(
-    private onChange: () => void,
+    private onChange: (folders: Set<string>) => void,
     private deps: GitProgressDeps,
   ) {
     this.log = deps.log ?? ((m) => console.warn(m))
@@ -128,13 +128,17 @@ export class GitProgressPoller {
     const names = listed.map((f) => f.folder)
     this.forgetUnlisted(new Set(names))
     // A folder that left the window loses its row, so its card shows no state rather than one nothing refreshes.
-    let changed = this.deps.prune(names) || moved
+    const folders = new Set<string>()
+    let changed = this.deps.prune(names, folders) || moved
     const due = listed.filter((f) => now - (this.visitedAt.get(f.folder) ?? -Infinity) >= this.gapOf(f, now)).map((f) => f.folder)
     await inBatches(due, () => this.disposed, async (folder) => {
       this.visitedAt.set(folder, now)
-      if (await this.visit(folder)) changed = true
+      if (await this.visit(folder)) {
+        folders.add(folder)
+        changed = true
+      }
     })
-    if (changed && !this.disposed) this.onChange()
+    if (changed && !this.disposed) this.onChange(folders)
     return changed
   }
 

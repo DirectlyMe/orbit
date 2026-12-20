@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
+import { type DatabaseSync, StatementSync } from 'node:sqlite'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setBackgroundAccess } from '../../../src/main/backgroundAccess'
 import { macOSBlocks } from '../../../src/main/folderGrant'
 import { sessionToolHandlers } from '../../../src/main/sessionTools/tools'
@@ -168,7 +168,7 @@ beforeEach(() => {
   defaultFast = false
   runner = newRunner()
   // The hooks reach whichever runner is current, so a test can stand in a new one as a relaunch does.
-  supervisor = new RunSupervisor(db, { claude, codex, gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => runner.sessionsChanged(), {
+  supervisor = new RunSupervisor(db, { claude, codex, gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, (id) => runner.sessionsChanged(id), {
     onTurnEnded: (run) => runner.turnEnded(run),
   })
 })
@@ -237,6 +237,19 @@ describe('ShiftRunner', () => {
     expect(run.items.map((i) => i.id)).toEqual([linked.id, ...others.map((o) => o.id)])
     await waitUntil(() => expect(items().filter((i) => i.runId !== null)).toHaveLength(3))
     expect(started()).toHaveLength(3)
+    // The source is related by its link, but is neither a shift lead nor a delegated worker.
+    const get = vi.spyOn(StatementSync.prototype, 'get')
+    const all = vi.spyOn(StatementSync.prototype, 'all')
+    try {
+      runner.sessionsChanged(source.id)
+      runner.workerRecordsChanged(source.id)
+      runner.turnEnded(source)
+      expect(get).not.toHaveBeenCalled()
+      expect(all).not.toHaveBeenCalled()
+    } finally {
+      get.mockRestore()
+      all.mockRestore()
+    }
     // The fourth waits for a slot.
     expect(rowOf(others[2]!.id)).toMatchObject({ phase: 'waiting', runId: null, workspace: null })
     const head = git(repo, 'rev-parse', 'HEAD')

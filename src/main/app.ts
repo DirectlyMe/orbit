@@ -12,7 +12,7 @@ import { APPROVAL_HOOK_KEYS, approvalHookOn, HOOK_PROVIDERS } from '../shared/ap
 import { ATTACHMENT_SCHEME } from '../shared/attachments'
 import { CHROME_KEYS, isChromeProvider } from '../shared/chrome'
 import { chromeFor, chromeInstalled } from './chrome'
-import { PROVIDERS, type CliProvider, type OutsideRow, type Provider } from '../shared/types'
+import { PROVIDERS, type CliProvider, type Provider } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { sessionKey } from '../shared/thread'
 import { forYouRunHooks } from './foryou/queue'
@@ -61,6 +61,8 @@ import { CodexRemoteControl } from './providers/codex/remoteControl'
 import { startCheckSweep } from './checkSweep'
 import { broadcast, forgetThreadUpdates, notifyTodos, onBroadcast, registerIpc, registerModelsIpc, registerNotificationsIpc, registerUpdateIpc, registerUsageIpc, visibilityOnSetting } from './ipc'
 import { Notifications, releaseNotesFile, releaseNotesLoader } from './notifications'
+import { boardReader, rowChanges } from './rowChanges'
+import type { SessionRef } from './store/scans'
 import { boardRows } from './outside/file'
 import { codexBinPath } from './providers/codex/binary'
 import { isExecutable } from './providers/common'
@@ -155,7 +157,7 @@ const MANAGES_USER_HOOKS = managesUserHooks(process.env)
 const RUN_BROADCAST_MS = 75
 /**
  * Scan passes that changed only costs reach the renderer as one broadcast per this window: a working agent adds tokens
- * every pass, and each broadcast rebuilds every board row, so a cost the hover shows may lag this much.
+ * every pass, so a cost the hover shows may lag this much.
  */
 const COST_BROADCAST_MS = 5_000
 // Smoke runs against a temp ORBIT_HOME so it never touches real data.
@@ -628,16 +630,14 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // A run's change is one 'sessions' broadcast, throttled. It also looks again for thread records not found yet (a run
   // that just started writes its first).
   const { change: throttledSessions, include: includeHeartbeat } = throttleChanges((runIds, heartbeatIds) => {
+    // A native ref change can remove an outside card and reparent children on either list.
+    // Folder grants can expose worktree badges across both lists, including aliases.
+    if (!runIds) broadcast({ kind: 'outside', pairedWithSessions: true })
     broadcast(runIds ? { kind: 'sessions', runIds, heartbeatIds } : { kind: 'sessions' })
     watches?.refresh()
   }, RUN_BROADCAST_MS)
-  // What rows carry from beside their sessions changed (Linear tickets, cost, git progress): the board lists reload on
-  // 'outside', a run's open thread view on 'sessions'.
-  const broadcastRowData = (): void => {
-    broadcast({ kind: 'outside' })
-    throttledSessions()
-  }
-  const throttledCosts = throttle(broadcastRowData, COST_BROADCAST_MS)
+  const rowData = rowChanges(db, broadcast, throttledSessions, COST_BROADCAST_MS)
+  // Todo and shift notifications do not identify every affected check or shift link across the two lists.
   // A check closed (by Tasks, a done session, age, or Chad from a card's checks chip) leaves its session's card: the
   // board rows reload with every todos change, at once for the first in a quiet spell and throttled through a burst.
   const throttledBoardRows = throttle(() => broadcast({ kind: 'outside' }), COST_BROADCAST_MS, { leading: true })
@@ -652,7 +652,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // shift item that waited for it.
   const folderGrants = new FolderGrants(db, homedir(), () => {
     gitProgress?.accessGranted().catch((err: unknown) => console.warn(`[orbit] git progress pass failed: ${errorMessage(err)}`))
-    broadcastRowData()
+    throttledSessions()
     shiftRunner?.pump().catch((err: unknown) => console.error(`[orbit] shifts could not start after a folder grant: ${errorMessage(err)}`))
   })
   setBackgroundAccess(
@@ -678,8 +678,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // The Shifts page hears a burst of changes (a run's items moving at once) as one read per broadcast window, the first at
   // once. A housekeeper judgment reaches it too: a done item whose session ends on a question shows as needing you.
   const throttledShifts = throttle(() => broadcast({ kind: 'shifts' }), RUN_BROADCAST_MS, { leading: true })
-  const housekeeperJobs = new HousekeeperJobs(db, housekeeper, () => {
-    throttledSessions()
+  const housekeeperJobs = new HousekeeperJobs(db, housekeeper, (runId) => {
+    throttledSessions(runId)
     throttledShifts()
   })
   jobs = housekeeperJobs
@@ -737,10 +737,10 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     { claude, codex, gemini, dot },
     // Every run change: the board hears it throttled; a side session wait checks its run at once, and a shift item
     // whose session now waits on Chad (or works again) moves.
-    (runId) => {
-      throttledSessions(runId)
-      turnWaits.changed()
-      shifts.sessionsChanged()
+    (runId, relink) => {
+      throttledSessions(relink ? undefined : runId)
+      turnWaits.changed(runId)
+      shifts.sessionsChanged(runId)
     },
     // Tasks and the housekeeper's model jobs hear only of the runs whose turns Orbit analyzes (never the dot's).
     combineHooks(analyzedOnly(combineHooks(jobs, forYou)), {
@@ -762,9 +762,9 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     // Each run gets Chrome by its provider's setting (Settings > Providers) when Chrome is installed.
     {
       onHeartbeat: includeHeartbeat,
-      heldChanged: () => {
+      heldChanged: (runId) => {
         quitGuard.turnEnded()
-        turnWaits.changed()
+        turnWaits.changed(runId)
       },
       providerShown: providerShown(db, agents),
       providersKnown,
@@ -805,10 +805,13 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     ownPids: () => claude?.ownPids() ?? new Set<number>(),
     openExternal: (url) => shell.openExternal(url),
     broadcast,
-    onChange: () => {
-      broadcast({ kind: 'outside' })
-      // Filed sessions also follow their terminal's attachment state.
-      broadcast({ kind: 'sessions' })
+    onChange: (refs) => {
+      // Losing the observed process can end a wait without another write to its record.
+      const runs = rowData.send(refs.map(nativeRef => ({ provider: 'claude', nativeRef })))
+      for (const id of runs) {
+        turnWaits.changed(id)
+        shifts.workerRecordsChanged(id)
+      }
       void heldReplies.sendDue()
     },
     // A Claude rename queued while no process held the session goes out to the holder the read found (renamePush,
@@ -845,12 +848,13 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     const bin = codexBinPath()
     return isExecutable(bin) ? bin : null
   }
-  // The board's rows as the window's board reads them (the same arguments ipc.ts lists them with), for the dot's updates
-  // and the menu bar.
-  const readBoardRows = (): OutsideRow[] =>
-    boardRows(db, sources, { approvalFor: (provider, ref) => approvals?.forSession(provider, ref)[0], dot: dotParts.board(), dotTaskIds: dotParts.taskIds() })
+  // The menu and dot need placement and titles. Clicks and the minute tick still request a fresh snapshot.
+  const board = boardReader((only, ids) => boardRows(db, sources, {
+    only, runIds: ids, outsideIds: ids, placementOnly: true,
+    approvalFor: (provider, ref) => approvals?.forSession(provider, ref)[0], dot: dotParts.board(), dotTaskIds: dotParts.taskIds(),
+  }))
   // The dot's service: refreshed at the start (below), on its setting and on Check again; it broadcasts its status.
-  // Its updates watch the board's rows (readBoardRows) and hear every broadcast change; its Agents entry is read again
+  // Its updates watch the board's rows and hear every broadcast change; its Agents entry is read again
   // when its run or its state changes.
   const dotParts = wireDot({
     db,
@@ -861,12 +865,15 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     dataRoot: orbitHome(),
     broadcast,
     allowed: looksForDot(process.env),
-    rows: readBoardRows,
+    rows: board.read,
     standingChanged: () => void standing?.invalidate('dot'),
   })
   dotWiring = dotParts
   // A Codex sign-in change (signed in, out, or as someone else) decides the dot again: the account may have its own dot.
-  const stopBroadcasts = onBroadcast((e) => dotParts.onChange(e))
+  const stopBroadcasts = onBroadcast((e) => {
+    board.changed(e)
+    dotParts.onChange(e)
+  })
   const stopAccountChanges = codexAdapter.onAccountChange(() => dotParts.accountChanged())
   stopDotListening = () => {
     stopBroadcasts()
@@ -1069,7 +1076,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // It reads the board once the launch is ready, after the window's first reads.
   if (!SMOKE) {
     const bar = openMenuBar({
-      state: () => ({ needsYou: needsYouItems(readBoardRows(), boardLayout(db), Date.now()), notifications: notifications.list() }),
+      state: (fresh) => ({ needsYou: needsYouItems(board.read(fresh), boardLayout(db), Date.now()), notifications: notifications.list() }),
       // Each read of the Needs you column tells the cards that entered it since the last.
       onRead: (state) => needsYouNotices.seen(state.needsYou),
       markRead: (shown) => notifications.markAllRead(shown),
@@ -1187,19 +1194,27 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     if (!quitGuard.quitting && process.env['ORBIT_OUTSIDE_WATCH'] !== '0') {
       // Where each recent session folder's code stands in git, read after a scan pass off the scan's path, each folder
       // only once it is due (local git only: never a fetch, never a ref written).
+      const moved = new Set<string>()
       const workFolders = new WorkFolderFollower({
         sessions: (since) => followedSessions(db, since),
-        set: (s, folder) => setWorkFolder(db, s.nativeRef, s.folder, folder),
-        prune: (listed) => pruneWorkFolders(db, listed),
+        set: (s, folder) => {
+          const changed = setWorkFolder(db, s.nativeRef, s.folder, folder)
+          if (changed) moved.add(s.nativeRef)
+          return changed
+        },
+        prune: (listed) => pruneWorkFolders(db, listed, moved),
       })
-      gitProgress = new GitProgressPoller(broadcastRowData, {
+      gitProgress = new GitProgressPoller((folders) => {
+        rowData.send([...moved].map(nativeRef => ({ provider: 'claude', nativeRef })), folders)
+        moved.clear()
+      }, {
         follow: (since, stopped) => workFolders.follow(since, stopped),
         folders: (since) => gitProbeFolders(db, since),
         stored: (folder) => storedGit(db, folder),
         write: (folder, reading) => writeGitProgress(db, folder, reading),
         markGone: (folder, merged) => markGitGone(db, folder, merged),
         forget: (folder) => forgetGitProgress(db, folder),
-        prune: (listed) => pruneGitProgress(db, listed),
+        prune: (listed, removed) => pruneGitProgress(db, listed, removed),
       })
       watcher = new SessionWatcher(db, {
         // Filed sessions Orbit only observes are refreshed from their records through these (read only).
@@ -1208,21 +1223,23 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
         replies: housekeeperJobs.replies,
         // Waiting checks share after-turn housekeeping's model-call slots.
         limit: (fn) => housekeeperJobs.limited(fn),
-        onChange: () => {
-          broadcast({ kind: 'outside' })
+        onChange: (outsideIds, sourcesChanged) => {
+          broadcast({ kind: 'outside', outsideIds, sourcesChanged })
           void heldReplies.sendDue()
         },
         // A turn in a terminal's TUI ending (its run's status, read from the record) may let a pending quit-when-idle go,
         // and end a side session wait.
-        onRunChange: () => {
-          throttledSessions()
+        onRunChange: (ids) => {
           quitGuard.turnEnded()
-          turnWaits.changed()
-          shifts.workerRecordsChanged()
+          for (const id of ids) {
+            throttledSessions(id)
+            turnWaits.changed(id)
+            shifts.workerRecordsChanged(id)
+          }
         },
         // Both lists carry tickets and cost; 'sessions' also reloads a run's open thread view. A ticket shows at once;
         // a pass that changed only costs waits out the cost window, folded with the passes after it.
-        onRowDataChange: ({ tickets }) => (tickets ? broadcastRowData() : throttledCosts()),
+        onRowDataChange: rowData.scanned,
         // Routines show at once, as tickets do.
         onRoutinesChange: () => void hub.invalidate('claude-cloud'),
         // Artifacts too.
@@ -1244,11 +1261,11 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
         // Session rename, app to Orbit: the sessions a scan found named by their app (or whose Orbit rename landed there)
         // re-read in every view that shows them, each view told once per scan; onChange, called after, already covers
         // the board's outside list. A landed rename stops waiting for its confirmation.
-        onTitleChange: (changes) => {
+        onTitleChange: (changes, rows) => {
           for (const c of changes) if (c.result === 'landed') renamePush.landed(c.provider, c.nativeRef)
           tellTitleChanges(db, changes, (e) => {
             if (e.kind !== 'outside') broadcast(e)
-          })
+          }, rows)
         },
         // A session Orbit drives is read for what happens there only while no process of Orbit's holds it.
         orbitHold: (runId) => supervisor.orbitHold(runId),
@@ -1260,9 +1277,10 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       watcher.start()
       // Open Linear tickets' states, re-read every ten minutes through the housekeeping lookup (read only, Claude's own
       // Linear connector); nothing runs while housekeeping is off.
-      ticketRefresher = new TicketRefresher(housekeeper, broadcastRowData, {
+      const owners: SessionRef[] = []
+      ticketRefresher = new TicketRefresher(housekeeper, () => rowData.send(owners.splice(0)), {
         openTickets: (limit) => openTickets(db, limit),
-        apply: (asked, states, at) => applyTicketStates(db, asked, states, at),
+        apply: (asked, states, at) => applyTicketStates(db, asked, states, at, owners),
         limit: (fn) => housekeeperJobs.limited(fn),
       })
       ticketRefresher.start()

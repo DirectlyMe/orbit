@@ -156,6 +156,8 @@ export interface RecordRead<T> {
 
 /** The caller's knobs on a pass; each scan has its own defaults (RecordScanner). */
 export interface ScanOptions {
+  /** Sessions whose visible row data changed, including tickets linked to a different session. */
+  updated?: SessionRef[]
   limit?: number
   now?: () => number
   log?: (message: string) => void
@@ -286,7 +288,10 @@ export async function scanRecords<T>(db: DatabaseSync, sources: SessionSource[],
     if (stopped()) break
     if (records.length === 0) {
       keepScans(db, table, provider, nativeRef, at)
-      if (costShown(table, scanned, [])) changed = true
+      if (costShown(table, scanned, [])) {
+        changed = true
+        opts.updated?.push(session)
+      }
       continue
     }
     // Each record's scan, written together after the reads.
@@ -339,7 +344,10 @@ export async function scanRecords<T>(db: DatabaseSync, sources: SessionSource[],
         const dropped = forgetScans(db, table, provider, nativeRef, [...listed, ...keep]) - (scanned.has('') ? 1 : 0)
         return scanner.commit(session, finds, { at, dropped })
       })
-      if (committed || costShown(table, scanned, scans)) changed = true
+      if (committed || costShown(table, scanned, scans)) {
+        changed = true
+        if (table === 'usage_scans') opts.updated?.push(session)
+      }
     } catch (err) {
       // Rolled back, so its scans are as they were: still older than its activity, it is a candidate again next pass,
       // and a record cut short stays to be read again (its cost so far). Marking it read here would make a subtotal

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BoardLayout, NewTodo, OrbitBridge, OutsideRow, SendRequest, TaskGroup, TaskPassRate, Todo, TodoKind, TodoPatch, TodoSuggestion, KeptWorktree, RowRef,
 } from '../../shared/types'
-import { EMPTY_LAYOUT, pinnedOnBoard, oneRowPerCard } from '../../shared/board'
+import { compareBoardRows, EMPTY_LAYOUT, pinnedOnBoard, oneRowPerCard } from '../../shared/board'
 import type { Attachment } from '../../shared/attachments'
 import type { StandingList } from '../../shared/standing'
 import type { SiteList } from '../../shared/sites'
@@ -54,14 +54,11 @@ export function keep<T>(old: T | undefined, next: T): T {
 }
 
 /** Match listBoardRuns: a run's lastActivityAt is its last event or start, with equal times ordered by id. */
-function patchRuns(old: OutsideRow[], ids: Set<string>, rows: OutsideRow[]): OutsideRow[] {
+function patchRows(old: OutsideRow[], ids: Set<string>, rows: OutsideRow[]): OutsideRow[] {
   const previous = old.filter((row) => ids.has(row.id))
   const patch = shareRows(previous, rows)
   if (patch === previous) return old
-  return old.filter((row) => !ids.has(row.id)).concat(patch).sort((a, b) => {
-    if (a.lastActivityAt !== b.lastActivityAt) return a.lastActivityAt > b.lastActivityAt ? -1 : 1
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-  })
+  return old.filter((row) => !ids.has(row.id)).concat(patch).sort(compareBoardRows)
 }
 
 /**
@@ -190,48 +187,46 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
         setReady(true)
       },
     )
-    // Outside sessions tracked on the board: loaded now and again whenever main lists, reads, files or updates one.
-    const loadOutside = () =>
-      bridge.outside.list().then(
-        (rows) => live && setOutside((old) => shareRows(old, rows)),
-        (err: unknown) => live && setRefreshError(errorMessage(err)),
-      )
-    void loadOutside()
-    // Apply reads in order. While one is in flight, collect every changed run for one follow-up read.
-    // A broad change or a failed read needs a complete snapshot before applying patches again.
-    let reading = false
-    let full = true
-    let linkExpiry = Infinity
-    const pending = new Set<string>()
-    const loadSessions = async (ids?: string[]) => {
-      if (!ids) full = true
-      else for (const id of ids) pending.add(id)
-      if (reading) return
-      reading = true
-      while (live && (full || pending.size)) {
-        const changed = full ? undefined : new Set(pending)
-        pending.clear()
-        full = false
-        try {
-          const rows = await bridge.sessions.list(changed && [...changed])
-          if (!live) break
-          // A finished shift may age off an untouched card even while this read is in flight.
-          if (changed && Date.now() >= linkExpiry) {
+    const rowLoader = (list: (ids?: string[]) => Promise<OutsideRow[]>, setRows: typeof setOutside) => {
+      // Apply reads in order. While one is in flight, collect every changed run for one follow-up read.
+      // A broad change or a failed read needs a complete snapshot before applying patches again.
+      let reading = false
+      let full = true
+      let linkExpiry = Infinity
+      const pending = new Set<string>()
+      return async (ids?: string[]) => {
+        if (!ids) full = true
+        else for (const id of ids) pending.add(id)
+        if (reading) return
+        reading = true
+        while (live && (full || pending.size)) {
+          const changed = full ? undefined : new Set(pending)
+          pending.clear()
+          full = false
+          try {
+            const rows = await list(changed && [...changed])
+            if (!live) break
+            // A finished shift may age off an untouched card even while this read is in flight.
+            if (changed && Date.now() >= linkExpiry) {
+              full = true
+              continue
+            }
+            if (!changed) linkExpiry = Infinity
+            for (const row of rows) if (row.shift?.expiresAt !== undefined) linkExpiry = Math.min(linkExpiry, row.shift.expiresAt)
+            setRows((old) => changed ? patchRows(old, changed, rows) : shareRows(old, rows))
+          } catch (err) {
+            if (live) setRefreshError(errorMessage(err))
+            const again = full || pending.size > 0
             full = true
-            continue
+            if (!again) break
           }
-          if (!changed) linkExpiry = Infinity
-          for (const row of rows) if (row.shift?.expiresAt !== undefined) linkExpiry = Math.min(linkExpiry, row.shift.expiresAt)
-          setSessionRows((old) => changed ? patchRuns(old, changed, rows) : shareRows(old, rows))
-        } catch (err) {
-          if (live) setRefreshError(errorMessage(err))
-          const again = full || pending.size > 0
-          full = true
-          if (!again) break
         }
+        reading = false
       }
-      reading = false
     }
+    const loadOutside = rowLoader((ids) => bridge.outside.list(ids), setOutside)
+    const loadSessions = rowLoader((ids) => bridge.sessions.list(ids), setSessionRows)
+    void loadOutside()
     void loadSessions()
     // Follow-ups: loaded now and again whenever main (or Tasks) changes one.
     const loadTodos = () =>
@@ -284,12 +279,12 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
       }
       // Replying to an outside session files it as a run, so outside changes can move rows between the two.
       if (e.kind === 'outside') {
-        void loadOutside()
-        void loadSessions()
+        void loadOutside(e.outsideIds)
+        if (!e.outsideIds && !e.pairedWithSessions) void loadSessions()
       }
       if (e.kind === 'sessions') void loadSessions(e.heartbeatIds ? e.runIds?.concat(e.heartbeatIds) : e.runIds)
       // A todo's source title and whether it opens come from the outside sessions, so their changes reload todos too.
-      if (e.kind === 'outside' || e.kind === 'todos') void loadTodos()
+      if ((e.kind === 'outside' && (!e.outsideIds || e.sourcesChanged)) || e.kind === 'todos') void loadTodos()
       // A group's counts change with its todos, and its Home group (Open on Home) with the board.
       if (e.kind === 'todos' || e.kind === 'board') void loadTaskGroups()
       if (e.kind === 'foryou') void loadForYou()

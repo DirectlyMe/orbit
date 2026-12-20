@@ -93,7 +93,7 @@ const orbit: OrbitBridge = {
     full: (approvalId) => ipcRenderer.invoke('orbit:approvals:full', approvalId),
   },
   outside: {
-    list: () => ipcRenderer.invoke('orbit:outside:list'),
+    list: (ids) => ipcRenderer.invoke('orbit:outside:list', ids),
     dismiss: (id) => ipcRenderer.invoke('orbit:outside:dismiss', id),
     setDone: (id, done) => ipcRenderer.invoke('orbit:outside:setDone', id, done),
     open: (id) => ipcRenderer.invoke('orbit:outside:open', id),

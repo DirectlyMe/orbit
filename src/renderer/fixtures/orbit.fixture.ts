@@ -1066,7 +1066,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       },
     },
     outside: {
-      list: async () => clone(outside.map((row) => withHeldApproval(withChecks(row), row.id))).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)),
+      list: async (ids) => clone(outside.filter((row) => !ids || ids.includes(row.id)).map((row) => withHeldApproval(withChecks(row), row.id))).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt)),
       setDone: async (id, done) => {
         const o = outside.find((x) => x.id === id)
         if (!o) throw new Error(`Unknown outside session ${id}`)

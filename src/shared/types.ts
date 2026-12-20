@@ -81,7 +81,8 @@ export type RunStatus = 'starting' | 'running' | 'idle' | 'completed' | 'failed'
 export type ChangeEvent =
   | { kind: 'mobile' }
   | { kind: 'settings'; key: string }
-  | { kind: 'outside' }
+  /** Named outside rows stay on that list. Structural changes refresh both unless paired with a sessions event. */
+  | { kind: 'outside'; outsideIds?: string[]; sourcesChanged?: boolean; pairedWithSessions?: true }
   | { kind: 'todos' }
   | { kind: 'foryou' }
   /** Without runIds, refresh every run. Heartbeats only change the board's activity time. */
@@ -715,7 +716,7 @@ export interface OrbitBridge {
   }
   outside: {
     /** Sessions started outside Orbit awaiting Chad (not filed, not dismissed), newest activity first. */
-    list(): Promise<OutsideRow[]>
+    list(outsideIds?: string[]): Promise<OutsideRow[]>
     /** Hides the session for good: a rescan never shows it again. */
     dismiss(id: string): Promise<void>
     /** Marks a tracked session done (to Previous work), or not done. */

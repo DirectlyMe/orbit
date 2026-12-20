@@ -317,7 +317,7 @@ export interface SupervisorOptions {
   /** Default AWAY_RECHECK_MS; tests shorten it. */
   awayRecheckMs?: number
   /** The outbox changed. Recheck pending quits and side-session waits. */
-  heldChanged?: () => void
+  heldChanged?: (runId: string) => void
   /**
    * Whether the provider can take what the last Orbit held for its runs, at launch: not hidden, and not missing. Absent:
    * every provider can.
@@ -441,7 +441,7 @@ export class RunSupervisor {
   constructor(
     private db: DatabaseSync,
     private adapters: Record<Provider, ProviderAdapter>,
-    private broadcast: (runId?: string) => void,
+    private broadcast: (runId: string, relink?: boolean) => void,
     private hooks: RunHooks = {},
     private readonly opts: SupervisorOptions = {},
   ) {
@@ -529,7 +529,7 @@ export class RunSupervisor {
     })
     // Only once their errors are committed are they held in memory and checked again.
     for (const [id, hold] of away) this.holdAway(id, hold)
-    if (runs.length + tried.length > 0) this.broadcast()
+    for (const id of new Set([...listed, ...kept])) this.broadcast(id)
     for (const end of ends) this.announce(end)
     // Whether each provider can take what waits is known once detection finished; the launch does not wait for it.
     const resume = (): void => this.resumeHeld()
@@ -570,7 +570,7 @@ export class RunSupervisor {
     if (!this.leftAtLaunch.has(runId) || entries.length === 0 || entries.some((e) => e.state === 'sending')) return
     this.restored.add(runId)
     this.markUnread(runId)
-    this.opts.heldChanged?.()
+    this.opts.heldChanged?.(runId)
     this.armReread()
   }
 
@@ -592,7 +592,7 @@ export class RunSupervisor {
   private resumeOne(runId: string): void {
     if (!this.restored.delete(runId)) return
     // Counted again by the quit guard (heldCount) once no longer waiting on its record.
-    if (this.unread.delete(runId)) this.opts.heldChanged?.()
+    if (this.unread.delete(runId)) this.opts.heldChanged?.(runId)
     const run = getRun(this.db, runId)
     if (!run) {
       this.outbox.forget(runId)
@@ -639,7 +639,7 @@ export class RunSupervisor {
     const now = getRun(this.db, runId)
     if (check && now?.status === 'interrupted' && !isObserved(now)) {
       const end = transaction(this.db, () => this.settleAfterRestart(now, check))
-      this.broadcast()
+      this.broadcast(runId)
       this.announce(end)
     }
     this.resumeOne(runId)
@@ -700,7 +700,7 @@ export class RunSupervisor {
       setRunError(this.db, runId, null)
     }
     this.away.delete(runId)
-    this.broadcast()
+    this.broadcast(runId)
     this.announce(end)
     // What waited for it while another Orbit held it goes now if it is idle.
     if (!end) this.releaseIfIdle(runId)
@@ -739,7 +739,7 @@ export class RunSupervisor {
     // Only the error: the run's status, end time and open requests stand, since its process runs on elsewhere.
     setRunError(this.db, runId, hold.message)
     this.holdAway(runId, hold)
-    this.broadcast()
+    this.broadcast(runId)
   }
 
   /** Holds a run whose away error is written: refused until taken back, and checked again every awayRecheckMs. */
@@ -1046,7 +1046,7 @@ export class RunSupervisor {
           const history = await this.readHistory(run.provider, run.nativeRef)
           if (this.quitting || !this.terminalHeld.has(runId)) return
           if (transaction(this.db, () => applyRecord(this.db, runId, history))) {
-            this.broadcast()
+            this.broadcast(runId)
             this.notify('onThreadChanged', run)
           }
           const since = history?.precision === 's' ? Math.floor(prompt.at / 1000) * 1000 : prompt.at
@@ -1057,10 +1057,11 @@ export class RunSupervisor {
           if ((shown || noTurn) && this.terminalSubmits.get(runId) === prompt) this.terminalSubmits.delete(runId)
         } catch (err) {
           console.warn(`[orbit] reading run ${runId}'s record after a terminal prompt failed: ${errorMessage(err)}`)
+        } finally {
+          this.opts.heldChanged?.(runId)
         }
       }),
     )
-    this.opts.heldChanged?.()
   }
 
   /**
@@ -1143,7 +1144,7 @@ export class RunSupervisor {
       this.terminalHeld.delete(runId)
       throw err
     }
-    if (markContinuedElsewhere(this.db, runId, Date.now(), 'terminal')) this.broadcast()
+    if (markContinuedElsewhere(this.db, runId, Date.now(), 'terminal')) this.broadcast(runId)
     this.notify('onThreadChanged', run)
     return launch
   }
@@ -1259,7 +1260,7 @@ export class RunSupervisor {
       ...composerRequestField(message),
       ...requestIdField(firstMessage),
     })
-    this.broadcast()
+    this.broadcast(run.id)
     this.notify('onRunStarted', run)
     // The adapter emits run.started while start() is pending, so native_ref is stored before start resolves; the
     // explicit write in launch covers adapters that do not.
@@ -1284,6 +1285,7 @@ export class RunSupervisor {
    * it, and goes once the run is idle (a failed start, or one a Stop came to, drops it).
    */
   private async launch(run: Run, cfg: RunConfig, message: UserMessage, seq: number, beforeWrite?: () => void, beforeCreate?: () => void, requiresFreshInputs = false): Promise<void> {
+    let relink = false
     const entry = message.command ? this.outbox.push(run.id, message, { stored: false }) : undefined
     const handle = this.outbox.sendSignal(run.id, entry)
     let ended: TurnEnd | null = null
@@ -1292,24 +1294,25 @@ export class RunSupervisor {
       const outgoing = cfg.sessionTools ? delegationMessage(this.db, run, message, seq, this.opts) : message
       const { nativeRef } = await this.adapters[run.provider].start(cfg, beforeWrite ? { ...outgoing, beforeWrite, beforeCreate } : outgoing, handle.signal)
       await this.syncLaunch(run.id, cfg)
+      relink = this.requireRun(run.id).nativeRef !== nativeRef
       if (setNativeRef(this.db, run.id, nativeRef)) this.notify('onCardMoved', run)
       const now = this.requireRun(run.id)
       if (now.status === 'starting') this.transition(now, 'running')
     } catch (err) {
       ended = this.startFailed(run.id, message.text, seq, err, requiresFreshInputs)
       if (beforeWrite) {
-        this.broadcast()
+        this.broadcast(run.id, relink)
         this.announce(ended)
         throw markRecorded(err)
       }
     } finally {
       handle.done()
     }
-    this.broadcast()
+    this.broadcast(run.id, relink)
     this.announce(ended)
     if (!entry) return
     this.outbox.remove(run.id, entry)
-    this.opts.heldChanged?.()
+    this.opts.heldChanged?.(run.id)
     if (handle.stopped) this.dropWaiting(run.id)
     else this.releaseIfIdle(run.id)
   }
@@ -1387,7 +1390,7 @@ export class RunSupervisor {
     // everything sent after it, text too, waits behind it in the order typed.
     if (this.outbox.list(runId).length > 0 || (separate && isActive(run.status))) {
       this.outbox.push(runId, message)
-      this.opts.heldChanged?.()
+      this.opts.heldChanged?.(runId)
       this.notify('onThreadChanged', run)
       return
     }
@@ -1481,7 +1484,7 @@ export class RunSupervisor {
     }
     if (released && failed && unrecorded(entry)) this.outbox.update(entry, { error: null })
     else this.outbox.remove(runId, entry)
-    this.opts.heldChanged?.()
+    this.opts.heldChanged?.(runId)
     if (failed && !released) throw failed.err
     // Kept by a quit, not refused: it waits, stored, for the next launch.
     if (failed && this.quitting && unrecorded(entry)) return
@@ -1557,7 +1560,7 @@ export class RunSupervisor {
       }
     } catch (err) {
       undoTakeover()
-      this.broadcast()
+      this.broadcast(runId)
       throw err
     }
     if (unsent) {
@@ -1592,7 +1595,7 @@ export class RunSupervisor {
       remote = PROVIDER_TRAITS[run.provider].local ? null : this.remoteSendBegins(run, recordedSeq)
       // Continuing reopens a failed or interrupted run.
       this.transition(run, 'running', { error: null, allowTerminal: true })
-      this.broadcast()
+      this.broadcast(runId)
       this.enterFolder(run)
       touched = true
       // A session taken back from another process: a child of Orbit's still holding it never saw what was written
@@ -1632,7 +1635,7 @@ export class RunSupervisor {
           if (err instanceof DeliveryCancelledError) appendEvent(this.db, runId, { type: 'delivery.resolved' })
         })
         undoTakeover()
-        this.broadcast()
+        this.broadcast(runId)
         throw markRecorded(err)
       }
       // Every refusal from here comes after the run recorded the message: the log says it was not sent, Send again can
@@ -1644,7 +1647,7 @@ export class RunSupervisor {
       }
       if (!touched) undoTakeover()
       const ended = this.fail(this.requireRun(runId), err)
-      this.broadcast()
+      this.broadcast(runId)
       this.announce(ended)
       // Once resume was attempted the session may live on (a Codex thread/resume persists; a timed-out turn may still
       // run): the run stays driven, so the watcher never observes beside it. A Claude child is stopped, best effort,
@@ -1677,7 +1680,7 @@ export class RunSupervisor {
     if (err instanceof StoppedBeforeSendError) {
       remote?.settle()
       this.recordUncertain(run.id, message.text, unsent)
-      this.broadcast()
+      this.broadcast(run.id)
       throw err
     }
     // Another process holds the session (the Codex app has the thread open), so the resume was refused and nothing
@@ -1691,7 +1694,7 @@ export class RunSupervisor {
       else err.messageSeq = recordedSeq
       undoTakeover()
       restoreRun(this.db, run.id, run)
-      this.broadcast()
+      this.broadcast(run.id)
       throw err
     }
     // A provider that runs nowhere on this Mac (the dot) keeps its conversation where it runs: a send that did not go
@@ -1704,7 +1707,7 @@ export class RunSupervisor {
         if (before) restoreRun(this.db, run.id, before.was, { unmovedSince: before.fromSeq })
         this.recordUncertain(run.id, message.text, unsent)
       })
-      this.broadcast()
+      this.broadcast(run.id)
       throw new NotSentError(errorMessage(err), { cause: err })
     }
   }
@@ -1743,7 +1746,7 @@ export class RunSupervisor {
         appendEvent(this.db, fresh.id, { type: 'external.driven', model, defaultModel })
         return { block: null, model: fresh.model }
       })
-      this.broadcast()
+      this.broadcast(run.id)
       if (outcome.block) throw new Error(outcome.block.message)
       return { run: this.requireRun(run.id), model: outcome.model }
     } finally {
@@ -1803,7 +1806,7 @@ export class RunSupervisor {
       if (open === null) return { ok: false }
       const message: UserMessage = { text: open.sent.text, images: open.sent.images ?? [], ...withCommand(open.sent),
         ...composerRequestField(open.sent), ...requestIdField(open.sent) }
-      if (action === 'dismiss') this.broadcast()
+      if (action === 'dismiss') this.broadcast(run.id)
       else if (open.resend === 'fresh') await this.startFresh(run, message, open.sent.forkedFrom)
       else await this.continueRun(runId, message)
       return { ok: true }
@@ -1844,7 +1847,7 @@ export class RunSupervisor {
       return seq
     })
     this.transition(run, 'starting', { error: null, allowTerminal: true })
-    this.broadcast()
+    this.broadcast(run.id)
     const { nativeRef: _old, ...base } = this.configFor(run)
     await this.launch(run, forkedFrom ? { ...base, forkFrom: forkedFrom } : base, posted, seq, beforeWrite)
   }
@@ -1929,7 +1932,7 @@ export class RunSupervisor {
     // An outside session's requests are answered in the app that holds them, never by Orbit.
     if (isObserved(run)) {
       expirePendingById(this.db, pendingId)
-      this.broadcast()
+      this.broadcast(run.id)
       return { ok: false, reason: 'expired' }
     }
     try {
@@ -1941,20 +1944,20 @@ export class RunSupervisor {
       if (guard && getPending(this.db, pendingId)?.state === 'open') return { ok: false, reason: 'expired' }
       if (guard && err instanceof RequestChangedError) {
         reopenPending(this.db, pendingId)
-        this.broadcast()
+        this.broadcast(run.id)
         return { ok: false, reason: 'expired' }
       }
       // The provider closed the request itself: it can never be answered, so offering it again would only fail.
       if (err instanceof RequestGoneError) {
         expirePendingById(this.db, pendingId)
-        this.broadcast()
+        this.broadcast(run.id)
         return { ok: false, reason: 'expired' }
       }
       reopenPending(this.db, pendingId)
-      this.broadcast()
+      this.broadcast(run.id)
       throw err
     }
-    this.broadcast()
+    this.broadcast(run.id)
     return { ok: true }
   }
 
@@ -2034,7 +2037,7 @@ export class RunSupervisor {
     if (guard) return this.stopCurrentTurn(runId, stop, guard)
     // Stopping shows while the adapter works: a Claude run with a loop waits for the turn that cancels it.
     setRunStopping(this.db, runId, true)
-    this.broadcast()
+    this.broadcast(runId)
     this.notify('onThreadChanged', run)
     // A loop on record, or what an earlier Stop left, is the adapter's to end whether or not a process of Orbit's holds
     // the session now.
@@ -2050,7 +2053,7 @@ export class RunSupervisor {
       // What the adapter's processes wrote for this Stop (a child that cancels a loop, a tick firing there) was Orbit's:
       // in the same step as the Stop ends, so no read of the record judges those writes in between (applyOwnRecord).
       turnEnd = this.endStop(runId, loopCfg !== undefined, looping, outcome)
-      this.broadcast()
+      this.broadcast(runId)
       this.notify('onThreadChanged', run)
     }
     this.announce(turnEnd)
@@ -2076,7 +2079,7 @@ export class RunSupervisor {
         marked = true
       })
       if (marked) {
-        this.broadcast()
+        this.broadcast(runId)
         this.notify('onThreadChanged', run)
       }
       if (!await stopping) throw new StaleStopError()
@@ -2087,7 +2090,7 @@ export class RunSupervisor {
         if (succeeded) this.outbox.openGate(runId, stop)
         const running = same && this.requireRun(runId).status === 'running'
         this.announce(this.endStop(runId, false, false, running ? {} : undefined))
-        this.broadcast()
+        this.broadcast(runId)
         this.notify('onThreadChanged', run)
         if (same) this.dropWaiting(runId)
         else if (succeeded) this.releaseIfIdle(runId)
@@ -2248,7 +2251,7 @@ export class RunSupervisor {
       if (settings.effort !== undefined) setRunEffort(this.db, run.id, settings.effort)
       if (settings.fast !== undefined) setRunFast(this.db, run.id, settings.fast, settings.fastKnown)
     })
-    this.broadcast()
+    this.broadcast(run.id)
     this.notify('onThreadChanged', run)
   }
 
@@ -2358,7 +2361,7 @@ export class RunSupervisor {
    */
   extraFoldersChanged(run: Run, folders: string[]): void {
     this.adapters[run.provider].foldersChanged?.(run.id, folders)
-    this.broadcast()
+    this.broadcast(run.id)
     this.notify('onThreadChanged', run)
   }
 
@@ -2470,7 +2473,7 @@ export class RunSupervisor {
     if (this.outbox.stopping(runId) || this.restored.has(runId) || this.quitting || this.outbox.list(runId)[0]?.send?.stopped) return
     const run = getRun(this.db, runId)
     if (!run) {
-      if (this.outbox.forget(runId)) this.opts.heldChanged?.()
+      if (this.outbox.forget(runId)) this.opts.heldChanged?.(runId)
       return
     }
     this.dropEntries(run, this.outbox.list(runId).filter((e) => e.state !== 'sending'))
@@ -2487,9 +2490,9 @@ export class RunSupervisor {
         this.outbox.remove(run.id, entry)
       }
     })
-    this.opts.heldChanged?.()
+    this.opts.heldChanged?.(run.id)
     this.notify('onThreadChanged', run)
-    this.broadcast()
+    this.broadcast(run.id)
   }
 
   /**
@@ -2500,7 +2503,7 @@ export class RunSupervisor {
     const run = getRun(this.db, runId)
     if (!run?.stopUnfinished || this.outbox.stopping(runId)) return
     endStop(this.db, runId, { unfinished: false, error: stopError(stopShortfall(this.db, runId), run.error, { unfinished: false }, false) })
-    this.broadcast()
+    this.broadcast(runId)
     this.notify('onThreadChanged', run)
   }
 
@@ -2548,7 +2551,7 @@ export class RunSupervisor {
     // record (touch skips it too).
     if (isObserved(run)) return
     if (e.type === 'request.connectorReset') {
-      if (expireConnectorApprovals(this.db, runId)) afterCommit(this.db, () => this.broadcast())
+      if (expireConnectorApprovals(this.db, runId)) afterCommit(this.db, () => this.broadcast(runId))
       return
     }
     // One event's writes (event row, last_event_at, status, requests) land together in one commit.
@@ -2562,9 +2565,9 @@ export class RunSupervisor {
       return this.record(run, e)
     })
     afterCommit(this.db, () => {
-      // Starting can change other cards' parent links. Streaming steps only change this run.
-      if (e.type === 'tool.started' || e.type === 'message' || e.type === 'thought') this.broadcast(runId)
-      else this.broadcast()
+      // A new native ref can change parent links on other cards. Only this run wakes waiters.
+      if (e.type === 'run.started' && run.nativeRef !== e.nativeRef) this.broadcast(runId, true)
+      else this.broadcast(runId)
       if (cardMoved) this.notify('onCardMoved', run)
       this.announce(ended)
     })

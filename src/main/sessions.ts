@@ -1641,7 +1641,9 @@ export class HeldReplies {
     const first = this.queue(id)[0]
     if (first?.row !== row || first.error !== SHARED_PROMPT) return
     this.drop(id, first)
-    this.broadcast({ kind: 'sessions' })
+    const runId = this.deps && getExternalSession(this.deps.db, id)?.runId
+    if (runId) this.broadcast({ kind: 'sessions', runIds: [runId] })
+    else this.broadcast({ kind: 'outside', outsideIds: [id] })
     this.tick()
   }
 
@@ -1739,7 +1741,6 @@ export class HeldReplies {
           const to = await replyToSession({ ...deps, held: undefined }, { type: 'outside', id }, { ...message, shells: shells ?? [] })
           outbox.remove(id, reply)
           this.broadcast({ kind: 'thread', key, movedTo: to, sent: reply.message.text })
-          this.broadcast({ kind: 'sessions' })
         } catch (err) {
           // A quit under way refused it: it waits, stored, and goes once Orbit is back.
           if (errorMessage(err) === QUITTING) {
@@ -1755,6 +1756,11 @@ export class HeldReplies {
           ;(deps.log ?? console.warn)(`[orbit] held reply to session ${id} failed: ${errorMessage(err)}`)
         } finally {
           sending.done()
+          // A failed delivery can still have filed the session, changing parent links on either list.
+          const runId = getExternalSession(deps.db, id)?.runId
+          if (runId && !s.runId) this.broadcast({ kind: 'outside' })
+          if (runId) this.broadcast({ kind: 'sessions', runIds: [runId] })
+          else this.broadcast({ kind: 'outside', outsideIds: [id] })
         }
       }
     } finally {

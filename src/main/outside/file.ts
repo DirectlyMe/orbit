@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import type { DatabaseSync } from 'node:sqlite'
-import { sessionCardKey, sessionRefKey } from '../../shared/board'
+import { parseCardKey, sessionCardKey, sessionRefKey } from '../../shared/board'
 import { DOT_PARENT_REF } from '../../shared/dot'
 import type { SessionCost } from '../../shared/cost'
 import { errorMessage } from '../../shared/errors'
@@ -20,13 +20,13 @@ import { parseJsonObject } from '../jsonl'
 import { hasManagedReview } from '../managedRequests'
 import type { ProviderHistory } from '../providers/types'
 import { dropCard } from '../store/board'
-import { costsBySession, rowCost, runCost } from '../store/costs'
+import { costOfSession, costsBySession, rowCost, runCost } from '../store/costs'
 import { iso, stmt, transaction } from '../store/db'
 import { getExternalSession, listExternalSessions, markDismissed, markFiled, outsideWaitingReason, outsideWaitsOnChad } from '../store/external'
 import type { ExternalSession } from '../store/external'
 import { gitProgressByFolder, gitProgressOf } from '../store/gitProgress'
 import { shiftLinks } from '../store/shifts'
-import { createRun, getRun, listBoardRuns, type TurnStep } from '../store/runs'
+import { createRun, getRun, listBoardRuns, refsOfSession, type TurnStep } from '../store/runs'
 import { ticketsBySession, ticketsForSession } from '../store/tickets'
 import { openChecks } from '../store/todos'
 import { workFolderIn, workFolderOf, workFoldersByRef } from '../store/workFolders'
@@ -72,6 +72,20 @@ export function boardRowsByRef(db: DatabaseSync): Map<string, string> {
   return new Map(rows.map((r) => [sessionRefKey(r.provider, r.ref), r.id]))
 }
 
+/** A small patch only needs its parents and the current dot room, with runs taking precedence as in boardRowsByRef. */
+function parentRows(db: DatabaseSync, keys: (string | null)[], dot?: DotBoard | null): Map<string, string> {
+  const rows = new Map<string, string>()
+  if (dot) keys.push(sessionRefKey('dot', dot.roomId))
+  for (const key of new Set(keys)) {
+    const ref = key && parseCardKey(key)
+    if (!ref || ref.kind !== 'session') continue
+    const ids = refsOfSession(db, ref.provider, ref.nativeRef)
+    const id = ids.runs.at(-1) ?? ids.outside[0]
+    if (id) rows.set(key, id)
+  }
+  return rows
+}
+
 /**
  * The ChatGPT dot's delegated tasks as the board shows them (DotTasks): the ones still running are background jobs on
  * the dot's run's row, and a local Codex thread whose id is one of its tasks is its side session, folded under it.
@@ -96,6 +110,7 @@ export interface BoardRowOptions {
   placementOnly?: boolean
   /** Limit run rows to these ids, keeping the whole board's parent and task relationships. */
   runIds?: string[]
+  outsideIds?: string[]
   rowByRef?: Map<string, string>
   checks?: Map<string, CheckRef[]>
   /** The oldest tool approval Orbit holds for this session, when there is one. */
@@ -185,15 +200,20 @@ export function outsideRows(
   db: DatabaseSync,
   home: string,
   sources: SessionLinks[],
-  { rowByRef = boardRowsByRef(db), checks = openChecks(db), approvalFor, dot, dotTaskIds }: BoardRowOptions = {},
+  { rowByRef: sharedRefs, checks: sharedChecks, approvalFor, dot, dotTaskIds, outsideIds }: BoardRowOptions = {},
 ): OutsideRow[] {
-  const tickets = ticketsBySession(db)
-  const costs = costsBySession(db)
-  const git = gitProgressByFolder(db)
-  const work = workFoldersByRef(db)
+  const sessions = listExternalSessions(db, 'new', outsideIds)
+  if (!sessions.length) return []
+  const small = outsideIds && sessions.length <= 8
+  const checks = sharedChecks ?? openChecks(db, small ? sessions : undefined)
+  const rowByRef = sharedRefs ?? (small ? parentRows(db, sessions.map(s => s.parentRef && parentKeyOf(s.provider, s.parentRef)), dot) : boardRowsByRef(db))
+  const tickets = small ? null : ticketsBySession(db)
+  const costs = small ? null : costsBySession(db)
+  const git = small ? null : gitProgressByFolder(db)
+  const work = small ? null : workFoldersByRef(db)
   const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
-  return listExternalSessions(db, 'new').map((s) => {
-    const at = workFolderIn(work, s.provider, s.nativeRef, s.folder)
+  return sessions.map((s) => {
+    const at = work ? workFolderIn(work, s.provider, s.nativeRef, s.folder) : workFolderOf(db, s.provider, s.nativeRef, s.folder)
     const { url, resume } = openWays(sources, s)
     const parentKey = s.parentRef && parentKeyOf(s.provider, s.parentRef)
     const parentId = parentRowId(dot, rowByRef, s.provider, s.nativeRef, parentKey)
@@ -219,10 +239,10 @@ export function outsideRows(
       parentId,
       ...(dotOwnWork(s.provider, s.nativeRef, parentKey, parentId, dotWork) ? { dotTask: true as const } : {}),
       cardKey: sessionCardKey(s.provider, s.nativeRef),
-      ...ticketsField(tickets.get(sessionRefKey(s.provider, s.nativeRef))),
+      ...ticketsField(tickets ? tickets.get(sessionRefKey(s.provider, s.nativeRef)) : ticketsForSession(db, s.provider, s.nativeRef)),
       ...checksField(checks.get(sessionRefKey(s.provider, s.nativeRef))),
-      ...costField(rowCost(costs, s.provider, s.nativeRef)),
-      ...gitField(at ? git.get(at) : undefined),
+      ...costField(rowCost(costs ?? costOfSession(db, s.provider, s.nativeRef), s.provider, s.nativeRef)),
+      ...gitField(at ? (git ? git.get(at) : gitProgressOf(db, at)) : undefined),
     }
   })
 }
@@ -250,12 +270,13 @@ export function runRows(
   const tickets = smallBatch ? null : ticketsBySession(db)
   const git = smallBatch ? null : gitProgressByFolder(db)
   const work = smallBatch ? null : workFoldersByRef(db)
-  const costs = placementOnly ? null : costsBySession(db)
-  const checks = placementOnly ? null : sharedChecks ?? openChecks(db)
+  const costs = smallBatch ? null : costsBySession(db)
+  const checks = placementOnly ? null : sharedChecks ?? openChecks(db, smallBatch ? runs.map(r => r.run) : undefined)
   const needsParent = runs.some(({ run, parentRef }) => parentRef || (run.provider === 'codex' && run.nativeRef && dot?.taskIds.has(run.nativeRef)))
-  const rowByRef = sharedRefs ?? (needsParent ? boardRowsByRef(db) : new Map<string, string>())
+  const rowByRef = sharedRefs ?? (!needsParent ? new Map<string, string>()
+    : runIds && runs.length <= 8 ? parentRows(db, runs.map(r => r.parentRef), dot) : boardRowsByRef(db))
   const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
-  const shifts = placementOnly ? null : shiftLinks(db)
+  const shifts = placementOnly ? null : shiftLinks(db, Date.now(), runIds)
   return runs.map(({ run, instruction, doneAt, waitingReason, approvalId, parentRef, ...turn }) => {
     const at = placementOnly ? null : work ? workFolderIn(work, run.provider, run.nativeRef, run.folder) : workFolderOf(db, run.provider, run.nativeRef, run.folder)
     const linked = !placementOnly && run.nativeRef ? (tickets ? tickets.get(sessionRefKey(run.provider, run.nativeRef)) : ticketsForSession(db, run.provider, run.nativeRef)) : undefined
@@ -302,7 +323,7 @@ export function runRows(
       ...(step ? { step } : {}),
       ...ticketsField(linked),
       ...checksField(run.nativeRef ? checks?.get(sessionRefKey(run.provider, run.nativeRef)) : undefined),
-      ...(costs ? costField(runCost(costs, run)) : {}),
+      ...(!placementOnly ? costField(runCost(costs ?? (run.nativeRef ? costOfSession(db, run.provider, run.nativeRef) : new Map()), run)) : {}),
       ...gitField(at ? (git ? git.get(at) : gitProgressOf(db, at)) : undefined),
       ...shiftField(shifts?.get(run.id)),
     }

@@ -12,7 +12,7 @@ import { outsideRows } from '../../../src/main/outside/file'
 import { claudeSource, listClaudeSessions } from '../../../src/main/outside/sources/claude'
 import type { AppState, OutsideSession, SessionSource } from '../../../src/main/outside/sources/types'
 import {
-  cursorKey, FIRST_SCAN_WINDOW_MS, type RowDataChange, SessionWatcher, WAITING_PER_SCAN, WATCH_DEBOUNCE_MS, type WatcherDeps,
+  cursorKey, FIRST_SCAN_WINDOW_MS, type RowDataChange, SessionWatcher, STORE_BATCH, WAITING_PER_SCAN, WATCH_DEBOUNCE_MS, type WatcherDeps,
 } from '../../../src/main/outside/watcher'
 import type { ProviderHistory, ProviderHistoryTurn } from '../../../src/main/providers/types'
 import { RECENT_MS } from '../../../src/shared/outside'
@@ -100,6 +100,33 @@ function run(folder: string, at: number, opts: { nativeRef?: string } = {}): str
   if (opts.nativeRef) setNativeRef(db, r.id, opts.nativeRef)
   return r.id
 }
+
+it('commits once per listing batch and keeps the rows on both sides of a bad insert', async () => {
+  const sessions = Array.from({ length: STORE_BATCH + 3 }, (_, i) => claude({ nativeRef: `sample-${i}` }))
+  db.exec(`CREATE TRIGGER reject_one AFTER INSERT ON external_sessions WHEN NEW.native_ref = 'sample-2'
+    BEGIN SELECT RAISE(FAIL, 'bad row'); END`)
+  const log = vi.fn()
+  const watcher = new SessionWatcher(db, {
+    sources: [fakeSource('claude', { list: async () => sessions })],
+    housekeeper: () => null, onChange: () => {}, log,
+  })
+  const exec = vi.spyOn(db, 'exec')
+  try {
+    await watcher.scan()
+    const sql = exec.mock.calls.map(([sql]) => sql)
+    const first = sql.indexOf('SAVEPOINT listed_row')
+    const last = sql.lastIndexOf('RELEASE listed_row')
+    expect(first).toBeGreaterThan(0)
+    expect(sql.slice(first, last + 2).filter(s => s === 'COMMIT')).toHaveLength(2)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('bad row'))
+    expect(listExternalSessions(db).map(s => s.nativeRef).sort()).toEqual(sessions.filter((_, i) => i !== 2).map(s => s.nativeRef).sort())
+    db.exec('DROP TRIGGER reject_one')
+    expect(await watcher.scan()).toBe(1)
+  } finally {
+    exec.mockRestore()
+    watcher.dispose()
+  }
+})
 
 /** A housekeeper that answers `expected` with `answer`, awaited so a test can hold it, and records each input it was given. */
 function fakeHousekeeper(answer: (input: string) => unknown, expected: HousekeepingTask) {

@@ -1089,6 +1089,21 @@ export function refsOfSession(db: DatabaseSync, provider: Provider, nativeRef: s
   return { outside, runs: runIdsOfSession(db, provider, nativeRef) }
 }
 
+/** Every board row for a set of provider sessions, including runs sharing a native ref. */
+export function refsOfSessions(db: DatabaseSync, sessions: Iterable<{ provider: Provider; nativeRef: string }>) {
+  const keys = Array.from(sessions, s => [s.provider, s.nativeRef])
+  const runs = new Set<string>()
+  const outside = new Set<string>()
+  if (keys.length) {
+    const refs = JSON.stringify(keys)
+    // Start from the changed keys in order and use the session indexes, even for a one-row patch.
+    const match = "ON s.provider = (k.value ->> 0) AND s.native_ref = (k.value ->> 1)"
+    for (const { id } of stmt(db, `SELECT s.id FROM json_each(?) k CROSS JOIN runs s ${match}`).all(refs)) runs.add(String(id))
+    for (const { id } of stmt(db, `SELECT s.id FROM json_each(?) k CROSS JOIN external_sessions s ${match} WHERE s.state = 'new'`).all(refs)) outside.add(String(id))
+  }
+  return { runs, outside }
+}
+
 /** The ids of the runs under provider session `nativeRef` (a session resumed in several runs has one each). */
 export const runIdsOfSession = (db: DatabaseSync, provider: Provider, nativeRef: string): string[] =>
   (stmt(db, 'SELECT id FROM runs WHERE provider = ? AND native_ref = ?').all(provider, nativeRef) as { id: string }[]).map((r) => r.id)

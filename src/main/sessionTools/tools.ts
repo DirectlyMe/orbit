@@ -29,6 +29,7 @@ import { serialByKey } from '../serial'
 import { HeldElsewhereError, heldElsewhere, sendInOrbit, type SessionsDeps, startSession } from '../sessions'
 import { stmt } from '../store/db'
 import { savedAgentDefault } from '../agents'
+import { noteShiftWorker } from '../store/shifts'
 import { finalAnswerSince, finalAnswers, getRun, lastEventSeq, lastMessageSeq, listChildRuns, newestRunOf, openDelivery, openPendingKinds } from '../store/runs'
 import { costOfSession, rowCost, runCost } from '../store/costs'
 import type { SessionRef } from '../store/scans'
@@ -367,6 +368,7 @@ async function startSideSession(
               const current = authorizeWorker(deps.db, callingRun(deps.db, runId), choice, raw.role, deps, signal)
               if (current?.turnSeq !== access.turnSeq) throw new Error('The request changed before the worker started.')
               stmt(deps.db, 'INSERT INTO delegation_workers(run_id, lead_id, seq, role) VALUES (?, ?, ?, ?)').run(run.id, runId, access.seq, access.role)
+              noteShiftWorker(deps.db, runId, run.id)
             }
             directed?.claim(run)
             scratch?.claim(deps.db, run)

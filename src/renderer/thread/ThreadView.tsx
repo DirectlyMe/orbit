@@ -237,7 +237,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
       }
       // Outside refs can be filed. Observed runs can become replyable as their quiet period passes without a write.
       if (e.kind === 'sessions' && e.runIds && driven && sessionRef.type === 'run' && !e.runIds.includes(sessionRef.id)) return
-      if (e.kind === 'sessions' || (e.kind === 'outside' && sessionRef.type === 'outside')) void refresh()
+      if (e.kind === 'sessions' || (e.kind === 'outside' && !e.pairedWithSessions && sessionRef.type === 'outside')) void refresh()
     })
     void refresh()
     void bridge.sessions.watch(sessionRef).catch(() => {})

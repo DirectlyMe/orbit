@@ -73,10 +73,9 @@ function setup(
       return true
     }),
     forget: vi.fn((f: string) => rows.delete(f)),
-    prune: vi.fn((listed: string[]) => {
-      let gone = false
-      for (const [f, row] of rows) if (!row.gone && !listed.includes(f)) gone = rows.delete(f) || gone
-      return gone
+    prune: vi.fn((listed: string[], removed: Set<string>) => {
+      for (const [f, row] of rows) if (!row.gone && !listed.includes(f) && rows.delete(f)) removed.add(f)
+      return removed.size > 0
     }),
     probe: vi.fn(opts.probe ?? (async (_f: string) => reading())),
     landed: vi.fn(async (_c: string, _s: string, _b: string) => true),
@@ -106,7 +105,8 @@ describe('GitProgressPoller', () => {
       rows: { '/stale': { ...reading(), gone: false }, '/removed': { ...reading(), gone: true } },
     })
     await poller.refreshNow()
-    expect(deps.prune).toHaveBeenCalledWith(['/a'])
+    expect(deps.prune).toHaveBeenCalledWith(['/a'], expect.any(Set))
+    expect(onChange).toHaveBeenCalledWith(new Set(['/a', '/stale']))
     expect([...rows.keys()].sort()).toEqual(['/a', '/removed'])
     expect(onChange).toHaveBeenCalledTimes(1)
     // Nothing left to prune and nothing changed: no second onChange.
@@ -126,7 +126,7 @@ describe('GitProgressPoller', () => {
     expect(deps.exists.mock.calls.map(([f]) => f)).toEqual(['/work/app'])
     expect(deps.probe.mock.calls.map(([f]) => f)).toEqual(['/work/app'])
     // Still listed: its row is not pruned.
-    expect(deps.prune).toHaveBeenCalledWith(['/home/Documents/app', '/work/app'])
+    expect(deps.prune).toHaveBeenCalledWith(['/home/Documents/app', '/work/app'], expect.any(Set))
     expect(rows.has('/home/Documents/app')).toBe(true)
     // Allowed a moment later with no grant told: it waits out its gap like any folder.
     granted = true

@@ -38,7 +38,7 @@ import { chromeInstalled } from './chrome'
 import type { ApprovalServer } from './approvals/server'
 import { isValidAnswer } from '../shared/answer'
 import { transaction } from './store/db'
-import { getRun, markOutputSeen } from './store/runs'
+import { getRun, markOutputSeen, refsOfSession } from './store/runs'
 import { boardLayout, joinGroup, leaveGroup, makeGroup, movePin, renameGroup, setPinned, ungroup } from './store/board'
 import { joinSiteGroup, leaveSiteGroup, makeSiteGroup, renameSiteGroup, siteLayout, ungroupSites } from './store/siteGroups'
 import { renameInOrbit, tellTitleChanges } from './store/sessionTitles'
@@ -522,7 +522,7 @@ export function registerIpc(
       return result
     })
   const board: ChangeEvent = { kind: 'board' }
-  // A page reads its outside sessions, its runs and its todos again on this one event.
+  // The launch may have reconciled any rows since the page made its early reads.
   const outsideChanged: ChangeEvent = { kind: 'outside' }
   // Where Chad's typed text enters main, it is classified once, against the list the composer's `/` menu showed for the
   // same target (or, for a name not on it, that list once Antigravity's stale skill verdicts are refreshed:
@@ -574,7 +574,7 @@ export function registerIpc(
     return supervisor.resolveDelivery(runId, action, deliverySeq as number | undefined)
   })
   handle('orbit:runs:markSeen', (_e, runId: string) => {
-    if (markOutputSeen(db, runId)) broadcast({ kind: 'sessions' })
+    if (markOutputSeen(db, runId)) broadcast({ kind: 'sessions', runIds: [runId] })
   })
 
   // Settings and theme files answer at once, not after the launch check: the renderer reads its theme before first
@@ -747,8 +747,10 @@ export function registerIpc(
 
   // Early, with one field that is not the database's: a row's worktree, which before the terminal's environment is in
   // may be named another way for those seconds (see worktreeOf). orbit:sessions:list builds its rows the same way.
-  early('orbit:outside:list', () => boardRows(db, outside.sources, { ...rowOptions(), only: 'outside' }), outsideChanged)
-  // Dismissing takes the session's card off the board, out of its group and pins.
+  early('orbit:outside:list', (_e, ids?: unknown) => boardRows(db, outside.sources, {
+    ...rowOptions(), only: 'outside', outsideIds: ids === undefined ? undefined : parseIds(ids, 'outside ids'),
+  }), outsideChanged)
+  // Dismissal also rehomes children on either list and can change which todo sources still open.
   handle('orbit:outside:dismiss', (_e, sessionId: unknown) => {
     dismissOutsideSession(db, id(sessionId, 'session'))
     broadcast(board)
@@ -783,7 +785,7 @@ export function registerIpc(
       await shell.openExternal(url)
       if (run.provider === 'claude') supervisor.releaseWhenIdle(run.id)
       clearNotices(run)
-      if (markOutputSeen(db, run.id)) broadcast({ kind: 'sessions' })
+      if (markOutputSeen(db, run.id)) broadcast({ kind: 'sessions', runIds: [run.id] })
       return
     }
     const url = openWays(outside.sources, session).url
@@ -791,12 +793,12 @@ export function registerIpc(
     await shell.openExternal(url)
     clearNotices(session)
     markSeen(db, session.id)
-    broadcast({ kind: 'outside' })
+    broadcast({ kind: 'outside', outsideIds: [session.id] })
   })
   handle('orbit:outside:setDone', (_e, sessionId: unknown, done: unknown) => {
     // Its checks close with it (or reopen): Tasks and the cards then reload.
     if ((setSessionDone(db, { type: 'outside', id: id(sessionId, 'session') }, done === true) ?? 0) > 0) notifyTodos()
-    broadcast({ kind: 'outside' })
+    broadcast({ kind: 'outside', outsideIds: [sessionId as string] })
     if (done === true) onSessionsDone([{ type: 'outside', id: sessionId as string }])
   })
   handle('orbit:outside:scan', async () => {
@@ -860,8 +862,9 @@ export function registerIpc(
       if (read) {
         const now = isFolder(read) ? read : folder
         if (setWorkFolder(db, nativeRef, folder, now)) {
-          broadcast({ kind: 'sessions' })
-          broadcast({ kind: 'outside' })
+          const refs = refsOfSession(db, provider, nativeRef)
+          if (refs.runs.length) broadcast({ kind: 'sessions', runIds: refs.runs })
+          if (refs.outside.length) broadcast({ kind: 'outside', outsideIds: refs.outside })
         }
         return now
       }
@@ -894,7 +897,7 @@ export function registerIpc(
     // A shift item's worktree is its session's working folder while it works or is checked: checked here, right before
     // the removal, whatever the card or its confirm showed.
     if (await workspaceReserved(db, tree.path)) throw new Error(SHIFT_WORKTREE_IN_USE)
-    const changed: ChangeEvent = kind === 'run' ? { kind: 'sessions' } : { kind: 'outside' }
+    // Cleanup affects every session under the removed tree, including paths reached through aliases.
     try {
       const cleanup = await cleanUpWithTerminals(tree.path, force, () => cleanUpWorktree(tree, force), terminals)
       if (!reached && cleanup.status !== 'none') grantFolder(folder)
@@ -905,7 +908,8 @@ export function registerIpc(
       }
       return cleanup
     } finally {
-      broadcast(changed)
+      broadcast(kind === 'run' ? { kind: 'outside', pairedWithSessions: true } : { kind: 'outside' })
+      if (kind === 'run') broadcast({ kind: 'sessions' })
     }
   })
   /** Clear notices and close idle terminals only after the marks commit. Running jobs continue. */
@@ -938,8 +942,10 @@ export function registerIpc(
       return count
     })
     if (checks) notifyTodos()
-    if (refs.some((r) => r.type === 'outside')) broadcast({ kind: 'outside' })
-    if (refs.some((r) => r.type === 'run')) broadcast({ kind: 'sessions' })
+    const outsideIds = refs.filter(r => r.type === 'outside').map(r => r.id)
+    const runIds = refs.filter(r => r.type === 'run').map(r => r.id)
+    if (outsideIds.length) broadcast({ kind: 'outside', outsideIds })
+    if (runIds.length) broadcast({ kind: 'sessions', runIds })
     onSessionsDone(refs)
   })
   // Board sessions: runs and the thread view. Starting and replying go through the supervisor, which
@@ -978,7 +984,7 @@ export function registerIpc(
   const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, (runId) => {
     broadcast({ kind: 'managed-request', runId })
     broadcast({ kind: 'sessions', runIds: [runId] })
-    sessionTools?.waits.changed()
+    sessionTools?.waits.changed(runId)
   })
   handle('orbit:managed:conversation', (_e, runId: string, requestOnly?: boolean) => managedConversation.conversation(runId, requestOnly))
   handle('orbit:managed:answer', (_e, runId: string, requestId: string, accept: unknown) => {
@@ -1132,8 +1138,11 @@ export function registerIpc(
         recorded,
       )
     } finally {
-      if (from.type === 'outside') broadcast({ kind: 'outside' })
-      broadcast({ kind: 'sessions' })
+      if (from.type === 'outside') {
+        // A reply may have filed the session even on failure, moving its children between parents.
+        broadcast({ kind: 'outside', pairedWithSessions: true })
+        broadcast({ kind: 'sessions' })
+      } else broadcast({ kind: 'sessions', runIds: [from.id] })
     }
   }))
   // The `/` menu's commands for a run, a session, or a new session's provider and folder.
@@ -1229,7 +1238,7 @@ export function registerIpc(
     const checks = setSessionDone(db, { type: 'run', id: id(runId, 'run') }, done)
     if (checks === null) throw new Error('Unknown run')
     if (checks > 0) notifyTodos()
-    broadcast({ kind: 'sessions' })
+    broadcast({ kind: 'sessions', runIds: [runId as string] })
     if (done) onSessionsDone([{ type: 'run', id: runId as string }])
   })
   handle('orbit:sessions:folders', () => recentFolders(db, 'background'))
@@ -1328,7 +1337,7 @@ export function registerIpc(
     notifyTodos()
     if (result.started.length) {
       broadcast(board)
-      broadcast({ kind: 'sessions' })
+      broadcast({ kind: 'sessions', runIds: result.started.map(s => s.runId) })
     }
     return result
   })

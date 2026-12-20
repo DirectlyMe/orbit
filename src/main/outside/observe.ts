@@ -87,7 +87,7 @@ function turnTimes(turns: ProviderHistoryTurn[], activity: number | null): numbe
 function importedPairs(db: DatabaseSync, run: Run): string[][] {
   const pairs: string[][] = []
   let user: string | null = null
-  for (const e of listEventsForRun(db, run.id)) {
+  for (const e of listEventsForRun(db, run.id, { type: 'message' })) {
     if (e.type !== 'message') continue
     if (e.role === 'user') user = unwrapDelegation(e.text)
     else {
@@ -195,6 +195,7 @@ export function applyRecord(db: DatabaseSync, runId: string, history: ProviderHi
 }
 
 export interface ObserveDeps {
+  changes?: ScanChanges
   readHistory(provider: Provider, nativeRef: string): Promise<ProviderHistory | null>
   /**
    * Providers listed this scan: their filed rows carry the activity the listing just gave (a Claude transcript's
@@ -309,7 +310,10 @@ async function observeRuns(
     deps.read?.add(id)
     deps.readOnce?.delete(id)
     const applied = apply(run, history)
-    if (applied === true || (typeof applied === 'object' && applied.changed)) changed = true
+    if (applied === true || (typeof applied === 'object' && applied.changed)) {
+      changed = true
+      deps.changes?.runs.add(id)
+    }
     // A fresh history of a run Orbit observes: its completed turns since Tasks' mark are queued for the Tasks
     // session (a session Orbit drives queues its own turns as they end).
     const target = runTarget(run)
@@ -374,7 +378,7 @@ function continuedElsewhere(db: DatabaseSync, run: Run, history: ProviderHistory
   if (activity === null || activity <= lastEvent) return false
   if (otherHolder) return true
   const ours = { user: new Set<string>(), answers: new Set<string>() }
-  for (const e of listEventsForRun(db, run.id)) {
+  for (const e of listEventsForRun(db, run.id, { type: 'message' })) {
     if (e.type !== 'message') continue
     if (e.role === 'user') ours.user.add(e.text)
     else {
@@ -483,8 +487,11 @@ export async function observeTrackedSessions(db: DatabaseSync, deps: ObserveDeps
     const jobs = recordJobs(history, s.jobsText)
     const step = stepText(runningStep(history))
     deps.read?.add(s.id)
-    if (lastTurn !== s.lastTurn || activity !== s.recordActivityAt || awaitingUser !== s.awaitingUser || jobs !== s.jobsText || step !== s.stepText) changed = true
-    if (turnId && s.waitingTurnId && turnId !== s.waitingTurnId) changed = true
+    const moved = lastTurn !== s.lastTurn || activity !== s.recordActivityAt || awaitingUser !== s.awaitingUser || jobs !== s.jobsText || step !== s.stepText
+    if (moved || (turnId && s.waitingTurnId && turnId !== s.waitingTurnId)) {
+      changed = true
+      deps.changes?.tracked.add(s.id)
+    }
     setTrackedRecord(db, s.id, { lastTurn, recordActivityAt: activity, awaitingUser, jobsText: jobs, stepText: step, sig, waitingTurnId: turnId })
     // A fresh history: its completed turns since Tasks' mark are queued (sessions marked done included).
     queueFor(db, deps, s.id, sessionTarget(s), history)
@@ -494,8 +501,8 @@ export async function observeTrackedSessions(db: DatabaseSync, deps: ObserveDeps
 
 /** What a watcher scan's observe passes changed: any observed run, and any tracked session. */
 export interface ScanChanges {
-  runs: boolean
-  tracked: boolean
+  runs: Set<string>
+  tracked: Set<string>
 }
 
 /**
@@ -525,13 +532,14 @@ export async function refreshJobs(
       deps.log(s.runId ?? s.id, `[orbit] reading the background jobs of session ${s.id} failed: ${errorMessage(err)}`)
       return
     }
-    if (stopped() || text === s.jobsText || !setJobs(db, s.id, s.jobsText, text)) return
-    noteSessionChange(changes, s.runId)
+    if (stopped() || text === s.jobsText) return
+    const current = setJobs(db, s.id, s.jobsText, text)
+    if (current) noteSessionChange(changes, s.id, current.runId)
   })
 }
 
 /** Adds a session that changed to `changes`: a tracked one (no run), or a run. */
-export function noteSessionChange(changes: ScanChanges, runId: string | null): void {
-  if (runId === null) changes.tracked = true
-  else changes.runs = true
+export function noteSessionChange(changes: ScanChanges, id: string, runId: string | null): void {
+  if (runId === null) changes.tracked.add(id)
+  else changes.runs.add(runId)
 }

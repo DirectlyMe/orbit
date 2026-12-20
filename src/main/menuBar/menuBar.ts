@@ -195,7 +195,7 @@ export interface MenuBarTray {
 export interface MenuBarDeps {
   tray: MenuBarTray
   /** Reads what the menu shows now; it may throw (the database), which is logged and leaves the icon as it was. */
-  state(): MenuBarState
+  state(fresh: boolean): MenuBarState
   /** Hears each read that succeeded, after the icon shows it (the Needs you notices follow the column through it). */
   onRead?(state: MenuBarState): void
   /** The dots marking the menu's items by tone. */
@@ -214,7 +214,7 @@ export interface MenuBarDeps {
  * when it lists every unread one (the rest wait for the bell).
  */
 export class MenuBar {
-  private readonly settled = throttle(() => this.refresh(), SETTLE_MS)
+  private readonly settled = throttle(() => this.refresh(false), SETTLE_MS)
   private tick: ReturnType<typeof setInterval> | null = null
   private disposed = false
 
@@ -235,11 +235,11 @@ export class MenuBar {
   }
 
   /** Reads the board and the bell and updates the icon's dot and tooltip; what it read, or null when the read failed. */
-  refresh(): MenuBarState | null {
+  refresh(fresh = true): MenuBarState | null {
     if (this.disposed) return null
     let state: MenuBarState
     try {
-      state = this.deps.state()
+      state = this.deps.state(fresh)
     } catch (err) {
       this.deps.log(`[orbit] the menu bar could not read what waits on you: ${errorMessage(err)}`)
       return null

@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
+import { type DatabaseSync, StatementSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { macOSBlocks } from '../../../src/main/folderGrant'
 import { retireScratch } from '../../../src/main/sessionTools/scratch'
@@ -60,7 +60,7 @@ beforeEach(() => {
   adapters = { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }
   waits = TurnWaits.forSupervisor(db, () => sup)
   // As app.ts wires it: every run change checks the waits, and a turn's end ends its own.
-  sup = new RunSupervisor(db, adapters, () => waits.changed(), { onTurnEnded: (run) => waits.turnEnded(run) }, { heldChanged: () => waits.changed() })
+  sup = new RunSupervisor(db, adapters, (id) => waits.changed(id), { onTurnEnded: (run) => waits.turnEnded(run) }, { heldChanged: (id) => waits.changed(id) })
   const source = (provider: 'claude' | 'codex' | 'gemini') =>
     fakeSource(provider, {
       recordPath: async (ref) => (records.has(ref) ? `/records/${ref}` : null),
@@ -221,6 +221,25 @@ describe('a wait that reaches its caller\'s call limit', () => {
 })
 
 describe('wait_for_session', () => {
+  it('does no lookup for an unrelated change and resolves on the child', async () => {
+    const caller = await session()
+    const child = await session()
+    const result = waits.wait(caller.id, child.id, 0, 60_000)
+    expect(waits.size).toBe(1)
+    const get = vi.spyOn(StatementSync.prototype, 'get')
+    const all = vi.spyOn(StatementSync.prototype, 'all')
+    try {
+      waits.changed('other')
+      expect(get).not.toHaveBeenCalled()
+      expect(all).not.toHaveBeenCalled()
+    } finally {
+      get.mockRestore()
+      all.mockRestore()
+    }
+    finish(child, 'Ready')
+    expect(await result).toMatchObject({ kind: 'ended', reply: 'Ready' })
+  })
+
   it('two waits on one side session both get its reply', async () => {
     const parent = await session()
     await tools.start(parent.id, { prompt: 'x' })

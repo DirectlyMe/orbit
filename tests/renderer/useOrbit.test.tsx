@@ -42,6 +42,34 @@ describe('useOrbit refresh', () => {
     expect(result.current.error).toBe('Cannot open this file')
   })
 
+  it('reads each list once when a parent change notifies both lists', async () => {
+    const { bridge, fire } = setup()
+    const { result } = renderHook(() => useOrbit(bridge))
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    bridge.sessions.list = vi.fn().mockResolvedValue([])
+    bridge.outside.list = vi.fn().mockResolvedValue([])
+    await fire({ kind: 'outside', pairedWithSessions: true })
+    await fire({ kind: 'sessions' })
+    expect(bridge.outside.list).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(bridge.sessions.list).toHaveBeenCalledExactlyOnceWith(undefined)
+  })
+
+  it('patches a named outside row without fetching the runs', async () => {
+    const { bridge, fire } = setup()
+    const a = outsideRow({ id: 'a' })
+    const b = outsideRow({ id: 'b' })
+    const moved = { ...a, title: 'New title' }
+    bridge.outside.list = vi.fn().mockResolvedValueOnce([a, b]).mockResolvedValueOnce([moved])
+    bridge.sessions.list = vi.fn().mockResolvedValue([])
+    const { result } = renderHook(() => useOrbit(bridge))
+    await waitFor(() => expect(result.current.outside).toEqual([a, b]))
+    await fire({ kind: 'outside', outsideIds: ['a'] })
+    expect(bridge.outside.list).toHaveBeenLastCalledWith(['a'])
+    expect(bridge.sessions.list).toHaveBeenCalledTimes(1)
+    expect(result.current.outside).toContainEqual(moved)
+    expect(result.current.outside).toContain(b)
+  })
+
   it('patches only changed runs, keeps untouched objects, and restores database order on a tie', async () => {
     const { bridge, fire } = setup()
     const run = (id: string, ms: number) => outsideRow({ kind: 'run', id, lastActivityAt: new Date(ms).toISOString() })

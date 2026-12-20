@@ -423,7 +423,7 @@ describe('wireDot: failing and coming back', () => {
   it('the board is told when the dot becomes ready on its room and when it goes, so it re-reads its fold and jobs', async () => {
     const w = wire()
     await w.service.refresh()
-    expect(events).toEqual(expect.arrayContaining([{ kind: 'outside' }, { kind: 'sessions' }]))
+    expect(events).toEqual(expect.arrayContaining([{ kind: 'outside', pairedWithSessions: true }, { kind: 'sessions' }]))
     events = []
     // A change that leaves the board as it was (live, say) tells the dot's readers only.
     syncSays('live', true)
@@ -431,7 +431,7 @@ describe('wireDot: failing and coming back', () => {
     events = []
     setSetting(db, DOT_ENABLED_KEY, 'off')
     await w.service.refresh()
-    expect(events).toEqual([{ kind: 'dot' }, { kind: 'outside' }, { kind: 'sessions' }])
+    expect(events).toEqual([{ kind: 'dot' }, { kind: 'outside', pairedWithSessions: true }, { kind: 'sessions' }])
   })
 
   it('dispose has the adapter let go before the sync stops, so quitting closes no confirmation', async () => {
@@ -463,7 +463,7 @@ describe("wireDot: the dot's tasks and its Agents entry", () => {
     expect(w.board()!.jobs[0]).toMatchObject({ kind: 'agent', name: 'Task task-1', startedAt: message(1).createdAt })
     // The board's sessions and the Codex threads that fold under the dot are told.
     expect(events).toContainEqual({ kind: 'sessions' })
-    expect(events).toContainEqual({ kind: 'outside' })
+    expect(events).toContainEqual({ kind: 'outside', pairedWithSessions: true })
     const [agent] = await w.standing.read()
     expect(agent).toMatchObject({ key: `dot:${ROOM}`, source: 'dot', provider: 'dot', name: 'Pip', state: 'running', session: { type: 'run', id: run.id }, opens: true })
     expect(agent!.lastRun).toMatchObject({ result: 'running', at: message(1).createdAt })
