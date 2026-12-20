@@ -73,7 +73,7 @@ export function boardRowsByRef(db: DatabaseSync): Map<string, string> {
 }
 
 /** A small patch only needs its parents and the current dot room, with runs taking precedence as in boardRowsByRef. */
-function parentRows(db: DatabaseSync, keys: (string | null)[], dot?: DotBoard | null): Map<string, string> {
+export function parentRows(db: DatabaseSync, keys: (string | null)[], dot?: DotBoard | null): Map<string, string> {
   const rows = new Map<string, string>()
   if (dot) keys.push(sessionRefKey('dot', dot.roomId))
   for (const key of new Set(keys)) {
@@ -106,7 +106,7 @@ type HeldApproval = Pick<OutsideApproval, 'id' | 'cut' | 'expandable'>
  * read), open approvals, and the dot's tasks while the dot is connected.
  */
 export interface BoardRowOptions {
-  /** Omit desktop-only details when projecting mobile Home. */
+  /** Only the fields used by board placement, the menu, dot and phone. */
   placementOnly?: boolean
   /** Limit run rows to these ids, keeping the whole board's parent and task relationships. */
   runIds?: string[]
@@ -125,28 +125,24 @@ export interface BoardRowOptions {
 
 /**
  * Whether a session is the dot's own work (OutsideRow.dotTask): one its listing names as the dot's (`parentKey`
- * DOT_PARENT_REF), a thread whose id is one of the dot's tasks (`taskIds`), or one folded under a dot's row (`parentId`
- * among `dotRows`). The dot's own row is not one.
+ * DOT_PARENT_REF), a thread named by the dot or a row whose explicit parent is a dot room.
+ * The only implicit dot links are tasks and the marker, already covered here.
  */
 function dotOwnWork(
   provider: Provider,
   nativeRef: string | null,
   parentKey: string | null,
   parentId: string | null,
-  { dotRows, taskIds }: { dotRows: ReadonlySet<string>; taskIds: (ref: string) => boolean },
+  dot: DotBoard | null | undefined,
+  launch: ReadonlySet<string> | undefined,
 ): boolean {
   if (provider === 'dot') return false
-  return parentKey === DOT_PARENT_REF || (parentId !== null && dotRows.has(parentId)) || (nativeRef !== null && taskIds(nativeRef))
-}
-
-/** What dotOwnWork reads of one board read: the dot's rows, and the dot's task ids (this launch's and its current ones). */
-function dotWorkOf(rowByRef: Map<string, string>, dot: DotBoard | null | undefined, launch: ReadonlySet<string> | undefined) {
-  const dotRows = new Set([...rowByRef].flatMap(([key, id]) => (key.startsWith(sessionRefKey('dot', '')) ? [id] : [])))
-  return { dotRows, taskIds: (ref: string) => launch?.has(ref) === true || dot?.taskIds.has(ref) === true }
+  return parentKey === DOT_PARENT_REF || (parentId !== null && !!parentKey?.startsWith(sessionRefKey('dot', ''))) ||
+    (nativeRef !== null && (launch?.has(nativeRef) === true || dot?.taskIds.has(nativeRef) === true))
 }
 
 /** An outside session's recorded parent ref as a parent key: its provider's session, or the dot's marker as it is. */
-const parentKeyOf = (provider: Provider, parentRef: string): string => (parentRef === DOT_PARENT_REF ? DOT_PARENT_REF : sessionRefKey(provider, parentRef))
+export const parentKeyOf = (provider: Provider, parentRef: string): string => (parentRef === DOT_PARENT_REF ? DOT_PARENT_REF : sessionRefKey(provider, parentRef))
 
 /**
  * The row id of a session's parent while the parent is on the board, else null. `parentKey` is the parent's session key,
@@ -200,21 +196,20 @@ export function outsideRows(
   db: DatabaseSync,
   home: string,
   sources: SessionLinks[],
-  { rowByRef: sharedRefs, checks: sharedChecks, approvalFor, dot, dotTaskIds, outsideIds }: BoardRowOptions = {},
+  { rowByRef: sharedRefs, checks: sharedChecks, approvalFor, dot, dotTaskIds, outsideIds, placementOnly }: BoardRowOptions = {},
+  sessions = listExternalSessions(db, 'new', outsideIds),
 ): OutsideRow[] {
-  const sessions = listExternalSessions(db, 'new', outsideIds)
   if (!sessions.length) return []
-  const small = outsideIds && sessions.length <= 8
-  const checks = sharedChecks ?? openChecks(db, small ? sessions : undefined)
-  const rowByRef = sharedRefs ?? (small ? parentRows(db, sessions.map(s => s.parentRef && parentKeyOf(s.provider, s.parentRef)), dot) : boardRowsByRef(db))
+  const small = placementOnly || (outsideIds && sessions.length <= 8)
+  const checks = placementOnly ? null : sharedChecks ?? openChecks(db, small ? sessions : undefined)
+  const rowByRef = sharedRefs ?? (outsideIds ? parentRows(db, sessions.map(s => s.parentRef && parentKeyOf(s.provider, s.parentRef)), dot) : boardRowsByRef(db))
   const tickets = small ? null : ticketsBySession(db)
   const costs = small ? null : costsBySession(db)
   const git = small ? null : gitProgressByFolder(db)
   const work = small ? null : workFoldersByRef(db)
-  const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
   return sessions.map((s) => {
-    const at = work ? workFolderIn(work, s.provider, s.nativeRef, s.folder) : workFolderOf(db, s.provider, s.nativeRef, s.folder)
-    const { url, resume } = openWays(sources, s)
+    const at = placementOnly ? null : work ? workFolderIn(work, s.provider, s.nativeRef, s.folder) : workFolderOf(db, s.provider, s.nativeRef, s.folder)
+    const { url, resume } = placementOnly ? { url: null, resume: null } : openWays(sources, s)
     const parentKey = s.parentRef && parentKeyOf(s.provider, s.parentRef)
     const parentId = parentRowId(dot, rowByRef, s.provider, s.nativeRef, parentKey)
     return {
@@ -224,7 +219,7 @@ export function outsideRows(
       title: s.sessionTitle ?? s.title,
       sync: s.sessionSync,
       firstMessage: firstLine(s.firstMessage),
-      ...folderFields(s.folder, home, 'background', at),
+      ...(placementOnly ? { folder: null, extraFolders: [] } : folderFields(s.folder, home, 'background', at)),
       lastActivityAt: new Date(s.lastActivityAt).toISOString(),
       lastTurn: (s.lastTurn as OutsideRow['lastTurn']) ?? null,
       recordActivityAt: iso(s.recordActivityAt),
@@ -237,11 +232,11 @@ export function outsideRows(
       seenAt: iso(s.seenAt),
       markedDoneAt: iso(s.markedDoneAt),
       parentId,
-      ...(dotOwnWork(s.provider, s.nativeRef, parentKey, parentId, dotWork) ? { dotTask: true as const } : {}),
+      ...(dotOwnWork(s.provider, s.nativeRef, parentKey, parentId, dot, dotTaskIds) ? { dotTask: true as const } : {}),
       cardKey: sessionCardKey(s.provider, s.nativeRef),
-      ...ticketsField(tickets ? tickets.get(sessionRefKey(s.provider, s.nativeRef)) : ticketsForSession(db, s.provider, s.nativeRef)),
-      ...checksField(checks.get(sessionRefKey(s.provider, s.nativeRef))),
-      ...costField(rowCost(costs ?? costOfSession(db, s.provider, s.nativeRef), s.provider, s.nativeRef)),
+      ...(!placementOnly && ticketsField(tickets ? tickets.get(sessionRefKey(s.provider, s.nativeRef)) : ticketsForSession(db, s.provider, s.nativeRef))),
+      ...checksField(checks?.get(sessionRefKey(s.provider, s.nativeRef))),
+      ...(!placementOnly && costField(rowCost(costs ?? costOfSession(db, s.provider, s.nativeRef), s.provider, s.nativeRef))),
       ...gitField(at ? (git ? git.get(at) : gitProgressOf(db, at)) : undefined),
     }
   })
@@ -274,8 +269,7 @@ export function runRows(
   const checks = placementOnly ? null : sharedChecks ?? openChecks(db, smallBatch ? runs.map(r => r.run) : undefined)
   const needsParent = runs.some(({ run, parentRef }) => parentRef || (run.provider === 'codex' && run.nativeRef && dot?.taskIds.has(run.nativeRef)))
   const rowByRef = sharedRefs ?? (!needsParent ? new Map<string, string>()
-    : runIds && runs.length <= 8 ? parentRows(db, runs.map(r => r.parentRef), dot) : boardRowsByRef(db))
-  const dotWork = dotWorkOf(rowByRef, dot, dotTaskIds)
+    : runIds ? parentRows(db, runs.map(r => r.parentRef), dot) : boardRowsByRef(db))
   const shifts = placementOnly ? null : shiftLinks(db, Date.now(), runIds)
   return runs.map(({ run, instruction, doneAt, waitingReason, approvalId, parentRef, ...turn }) => {
     const at = placementOnly ? null : work ? workFolderIn(work, run.provider, run.nativeRef, run.folder) : workFolderOf(db, run.provider, run.nativeRef, run.folder)
@@ -317,7 +311,7 @@ export function runRows(
       seenAt: !run.hasOutput || run.outputSeenAt ? lastActivityAt : null,
       markedDoneAt: doneAt,
       parentId,
-      ...(dotOwnWork(run.provider, run.nativeRef, parentRef, parentId, dotWork) ? { dotTask: true as const } : {}),
+      ...(dotOwnWork(run.provider, run.nativeRef, parentRef, parentId, dot, dotTaskIds) ? { dotTask: true as const } : {}),
       cardKey: sessionCardKey(run.provider, run.nativeRef, run.id),
       ...(jobs?.length ? { jobs } : {}),
       ...(step ? { step } : {}),
@@ -354,7 +348,7 @@ export function boardRows(
 ): OutsideRow[] {
   if (only === 'runs') return runRows(db, home, sources, opts)
   if (only === 'outside') return outsideRows(db, home, sources, opts)
-  const options = { ...opts, rowByRef: opts.rowByRef ?? boardRowsByRef(db), checks: opts.checks ?? openChecks(db) }
+  const options = { ...opts, rowByRef: opts.rowByRef ?? boardRowsByRef(db), checks: opts.placementOnly ? undefined : opts.checks ?? openChecks(db) }
   return [...outsideRows(db, home, sources, options), ...runRows(db, home, sources, options)]
 }
 

@@ -40,7 +40,7 @@ export function rowChanges(db: DatabaseSync, broadcast: (event: ChangeEvent) => 
   }
 }
 
-/** The menu and dot share a snapshot. Collect ids until either reads, even when their timers fire in different orders. */
+/** Collect ids until the first display consumer reads, even when their timers fire in different orders. */
 export function boardReader(list: (only?: 'outside' | 'runs', ids?: string[]) => OutsideRow[]) {
   let rows: OutsideRow[] | undefined
   const runs = new Set<string>()

@@ -61,9 +61,9 @@ import { CodexRemoteControl } from './providers/codex/remoteControl'
 import { startCheckSweep } from './checkSweep'
 import { broadcast, forgetThreadUpdates, notifyTodos, onBroadcast, registerIpc, registerModelsIpc, registerNotificationsIpc, registerUpdateIpc, registerUsageIpc, visibilityOnSetting } from './ipc'
 import { Notifications, releaseNotesFile, releaseNotesLoader } from './notifications'
-import { boardReader, rowChanges } from './rowChanges'
+import { rowChanges } from './rowChanges'
 import type { SessionRef } from './store/scans'
-import { boardRows } from './outside/file'
+import { boardProjection } from './boardProjection'
 import { codexBinPath } from './providers/codex/binary'
 import { isExecutable } from './providers/common'
 import { claudeCloudStanding } from './standing/claudeCloud'
@@ -132,10 +132,9 @@ import { orbitKeeperLaunch } from './keeper/mode'
 import { dotRunOf, drivenActiveCount, drivenNow, keeperStateStore, lastUserTurn, listOpenPendingForRun, storedItemIds } from './store/runs'
 import { QuitGuard, quitChoiceAt, quitDialog, restartDialog } from './quitGuard'
 import { getSetting, setSetting } from './store/settings'
-import { boardLayout } from './store/board'
 import { DOT_COLORS, DOT_POINTS, dotBitmap } from './menuBar/dots'
 import { ATTENTION_ICON, type MenuBarIconImages, NEWS_ICON, PLAIN_ICON } from './menuBar/icons'
-import { MenuBar, type MenuBarActions, type MenuBarDeps, type MenuDots, needsYouItems } from './menuBar/menuBar'
+import { MenuBar, type MenuBarActions, type MenuBarDeps, type MenuDots, menuState } from './menuBar/menuBar'
 import { tellTitleChanges } from './store/sessionTitles'
 import { analyzedOnly, combineHooks, letRunsGo, markQuit, RunSupervisor } from './supervisor'
 import { throttle, throttleChanges } from './throttle'
@@ -761,7 +760,14 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     // while their socket listens.
     // Each run gets Chrome by its provider's setting (Settings > Providers) when Chrome is installed.
     {
-      onHeartbeat: includeHeartbeat,
+      onHeartbeat: (id) => {
+        includeHeartbeat(id)
+        // A heartbeat may be the only activity for minutes. Keep local readers current
+        // even when no other change flushes the renderer's silent ids.
+        const event = { kind: 'sessions' as const, runIds: [id] }
+        board.changed(event)
+        menuBar?.changed(event)
+      },
       heldChanged: (runId) => {
         quitGuard.turnEnded()
         turnWaits.changed(runId)
@@ -848,9 +854,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     const bin = codexBinPath()
     return isExecutable(bin) ? bin : null
   }
-  // The menu and dot need placement and titles. Clicks and the minute tick still request a fresh snapshot.
-  const board = boardReader((only, ids) => boardRows(db, sources, {
-    only, runIds: ids, outsideIds: ids, placementOnly: true,
+  const board = boardProjection(db, () => ({
     approvalFor: (provider, ref) => approvals?.forSession(provider, ref)[0], dot: dotParts.board(), dotTaskIds: dotParts.taskIds(),
   }))
   // The dot's service: refreshed at the start (below), on its setting and on Check again; it broadcasts its status.
@@ -1082,7 +1086,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // It reads the board once the launch is ready, after the window's first reads.
   if (!SMOKE) {
     const bar = openMenuBar({
-      state: (fresh) => ({ needsYou: needsYouItems(board.read(fresh), boardLayout(db), Date.now()), notifications: notifications.list() }),
+      state: menuState(board, () => notifications.list()),
       // Each read of the Needs you column tells the cards that entered it since the last.
       onRead: (state) => needsYouNotices.seen(state.needsYou),
       markRead: (shown) => notifications.markAllRead(shown),
@@ -1093,7 +1097,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     ready.then(
       () => {
         if (!quitGuard.quitting) {
-          mobile = mobileMenu({ db, supervisor, startingChoice: () => defaultAgentChoice(db, agents.current()), claude: claudeAdapter, home: homedir(), sources, folderChecks,
+          mobile = mobileMenu({ db, displayBoard: board, supervisor, startingChoice: () => defaultAgentChoice(db, agents.current()), claude: claudeAdapter, home: homedir(), sources, folderChecks,
             held: heldReplies, providerShown: providerShown(db, agents), ...replies,
             boardChanged: () => broadcast({ kind: 'board' }),
             work: { managed, todosChanged: notifyTodos },
