@@ -26,9 +26,10 @@ const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' }
  * runs (in a terminal, or an agent's shell) start no git through here and keep their own config. Not here: filter
  * drivers, named after the repository's own drivers (a read that must not run them reads with filtersOff, as
  * probeGitAt does), diff programs (NO_DIFF_DRIVERS, per command), and how a push reaches its remote (its ssh command,
- * credential helper and receive-pack), which a push needs from the person's config.
+ * credential helper and receive-pack), which a push needs from the person's config: Orbit pushes on its own only where
+ * the repository's own config names none of those (deleteRemoteBranch, in ./push).
  */
-const OWN_CALL_CONFIG: readonly string[] = [
+export const OWN_CALL_CONFIG: readonly string[] = [
   // status, ls-files, diff, add, commit and the rest ask the program core.fsmonitor names which files changed, on every
   // read (and a monitor daemon may start with the first).
   'core.fsmonitor=false',
@@ -39,6 +40,12 @@ const OWN_CALL_CONFIG: readonly string[] = [
   'commit.gpgSign=false',
   // log checks each commit's signature with that program when log.showSignature is set.
   'log.showSignature=false',
+  // push signs what it sends with that program (or gpg.ssh.program) when push.gpgSign is set.
+  'push.gpgSign=false',
+  // What a receive-pack Orbit starts in a repository on this Mac (deleteRemoteBranch) reads from that repository: the
+  // command listing its alternates' refs (none run; the shell runs an empty one), and an automatic gc after the push.
+  'core.alternateRefsCommand=',
+  'receive.autogc=false',
   // A remote URL of the ext transport (`ext::<command>`) is a command git runs to reach the remote; git refuses it unless
   // config allows it, which the repository's own config can.
   'protocol.ext.allow=never',

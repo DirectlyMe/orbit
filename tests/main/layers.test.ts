@@ -40,6 +40,12 @@ describe('layers', () => {
     expect(namesGit("import type { GitState } from '../../shared/git'")).toBe(false)
   })
 
+  it('only src/main/git/push.ts reaches a remote, so every network call Orbit makes on its own has its checks', () => {
+    const NETWORK = /(['"`])(?:push|fetch|pull|ls-remote|clone|remote-update)\1/
+    const reaching = sources(MAIN).filter((file) => NETWORK.test(readFileSync(file, 'utf8')))
+    expect(reaching.map((f) => relative(ROOT, f))).toEqual(['src/main/git/push.ts'])
+  })
+
   it('main never imports from the renderer: what both need lives in src/shared', () => {
     const offenders = sources(MAIN).filter((file) => /from ['"][^'"]*\/renderer\//.test(readFileSync(file, 'utf8')))
     expect(offenders.map((f) => relative(ROOT, f))).toEqual([])

@@ -381,7 +381,11 @@ export interface Worktree {
  */
 export type WorktreeCleanup =
   | { status: 'none' }
-  | { status: 'removed'; name: string; branch: string | null }
+  /**
+   * `remoteLeft`: why the branch's copy on its remote was left there though it is merged, in plain words; absent when it
+   * was deleted, or was never to be.
+   */
+  | { status: 'removed'; name: string; branch: string | null; remoteLeft?: string }
   | { status: 'kept'; name: string; branch: string | null; uncommitted: number; unsaved: number; running: number }
 
 /** A cleanup that kept the worktree because removing it would lose work. */
