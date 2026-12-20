@@ -160,7 +160,7 @@ const TOOLS = [
       'permissions. For a standalone deliverable (a site, document or analysis), use workspace="scratch" with optional inputs. ' +
       'Orbit makes a fresh working folder for any provider and returns copies of output/ with the reply. Use the returned paths for links. ' +
       'For project work keep the default workspace. When the user names a model, family or provider for it ("send this to Astra", "use Opus"), ' +
-      'pass that name as model (and the project they named as folder): the user’s own words in this conversation approve that model and project. ' +
+      'pass that name as model (and the project they named as folder): the user’s own words in their message approve that model and project. ' +
       `Autonomous starts on or from ${FENCED_PROVIDERS} stay within this session’s folder in Auto. Auto starts cannot move into the home folder ` +
       'or above it, or into a protected location (git, agent settings, CI). When a refusal gives the user a next step (start it ' +
       'from this session\'s + in Orbit), tell the user that step. Returns its orbit:// link, which opens it in Orbit.',

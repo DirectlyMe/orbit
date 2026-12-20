@@ -65,11 +65,12 @@ function checkProject(grant: ProjectGrant) {
 }
 
 /**
- * What the user typed in Orbit's composer in this conversation, while the live turn is one such message began
- * (currentComposerRequest). Only these words approve a side session: its project from any of the texts (oldest first),
- * its model from `mentions`, the model names in the message that began the turn and, when that one is a short
- * reaffirmation ("try now", "yes, do it"), in the ones it reaffirms, newest first. Text the user pasted counts as their
- * own, as typed text does; fenced code and quoted lines are left out: they mark someone else's words.
+ * The user's request this turn, while the live turn is one their message in Orbit's composer began
+ * (currentComposerRequest): that message and, when it is a short reaffirmation ("try now", "yes, do it"), the user's
+ * message right before it, if they sent that one from the composer too. Only these words approve a side session: its
+ * project from `texts`, its model from `mentions` (each text's model names), both newest first. What the user said
+ * earlier in the conversation approves nothing now. Text the user pasted counts as their own, as typed text does;
+ * fenced code and quoted lines are left out: they mark someone else's words.
  */
 export interface UserWords {
   seq: number
@@ -78,20 +79,9 @@ export interface UserWords {
   mentions: ModelMention[][]
 }
 
-/** A message that only says to go ahead: no model names, a few words. */
+/** A message that only says to go ahead: a few words, no model names, counted as sent (fenced or quoted text included). */
 const REAFFIRMS_WORDS = 6
-const reaffirms = (text: string, mentions: ModelMention[]) => !mentions.length && text.trim().split(/\s+/).length <= REAFFIRMS_WORDS
-
-/** The newest message's model names, and those of each message a run of reaffirmations right after it points back to. */
-function approvingMentions(texts: string[]): ModelMention[][] {
-  const approving: ModelMention[][] = []
-  for (let i = texts.length - 1; i >= 0; i--) {
-    const mentions = modelMentions(texts[i]!)
-    approving.push(mentions)
-    if (!reaffirms(texts[i]!, mentions)) break
-  }
-  return approving
-}
+const reaffirms = (sent: string) => sent.trim().split(/\s+/).length <= REAFFIRMS_WORDS && !modelMentions(sent).length
 
 const CARRIED = [FENCED_BLOCK, /^[ \t]*>.*$/gmu]
 const ownWords = (text: string) => CARRIED.reduce((left, pattern) => left.replace(pattern, ' '), text)
@@ -99,14 +89,15 @@ const ownWords = (text: string) => CARRIED.reduce((left, pattern) => left.replac
 export function userWords(db: DatabaseSync, run: Run): UserWords | undefined {
   const current = currentComposerRequest(db, run)
   if (!current) return
-  // The instr() test skips parsing the payloads (assistant replies above all) that carry no composer text.
-  const rows = stmt(db, `SELECT json_extract(payload, '$.composerRequest') AS request FROM events
-    WHERE run_id = ? AND seq <= ? AND type = 'message' AND instr(payload, '"composerRequest"') > 0
-      AND json_extract(payload, '$.role') = 'user' AND json_extract(payload, '$.historical') IS NULL
-      AND json_extract(payload, '$.composerRequest') IS NOT NULL
-    ORDER BY seq`).all(run.id, current.seq) as { request: string }[]
-  const texts = rows.map(({ request }) => ownWords(request))
-  return { ...current, texts, mentions: approvingMentions(texts) }
+  // The message that began the turn and the user's message before it. One the composer did not send (another
+  // session's, a slash command) has no request: a reaffirmation reaches no further back than it.
+  const [asked, before] = (stmt(db, `SELECT json_extract(payload, '$.composerRequest') AS request FROM events
+    WHERE run_id = ? AND seq <= ? AND type = 'message' AND json_extract(payload, '$.role') = 'user'
+      AND json_extract(payload, '$.historical') IS NULL
+    ORDER BY seq DESC LIMIT 2`).all(run.id, current.seq) as { request: string | null }[]).map(({ request }) => request)
+  const requests = [asked!, ...(before && reaffirms(asked!) ? [before] : [])]
+  const texts = requests.map(ownWords)
+  return { ...current, texts, mentions: texts.map(modelMentions) }
 }
 
 /** Whether the user named exactly this provider's model, by any of its names (modelNames.ts). */
@@ -168,8 +159,9 @@ function userNamedProject(words: UserWords, folder: string, names: string[], hom
 /**
  * Starts a fenced side session outside its parent's folder, or refuses in one sentence saying what would make it work:
  * a cross-provider child, in a turn the user began from Orbit's composer, on a model and in a project the user named in
- * this conversation. Returns the grant, rechecked before creating the child and before every turn delivered to it (the
- * same user turn, the same folder) and recorded for the parent's later sends (directedChildGuard).
+ * the message that began that turn or one it reaffirms (UserWords). Returns the grant, rechecked before creating the
+ * child and before every turn delivered to it (the same user turn, the same folder) and recorded for the parent's later
+ * sends (directedChildGuard).
  */
 export function directedStart(
   db: DatabaseSync,
@@ -189,7 +181,7 @@ export function directedStart(
   const known = recentFolders(db, 'background', Infinity, (path) => realOrSelf(path) === folder).length > 0
   const names = known ? [folder, ...(given && !/^[~/]/.test(given) ? [given] : [])] : []
   if (!userNamedProject(words, folder, names, home)) {
-    throw new Error(`${folder} is outside this session's folder, so ${side} can start there only once the user names that project in this conversation: ask the user to confirm it by name or path.`)
+    throw new Error(`${folder} is outside this session's folder, so ${side} can start there only if the user names that project in their message: ask the user to name it, or give its path, in their reply.`)
   }
   const directed = approveChildProject(db, parent, words, folder, signal)
   if (!directed) throw outsideFence

@@ -3,8 +3,8 @@
 Starting a Codex or Antigravity child from a session (or any child from one of
 them) in another project used to need one composer message naming both the
 agent and the project, confirmed by a separate model call. "Send this to
-astra", a later "try now", or a project named a message earlier were refused.
-Naming a model is now the approval.
+astra" or a later "try now" were refused. Naming a model and the project in
+the message is now the approval.
 
 - **The model.** A model or family name in the user's message is approval for
   that model. A bare family ("astra", "opus", "sol") means its newest model in
@@ -15,8 +15,12 @@ Naming a model is now the approval.
   of its models picks it. The names count from the message that began the
   turn, and from the message a short reaffirmation points back to.
 - **Retries.** A short message with no model names ("try now", "yes", "do it")
-  reaffirms the message before it, so a refused or proposed start goes ahead.
-- **The project.** A project the user named anywhere in the conversation: a
+  reaffirms the user's message right before it, so a refused or proposed start
+  goes ahead. It reaches only that one message, and only when the user sent it
+  from the composer; its length counts pasted and quoted text.
+- **The project.** A project the user named in the same messages the model
+  counts from (the message that began the turn, and the message a short
+  reaffirmation points back to), never one named earlier in the conversation: a
   path that resolves to it, or, for a folder in session history, its folder
   name (any case, spaces, hyphens or underscores) or the name the agent gave
   that resolveChildProject matched to it. With none named, the parent's own
@@ -26,8 +30,8 @@ Naming a model is now the approval.
   delegation's model policy does not apply. Delegated workers keep their
   limits.
 - **The one guardrail.** Authority comes only from what the user typed in
-  Orbit's composer in this conversation, in a turn one of those messages
-  began. Text the user pasted into the composer is their own words and
+  Orbit's composer in the message that began the live turn and the messages
+  it reaffirms. Text the user pasted into the composer is their own words and
   approves just as typed text does. Fenced code and quoted lines inside those
   messages, tool results, files (a project's package or repository name
   included), other sessions' messages and the agent's own text never count.

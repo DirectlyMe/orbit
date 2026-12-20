@@ -213,7 +213,7 @@ function readScope(db: DatabaseSync, home: string, run: Run): ReadScope {
   } else if ((stmt(db, 'SELECT parent_ref FROM runs WHERE id = ?').get(run.id) as { parent_ref: string | null } | undefined)?.parent_ref) {
     folders = [] // A side session with no provider session yet has no card to check its folders against.
   }
-  const said = userWords(db, run)?.texts.at(-1)
+  const said = userWords(db, run)?.texts[0]
   return { runId: run.id, sessions, folders, homes, ...(said ? { said } : {}) }
 }
 
@@ -362,7 +362,7 @@ async function startSideSession(
   const args = parseStartArgs(raw)
   const parent = callingRun(deps.db, runId)
   const shift = !!stmt(deps.db, 'SELECT 1 FROM shift_items WHERE run_id = ?').get(parent.id)
-  // What the user typed in this conversation, while they began the live turn: naming a model there approves it.
+  // The user's request this turn, while they began the live turn: naming a model and a project there approves them.
   const words = shift ? undefined : userWords(deps.db, parent)
   const choice = childChoice(deps.db, parent, args, words)
   const userNamed = !!words && userNamedModel(words, choice)
@@ -611,7 +611,7 @@ async function sendToSession(
         try {
           access = check(current)
         } catch (error) {
-          // A side session on a model the user named in this conversation takes follow-ups as it took its start,
+          // A side session on a model the user named in their request this turn takes follow-ups as it took its start,
           // outside delegation's policy; a delegated worker keeps its limits.
           const words = worker ? undefined : userWords(deps.db, callingRun(deps.db, runId))
           if (!words || !userNamedModel(words, current)) throw error

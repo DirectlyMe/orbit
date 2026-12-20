@@ -24,4 +24,4 @@ tool. Cancellation or expiry withdraws a pending proposal.
   own former worker under the ordinary side-session rules. Keep automatic
   worker budgets and folder fences. A cross-provider child in another project
   follows docs/cross-provider-handoffs.md: the user naming its model and
-  project anywhere in the conversation approves it.
+  project in the message that asks for it approves it.
