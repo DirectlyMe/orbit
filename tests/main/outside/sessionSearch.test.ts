@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dismissOutsideSession, fileOutsideSession, FIRST_LINE_READ, FIRST_MESSAGE_MAX, runRows, outsideRows } from '../../../src/main/outside/file'
 import { searchSessions } from '../../../src/main/outside/sessionSearch'
 import type { OutsideSession } from '../../../src/main/outside/sources/types'
@@ -56,6 +56,25 @@ const written = (fn: () => void): number => {
   fn()
   return count() - from
 }
+
+it('builds the full text index once on refill and resumes incremental updates', () => {
+  for (let i = 0; i < 100; i++) add({ nativeRef: 'sample-' + i, title: 'searchable' })
+  let incremental = 0
+  db.function('countWrite', () => ++incremental)
+  for (const name of ['session_search_fts_ins', 'session_search_fts_del']) {
+    const sql = db.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(name)!.sql as string
+    db.exec(`DROP TRIGGER ${name}; ${sql.replace('BEGIN', 'BEGIN SELECT countWrite();')}`)
+  }
+  const exec = vi.spyOn(db, 'exec')
+  ensureSessionIndex(db, '/new-home')
+  expect(exec.mock.calls.filter(([sql]) => sql.includes("'rebuild'"))).toHaveLength(1)
+  exec.mockRestore()
+  expect(matchSessions(db, [['searchable']], 10)).toHaveLength(100)
+  expect(incremental).toBe(0)
+  add({ nativeRef: 'extra', title: 'searchable' })
+  expect(incremental).toBe(1)
+  expect(matchSessions(db, [['searchable']], 10)).toHaveLength(101)
+})
 
 describe('searchSessions', () => {
   it("a run on OpenRouter's model carries its route, so its hit shows OpenRouter's mark as its card does", () => {

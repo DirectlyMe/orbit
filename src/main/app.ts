@@ -618,12 +618,12 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       const providers = (['claude', 'codex'] as const).filter(agents.installed)
       return (await watcher?.discoverForHours(new Set(providers))) ?? true
     },
-    // The whole record: a Codex last turn another process runs reads interrupted, and openElsewhere keeps it open. A
+    // A Codex last turn another process runs reads interrupted, and openElsewhere keeps it open. A
     // Codex session's background work is its sub-agent threads' turns, read from their own rollouts, listed by Codex's
     // app-server: when that listing fails the turns still count, and the session is read again (readAgain); with Codex
     // gone from this Mac there is nothing to list them by.
-    readHistory: async (provider, nativeRef, since) => {
-      const history = await supervisor.readHistory(provider, nativeRef)
+    readHistory: async (provider, nativeRef, since, through) => {
+      const history = await supervisor.readHistory(provider, nativeRef, undefined, through)
       if (!history || provider !== 'codex' || !agents.installed('codex')) return history
       try {
         let incomplete = false
@@ -694,7 +694,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // Each completed turn of Orbit's own runs is queued for the Tasks session, read from the run's record through
   // the supervisor (bounded like a restart check); reads happen only after the supervisor exists.
   const forYou = forYouRunHooks(db, {
-    readHistory: (provider, nativeRef) => supervisor.readHistory(provider, nativeRef),
+    readHistory: (provider, nativeRef, through) => supervisor.readHistory(provider, nativeRef, undefined, through),
     log: (message) => console.error(message),
   })
   // Sessions waiting on a side session's turn (wait on start_side_session and send_to_session, wait_for_session).
@@ -848,7 +848,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // read through the supervisor, bounded like a restart check. Building them starts nothing.
   const sources = [
     claudeSource({ signalsDir: claudeSignalsDir(), readHistory: (nativeRef) => supervisor.readHistory('claude', nativeRef), live: (ids) => live.refresh(ids) }),
-    codexSource({ codex, readHistory: (nativeRef) => supervisor.readHistory('codex', nativeRef) }),
+    codexSource({ codex, readHistory: (nativeRef, through) => supervisor.readHistory('codex', nativeRef, undefined, through) }),
     geminiSource({ readHistory: (nativeRef) => supervisor.readHistory('gemini', nativeRef) }),
     dotSource({ dataRoot: orbitHome(), readHistory: (nativeRef) => supervisor.readHistory('dot', nativeRef) }),
   ]

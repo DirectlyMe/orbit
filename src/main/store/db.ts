@@ -152,7 +152,7 @@ function addMissingColumns(db: DatabaseSync, table: string, columns: { column: s
   }
 }
 
-const hasTable = (db: DatabaseSync, name: string): boolean =>
+export const hasTable = (db: DatabaseSync, name: string): boolean =>
   db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined
 
 /** Drops each of the table's columns it still has. */
@@ -349,6 +349,7 @@ export function migrate(db: DatabaseSync): void {
   // Side sessions by their parent (the session tools walk a card's family), and tasks by their group and by the run
   // they were sent to: here, not in the schema, as these columns came by addMissingColumns above.
   db.exec('CREATE INDEX IF NOT EXISTS idx_runs_parent ON runs(parent_ref)')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_external_jobs ON external_sessions(provider) WHERE background_job_list IS NOT NULL')
   db.exec('CREATE INDEX IF NOT EXISTS idx_external_sessions_parent ON external_sessions(provider, parent_ref)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_todos_group ON todos(group_id)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_todos_run ON todos(run_id)')

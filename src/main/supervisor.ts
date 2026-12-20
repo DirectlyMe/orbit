@@ -1205,9 +1205,9 @@ export class RunSupervisor {
   /**
    * The provider's own record of a session, read only and bounded like a restart check. Sends nothing.
    */
-  readHistory(provider: Provider, nativeRef: string, signal?: AbortSignal): Promise<ProviderHistory | null> {
+  readHistory(provider: Provider, nativeRef: string, signal?: AbortSignal, through?: string | number): Promise<ProviderHistory | null> {
     const stop = signal ? AbortSignal.any([signal, this.recoveryStop.signal]) : this.recoveryStop.signal
-    return readHistoryCapped(this.adapters[provider], nativeRef, stop)
+    return readHistoryCapped(this.adapters[provider], nativeRef, stop, through)
   }
 
   /**

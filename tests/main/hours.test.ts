@@ -80,6 +80,19 @@ const turn = (
 /** What a record read gives the scan: its turns, and whether another process still runs its last turn. */
 type Record = { turns: ProviderHistoryTurn[]; openElsewhere?: boolean; background?: BackgroundSpan[]; readAgain?: true }
 
+it('reads Codex hours back to the latest closed turn and refreshes the open turn', async () => {
+  outside('codex', 'sample', at(1, 10))
+  const closed = { ...turn(at(1, 8), at(1, 9)), turnId: 'closed' }
+  const open = { ...turn(at(1, 9), null), turnId: 'open' }
+  const readHistory = vi.fn().mockResolvedValueOnce({ turns: [closed, open] })
+    .mockResolvedValueOnce({ turns: [closed, { ...turn(at(1, 9), at(1, 11)), turnId: 'open' }] })
+  await scanOutsideTurns({ db, readHistory, now: at(1, 10) })
+  touchOutside('sample', at(1, 11))
+  await scanOutsideTurns({ db, readHistory, now: at(1, 11) })
+  expect(readHistory).toHaveBeenLastCalledWith('codex', 'sample', at(1, 11) - HOURS_HORIZON_MS, 'closed')
+  expect(executionMs(db, at(1, 7), at(1, 12), at(1, 12))).toBe(3 * HOUR)
+})
+
 const ledger = () => db.prepare('SELECT provider, native_ref, started_at, ended_at FROM agent_turns ORDER BY native_ref, started_at').all()
 
 /**

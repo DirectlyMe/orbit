@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -699,9 +699,9 @@ describe('GitProgressPoller with real git', { timeout: 120_000 }, () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  const poller = (now: () => number) =>
+  const poller = (now: () => number, folders = [wt]) =>
     new GitProgressPoller(vi.fn(), {
-      folders: () => [{ folder: wt, activity: now() }],
+      folders: () => folders.map((folder) => ({ folder, activity: now() })),
       stored: (f) => storedGit(db, f),
       write: (f, r) => writeGitProgress(db, f, r),
       markGone: (f, merged) => markGitGone(db, f, merged),
@@ -709,6 +709,23 @@ describe('GitProgressPoller with real git', { timeout: 120_000 }, () => {
       prune: (listed) => pruneGitProgress(db, listed),
       now,
     })
+
+  it('starts one set of git reads per worktree across concurrent folders and batches', async () => {
+    const folders = Array.from({ length: 6 }, (_, i) => join(repo, 'folder-' + i))
+    for (const folder of folders) mkdirSync(folder)
+    const trace = join(root, 'git-trace')
+    vi.stubEnv('GIT_TRACE', trace)
+    try {
+      await poller(Date.now, folders).refreshNow()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    for (const folder of folders) expect(storedGit(db, folder)?.branch).toBe('main')
+    const commands = readFileSync(trace, 'utf8').split('\n').filter((line) => line.includes('built-in: git '))
+    const counts = ['rev-parse', 'config', 'status', 'for-each-ref'].map((command) =>
+      commands.filter((line) => line.includes('built-in: git ' + command + ' ')).length)
+    expect(counts).toEqual([1, 1, 1, 1])
+  })
 
   it('marks a worktree removed after a --no-ff merge gone and merged', async () => {
     let clock = 1_000_000

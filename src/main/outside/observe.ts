@@ -3,7 +3,7 @@ import { errorMessage } from '../../shared/errors'
 import { timedStep } from '../../shared/thread'
 import { isActive } from '../../shared/status'
 import type { BackgroundJob, Provider, Run, SessionStep } from '../../shared/types'
-import { queueTurnEndings, runTarget, sessionTarget, type QueueTarget } from '../foryou/queue'
+import { historyThrough, queueTurnEndings, runTarget, sessionTarget, type QueueTarget } from '../foryou/queue'
 import { unwrapDelegation } from '../providers/codex/delegation'
 import { withoutMemoryCitation } from '../providers/codex/memoryCitation'
 import { SUBAGENT_QUIET_MS } from '../providers/codex/subagents'
@@ -196,7 +196,7 @@ export function applyRecord(db: DatabaseSync, runId: string, history: ProviderHi
 
 export interface ObserveDeps {
   changes?: ScanChanges
-  readHistory(provider: Provider, nativeRef: string): Promise<ProviderHistory | null>
+  readHistory(provider: Provider, nativeRef: string, through?: string | number): Promise<ProviderHistory | null>
   /**
    * Providers listed this scan: their filed rows carry the activity the listing just gave (a Claude transcript's
    * mtime, a Codex thread's updatedAt), so a record whose listed activity has not moved since it was last read is
@@ -299,9 +299,12 @@ async function observeRuns(
     const known = recordSignature(db, id)
     const { skip, sig } = listedSkip(deps, run.provider, known?.listedActivity ?? null, known?.sig ?? null)
     if (skip && !deps.readOnce?.has(id) && !readAnyway(id) && !(await deps.recordMoved?.(run.provider, run.nativeRef))) return
+    const target = runTarget(run)!
     let history: ProviderHistory | null
     try {
-      history = await deps.readHistory(run.provider, run.nativeRef)
+      const observed = run.provider === 'codex' ? observedRecord(db, id) : null
+      const boundary = observed ? observed.importedThrough : run.lastEventAt ? Date.parse(run.lastEventAt) : 0
+      history = await deps.readHistory(run.provider, run.nativeRef, historyThrough(db, target, boundary))
     } catch (err) {
       deps.log(id, `[orbit] reading the record of ${what} ${id} failed: ${errorMessage(err)}`)
       return
@@ -316,8 +319,7 @@ async function observeRuns(
     }
     // A fresh history of a run Orbit observes: its completed turns since Tasks' mark are queued for the Tasks
     // session (a session Orbit drives queues its own turns as they end).
-    const target = runTarget(run)
-    if (history && target && observedRecord(db, id)) queueFor(db, deps, id, target, history)
+    if (history && observedRecord(db, id)) queueFor(db, deps, id, target, history)
     setRecordSignature(db, id, typeof applied === 'object' ? null : sig)
   })
   return changed
@@ -468,9 +470,10 @@ export async function observeTrackedSessions(db: DatabaseSync, deps: ObserveDeps
     if (deps.providers && !deps.providers.has(s.provider)) return
     const { skip, sig } = listedSkip(deps, s.provider, s.listedActivity, s.sig)
     if (skip && !(await deps.recordMoved?.(s.provider, s.nativeRef))) return
+    const target = sessionTarget(s)
     let history: ProviderHistory | null
     try {
-      history = await deps.readHistory(s.provider, s.nativeRef)
+      history = await deps.readHistory(s.provider, s.nativeRef, historyThrough(db, target))
     } catch (err) {
       deps.log(s.id, `[orbit] reading the record of outside session ${s.id} failed: ${errorMessage(err)}`)
       // A record that cannot be read (one too large to read in time) waits for new activity, not the next scan.
@@ -494,7 +497,7 @@ export async function observeTrackedSessions(db: DatabaseSync, deps: ObserveDeps
     }
     setTrackedRecord(db, s.id, { lastTurn, recordActivityAt: activity, awaitingUser, jobsText: jobs, stepText: step, sig, waitingTurnId: turnId })
     // A fresh history: its completed turns since Tasks' mark are queued (sessions marked done included).
-    queueFor(db, deps, s.id, sessionTarget(s), history)
+    queueFor(db, deps, s.id, target, history)
   })
   return changed
 }

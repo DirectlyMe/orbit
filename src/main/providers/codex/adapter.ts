@@ -1139,14 +1139,14 @@ export class CodexAdapter implements ProviderAdapter {
    * thread. Each call has its own deadline (so its pending entry is dropped); the recovery cap (readHistoryCapped)
    * bounds the whole read once connected (connected).
    */
-  async readHistory(nativeRef: string, signal?: AbortSignal): Promise<ProviderHistory | null> {
+  async readHistory(nativeRef: string, signal?: AbortSignal, through?: string | number): Promise<ProviderHistory | null> {
     const params: ThreadReadParams = { threadId: nativeRef, includeTurns: false }
     try {
       signal?.throwIfAborted()
       const rpc = await unlessAborted(this.connect(), signal)
       const ms = this.opts.historyTimeoutMs ?? HISTORY_READ_TIMEOUT_MS
       const res = (await this.request(rpc, 'thread/read', params, ms, signal)) as ThreadReadResponse
-      const thread = { ...res.thread, turns: await this.threadTurns(rpc, nativeRef, ms, signal) }
+      const thread = { ...res.thread, turns: await this.threadTurns(rpc, nativeRef, ms, signal, through) }
       const turns = thread.turns.map(historyTurn)
       // A thread another process runs (the Codex app, a terminal) is not loaded here, so its unfinished turn reads as
       // interrupted; its rollout says whether that turn really ended, and its latest step as the thread view shows it.
@@ -1177,20 +1177,28 @@ export class CodexAdapter implements ProviderAdapter {
    * turn alone can too. The turns are listed again after the items; when a turn started or ended meanwhile, the read
    * is done again (up to SNAPSHOT_ATTEMPTS times), so a turn's status always matches its items.
    */
-  private async threadTurns(rpc: JsonRpcClient, threadId: string, ms: number, signal?: AbortSignal): Promise<Turn[]> {
+  private async threadTurns(rpc: JsonRpcClient, threadId: string, ms: number, signal?: AbortSignal, through?: string | number): Promise<Turn[]> {
+    // Keep the marked turn for the consumer's own comparison. With a time mark, include
+    // the entire boundary second. A missing id falls back to a complete read.
+    const recent = through !== undefined
+    const sortDirection = recent ? 'desc' : 'asc'
     const listTurns = () =>
       allPages('thread/turns/list', (cursor) => {
-        const params: ThreadTurnsListParams = { threadId, cursor, limit: TURNS_PAGE, sortDirection: 'asc', itemsView: 'notLoaded' }
+        const params: ThreadTurnsListParams = { threadId, cursor, limit: recent ? 25 : TURNS_PAGE, sortDirection, itemsView: 'notLoaded' }
         return this.request(rpc, 'thread/turns/list', params, ms, signal) as Promise<ThreadTurnsListResponse>
-      }, signal)
+      }, signal, (t) => typeof through === 'number' ? t.completedAt !== null && t.completedAt * 1000 < through : t.id === through)
     for (let attempt = 1; ; attempt++) {
       const turns = await listTurns()
+      const items = new Map<string, ThreadItem[]>(turns.map((t) => [t.id, []]))
       const entries = await allPages('thread/items/list', (cursor) => {
-        const params: ThreadItemsListParams = { threadId, cursor, limit: ITEMS_PAGE, sortDirection: 'asc' }
+        const params: ThreadItemsListParams = { threadId, cursor, limit: ITEMS_PAGE, sortDirection }
         return this.request(rpc, 'thread/items/list', params, ms, signal) as Promise<ThreadItemsListResponse>
-      }, signal)
+      }, signal, recent ? (entry) => !items.has(entry.turnId) : undefined)
       if (sameTurns(turns, await listTurns())) {
-        const items = new Map<string, ThreadItem[]>(turns.map((t) => [t.id, []]))
+        if (recent) {
+          turns.reverse()
+          entries.reverse()
+        }
         for (const { turnId, item, startedAtMs, completedAtMs } of entries) {
           items.get(turnId)?.push({ ...item, startedAtMs: item.startedAtMs ?? startedAtMs, completedAtMs: item.completedAtMs ?? completedAtMs })
         }

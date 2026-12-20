@@ -1,5 +1,5 @@
 import { watch as fsWatch } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { errorMessage } from '../../shared/errors'
@@ -55,10 +55,10 @@ export const STORE_BATCH = 50
  * Watches a folder tree and calls back on any change, and with the error a watch that fails once started reports (EMFILE,
  * say); read only. One that cannot start throws.
  */
-export type FolderWatch = (dir: string, onChange: () => void, onError: (err: Error) => void) => { close(): void }
+export type FolderWatch = (dir: string, onChange: (file?: string) => void, onError: (err: Error) => void) => { close(): void }
 
 /** fs.watch over the whole tree (FSEvents on macOS); never keeps the process alive. */
-const watchTree: FolderWatch = (dir, onChange, onError) => fsWatch(dir, { recursive: true, persistent: false }, () => onChange()).on('error', onError)
+const watchTree: FolderWatch = (dir, onChange, onError) => fsWatch(dir, { recursive: true, persistent: false }, (_, file) => onChange(file ?? undefined)).on('error', onError)
 
 /** Watches one file and calls back on any change to it, and with the error a watch that fails once started reports; read only. */
 export type FileWatch = (file: string, onChange: () => void, onError: (err: Error) => void) => { close(): void }
@@ -203,6 +203,9 @@ export class SessionWatcher {
   private timer: NodeJS.Timeout | null = null
   /** Providers whose folders changed while a scan was in flight: scanned again once it ends. */
   private queued = new Set<Provider>()
+  private pendingFiles = new Set<string>()
+  private queuedFiles: Set<string> | undefined
+  private partial = false
   private watches: { close(): void }[] = []
   private debounce = new Map<Provider, NodeJS.Timeout>()
   private codexRevisions = new Map<string, CodexRevision>()
@@ -253,6 +256,7 @@ export class SessionWatcher {
     this.watches = []
     for (const t of this.debounce.values()) (this.deps.clearTimeout ?? clearTimeout)(t)
     this.debounce.clear()
+    this.pendingFiles.clear()
   }
 
   /**
@@ -273,7 +277,7 @@ export class SessionWatcher {
       for (const { path, start } of targets) {
         const failed = (err: unknown) => this.log(`[orbit] watching ${path} failed; ${provider} sessions update each minute: ${errorMessage(err)}`)
         try {
-          this.watches.push(start(path, () => this.changed(provider), failed))
+          this.watches.push(start(path, (file?: string) => this.changed(provider, file ? join(path, file) : ''), failed))
         } catch (err) {
           failed(err)
         }
@@ -281,17 +285,31 @@ export class SessionWatcher {
     }
   }
 
-  private changed(provider: Provider): void {
+  private changed(provider: Provider, path: string): void {
+    // An unnamed event requires a full scan, even in a burst with named writes.
+    if (provider === 'claude') this.pendingFiles.add(path)
     const set = this.deps.setTimeout ?? setTimeout
     const clear = this.deps.clearTimeout ?? clearTimeout
     const pending = this.debounce.get(provider)
     if (pending) clear(pending)
     const timer = set(() => {
       this.debounce.delete(provider)
+      const files = provider === 'claude' && !this.pendingFiles.has('') && this.listedOnce.has(provider) ? this.pendingFiles : undefined
+      if (provider === 'claude') this.pendingFiles = new Set()
       if (this.disposed || !(this.deps.shown?.() ?? true)) return
-      // A write landing while a scan runs may be missed by it: scan that provider again once it ends.
-      if (this.inFlight) this.queued.add(provider)
-      else void this.scan(new Set([provider]))
+      if (!this.inFlight) {
+        const providers = new Set([provider])
+        if (files) void this.startScan(providers, files)
+        else void this.scan(providers)
+        return
+      }
+      // Writes during a scan belong to the next pass. A queued full scan always wins.
+      if (provider === 'claude') {
+        if (!this.queued.has(provider)) this.queuedFiles = files
+        else if (!files) this.queuedFiles = undefined
+        else for (const file of files) this.queuedFiles?.add(file)
+      }
+      this.queued.add(provider)
     }, WATCH_DEBOUNCE_MS)
     timer.unref?.()
     this.debounce.set(provider, timer)
@@ -311,11 +329,23 @@ export class SessionWatcher {
    */
   scan(providers: ReadonlySet<Provider> = this.allProviders): Promise<number> {
     if (this.inFlight) {
-      for (const p of providers) if (!this.inFlightProviders.has(p)) this.queued.add(p)
+      for (const p of providers) {
+        if (!this.inFlightProviders.has(p) || (this.partial && p === 'claude')) this.queueFull(p)
+      }
       return this.inFlight
     }
+    return this.startScan(providers)
+  }
+
+  private queueFull(provider: Provider) {
+    if (provider === 'claude') this.queuedFiles = undefined
+    this.queued.add(provider)
+  }
+
+  private startScan(providers: ReadonlySet<Provider>, files?: ReadonlySet<string>): Promise<number> {
     this.inFlightProviders = providers
-    this.inFlight = this.runScan(providers)
+    this.partial = !!files
+    this.inFlight = this.runScan(providers, files)
       .catch((err: unknown) => {
         const why = `[orbit] scanning outside sessions failed: ${errorMessage(err)}`
         for (const provider of providers) this.lastError.set(provider, why)
@@ -325,8 +355,10 @@ export class SessionWatcher {
       .finally(() => {
         this.inFlight = null
         const again = this.queued
+        const files = this.queuedFiles
         this.queued = new Set()
-        if (again.size > 0 && !this.disposed) void this.scan(again)
+        this.queuedFiles = undefined
+        if (again.size > 0 && !this.disposed) void this.startScan(again, files)
       })
     return this.inFlight
   }
@@ -335,7 +367,7 @@ export class SessionWatcher {
    * pass starts its queued successor before its promise settles, so concurrent clicks join that successor. */
   async refreshAll(): Promise<void> {
     if (this.inFlight) {
-      for (const provider of this.allProviders) this.queued.add(provider)
+      for (const provider of this.allProviders) this.queueFull(provider)
       await this.inFlight
     }
     if (this.disposed) return
@@ -354,7 +386,7 @@ export class SessionWatcher {
     } else {
       if (this.inFlight && sources.some((p) => !this.inFlightProviders.has(p))) {
         // Queue the full set so narrower file watches cannot leave a source out.
-        for (const provider of providers) this.queued.add(provider)
+        for (const provider of providers) this.queueFull(provider)
         await this.inFlight
       }
       if (this.disposed) return false
@@ -397,7 +429,7 @@ export class SessionWatcher {
   }
 
   /** Lists and observes only `providers`; the watched-folder path scans just the provider whose records changed. */
-  private async runScan(providers: ReadonlySet<Provider>): Promise<number> {
+  private async runScan(providers: ReadonlySet<Provider>, files?: ReadonlySet<string>): Promise<number> {
     if (this.disposed) return 0
     // A row stored before an Orbit run took its session (the run's id arrived after a scan) is Orbit's own.
     let removed = Number(
@@ -409,7 +441,7 @@ export class SessionWatcher {
     const sources = this.deps.sources.filter((source) => providers.has(source.provider))
     // Every source's reads (app state, archived check, listing) run at once; the store is written only once all are in,
     // in a fixed order: app states, then archived removals, then each source's listing in source order.
-    const reads = await Promise.all(sources.map((source) => this.readSource(source)))
+    const reads = await Promise.all(sources.map((source) => this.readSource(source, source.provider === 'claude' ? files : undefined)))
     // Each source's app state moves the board too (focused, waiting on Chad); its listing read titles and flags from it.
     const updated: SessionRef[] = []
     for (const { source, appState } of reads) {
@@ -477,7 +509,8 @@ export class SessionWatcher {
           }
         })
       }
-      if (failed) continue
+      // Only a complete listing can advance the cursor past a missed file event.
+      if (failed || (provider === 'claude' && files)) continue
       // The newest activity listed, excluded sessions included, capped by the source's own rule at the listing's
       // start; never backwards.
       const newest = Math.min(
@@ -531,7 +564,7 @@ export class SessionWatcher {
    * first) its archived check says are archived now (archiving need not bump a session's activity), and its listing
    * since its cursor. A failed app state or archived check is logged and reads as none; a failed listing is returned.
    */
-  private async readSource(source: SessionSource): Promise<SourceRead> {
+  private async readSource(source: SessionSource, changed?: ReadonlySet<string>): Promise<SourceRead> {
     const stored = Number(getSetting(this.db, cursorKey(source.provider, source.listingVersion)))
     const cursor = Number.isFinite(stored) && stored > 0 ? stored : null
     const refs = source.archived
@@ -541,7 +574,7 @@ export class SessionWatcher {
           ) as { native_ref: string }[]
         ).map((r) => r.native_ref)
       : []
-    const appState = await this.readAppState(source)
+    const appState = await this.readAppState(source, changed)
     const appTitles = await this.readAppTitles(source)
     const archived = await this.readArchived(source, refs, appState)
     // When this listing starts: a write landing while it runs may be missed by it (its file was stat'd before),
@@ -549,7 +582,7 @@ export class SessionWatcher {
     const listStart = this.now()
     const since = cursor ?? listStart - FIRST_SCAN_WINDOW_MS
     try {
-      return { source, appState, appTitles, archived, cursor, listStart, listing: { sessions: await source.list(since, { appState }) } }
+      return { source, appState, appTitles, archived, cursor, listStart, listing: { sessions: await source.list(since, { appState, ...(changed && { changed }) }) } }
     } catch (error) {
       return { source, appState, appTitles, archived, cursor, listStart, listing: { error } }
     }
@@ -591,9 +624,9 @@ export class SessionWatcher {
     const deps = {
       changes,
       // Only the scanned sources' providers are observed, so each record is read through its own source.
-      readHistory: async (provider: Provider, nativeRef: string) => {
+      readHistory: async (provider: Provider, nativeRef: string, through?: string | number) => {
         const observed = await revisionOf(provider, nativeRef)
-        const history = await readers.get(provider)!.readHistory(nativeRef)
+        const history = await readers.get(provider)!.readHistory(nativeRef, through)
         const marker = observed?.marker
         // The app-server can lag a newly appended completion. Leave the old revision in place until it catches up.
         if (history && observed && (!marker?.turnId || history.turns.at(-1)?.turnId === marker.turnId) &&
@@ -664,10 +697,10 @@ export class SessionWatcher {
   }
 
   /** The source's app state for this scan; undefined when it has none or it is unreadable (logged). */
-  private async readAppState(source: SessionSource): Promise<Map<string, AppState> | undefined> {
+  private async readAppState(source: SessionSource, changed?: ReadonlySet<string>): Promise<Map<string, AppState> | undefined> {
     if (!source.appState) return undefined
     try {
-      return await source.appState()
+      return await source.appState(changed)
     } catch (err) {
       this.log(`[orbit] reading ${source.provider} app state failed: ${errorMessage(err)}`)
       return undefined

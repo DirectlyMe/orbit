@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { observeFixture } from '../../folderWatchFixture'
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -28,6 +29,11 @@ import { scansOf, setScan } from '../../../src/main/store/scans'
 import { ticketsForSession } from '../../../src/main/store/tickets'
 import { waitUntil } from '../../processes'
 import { http, listBody, trigger, TRIGGER_ID, triggerCall, triggerResult } from '../tickets/routineFixtures'
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, stat: vi.fn(fs.stat) }
+})
 
 const NOW = Date.parse('2026-11-26T12:00:00Z')
 const FOLDER = '/Users/placeholder/fixture/outside'
@@ -843,6 +849,61 @@ describe('scheduled task runs on the Board', () => {
   const FINISHED = '5c000000-0000-4000-8000-000000000002'
   const stored = () => listExternalSessions(db).map((s) => s.nativeRef)
   const needsYou = (ref: string) => outsideRows(db, '/Users/placeholder', [source()]).find((r) => r.cardKey.endsWith(ref))?.needsYou
+
+  it('stats only the changed transcript and reconciles missed events on a full scan', async () => {
+    const watches = new Map<string, (file?: string) => void>()
+    let flush!: () => void
+    let done!: () => void
+    const flushScan = () => new Promise<void>((resolve) => {
+      done = resolve
+      flush()
+    })
+    const signalsDir = join(root, 'signals')
+    mkdirSync(signalsDir)
+    env = { CLAUDE_PROJECTS_DIR: projects + '/', CLAUDE_DESKTOP_SESSIONS_DIR: desktop + '/' }
+    const watched = claudeSource({ env, signalsDir, readHistory: async () => null, live: async () => null })
+    const w = new SessionWatcher(db, {
+      sources: [watched], housekeeper: () => null, onChange: () => {}, now: () => NOW, onScanned: () => { if (done) setImmediate(done) },
+      watch: (dir, changed) => {
+        watches.set(dir, changed)
+        return { close() {} }
+      },
+      setTimeout: (fn) => {
+        flush = fn
+        return {} as NodeJS.Timeout
+      },
+    })
+    for (let i = 0; i < 100; i++) {
+      const ref = '5c000000-0000-4000-8000-' + String(i).padStart(12, '0')
+      transcript(ref, NOW - 10000)
+      run(ref, 'local_' + i)
+      if (i >= 90) writeFileSync(join(signalsDir, ref + '.json'), JSON.stringify({
+        session_id: ref, transcript_path: join(projects, '-tmp-orbit-fixture-outside', ref + '.jsonl'), at: Date.now(),
+      }))
+    }
+    w.watchFolders()
+    await w.scan()
+    expect(stored()).toHaveLength(10)
+    const key = cursorKey('claude', watched.listingVersion)
+    const before = getSetting(db, key)
+    const file = join('-tmp-orbit-fixture-outside', WAITING + '.jsonl')
+    transcript(FINISHED, NOW - 5000)
+    transcript(WAITING, NOW - 2000)
+    vi.mocked(stat).mockClear()
+    watches.get(projects + '/')!(file)
+    await flushScan()
+    const paths = vi.mocked(stat).mock.calls.map(([path]) => String(path)).filter((p) => p.startsWith(projects) || p.startsWith(desktop))
+    expect(paths).toEqual([join(projects, file)])
+    expect(getSetting(db, key)).toBe(before)
+    run(WAITING, 'local_1', { waiting: true })
+    watches.get(desktop + '/')!('acct/org/local_1.json')
+    await flushScan()
+    expect(stored()).toContain(WAITING)
+    expect(stored()).toHaveLength(11)
+    await w.scan()
+    expect(Number(getSetting(db, key))).toBe(NOW - 2000)
+    w.dispose()
+  })
 
   it('a waiting run is stored and needs Chad, a finished one is not stored, and the waiting one leaves once he replies', async () => {
     run(WAITING, 'local_waiting', { waiting: true })

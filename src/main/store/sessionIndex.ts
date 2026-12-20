@@ -28,10 +28,15 @@ export function ensureSessionIndex(db: DatabaseSync, home: string): void {
   transaction(db, () => {
     // Before the refill: the rows read it.
     setSetting(db, HOME_KEY, home)
+    // Suspend the two incremental writes for this transaction. A rollback restores the triggers too.
+    const triggers = stmt(db, `SELECT name, sql FROM sqlite_master WHERE type = 'trigger'
+      AND name IN ('session_search_fts_ins', 'session_search_fts_del')`).all() as { name: string; sql: string }[]
+    for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`)
     db.exec('DELETE FROM session_search_index')
     db.exec('INSERT INTO session_search_index (kind, ref_id, text) SELECT * FROM session_search_rows')
     // The text index is rebuilt whole from the rows, so it matches them even if it had drifted.
     db.exec("INSERT INTO session_search_fts (session_search_fts) VALUES ('rebuild')")
+    for (const { sql } of triggers) db.exec(sql)
     setSetting(db, FILLED_FROM_KEY, sql)
   })
 }
