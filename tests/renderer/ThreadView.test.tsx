@@ -139,6 +139,47 @@ const show = (t: SessionThread, ref: SessionRef = t.ref) => {
   return { ...f, onShow, view }
 }
 
+it('reviews the right side session from its parent and keeps unrelated drafts out of the composer', async () => {
+  const f = fakeBridge(thread())
+  const result = deferred()
+  const answer = vi.fn(() => result.promise).mockRejectedValueOnce(new Error('Stop in progress'))
+  const plan = (name: string) => ({ id: name, revision: 1, definition: { schemaVersion: 2, name, instructions: 'Check releases.' } })
+  const conversation = vi.fn(async (id: string) => ({
+    drafts: id === 'r1' ? [] : [plan('Unrelated draft')],
+    request: { id: 'proposal-' + id, action: 'archive', draft: plan('Plan ' + id), config: null, timeZone: 'UTC' },
+  }))
+  Object.assign(f.bridge, { portable: { managed: { answer, conversation } } })
+  const sides = [{ id: 'one', title: 'Docs' }, { id: 'two', title: 'Release notes' }]
+  const view = (sideReviews: typeof sides) =>
+    <ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} sideReviews={sideReviews} />
+  const { rerender } = render(view([]))
+  await screen.findByText('Plan r1')
+  rerender(view(sides))
+  await screen.findByText(/Side session · Release notes/)
+  expect(conversation).toHaveBeenCalledWith('two', true)
+  expect(screen.queryByText('Unrelated draft')).toBeNull()
+  const side = within(screen.getByRole('region', { name: 'Side session requests' }))
+  const review = side.getAllByRole('button', { name: 'Review request' })[1]
+  review.focus()
+  fireEvent.click(review)
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText('Plan two')).toBeVisible()
+  expect(answer).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Archive agent' }))
+  expect(await dialog.findByText('Stop in progress')).toBeVisible()
+  expect(screen.queryByText(/Plan two · Stop in progress/)).toBeNull()
+  expect(answer).toHaveBeenCalledExactlyOnceWith('two', 'proposal-two', true)
+  fireEvent.click(dialog.getByRole('button', { name: 'Archive agent' }))
+  expect(answer).toHaveBeenNthCalledWith(2, 'two', 'proposal-two', true)
+  rerender(view(sides.slice(0, 1)))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByText('Plan one')).toBeVisible()
+  expect(screen.getByText('Plan r1')).toBeVisible()
+  await act(async () => result.reject(new Error('Revision changed')))
+  expect(await screen.findByText(/Plan two · Revision changed/)).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('region', { name: 'Session transcript' })).toHaveFocus())
+})
+
 const approval = (id: string, command: string): PendingRequest =>
   ({
     id,

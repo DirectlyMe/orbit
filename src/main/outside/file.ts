@@ -17,6 +17,7 @@ import { modelRoute } from '../../shared/models'
 import type { ModelRoute } from '../../shared/openrouter'
 import type { BackgroundJob, CheckRef, NeedsYouReason, OutsideRow, Provider, Run, RunOutside, SessionStep } from '../../shared/types'
 import { parseJsonObject } from '../jsonl'
+import { hasManagedReview } from '../managedRequests'
 import type { ProviderHistory } from '../providers/types'
 import { dropCard } from '../store/board'
 import { costsBySession, rowCost, runCost } from '../store/costs'
@@ -259,6 +260,7 @@ export function runRows(
     const at = placementOnly ? null : work ? workFolderIn(work, run.provider, run.nativeRef, run.folder) : workFolderOf(db, run.provider, run.nativeRef, run.folder)
     const linked = !placementOnly && run.nativeRef ? (tickets ? tickets.get(sessionRefKey(run.provider, run.nativeRef)) : ticketsForSession(db, run.provider, run.nativeRef)) : undefined
     const parentId = parentRowId(dot, rowByRef, run.provider, run.nativeRef, parentRef)
+    const managedReview = hasManagedReview(db, run.id)
     const step = runStep(run, turn)
     const firstMessage = firstLine(instruction)
     const { url, resume } = placementOnly ? { url: null, resume: null } : runOpenWays(sources, run)
@@ -288,7 +290,8 @@ export function runRows(
       processRunning: isObserved(run) ? run.outside.processRunning : isActive(run.status),
       opensIn: url ? run.provider : null,
       resumeCommand: resume,
-      ...waitingFields(run.nativeRef ? approvalFor?.(run.provider, run.nativeRef) : undefined, waitingReason),
+      ...waitingFields(run.nativeRef ? approvalFor?.(run.provider, run.nativeRef) : undefined, managedReview ? 'approval' : waitingReason),
+      ...(managedReview ? { managedReview: true as const } : {}),
       ...(approvalId ? { approval: { source: 'pending' as const, id: approvalId } } : {}),
       seenAt: !run.hasOutput || run.outputSeenAt ? lastActivityAt : null,
       markedDoneAt: doneAt,

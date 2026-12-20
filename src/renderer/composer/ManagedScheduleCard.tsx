@@ -70,7 +70,11 @@ type ScheduleBridge = {
   openRun(id: string): void
 }
 
-export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleBridge & { runId: string }) {
+export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: ScheduleBridge & {
+  runId: string
+  side?: { title: string; reportError(message: string): void; restoreFocus(): void }
+}) {
+  const requestOnly = !!side
   const [conversation, setConversation] = useState<ManagedConversation | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string>()
@@ -82,7 +86,7 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
     let generation = 0
     const refresh = () => {
       const n = ++generation
-      void api.conversation(runId).then((next) => {
+      void api.conversation(runId, requestOnly).then((next) => {
         if (n !== generation) return
         setConversation(next)
         setEditorId((id) => next.drafts.some((draft) => draft.id === id) ? id : undefined)
@@ -92,16 +96,17 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
       })
     }
     const off = onChange((event) => {
-      if (event.kind === 'portable' || (event.kind === 'managed-request' && event.runId === runId)) refresh()
+      if ((!requestOnly && event.kind === 'portable') || (event.kind === 'managed-request' && event.runId === runId)) refresh()
     })
     refresh()
     return () => {
       ++generation
       off()
     }
-  }, [api, onChange, runId])
+  }, [api, onChange, runId, requestOnly])
 
-  const drafts = conversation?.drafts ?? []
+  // A parent reviews only the pending proposal, never the side session’s other schedules.
+  const drafts = requestOnly ? [] : conversation?.drafts ?? []
   const draft = drafts.find((item) => item.id === (editorId ?? selected)) ?? drafts[0]
   const editAgent = (id?: string) => {
     if (id) setSelected(id)
@@ -111,6 +116,19 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
   const reviewing = !!request && request.id === requestId
   const error = readError ?? answer.error
   if (!draft && !request && !error) return null
+  const decide = (proposal: ManagedRequest, accept: boolean) => answer.run(async () => {
+    try {
+      await api.answer(runId, proposal.id, accept)
+    } catch (err) {
+      // A retryable error belongs in the dialog. Only carry it into the parent if
+      // the proposal is gone (applying can fail after its card disappears).
+      if (side) {
+        const current = row.current && await api.conversation(runId, true).catch(() => null)
+        if (current?.request?.id !== proposal.id) side.reportError(`${proposal.draft.definition.name} · ${errorMessage(err)}`)
+      }
+      throw err
+    }
+  })
   const reviewButton = request && (
     <Button hierarchy="primary" aria-haspopup="dialog" onClick={() => setRequestId(request.id)}>Review request</Button>
   )
@@ -124,21 +142,23 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun }: ScheduleB
           <CalendarClock className={styles.mark} size={19} aria-hidden />
           <div className={styles.identity}>
             <Text variant="body-emphasis-sm" as="div">{request.draft.definition.name}</Text>
-            <Text variant="body-sm" tone="secondary">Click Review request to decide · {reviewCopy(request).action}</Text>
+            <Text variant="body-sm" tone="secondary" as="div" className={styles.source}>
+              {reviewCopy(request).action} · {side ? `Side session · ${side.title}` : 'Click Review request to decide'}
+            </Text>
           </div>
           <div className={styles.actions}>{reviewButton}</div>
         </div>
       )}
       {reviewing && (
         <ScheduleDialog title={reviewCopy(request).action} description={reviewCopy(request).effect} busy={answer.busy}
-          close={() => setRequestId(undefined)} fallbackFocus={() => row.current?.focus()}>
+          close={() => setRequestId(undefined)} fallbackFocus={side?.restoreFocus ?? (() => row.current?.focus())}>
           <RequestReview request={request} />
           {error && <Text variant="body-sm" tone="system-destructive" role="alert">{error}</Text>}
           <div className={styles.footer}>
             <Button hierarchy="ghost" disabled={answer.busy}
-              onClick={() => void answer.run(() => api.answer(runId, request.id, false))}>Dismiss request</Button>
+              onClick={() => void decide(request, false)}>Dismiss request</Button>
             <Button hierarchy="primary" disabled={answer.busy || !!readError}
-              onClick={() => void answer.run(() => api.answer(runId, request.id, true))}>{reviewCopy(request).action}</Button>
+              onClick={() => void decide(request, true)}>{reviewCopy(request).action}</Button>
           </div>
         </ScheduleDialog>
       )}
@@ -223,7 +243,7 @@ function ScheduleDialog({ title, description, close, busy, fallbackFocus, childr
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+            if (opener.current instanceof HTMLElement && opener.current !== document.body && opener.current.isConnected) opener.current.focus()
             else fallbackFocus?.()
           }}
           onEscapeKeyDown={(event) => {

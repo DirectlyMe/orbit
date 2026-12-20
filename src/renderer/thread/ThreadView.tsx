@@ -109,6 +109,7 @@ export interface ThreadViewProps {
    * own, as the card does; none when it has none or sits on no card.
    */
   sideCosts?: readonly (SessionCost | undefined)[]
+  sideReviews?: readonly { id: string; title: string }[]
   /** Whether the thread opens wide (Settings' Session width) until this session's own toggle says otherwise. */
   wideDefault?: boolean
   /** This session's shift; none: no strip, no Add to a shift. */
@@ -143,7 +144,7 @@ interface ThreadCard {
  * New Child Session turns the composer into one that starts a session under the card's top session (fresh or forked), and
  * the view moves to it once started.
  */
-export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, parent = null, parentTitle = null, onStarted, card = null, opened = false, drafts, sideCosts, wideDefault = false, shift = null }: ThreadViewProps) {
+export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, parent = null, parentTitle = null, onStarted, card = null, opened = false, drafts, sideCosts, sideReviews = [], wideDefault = false, shift = null }: ThreadViewProps) {
   const key = sessionKey(sessionRef)
   const draft = useMemo(() => drafts && draftFor(drafts, key), [drafts, key])
   const [snapshot, setSnapshot] = useState<{ data: SessionThread; revision: number } | null>(null)
@@ -630,6 +631,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
   // Another session's thread does not show this one's failed command.
   useEffect(() => setRunError(null), [key])
 
+  const managed = bridge.portable?.managed
   const showPrompt = !!composerProps && (!shared || !terminalReady || child || draft?.text || !!draft?.files.length)
   const view = (
     // The viewer steps through every mounted image on the page: the thread's, and those in the cards waiting on Chad.
@@ -912,8 +914,17 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                 <Text variant="body-sm" tone="tertiary">Both windows share one prompt. Finish typing in one before switching.</Text>
               </HStack>
             )}
-            {!child && data?.run?.origin === 'orbit' && bridge.portable?.managed && (
-              <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={bridge.portable.managed}
+            {!child && managed && sideReviews.length > 0 && (
+              <section aria-label="Side session requests" className={styles.sideReviews}>
+                {sideReviews.map(({ id, title }) => (
+                  <ManagedScheduleCard key={id} runId={id} api={managed}
+                    side={{ title, reportError: setRunError, restoreFocus: () => scrollRef.current?.focus({ preventScroll: true }) }}
+                    onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
+                ))}
+              </section>
+            )}
+            {!child && data?.run?.origin === 'orbit' && managed && (
+              <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={managed}
                 onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
             )}
             {showPrompt && (

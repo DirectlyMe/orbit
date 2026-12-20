@@ -108,7 +108,7 @@ export type ManagedRequest = {
 export type ManagedConversation = { drafts: ManagedDraft[]; request: ManagedRequest | null }
 
 export interface ManagedBridge {
-  conversation(runId: string): Promise<ManagedConversation>
+  conversation(runId: string, requestOnly?: boolean): Promise<ManagedConversation>
   answer(runId: string, requestId: string, accept: boolean): Promise<void>
   state(draft: Revision, conversationRunId?: string): Promise<ManagedState>
   chooseFolder(): Promise<string | null>

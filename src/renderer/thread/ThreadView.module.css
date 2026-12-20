@@ -307,6 +307,12 @@
   padding-top: var(--padding-2xl);
 }
 
+.sideReviews {
+  position: relative;
+  max-height: 26vh;
+  overflow-y: auto;
+}
+
 /* Approvals the session waits on where it runs sit right above the composer, a step apart from it. */
 .dockApprovals {
   display: flex;

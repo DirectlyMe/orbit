@@ -19,6 +19,12 @@
   color: var(--status-working);
 }
 
+.source {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .identity {
   min-width: 0;
   overflow-wrap: anywhere;

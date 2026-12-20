@@ -980,8 +980,12 @@ export function registerIpc(
     broadcast,
     quitting,
   )
-  const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, (runId) => broadcast({ kind: 'managed-request', runId }))
-  handle('orbit:managed:conversation', (_e, runId: string) => managedConversation.conversation(runId))
+  const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, (runId) => {
+    broadcast({ kind: 'managed-request', runId })
+    broadcast({ kind: 'sessions', runIds: [runId] })
+    sessionTools?.waits.changed()
+  })
+  handle('orbit:managed:conversation', (_e, runId: string, requestOnly?: boolean) => managedConversation.conversation(runId, requestOnly))
   handle('orbit:managed:answer', (_e, runId: string, requestId: string, accept: unknown) => {
     if (typeof accept !== 'boolean') throw new Error('Choose whether to apply this request.')
     return managedConversation.answer(runId, requestId, accept)

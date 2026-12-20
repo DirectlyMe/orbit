@@ -4,12 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { hasManagedReview } from '../../src/main/managedRequests'
 import { ManagedRuns, projectFolder } from '../../src/main/managedRuns'
 import { PortableAgents } from '../../src/main/portableAgents'
 import type { ProviderAdapter } from '../../src/main/providers/types'
 import { FakeAdapter } from '../../src/main/providers/fake'
 import { startSession } from '../../src/main/sessions'
-import { createRun, getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunEffort, setRunExtraFolders } from '../../src/main/store/runs'
+import { createRun, getRun, listEventsForRun, openDeliveryMessage, setNativeRef, setRunEffort, setRunExtraFolders, setRunStopping } from '../../src/main/store/runs'
 import { macOSBlocks } from '../../src/main/folderGrant'
 import { ManagedAgentConversation } from '../../src/main/sessionTools/managedAgents'
 import { openDb, transaction } from '../../src/main/store/db'
@@ -738,6 +739,38 @@ it.each(['directory replacement', 'symlink retarget'])('rejects native approval 
   expect(managed.state(draft).binding?.folder).toBe(realpathSync(folder))
 })
 
+it('keeps a review available if an in-flight interrupt is refused', async () => {
+  const { caller, propose, view, answer } = proposals()
+  const draft = approve()
+  const result = propose(draft, 'enable')
+  const review = view()!
+  setRunStopping(db, caller, true)
+  await expect(answer()).rejects.toThrow(/Wait for Stop/)
+  expect(view()).toEqual(review)
+  expect(managed.state(draft).binding?.enabled).toBe(false)
+  setRunStopping(db, caller, false)
+  await answer()
+  await expect(result).resolves.toContain('applied')
+  expect(managed.state(draft).binding?.enabled).toBe(true)
+})
+
+it.each(['stop', 'idle stop', 'complete'])('cancels an unanswered review on turn %s even if the tool stays connected', async (end) => {
+  const run = await startSession(sessions(), {
+    provider: 'claude', model: MODEL, folder: config.folder, permissionProfile: 'auto', fast: false, text: 'Review schedules',
+  })
+  if (end === 'idle stop') provider.emit(run.id, { type: 'turn.completed' })
+  const draft = approve()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const result = chat.call(run.id, 'request', { id: draft.id, revision: draft.revision, action: 'enable', bindingVersion: token(draft) })
+  const id = chat.conversation(run.id).request!.id
+  if (end === 'complete') provider.emit(run.id, { type: 'turn.completed' })
+  else await supervisor.interrupt(run.id)
+  expect(hasManagedReview(db, run.id)).toBe(false)
+  await expect(result).resolves.toContain('cancelled')
+  await expect(chat.answer(run.id, id, true)).rejects.toThrow(/expired/)
+  expect(managed.state(draft).binding?.enabled).toBe(false)
+})
+
 it('broadcasts idle request expiry and an old deadline cannot clear a replacement', async () => {
   vi.useFakeTimers()
   try {
@@ -757,8 +790,10 @@ it('broadcasts idle request expiry and an old deadline cannot clear a replacemen
     vi.advanceTimersByTime(20 * 60_000)
     expect(changed).not.toHaveBeenCalled()
     expect(chat.conversation(caller).request?.id).toBe(replacement)
+    expect(hasManagedReview(db, caller)).toBe(true)
     vi.advanceTimersByTime(10 * 60_000)
     expect(changed).toHaveBeenCalledExactlyOnceWith(caller)
+    expect(hasManagedReview(db, caller)).toBe(false)
     expect(chat.conversation(caller).request).toBeNull()
     await expect(chat.answer(caller, replacement, true)).rejects.toThrow(/expired or was already answered/)
     expect(managed.state(draft).binding?.enabled).toBe(false)

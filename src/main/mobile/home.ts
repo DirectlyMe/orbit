@@ -199,7 +199,7 @@ function homeCards(deps: MobileDeps, runs: BoardRun[]) {
             title: isRoot ? rootTitle : boardLabel(rowTitle(row), 140),
             folder: isScratchName(basename(run.folder)) ? 'Scratch' : boardLabel(basename(run.folder), 80),
             group: label === undefined ? undefined : boardLabel(label, 80),
-            detail: placement.reason ? (placement.reason === 'approval' ? 'Approval' : 'Question') : '',
+            detail: row.managedReview ? 'Review on Mac' : placement.reason ? (placement.reason === 'approval' ? 'Approval' : 'Question') : '',
           }
           return { key, wire, includedInPins: (isRoot && familyPinned) || pins.has(direct) }
         })

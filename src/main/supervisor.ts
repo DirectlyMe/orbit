@@ -65,6 +65,7 @@ import {
   touch,
   type StoredUserTurn,
 } from './store/runs'
+import { cancelManagedReview } from './managedRequests'
 import { finishManagedTurn } from './store/managedAttempts'
 import { realOrSelf } from './paths'
 import { afterCommit, stmt, transaction } from './store/db'
@@ -2396,6 +2397,8 @@ export class RunSupervisor {
   private transition(run: Run, status: RunStatus, opts: StatusOptions = {}, settleManaged = true): TurnEnd | null {
     const moved = transaction(this.db, () => {
       const changed = setRunStatus(this.db, run.id, status, opts)
+      // A successful Stop between turns also invalidates a review, even without a TurnEnd.
+      if (changed && !isActive(status)) afterCommit(this.db, () => cancelManagedReview(this.db, run.id))
       if (settleManaged && changed && isActive(run.status) && (status === 'failed' || status === 'interrupted'))
         finishManagedTurn(this.db, run.id, status)
       return changed

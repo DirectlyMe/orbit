@@ -153,6 +153,55 @@ describe('registerIpc before the launch check finishes', () => {
     }
   })
 
+  it('lifts a live managed review to its family and wakes a waiting parent without exposing quick approval', async () => {
+    const { createRun } = await import('../../src/main/store/runs')
+    const { TurnWaits } = await import('../../src/main/sessionTools/waits')
+    const { sessionFamilies, sideSessionsUnder } = await import('../../src/shared/outside')
+    const folder = join(root, 'work')
+    mkdirSync(folder)
+    const options = { instruction: 'Check releases', model: 'fixture-model', effort: null, permissionProfile: 'auto', folder, status: 'running' } as const
+    const parent = createRun(db, { ...options, provider: 'codex', nativeRef: 'parent' })
+    const child = createRun(db, { ...options, provider: 'claude', nativeRef: 'child', parentRef: 'codex:parent' })
+    const waits = new TurnWaits(db, () => false)
+    let bound!: import('../../src/main/sessionTools/mcp').SessionToolHandlers
+    registerIpc(db, supervisor(), NO_JOBS, {
+      agents: AGENTS, sessionTools: { waits, server: { bind: (tools) => { bound = tools } } },
+    })
+    await bound.draft!(child.id, { name: 'Release check', instructions: 'Summarize changes to the release notes.' }, 'plan')
+    const [draft] = JSON.parse(await bound.managed!(child.id, 'list', {}))
+    const rows = async () => await call('orbit:sessions:list') as import('../../src/shared/types').OutsideRow[]
+    const changed = vi.fn()
+    const off = onBroadcast(changed)
+    try {
+      const waiting = waits.wait(parent.id, child.id, 0, 30_000)
+      const request = bound.managed!(child.id, 'request', { id: draft.id, revision: draft.revision, bindingVersion: null, action: 'archive' })
+      await expect(waiting).resolves.toMatchObject({ kind: 'needs-user', reason: 'managed' })
+      expect(changed).toHaveBeenCalledWith({ kind: 'sessions', runIds: [child.id] })
+      await expect(bound.list(parent.id)).resolves.toContain('review a managed agent request')
+      await expect(call('orbit:sessions:thread', { type: 'run', id: child.id })).resolves.toMatchObject({
+        status: { text: 'Waiting for you' }, pending: [], approvals: [],
+      })
+      const [family] = sessionFamilies(await rows(), Date.now())
+      expect(family.row.id).toBe(parent.id)
+      expect(family.placement).toMatchObject({ column: 'needs_you', reason: 'approval' })
+      const [side] = sideSessionsUnder(family, parent.id)
+      expect(side).toMatchObject({ id: child.id, managedReview: true, needsYou: true })
+      expect(side.approval).toBeUndefined()
+      const view = await call('orbit:managed:conversation', child.id, true) as import('../../src/shared/managedRuns').ManagedConversation
+      expect(view.drafts).toEqual([])
+      await expect(call('orbit:managed:answer', parent.id, view.request!.id, true)).rejects.toThrow(/expired/)
+      changed.mockClear()
+      await call('orbit:managed:answer', child.id, view.request!.id, false)
+      await expect(request).resolves.toContain('dismissed')
+      expect(changed).toHaveBeenCalledWith({ kind: 'sessions', runIds: [child.id] })
+      expect(sessionFamilies(await rows(), Date.now())[0].placement.column).toBe('working')
+      await expect(bound.list(parent.id)).resolves.not.toContain('review a managed agent request')
+    } finally {
+      off()
+      waits.close()
+    }
+  })
+
   it('saves from a known session and exports only the reviewed definition, even with housekeeping off', async () => {
     const { dialog } = await import('electron')
     const { createRun } = await import('../../src/main/store/runs')

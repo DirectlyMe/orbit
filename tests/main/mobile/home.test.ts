@@ -2,6 +2,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import * as reviews from '../../../src/main/managedRequests'
 import { setSetting } from '../../../src/main/store/settings'
 import { APPEARANCE_KEY, mobileColors, WINDOW_GROUND_KEY } from '../../../src/shared/themes'
 import { mobileAlerts } from '../../../src/main/mobile/alerts'
@@ -156,6 +157,16 @@ it('honors revocation while checking a model, before creating the run', async ()
   h.agent.checkModel = async () => h.revoke()
   expect(await h.send(h.start)).toEqual({ status: 'denied' })
   expect(listBoardRuns(h.deps.db)).toHaveLength(1)
+})
+
+it('directs managed approvals to the Mac without offering a phone decision', async () => {
+  const h = await setup()
+  const review = vi.spyOn(reviews, 'hasManagedReview').mockImplementation((db, id) => db === h.deps.db && id === h.runId)
+  try {
+    expect((await h.board()).cards).toMatchObject([{ section: 'Needs you', detail: 'Review on Mac' }])
+  } finally {
+    review.mockRestore()
+  }
 })
 
 it('reflects desktop group pins and opens a new Scratch thread without exposing it as a project', async () => {

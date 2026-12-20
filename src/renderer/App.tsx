@@ -18,7 +18,7 @@ import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey } from '../shared/board'
-import { familyMembers, familyOf, rowTitle, sideSessionsUnder } from '../shared/outside'
+import { familyMembers, familyOf, managedReviewsUnder, rowTitle, sideSessionsUnder } from '../shared/outside'
 import { sectionTodos } from '../shared/todos'
 import { ForYou } from './foryou/ForYou'
 import { Agents } from './agents/Agents'
@@ -307,8 +307,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
-  // What the open session's side sessions cost, which its composer adds to its own as its card does.
+  // Costs follow the board family. Reviews also reach an older parent reopened from history.
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
+  const sideReviews = useMemo(() => viewedId
+    ? managedReviewsUnder(boardRows, viewedId).map((row) => ({ id: row.id, title: rowTitle(row) }))
+    : [], [boardRows, viewedId])
   // The open session as its card holds it; none while it is pending (just started, not listed yet).
   const viewedMember = family && viewedId ? familyMembers(family).find((m) => m.row.id === viewedId) : undefined
   // A direct pin still points to the same child if its parent leaves the board or its own card joins a group.
@@ -708,6 +711,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                                 opened={orbit.opened}
                                 drafts={threadDrafts}
                                 sideCosts={sideCosts}
+                                sideReviews={sideReviews}
                                 shift={{
                                   link: viewedRow?.shift ?? null,
                                   onView: viewShift,

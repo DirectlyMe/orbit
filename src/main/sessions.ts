@@ -32,6 +32,7 @@ import { type Access, mayTouch } from './backgroundAccess'
 import { inboxText, sameReply } from './outside/deliver'
 import { checkGuardedRoot, type FolderChecks } from './folderGrant'
 import { forYouHome, isInside, orbitHome, scratchRoot } from './paths'
+import { hasManagedReview } from './managedRequests'
 import { serialByKey } from './serial'
 import { withDeadline } from './timeout'
 import { costField, fileOutsideSession, gitField, openWays, runOpenWays, runStep, sessionRefKey, ticketsField } from './outside/file'
@@ -1152,8 +1153,9 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
   const access = threadAccess(deps, at, opened)
   const working = isActive(run.status) && !isObserved(run)
   const pending = listOpenPendingForRun(db, run.id)
-  // A tool approval the permission hook holds for its session counts as the board counts it (BoardRowOptions.waiting).
-  const status = runHeader(run, openKinds(pending.map((p) => p.kind), approvals.length), now)
+  // The header counts hook approvals and live managed reviews as the board does.
+  const held = approvals.length + Number(hasManagedReview(db, run.id))
+  const status = runHeader(run, openKinds(pending.map((p) => p.kind), held), now)
   // While its turn runs, the step its card shows (runStep), read for this run alone rather than with the whole board;
   // Orbit's events are read only while it drives that turn and the run's record does not already say. It shows exactly
   // while the header says Working: never while something waits on Chad, nor for an observed turn that stopped where it ran.

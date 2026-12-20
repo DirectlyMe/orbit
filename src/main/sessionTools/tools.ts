@@ -20,6 +20,7 @@ import { type CliProvider, isCliProvider, type Provider, type Run } from '../../
 import { runLink, sessionLink } from '../../shared/orbitLinks'
 import { plural } from '../../shared/text'
 import { errorMessage } from '../../shared/errors'
+import { hasManagedReview } from '../managedRequests'
 import { isInside } from '../paths'
 import { tooBroad } from '../approvals/protocol'
 import { belowWorktree, isProtectedFolder } from '../protectedPaths'
@@ -659,6 +660,8 @@ export function outcomeText(end: WaitEnd, child: Run): string {
     }
     // Asked again at once, a wait would only answer this again: the agent tells the user and ends its turn.
     case 'needs-user':
+      if (end.reason === 'managed')
+        return `${name} is waiting for managed agent review${link ? ` (${link})` : ''}. Ask the user to click Review request in the composer of the requesting session or its parent and confirm there. Chat cannot approve. Call ${WAIT_TOOL} after the decision.`
       return `${name} is ${WAITING[end.reason].toLowerCase()}, which only the user can give, in Orbit${link ? ` (${link})` : ''}. Tell the user, and end your turn unless you have other work; once they have answered, ${WAIT_TOOL} gets its reply.`
     case 'ended': {
       const { run, reply } = end
@@ -691,7 +694,8 @@ export function listSideSessions(db: DatabaseSync, runId: string, approvals?: Se
   return startedBy + runs
     .map((run, i) => {
       const held = run.nativeRef ? (approvals?.forSession(run.provider, run.nativeRef).length ?? 0) : 0
-      const lines = [`${i + 1}. ${runDisplayTitle(run)} (${run.provider}, ${run.model}): ${standing(run, openKinds(open.get(run.id) ?? [], held), now)}`]
+      const status = standing(run, openKinds(open.get(run.id) ?? [], held), now, hasManagedReview(db, run.id))
+      const lines = [`${i + 1}. ${runDisplayTitle(run)} (${run.provider}, ${run.model}): ${status}`]
       if (run.nativeRef) lines.push(`   Link: ${sessionLink(run.provider, run.nativeRef)}`)
       const result = results?.get(run.id)
       const collected = result && !isActive(run.status) && result.seq === lastMessageSeq(db, run.id)

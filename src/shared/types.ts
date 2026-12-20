@@ -443,6 +443,8 @@ export interface OutsideRow {
   needsYou: boolean
   /** Why it waits, while needsYou and the reason is known; absent otherwise (Claude desktop's own flag names none). */
   waitingReason?: NeedsYouReason
+  /** A managed agent proposal awaiting review in the native composer. */
+  managedReview?: true
   /** The approval this card can answer directly, when one is available. */
   approval?: BoardApproval
   /** ISO time Chad last looked at it: focused in Claude desktop or opened from Orbit; null when never. */

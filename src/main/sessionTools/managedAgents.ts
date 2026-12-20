@@ -8,8 +8,10 @@ import {
   type ManagedDraft, type ManagedModel, type ManagedRequest,
 } from '../../shared/managedRuns'
 import { parsePortableDefinition, type AgentDraft, type Revision } from '../../shared/portableAgents'
+import { isTerminal } from '../../shared/status'
 import { isCliProvider } from '../../shared/types'
 import { tooBroad } from '../approvals/protocol'
+import { managedRequests, type Pending } from '../managedRequests'
 import { projectFolder, type ManagedRuns } from '../managedRuns'
 import { isInside, orbitHome, realOrSelf } from '../paths'
 import type { PortableAgents } from '../portableAgents'
@@ -20,18 +22,6 @@ import { resolveChildProject } from './directedChild'
 import { waitBudgetMs } from './launch'
 
 type Project = ReturnType<typeof projectFolder>
-type Pending = {
-  view: ManagedRequest
-  caller: Project
-  project: Project
-  destination: Project
-  token: string | null
-  replaceToken?: string
-  finishedAttempt?: string
-  resolve(result: string): void
-  cleanup(): void
-  expiresAt: number
-}
 type Tool = 'list' | 'read' | 'verify' | 'request'
 
 const REF = ['id', 'revision', 'bindingVersion']
@@ -46,7 +36,7 @@ function only(args: Record<string, unknown>, keys: readonly string[]) {
 
 /** The session tool can only stage a proposal. Only the native composer has access to answer(). */
 export class ManagedAgentConversation {
-  private readonly pending = new Map<string, Pending>()
+  private readonly pending: Map<string, Pending>
 
   constructor(
     private readonly db: DatabaseSync,
@@ -54,13 +44,15 @@ export class ManagedAgentConversation {
     private readonly managed: ManagedRuns,
     private readonly home: string,
     private readonly changed: (runId: string) => void,
-  ) {}
+  ) {
+    this.pending = managedRequests(db)
+  }
 
   private caller(runId: string) {
     const run = getRun(this.db, runId)
     if (!run || run.origin !== 'orbit' || !isCliProvider(run.provider) || !run.nativeRef)
       throw new Error('Open a started Orbit session to manage agents.')
-    return { folder: run.folder, provider: run.provider }
+    return { folder: run.folder, provider: run.provider, ended: run.stopping || isTerminal(run.status) }
   }
 
   private project(folder: string): Project | null {
@@ -138,16 +130,18 @@ export class ManagedAgentConversation {
     return request
   }
 
-  conversation(runId: string): ManagedConversation {
+  conversation(runId: string, requestOnly = false): ManagedConversation {
     const run = getRun(this.db, runId)
     if (!run || run.origin !== 'orbit' || !isCliProvider(run.provider)) return { drafts: [], request: null }
+    const request = this.proposal(runId)?.view ?? null
+    if (requestOnly) return { drafts: [], request }
     const project = this.project(run.folder)
     return {
       drafts: this.agents.list().drafts.flatMap(record => {
         const draft = record.sourceRunId === runId ? asManaged(record) : this.scoped(record, runId, project)?.draft
         return draft ? [draft] : []
       }),
-      request: this.proposal(runId)?.view ?? null,
+      request,
     }
   }
 
@@ -204,6 +198,7 @@ export class ManagedAgentConversation {
       })
     }
 
+    if (run.ended) throw new Error('This turn has stopped.')
     if (!caller || !project) throw new Error('Choose an accessible project in Orbit.')
     if (args.bindingVersion !== bindingVersion) throw new Error('Run settings changed. Read the managed agent again.')
     const action = MANAGED_ACTIONS.find((value) => value === args.action)
@@ -275,7 +270,7 @@ export class ManagedAgentConversation {
         signal?.removeEventListener('abort', cancel)
       }
       this.pending.set(runId, { view, caller, project, destination, token: bindingVersion, replaceToken, finishedAttempt,
-        expiresAt: Date.now() + lifetime, resolve, cleanup })
+        expiresAt: Date.now() + lifetime, resolve, cancel, cleanup })
       signal?.addEventListener('abort', cancel, { once: true })
       this.changed(runId)
     })
@@ -301,6 +296,8 @@ export class ManagedAgentConversation {
       this.changed(runId)
       throw new Error('This request expired or was already answered.')
     }
+    // An interrupt can fail. Leave the proposal open until the turn actually ends.
+    if (accept && getRun(this.db, runId)?.stopping) throw new Error('Wait for Stop to finish before approving.')
     this.removeProposal(runId, requestId, accept ? 'accepted' : 'dismissed')
     if (!accept) return
     try {
@@ -319,7 +316,9 @@ export class ManagedAgentConversation {
       if (current?.folder !== expected.folder || current.folderId !== expected.folderId)
         throw new Error('The project or agent changed. Request the action again.')
     }
-    const origin = this.caller(runId).folder
+    const run = this.caller(runId)
+    if (run.ended) throw new Error('This turn has stopped.')
+    const origin = run.folder
     recheck(caller, project === caller ? this.project(origin) : projectFolder(origin))
     if (project !== caller) recheck(project, this.project(project.folder))
     if (destination !== project) recheck(destination, this.project(destination.folder))
