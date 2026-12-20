@@ -21,7 +21,8 @@ import { runLink, sessionLink } from '../../shared/orbitLinks'
 import { plural } from '../../shared/text'
 import { errorMessage } from '../../shared/errors'
 import { hasManagedReview } from '../managedRequests'
-import { isInside } from '../paths'
+import { isInside, realOrSelf } from '../paths'
+import { mayTouchInBackground } from '../backgroundAccess'
 import { tooBroad } from '../approvals/protocol'
 import { belowWorktree, inDataRoot, isProtectedAt, isProtectedFolder } from '../protectedPaths'
 import { FENCED_PROVIDERS, FOLDER_FENCE } from './fence'
@@ -35,7 +36,7 @@ import { costOfSession, rowCost, runCost } from '../store/costs'
 import type { SessionRef } from '../store/scans'
 import { costLines, formatUsd, type SessionCost } from '../../shared/cost'
 import { LIST_TOOL, READ_TOOL, SEND_TOOL, START_TOOL, WAIT_TOOL, NOTICE_BODY_CHARS, NOTICE_TITLE_CHARS, UPDATE_RESTART_TOOL, UPDATE_STATUS_TOOL, type SessionToolHandlers } from './mcp'
-import { parseSessionLink, readSessionText, THEIR_WORDS } from './read'
+import { folderHolds, parseSessionLink, type ReadScope, readSessionText, THEIR_WORDS } from './read'
 import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
 import { oneDiscoveryPerAction } from '../skills/discover'
@@ -154,7 +155,7 @@ export function liveUnder(db: DatabaseSync, top: string): Run[] {
  * every run started under one (`runs`, a session resumed in several runs once each), and the outside side sessions
  * Orbit lists (`outside`). Each session is walked once (by its key), so a parent cycle ends.
  */
-function sessionsUnder(db: DatabaseSync, top: string): { runs: Run[]; outside: SessionRef[] } {
+function sessionsUnder(db: DatabaseSync, top: string): { runs: Run[]; outside: SessionRef[]; keys: ReadonlySet<string> } {
   const runs: Run[] = []
   const outside: SessionRef[] = []
   const visited = new Set([top])
@@ -173,7 +174,47 @@ function sessionsUnder(db: DatabaseSync, top: string): { runs: Run[]; outside: S
     }
     for (const child of outsideChildren(db, key)) if (visit(sessionRefKey(child.provider, child.nativeRef))) outside.push(child)
   }
-  return { runs, outside }
+  return { runs, outside, keys: visited }
+}
+
+/** The folders of the session `key`: its newest run's folder and extra folders, else the outside session's folder. */
+function foldersOf(db: DatabaseSync, key: string): string[] {
+  const card = parseCardKey(key)
+  if (card?.kind !== 'session') return []
+  const run = newestRunOf(db, card.provider, card.nativeRef)
+  if (run) return [run.folder, ...run.extraFolders]
+  const outside = stmt(db, 'SELECT folder FROM external_sessions WHERE provider = ? AND native_ref = ?').get(card.provider, card.nativeRef) as { folder: string | null } | undefined
+  return outside?.folder ? [outside.folder] : []
+}
+
+/**
+ * What `run` may read with read_session on its own (ReadScope): the sessions on its card, the thread a shift item was
+ * added from (the user linked the two by adding it), the sessions in its folders, and those named in the user's own
+ * message that began its turn (userWords: typed, pasted or a suggested reply sent from Orbit's composer).
+ */
+function readScope(db: DatabaseSync, home: string, run: Run): ReadScope {
+  const homes = [home, realOrSelf(home)]
+  const sessions = new Set<string>()
+  let folders = [run.folder, ...run.extraFolders]
+  if (run.nativeRef) {
+    const top = topOf(db, run)
+    for (const key of sessionsUnder(db, top).keys) sessions.add(key)
+    // A side session's folder is the agent's choice, not the user's: of its folders, only those its card's top session
+    // holds (the one the user started) count, so starting a side session elsewhere never widens what it reads.
+    if (top !== sessionRefKey(run.provider, run.nativeRef)) {
+      // As written and resolved: Orbit resolves a side session's folder through symlinks when it starts one.
+      const chosen = foldersOf(db, top).flatMap((root) => [root, ...(mayTouchInBackground(root) ? [realOrSelf(root)] : [])])
+      folders = folders.filter((folder) => chosen.some((root) => folderHolds(root, folder, homes)))
+    }
+    const sources = stmt(db, `SELECT s.provider, s.native_ref FROM shift_items i JOIN runs w ON w.id = i.run_id
+      JOIN runs s ON s.id = i.source_run_id WHERE w.provider = ? AND w.native_ref = ? AND s.native_ref IS NOT NULL`)
+      .all(run.provider, run.nativeRef) as { provider: Provider; native_ref: string }[]
+    for (const s of sources) sessions.add(sessionRefKey(s.provider, s.native_ref))
+  } else if ((stmt(db, 'SELECT parent_ref FROM runs WHERE id = ?').get(run.id) as { parent_ref: string | null } | undefined)?.parent_ref) {
+    folders = [] // A side session with no provider session yet has no card to check its folders against.
+  }
+  const said = userWords(db, run)?.texts.at(-1)
+  return { runId: run.id, sessions, folders, homes, ...(said ? { said } : {}) }
 }
 
 /**
@@ -871,9 +912,12 @@ export function sessionToolHandlers(
     send: (runId, args, signal) => sendToSession(deps, waits, oneAtATime, runId, args, signal),
     wait: (runId, args, signal) => waitForSession(deps, waits, runId, args, signal),
     // Only a session Orbit runs reads others: a call from a run Orbit has no record of is refused, as every tool's is.
+    // Every provider's call comes here, whatever its permission mode allowed (Antigravity's Auto allows Orbit's tools
+    // unasked), so the scope holds for all of them.
     read: async (runId, args) => {
-      if (!getRun(deps.db, runId)) throw new Error('Orbit has no record of this session, so it cannot read sessions for it')
-      return readSessionText(deps, args)
+      const run = getRun(deps.db, runId)
+      if (!run) throw new Error('Orbit has no record of this session, so it cannot read sessions for it')
+      return readSessionText(deps, readScope(deps.db, deps.home, run), args)
     },
     list: async (runId) => {
       const caller = callingRun(deps.db, runId)

@@ -1233,8 +1233,8 @@ export class GeminiAdapter implements ProviderAdapter {
     const profile = session.cfg.permissionProfile
     if (allowOnce && profile === 'full') return allow(allowOnce)
     // Orbit's own session tools go through under auto without asking, as they do in Claude's and Codex's auto: they
-    // start or list side sessions, on this session's permission profile and in a folder it reaches, or read its cost
-    // (sessionTools/tools.ts).
+    // start or list side sessions, on this session's permission profile and in a folder it reaches, read its cost, or
+    // read the sessions within its read scope, which the handler enforces whatever was allowed here (sessionTools/tools.ts).
     if (allowOnce && profile === 'auto' && session.cfg.sessionTools && isOrbitTool(p.toolCall?.name)) return allow(allowOnce)
     if (allowOnce && profile === 'auto' && p.toolCall?.kind === 'edit') {
       void autoAllowsEdit([session.cfg.folder, ...(session.cfg.extraFolders ?? [])], p.toolCall)
