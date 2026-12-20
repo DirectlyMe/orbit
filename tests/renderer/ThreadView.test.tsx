@@ -833,7 +833,10 @@ describe('ThreadView', () => {
     )
     const exact = (want: string) => (_: string, el: Element | null) => el?.children.length === 0 && el.textContent === want
     expect(await screen.findByText(exact('    const x = 1\n  y'))).toBeInTheDocument()
-    const imageOnly = screen.getByRole('img', { name: 'Attached image 1' }).closest('li')!
+    const thumbnail = screen.getByRole('img', { name: 'Attached image 1' })
+    expect(thumbnail).toHaveAttribute('loading', 'lazy')
+    expect(thumbnail).toHaveAttribute('decoding', 'async')
+    const imageOnly = thumbnail.closest('li')!
     expect(imageOnly.textContent).toBe('')
   })
 
@@ -2617,6 +2620,28 @@ describe('ThreadView: where you left off', () => {
     await screen.findByText('Done: the script now checks the tag first.')
     expect(marker()).toBeNull()
     await waitFor(() => expect(readLeftOff('run:r1')).toEqual(AT_END))
+  })
+
+  it('writes once per new last item while streaming and saves its final size on leaving', async () => {
+    const store = vi.spyOn(localStorage, 'setItem')
+    const writes = () => store.mock.calls.filter(([key]) => key === 'orbit.thread.leftOff').length
+    try {
+      const { emit, set, view } = show(withItems(answer('first', 'a')))
+      await waitFor(() => expect(readLeftOff('run:r1')).toEqual({ item: 'first', size: 1 }))
+      for (const id of ['first', 'second']) {
+        for (let size = 2; size <= 20; size++) {
+          set(withItems(answer(id, 'b'.repeat(size))))
+          await act(async () => emit({ kind: 'thread', key: 'run:r1' }))
+        }
+        expect(screen.getByText('b'.repeat(20))).toBeInTheDocument()
+        expect(writes()).toBe(id === 'first' ? 1 : 2)
+      }
+      view.unmount()
+      expect(readLeftOff('run:r1')).toEqual({ item: 'second', size: 20 })
+      expect(writes()).toBe(3)
+    } finally {
+      store.mockRestore()
+    }
   })
 
   it('marks the place under the last item seen, with what came since below it, and keeps it there for the visit', async () => {

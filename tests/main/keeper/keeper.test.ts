@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -9,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachKept, discardKeeper, keeperAlive, KeptChild as KeptChildClass, listKeepers, readDeadKeeper, sourceKeeperLaunch, spawnConfirmed, spawnKept, type KeptChild } from '../../../src/main/keeper/client'
 import { keptClaudeArgs, parseClientMessage, rawInputRefusal, startClaudeKeeper, type KeeperDeps } from '../../../src/main/keeper/keeper'
 import type { KeptClaudeChild } from '../../../src/main/providers/claude/args'
-import { KEEPER_FILES, KEEPER_PROTOCOL, keeperDir, keeperSocket, newKeeperGen, parseKeeperBuffer, type KeeperMeta } from '../../../src/main/keeper/protocol'
+import { KEEPER_FILES, KEEPER_PROTOCOL, keeperDir, keeperSocket, keeperWriter, newKeeperGen, parseKeeperBuffer, type KeeperHello, type KeeperMeta } from '../../../src/main/keeper/protocol'
 import { fakeJobs } from '../../fakeJobs'
 import { alive, killAll, shortOrbitHome, waitUntil } from '../../processes'
 import { fakeClaudeBin } from '../../fixtures/nodeLauncher'
@@ -127,6 +128,38 @@ async function detachDuringTurn(k: Started, a: Attached, ticks: number, ack?: nu
 }
 
 describe('claude keeper', () => {
+  it('bounds the socket queue until the reader drains the replay, then sends live output and exit in order', async () => {
+    const path = keeperSocket(randomUUID(), newKeeperGen())
+    mkdirSync(join(home, 'run'), { recursive: true })
+    const server = createServer()
+    await new Promise<void>((resolve) => server.listen(path, resolve))
+    const connected = once(server, 'connection')
+    const reader = connect(path)
+    const [writer] = await connected as [Socket]
+    try {
+      const line = 'x'.repeat(32 * 1024)
+      const replay = Array.from({ length: 256 }, (_, n) => ({ n: n + 1, line }))
+      const hello: KeeperHello = { t: 'hello', protocol: KEEPER_PROTOCOL, childPid: 1, busy: true, exited: null, open: [] }
+      const send = keeperWriter(writer, hello, replay.values(), [writer])
+      send({ t: 'out', n: 257, line: 'live' })
+      send({ t: 'exit', code: 0, signal: null })
+      expect(writer.writableNeedDrain).toBe(true)
+      expect(writer.writableLength).toBeLessThanOrEqual(writer.writableHighWaterMark + line.length + 64)
+      const received: string[] = []
+      reader.setEncoding('utf8')
+      reader.on('data', (text: string) => received.push(text))
+      await once(reader, 'end')
+      const messages = received.join('').trimEnd().split('\n').map((raw) => JSON.parse(raw) as Json)
+      expect(messages[0]).toEqual(hello)
+      expect(messages.slice(1, -1).map((m) => m.n)).toEqual([...replay.map((l) => l.n), 257])
+      expect(messages.at(-1)).toEqual({ t: 'exit', code: 0, signal: null })
+    } finally {
+      reader.destroy()
+      writer.destroy()
+      server.close()
+    }
+  })
+
   it("passes the child's stdout lines through, numbered from 1", async () => {
     const k = await startKeeper()
     const a = await attach(k)

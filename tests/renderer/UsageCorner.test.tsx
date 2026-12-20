@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { AgentsProvider, useAgents } from '../../src/renderer/state/useAgents'
+import { setTerminalHeight } from '../../src/renderer/usage/terminalHeight'
 import { UsageCorner } from '../../src/renderer/usage/UsageCorner'
 import { UsageProvider } from '../../src/renderer/usage/useUsage'
 import { everyAgent, HIDDEN_KEY } from '../../src/shared/agents'
@@ -50,6 +51,23 @@ const items = () => within(corner()).getAllByRole('group')
 const tint = (item: HTMLElement) => (item.querySelector('[aria-hidden]:not(svg)') as HTMLElement).style.getPropertyValue('--text-color')
 
 describe('UsageCorner', () => {
+  it('applies a terminal already open and later resizes only to the floating figures', async () => {
+    setTerminalHeight(222)
+    try {
+      renderCorner(THREE)
+      await pollUntil(() => expect(items()).toHaveLength(3))
+      const height = (el: HTMLElement) => el.style.getPropertyValue('--terminal-panel-height')
+      expect(height(corner())).toBe('222px')
+      setTerminalHeight(333)
+      expect(height(corner())).toBe('333px')
+      expect(height(document.body)).toBe('')
+      setTerminalHeight(null)
+      expect(height(corner())).toBe('')
+    } finally {
+      setTerminalHeight(null)
+    }
+  })
+
   it('sizes the composer band to the floating rows and clears it when usage takes its own space', async () => {
     const resize = new Map<Element, () => void>()
     vi.stubGlobal('ResizeObserver', class {

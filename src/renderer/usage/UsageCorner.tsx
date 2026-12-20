@@ -7,6 +7,7 @@ import { PROVIDER_NAME } from '../../shared/providerNames'
 import { useNow } from '../state/useNow'
 import { checkedLine, failedLine, SEVERITY_TONE, windowLine } from './format'
 import { RatioChip } from './RatioChip'
+import { followTerminal } from './terminalHeight'
 import { useWeekHours } from './useWeekHours'
 import { useUsage } from './useUsage'
 import styles from './UsageCorner.module.css'
@@ -47,12 +48,14 @@ export function UsageCorner({ hidden = false, footer = false }: { hidden?: boole
     const frame = figures?.parentElement
     const area = frame?.parentElement
     if (!figures || !frame || !area || footer) return
+    const stopFollowing = followTerminal(figures)
     const measure = () => area.style.setProperty('--usage-height', `${figures.offsetHeight - frame.offsetHeight}px`)
     const observer = new ResizeObserver(measure)
     observer.observe(figures)
     observer.observe(frame)
     return () => {
       observer.disconnect()
+      stopFollowing()
       area.style.removeProperty('--usage-height')
     }
   }, [visible, footer])

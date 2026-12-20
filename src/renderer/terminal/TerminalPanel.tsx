@@ -5,6 +5,7 @@ import { errorMessage } from '../../shared/errors'
 import type { TerminalKind } from '../../shared/terminal'
 import type { SessionRef } from '../../shared/thread'
 import type { OrbitBridge } from '../../shared/types'
+import { setTerminalHeight } from '../usage/terminalHeight'
 import styles from './TerminalPanel.module.css'
 
 /** The panel's height across sessions and launches, as Chad last dragged it. */
@@ -87,13 +88,13 @@ export function TerminalPanel({ onHide, ...props }: TerminalPanelProps) {
     if (!el || !view) return
     const observer = new ResizeObserver(() => {
       setRoom(view.clientHeight * MAX_SHARE)
-      document.body.style.setProperty('--terminal-panel-height', `${el.offsetHeight}px`)
+      setTerminalHeight(el.offsetHeight)
     })
     observer.observe(view)
     observer.observe(el)
     return () => {
       observer.disconnect()
-      document.body.style.removeProperty('--terminal-panel-height')
+      setTerminalHeight(null)
     }
   }, [])
 

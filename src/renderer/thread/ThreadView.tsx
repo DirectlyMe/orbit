@@ -42,7 +42,7 @@ import { useInlineEdit } from '../state/useInlineEdit'
 import type { VoiceStart } from '../views'
 import { finalAnswer } from '../voice/finalAnswer'
 import { useVoiceFollow } from '../voice/VoiceProvider'
-import { itemSize, markBefore, readLeftOff, saveLeftOff, type LeftOff } from './leftOff'
+import { itemSize, leftOffWriter, markBefore, readLeftOff, type LeftOff } from './leftOff'
 import { LiveStatus, unshownStep } from './LiveStatus'
 import { Markdown } from './Markdown'
 import { NextStepCard } from './NextStepCard'
@@ -324,11 +324,20 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
   const lastSize = last ? itemSize(last) : 0
   // The newest item, at its current size, counts as seen once Chad is at the end of the thread with it on screen.
   const seen = useRef(leftOff)
+  const writer = useMemo(() => leftOffWriter(key), [key])
+  useEffect(() => {
+    if (!onScreen) return
+    window.addEventListener('pagehide', writer.flush)
+    return () => {
+      window.removeEventListener('pagehide', writer.flush)
+      writer.flush()
+    }
+  }, [onScreen, writer])
   const lastSeen = () => tailSeen(seen.current, last)
   const noteSeen = () => {
     if (!onScreen || !atBottom.current || !last || lastSeen()) return
     seen.current = { item: last.id, size: lastSize }
-    saveLeftOff(key, seen.current)
+    writer.note(seen.current)
   }
   useEffect(() => {
     if (onScreen && !lastSeen()) setLeftOff(seen.current)
