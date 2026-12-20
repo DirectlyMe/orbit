@@ -143,7 +143,7 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: Sch
           <div className={styles.identity}>
             <Text variant="body-emphasis-sm" as="div">{request.draft.definition.name}</Text>
             <Text variant="body-sm" tone="secondary" as="div" className={styles.source}>
-              {reviewCopy(request).action} · {side ? `Side session · ${side.title}` : 'Click Review request to decide'}
+              {reviewCopy(request).action} · {side ? `Side session · ${side.title}` : 'Review it, or reply yes or no'}
             </Text>
           </div>
           <div className={styles.actions}>{reviewButton}</div>
@@ -198,7 +198,7 @@ function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing
             {next && <span>Next run {next}</span>}
           </Text>
           {request && <Text variant="body-sm" tone="secondary" as="div" className={styles.pending}>
-            Click Review request to decide · {reviewCopy(request).action}{request.draft.id !== draft.id && ` · ${request.draft.definition.name}`}
+            Review it, or reply yes or no · {reviewCopy(request).action}{request.draft.id !== draft.id && ` · ${request.draft.definition.name}`}
           </Text>}
         </div>
         <div className={styles.actions}>

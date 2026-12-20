@@ -270,7 +270,7 @@ function startItYourself(parent: { provider: Provider; nativeRef: string }, requ
  * - In the parent's own folder or below (both resolved through symlinks), any side session goes, except a fenced one
  *   from an unfenced parent in the home folder or above (tooBroad): it would write anywhere there unchecked.
  * - Outside it, a Claude side session of a Claude parent (another repo, another worktree), or, with `deferFence`, a
- *   fenced one whose caller decides (outsideFence): a cross-provider child on a model and in a project the user named.
+ *   fenced one whose caller decides (outsideFence): directedStart, a project the user named or one they approve.
  *   Exclude the home folder, its ancestors and protected locations either way.
  * - Never a protected location (.git, agent settings, CI and the like) below the parent's folder either: edits there ask
  *   the user, and from inside one its name would no longer be in the path those checks read.
@@ -378,7 +378,9 @@ async function startSideSession(
     if (access && shift && args.scratch) throw new Error('Shift workers must use the shift workspace.')
     const project = args.scratch ? null : await childFolder(parent, choice.provider, requested, deps.home, shift && !!access, true)
     const directed = project?.outsideFence
-      ? directedStart(deps.db, parent, choice, words, { folder: project.folder, given: args.folder, home: deps.home, outsideFence: project.outsideFence }, signal)
+      ? await directedStart(deps.db, parent, choice, words, {
+        folder: project.folder, given: args.folder, home: deps.home, prompt: args.prompt, worker: !!access, lifetimeMs: budgetOf(parent),
+      }, signal)
       : undefined
     const scratch = args.scratch ? await prepareScratch(parent, args.prompt, args.inputs) : null
     const launch = async () => {
@@ -401,7 +403,7 @@ async function startSideSession(
       // Only the launch shares one skill discovery pass. A wait after it does not.
       return await oneDiscoveryPerAction(async () => {
         await oneAtATime(top, () => new Promise<void>((written) => {
-          assertRoomUnder(deps.db, top, undefined, access ? parent : undefined)
+          assertRoomUnder(deps.db, top, undefined, access ? { run: parent, concurrent: access.limits.concurrent } : undefined)
           assertNotStopped(signal)
           started = startSession(deps, input, undefined, (run) => {
             stmt(deps.db, 'UPDATE runs SET agent_started = 1 WHERE id = ?').run(run.id)
@@ -464,14 +466,19 @@ async function withLaunchRecovery(failures: Map<string, string>, key: string, si
  * running there. A send's `sendingTo` takes no new place when it holds one already, or when it is the card's top
  * session, which is never one of its side sessions.
  */
-function assertRoomUnder(db: DatabaseSync, top: string, sendingTo?: Pick<Run, 'id' | 'provider' | 'nativeRef'>, lead?: Run & { nativeRef: string }): void {
+function assertRoomUnder(
+  db: DatabaseSync, top: string, sendingTo?: Pick<Run, 'id' | 'provider' | 'nativeRef'>, lead?: { run: Run & { nativeRef: string }; concurrent: number },
+): void {
   if (sendingTo && sessionRefKey(sendingTo.provider, sendingTo.nativeRef ?? '') === top) return
   const live = liveUnder(db, top)
   if (live.some((r) => r.id === sendingTo?.id)) return
   if (lead) {
     // A thread-sourced shift is nested under the source card. Its own lead and sibling shifts aren't its workers.
-    const key = sessionRefKey(lead.provider, lead.nativeRef)
-    if ((key === top ? live : liveUnder(db, key)).length >= 2) throw new Error('Two workers are already running. Wait for a worker to finish first.')
+    const key = sessionRefKey(lead.run.provider, lead.run.nativeRef)
+    const { concurrent } = lead
+    if ((key === top ? live : liveUnder(db, key)).length >= concurrent) {
+      throw new Error(`${concurrent === 1 ? 'A worker is' : `${concurrent} workers are`} already running, the most at once. Wait for a worker to finish first.`)
+    }
   }
   if (live.length < MAX_LIVE_SIDE_SESSIONS) return
   // Every one under the card, at any depth (LIST_TOOL shows only the caller's own), each as Orbit shows it.
@@ -618,7 +625,7 @@ async function sendToSession(
         }
       }
       const guardedWorker = !!access || (!project && worker)
-      assertRoomUnder(deps.db, top, current, access ? caller : undefined)
+      assertRoomUnder(deps.db, top, current, access ? { run: caller, concurrent: access.limits.concurrent } : undefined)
       if (scratch) verifyWorkspace(scratch, current)
       const batch = scratch ? await revision(scratch, caller, text, inputs) : null
       afterSeq = lastEventSeq(deps.db, current.id)
@@ -632,7 +639,7 @@ async function sendToSession(
         if (!dispatch) return
         // Codex can still refuse turn/start for another writer. Keep its files staged until acceptance.
         if (current.provider !== 'codex') batch?.deliver?.()
-        if (access) stmt(deps.db, 'UPDATE delegation_workers SET corrected = 1 WHERE run_id = ?').run(current.id)
+        if (access) stmt(deps.db, 'UPDATE delegation_workers SET corrected = corrected + 1 WHERE run_id = ?').run(current.id)
       }
       guard.requiresFreshInputs = inputs.length > 0
       guard.beforeResume = project
@@ -704,7 +711,7 @@ export function outcomeText(end: WaitEnd, child: Run): string {
     // Asked again at once, a wait would only answer this again: the agent tells the user and ends its turn.
     case 'needs-user':
       if (end.reason === 'managed')
-        return `${name} is waiting for managed agent review${link ? ` (${link})` : ''}. Ask the user to click Review request in the composer of the requesting session or its parent and confirm there. Chat cannot approve. Call ${WAIT_TOOL} after the decision.`
+        return `${name} is waiting on the user to review a request${link ? ` (${link})` : ''}. Ask the user to review it in the composer of the requesting session or its parent, or to reply yes or no in the requesting session. Call ${WAIT_TOOL} after the decision.`
       return `${name} is ${WAITING[end.reason].toLowerCase()}, which only the user can give, in Orbit${link ? ` (${link})` : ''}. Tell the user, and end your turn unless you have other work; once they have answered, ${WAIT_TOOL} gets its reply.`
     case 'ended': {
       const { run, reply } = end

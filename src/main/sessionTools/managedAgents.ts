@@ -18,7 +18,8 @@ import type { PortableAgents } from '../portableAgents'
 import { belowWorktree, isProtectedFolder } from '../protectedPaths'
 import { transaction } from '../store/db'
 import { getRun } from '../store/runs'
-import { resolveChildProject } from './directedChild'
+import { resolveChildProject, userWords } from './directedChild'
+import { userAskedFor } from './managedIntent'
 import { waitBudgetMs } from './launch'
 
 type Project = ReturnType<typeof projectFolder>
@@ -29,6 +30,9 @@ const REQUEST_LIFETIME_MS = 30 * 60_000
 const asManaged = (draft: AgentDraft): ManagedDraft | null =>
   draft.definition.schemaVersion === 2 && !draft.imported
     ? { id: draft.id, revision: draft.revision, definition: draft.definition } : null
+
+const accepted = (view: ManagedRequest) =>
+  'Request accepted and applied.' + (view.proposed ? ' Saved revision ' + view.proposed.revision + '.' : '')
 
 function only(args: Record<string, unknown>, keys: readonly string[]) {
   if (Object.keys(args).some((key) => !keys.includes(key))) throw new Error('Unexpected managed agent argument.')
@@ -261,6 +265,12 @@ export class ManagedAgentConversation {
     }
 
     signal?.throwIfAborted()
+    // The user's own words in this turn asked for it: they are the approval, so it applies as a click would.
+    const words = userWords(this.db, getRun(this.db, runId)!)
+    if (words && userAskedFor(words.texts, view)) {
+      return this.apply(runId, { view, caller, project, destination, token: bindingVersion, replaceToken, finishedAttempt })
+        .then(() => accepted(view) + ' The user asked for it in their message, so it applied without a separate review.')
+    }
     const lifetime = Math.min(REQUEST_LIFETIME_MS, waitBudgetMs(run.provider))
     return new Promise<string>((resolve) => {
       const cancel = () => this.removeProposal(runId, view.id, 'cancelled')
@@ -302,14 +312,14 @@ export class ManagedAgentConversation {
     if (!accept) return
     try {
       await this.apply(runId, request)
-      request.resolve('Request accepted and applied.' + (request.view.proposed ? ' Saved revision ' + request.view.proposed.revision + '.' : ''))
+      request.resolve(accepted(request.view))
     } catch (error) {
       request.resolve('Request accepted but failed. Read the current state before retrying.')
       throw error
     }
   }
 
-  private async apply(runId: string, request: Pending) {
+  private async apply(runId: string, request: Omit<Pending, 'resolve' | 'cancel' | 'cleanup' | 'expiresAt'>) {
     const { caller, project, destination } = request
     const { draft, action, config, timeZone, proposed, enable, replace } = request.view
     const recheck = (expected: Project, current: Project | null) => {

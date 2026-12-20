@@ -9,7 +9,7 @@ import { runWaitingReason, runWorking } from '../../shared/status'
 import type { NeedsYouReason, PendingRequest, Run } from '../../shared/types'
 
 export const WAITING: Record<NeedsYouReason | 'managed', string> = {
-  managed: 'Waiting on the user to review a managed agent request in the composer',
+  managed: 'Waiting on the user to review a request in the composer',
   approval: 'Waiting on the user to approve a tool call',
   question: 'Waiting on the user to answer its question',
   text: 'Waiting on the user (its reply asks something)',

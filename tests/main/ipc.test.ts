@@ -253,7 +253,7 @@ describe('registerIpc before the launch check finishes', () => {
       const request = bound.managed!(child.id, 'request', { id: draft.id, revision: draft.revision, bindingVersion: null, action: 'archive' })
       await expect(waiting).resolves.toMatchObject({ kind: 'needs-user', reason: 'managed' })
       expect(changed).toHaveBeenCalledWith({ kind: 'sessions', runIds: [child.id] })
-      await expect(bound.list(parent.id)).resolves.toContain('review a managed agent request')
+      await expect(bound.list(parent.id)).resolves.toContain('review a request in the composer')
       await expect(call('orbit:sessions:thread', { type: 'run', id: child.id })).resolves.toMatchObject({
         status: { text: 'Waiting for you' }, pending: [], approvals: [],
       })
@@ -271,9 +271,106 @@ describe('registerIpc before the launch check finishes', () => {
       await expect(request).resolves.toContain('dismissed')
       expect(changed).toHaveBeenCalledWith({ kind: 'sessions', runIds: [child.id] })
       expect(sessionFamilies(await rows(), Date.now())[0].placement.column).toBe('working')
-      await expect(bound.list(parent.id)).resolves.not.toContain('review a managed agent request')
+      await expect(bound.list(parent.id)).resolves.not.toContain('review a request in the composer')
     } finally {
       off()
+      waits.close()
+    }
+  })
+
+  /** Orbit's IPC over the session tools, a Claude session the user began from the composer, and its MCP handlers. */
+  async function composerSession(text: string) {
+    const { TurnWaits } = await import('../../src/main/sessionTools/waits')
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
+    const claude = new FakeAdapter('claude')
+    const codex = new FakeAdapter('codex')
+    const sup = new RunSupervisor(db, { claude, codex, gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    const waits = new TurnWaits(db, () => false)
+    let bound!: import('../../src/main/sessionTools/mcp').SessionToolHandlers
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, sessionTools: { waits, server: { bind: (tools) => { bound = tools } } } })
+    const folder = join(root, 'work')
+    mkdirSync(folder, { recursive: true })
+    const options = { provider: 'claude', model: 'claude-opus-5-5', effort: null, fast: false, permissionProfile: 'auto', folder, text: 'Draft a release check.' }
+    const run = await call('orbit:sessions:start', options) as { id: string }
+    claude.emit(run.id, { type: 'turn.completed' })
+    await call('orbit:sessions:reply', { type: 'run', id: run.id }, text)
+    claude.emit(run.id, { type: 'turn.started' })
+    await bound.draft!(run.id, { name: 'Release check', instructions: 'Summarize changes to the release notes.' }, 'plan')
+    const [draft] = JSON.parse(await bound.managed!(run.id, 'list', {})) as { id: string; revision: number }[]
+    const archive = () => bound.managed!(run.id, 'request', { id: draft!.id, revision: draft!.revision, bindingVersion: null, action: 'archive' })
+    const userSaid = (text: string) => listEventsForRun(db, run.id).some((e) => e.type === 'message' && e.role === 'user' && e.text === text)
+    const request = async () => (await call('orbit:managed:conversation', run.id, true) as import('../../src/shared/managedRuns').ManagedConversation).request
+    return { run, folder, claude, codex, bound, waits, archive, userSaid, request }
+  }
+
+  it('applies a managed agent action the user’s own message asked for, and leaves one the agent proposed for review', async () => {
+    const asked = await composerSession('Archive the release check.')
+    try {
+      await expect(asked.archive()).resolves.toContain('The user asked for it in their message')
+      await expect(asked.request()).resolves.toBeNull()
+      await expect(asked.bound.managed!(asked.run.id, 'list', {})).resolves.toBe('[]')
+    } finally {
+      asked.waits.close()
+    }
+    handlers.clear()
+    // The agent's own words never approve: only what the user typed began this turn.
+    const proposed = await composerSession('Summarize the export.')
+    try {
+      proposed.claude.emit(proposed.run.id, { type: 'message', role: 'assistant', text: 'Archiving the release check now.', final: false })
+      const pending = watched(proposed.archive())
+      await vi.waitFor(async () => expect(await proposed.request()).not.toBeNull())
+      expect(pending.state).toBe('pending')
+      await call('orbit:managed:answer', proposed.run.id, (await proposed.request())!.id, false)
+      await vi.waitFor(() => expect(pending.state).not.toBe('pending'))
+      expect(pending.value).toContain('dismissed')
+    } finally {
+      proposed.waits.close()
+    }
+  })
+
+  it('takes a plain yes typed in the composer as the click on a pending request, never sending it; anything more goes to the session', async () => {
+    const { run, waits, archive, userSaid, request, bound } = await composerSession('Summarize the export.')
+    try {
+      const applied = watched(archive())
+      await vi.waitFor(async () => expect(await request()).not.toBeNull())
+      await call('orbit:sessions:reply', { type: 'run', id: run.id }, 'yes, but keep it for now')
+      expect(applied.state).toBe('pending')
+      await expect(request()).resolves.not.toBeNull()
+      await expect(call('orbit:sessions:reply', { type: 'run', id: run.id }, 'Yes, do it.')).resolves.toEqual({ type: 'run', id: run.id })
+      await vi.waitFor(() => expect(applied.state).not.toBe('pending'))
+      expect(applied).toEqual({ state: 'answered', value: 'Request accepted and applied.' })
+      expect(userSaid('Yes, do it.')).toBe(false)
+      await expect(request()).resolves.toBeNull()
+      await expect(bound.managed!(run.id, 'list', {})).resolves.toBe('[]')
+    } finally {
+      waits.close()
+    }
+  })
+
+  it('proposes a side session in a project the user did not name, started by their typed yes or dismissed by a no', async () => {
+    const { run, waits, bound, codex, userSaid } = await composerSession('Look over the notes when you can.')
+    try {
+      const project = join(root, 'notes')
+      mkdirSync(project)
+      const declined = watched(bound.start(run.id, { provider: 'codex', model: 'astra', folder: project, prompt: 'Review the notes.' }))
+      await vi.waitFor(async () => expect(await call('orbit:runs:proposals', run.id)).toHaveLength(1))
+      await call('orbit:runs:continue', run.id, 'no')
+      await vi.waitFor(() => expect(declined.state).not.toBe('pending'))
+      expect(declined).toMatchObject({ state: 'failed', value: { message: expect.stringContaining('The user declined') } })
+      const started = watched(bound.start(run.id, { provider: 'codex', model: 'astra', folder: project, prompt: 'Review the notes.' }))
+      const [proposal] = await vi.waitFor(async () => {
+        const open = await call('orbit:runs:proposals', run.id) as import('../../src/shared/types').StartProposal[]
+        expect(open).toHaveLength(1)
+        return open
+      })
+      expect(proposal).toMatchObject({ provider: 'codex', folder: realpathSync(project), task: 'Review the notes.' })
+      await call('orbit:runs:continue', run.id, 'go ahead')
+      await vi.waitFor(() => expect(started.state).not.toBe('pending'))
+      expect(started).toMatchObject({ state: 'answered', value: expect.stringContaining('Started side session') })
+      expect(codex.callsOf('start')[0]?.cfg).toMatchObject({ folder: realpathSync(project) })
+      expect(userSaid('go ahead') || userSaid('no')).toBe(false)
+      await expect(call('orbit:runs:answerProposal', run.id, proposal!.id, true)).resolves.toBe(false)
+    } finally {
       waits.close()
     }
   })

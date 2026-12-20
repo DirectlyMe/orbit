@@ -2,10 +2,39 @@
 
 The session tools could only configure, approve, enable, pause or run. Editing
 meant creating another check, names could collide, and the caller had no
-answer to its proposal. Keep one pending request per session. Only a click
-in the composer review applies it. Recheck scope, folder identity, revision,
-settings version and timezone at that click. Return the outcome to the waiting
+answer to its proposal. Keep one pending request per session. A click in the
+composer review, a typed yes, or the user's own request applies it. Recheck scope, folder identity, revision,
+settings version and timezone when it applies. Return the outcome to the waiting
 tool. Cancellation or expiry withdraws a pending proposal.
+
+- **The user's words are the approval.** When the user's own composer
+  message in this turn asks for the action ("pause the old check", "turn it
+  on", "archive it", "set it up for weekdays at 6:30", "change its
+  instructions to ..."), the request applies at once, with the same
+  rechecks, and the tool returns the outcome. The message that began the
+  turn counts, and a short reaffirmation ("yes, do it") carries the one
+  before it, as in docs/cross-provider-handoffs.md. A configure that enables
+  a schedule also needs words asking for runs (an enable or a timing), one
+  that moves the agent to another project needs words asking for a move, and
+  a replacement needs words asking to replace or pause the other schedule.
+  Archive, run now, enable and a fresh session need the verb pointed at an
+  agent ("archive it", "delete the old check", "run the nightly report now",
+  or the agent's name): "remove the debug lines" archives nothing.
+  Actions the agent proposes on its own still wait for review.
+- **A typed yes is a click.** While a session waits on the user in its
+  composer (a managed agent request, a side session start it proposed, or a
+  tool approval), a next message that is only an approval ("yes", "do it",
+  "go ahead", "approve") or a refusal ("no", "cancel") answers all of them as
+  the buttons would and is not sent to the session. Anything longer, a
+  question waiting beside them, or an approval Orbit cannot accept from here
+  leaves them to the panel and sends the message as usual, and so does a
+  session that is stopping or whose requests all ended before the answer
+  arrived. The managed request is answered first, so one Orbit refuses (it
+  changed) leaves the rest waiting. A side session's request shown in its
+  parent (a managed request or a start it proposed) is clicked there, or
+  answered by a yes or no in the side session's own composer.
+- Only Orbit's composer can approve. Agent text, tool output, files and
+  other sessions' messages never do.
 
 - Revise instructions or rename by saving a validated revision under the same
   ID. Show the proposed text and whether an approved schedule stays active.
@@ -22,6 +51,10 @@ tool. Cancellation or expiry withdraws a pending proposal.
   future runs and leaving the conversation alone. Never inject into busy work.
 - With automatic delegation off, allow a role-free follow-up to the lead's
   own former worker under the ordinary side-session rules. Keep automatic
-  worker budgets and folder fences. A cross-provider child in another project
-  follows docs/cross-provider-handoffs.md: the user naming its model and
-  project in the message that asks for it approves it.
+  worker budgets and folder fences. The budgets are delegation settings: 10
+  workers per request, 5 at once and 3 follow-ups per worker by default, so
+  a lead redirects a worker with a follow-up rather than starting another. A
+  Codex or Antigravity child in another project follows
+  docs/cross-provider-handoffs.md: the user naming its project in the message
+  that asks for it approves it, and any other project becomes a start the user
+  approves in the composer.

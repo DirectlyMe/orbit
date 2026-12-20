@@ -30,6 +30,7 @@ import { StatusLines } from '../state/signals'
 import { draftFor, updateDraft, moveDraft, type Drafts } from '../composer/drafts'
 import { threadPrompts } from '../composer/promptHistory'
 import { ManagedScheduleCard } from '../composer/ManagedScheduleCard'
+import { StartProposalCards } from '../composer/StartProposalCard'
 import { SessionComposer } from '../composer/SessionComposer'
 import type { SessionComposerProps } from '../composer/SessionComposer'
 import { opensStarted, PROVIDER_LABEL } from '../composer/send'
@@ -968,18 +969,26 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                 <Text variant="body-sm" tone="tertiary">Both windows share one prompt. Finish typing in one before switching.</Text>
               </HStack>
             )}
-            {!child && managed && sideReviews.length > 0 && (
+            {!child && sideReviews.length > 0 && (
               <section aria-label="Side session requests" className={styles.sideReviews}>
                 {sideReviews.map(({ id, title }) => (
-                  <ManagedScheduleCard key={id} runId={id} api={managed}
-                    side={{ title, reportError: setRunError, restoreFocus: () => scrollRef.current?.focus({ preventScroll: true }) }}
-                    onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
+                  <Fragment key={id}>
+                    {managed && (
+                      <ManagedScheduleCard runId={id} api={managed}
+                        side={{ title, reportError: setRunError, restoreFocus: () => scrollRef.current?.focus({ preventScroll: true }) }}
+                        onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
+                    )}
+                    <StartProposalCards runId={id} side={title} runs={bridge.runs} onChange={bridge.onChange} />
+                  </Fragment>
                 ))}
               </section>
             )}
             {!child && data?.run?.origin === 'orbit' && managed && (
               <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={managed}
                 onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
+            )}
+            {!child && data?.run?.origin === 'orbit' && (
+              <StartProposalCards key={`${data.run.id}:starts`} runId={data.run.id} runs={bridge.runs} onChange={bridge.onChange} />
             )}
             {showPrompt && (
               <SessionComposer key={child ? `${key}:new` : key} {...composerProps} voice={bridge} />

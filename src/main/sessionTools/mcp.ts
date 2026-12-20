@@ -128,7 +128,7 @@ export const INSTRUCTIONS =
   'When the managed agent tools are available and the user asks to manage an Orbit Managed agent or schedule, ' +
   'list and read the agent. Use projectFolder on managed tools for the project the task needs, even outside this session. ' +
   'Infer it from context when clear without asking for a second confirmation or starting a side session. ' +
-  'To move an existing agent, configure with its current projectFolder and the new destinationFolder, then verify in the destination. Before requesting, tell the user to click Review request in the composer panel and confirm there. Chat replies cannot approve. ' +
+  'To move an existing agent, configure with its current projectFolder and the new destinationFolder, then verify in the destination. A request the user’s own message asked for applies at once; for any other, tell the user to review it in the composer panel or reply yes or no. ' +
   'Verify saved state when asked for the result. ' +
   // agy keeps a session's first system-prompt append for good, so a session resumed while Orbit cannot serve its tools
   // still reads this text (providers/gemini/adapter.ts).
@@ -161,9 +161,10 @@ const TOOLS = [
       'Orbit makes a fresh working folder for any provider and returns copies of output/ with the reply. Use the returned paths for links. ' +
       'For project work keep the default workspace. When the user names a model, family or provider for it ("send this to Astra", "use Opus"), ' +
       'pass that name as model (and the project they named as folder): the user’s own words in their message approve that model and project. ' +
-      `Autonomous starts on or from ${FENCED_PROVIDERS} stay within this session’s folder in Auto. Auto starts cannot move into the home folder ` +
-      'or above it, or into a protected location (git, agent settings, CI). When a refusal gives the user a next step (start it ' +
-      'from this session\'s + in Orbit), tell the user that step. Returns its orbit:// link, which opens it in Orbit.',
+      `A start on or from ${FENCED_PROVIDERS} works in this session’s folder or below it unasked, and in a project the user named ` +
+      'in their message; elsewhere this call waits while the user approves or declines it in Orbit (they can reply yes or no), so ' +
+      'tell them to expect that. Starts never go into the home folder or above it, or into a protected location (git, agent ' +
+      'settings, CI). When a refusal gives the user a next step, tell the user that step. Returns its orbit:// link, which opens it in Orbit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -331,7 +332,7 @@ const TOOLS = [
   {
     name: MANAGED_TOOLS.request,
     title: 'Request a managed agent action',
-    description: 'Only when asked, propose one change. Read each agent first for bindingVersion. Tell the user to click Review request in the composer panel and confirm there. This call waits for the outcome. Configure approves settings, paused unless enable is true or moving an enabled agent. Approve reuses settings. Revise and rename keep existing approval and schedule. Archive deletes the schedule and keeps revisions and conversations. Detach after a completed check pauses scheduling and leaves the conversation open.',
+    description: 'Only when asked, propose one change. Read each agent first for bindingVersion. When the user’s own message asked for this action it applies at once; otherwise the user reviews it in the composer panel or replies yes or no, and this call waits for the outcome. Configure approves settings, paused unless enable is true or moving an enabled agent. Approve reuses settings. Revise and rename keep existing approval and schedule. Archive deletes the schedule and keeps revisions and conversations. Detach after a completed check pauses scheduling and leaves the conversation open.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -298,7 +298,10 @@ describe('ShiftRunner', () => {
   const delegate = () => setSetting(db, DELEGATION_KEY, JSON.stringify({ ...parseDelegation(null), strategy: 'balanced' }))
 
   it('lets a thread-linked shift lead use the original executor for a failed check and review the repair', async () => {
-    delegate()
+    // Tight limits from the delegation settings, so each one is reached here: 2 at once, 4 per request, 1 follow-up.
+    setSetting(db, DELEGATION_KEY, JSON.stringify({
+      ...parseDelegation(null), strategy: 'balanced', limits: { total: 4, concurrent: 2, followUps: 1 },
+    }))
     const source = await supervisor.startRun('codex', { text: 'Plan', images: [] }, { folder: repo, model: 'gpt-6.2-sol' })
     setSetting(db, delegationRunKey(source.id), 'economy')
     const task = add({ sourceRunId: source.id, check: 'npm test' })
@@ -319,7 +322,7 @@ describe('ShiftRunner', () => {
     await calls.start(lead, review)
     const reviewer = started().at(-1)!
     expect(reviewer.firstMessage).toContain('independent reviewer')
-    await expect(calls.start(lead, executor)).rejects.toThrow('Two workers')
+    await expect(calls.start(lead, executor)).rejects.toThrow('2 workers are already running')
     finish(reviewer.cfg.runId)
     checkResults = [{ result: 'failed', exitCode: 1, detail: 'Missing row' }]
     finish(lead)
@@ -339,12 +342,12 @@ describe('ShiftRunner', () => {
     await calls.send(lead, correction)
     expect(codex.callsOf('send').at(-1)!.text).toContain('executor')
     codex.emit(worker.runId, { type: 'turn.completed' })
-    await expect(calls.send(lead, correction)).rejects.toThrow('one follow-up')
+    await expect(calls.send(lead, correction)).rejects.toThrow('already took 1 follow-up')
     await calls.start(lead, review)
     finish(started().at(-1)!.cfg.runId)
     await calls.start(lead, review)
     finish(started().at(-1)!.cfg.runId)
-    await expect(calls.start(lead, review)).rejects.toThrow('Four workers')
+    await expect(calls.start(lead, review)).rejects.toThrow('4 workers already started')
     finish(lead, 'Repaired')
     await waitUntil(() => expect(itemOf(task.id).phase).toBe('done'))
     expect(rowOf(task.id).repairs).toBe(1)

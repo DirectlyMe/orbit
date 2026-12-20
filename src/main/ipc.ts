@@ -1,4 +1,5 @@
 import { ManagedRuns, projectFolder } from './managedRuns'
+import { answerStartProposal, onComposerRequests, startProposals } from './managedRequests'
 import { PortableAgents, readAgentJson } from './portableAgents'
 import { generateReviewer, previewModel, reviewer, testReviewer } from './reviewer'
 import { MANAGED_AGENTS_LABEL, parsePortableDefinition, type Revision } from '../shared/portableAgents'
@@ -26,13 +27,13 @@ import { checkKind } from '../shared/todos'
 import { NO_UPDATE } from '../shared/updates'
 import { type CliProvider, isCliProvider } from '../shared/types'
 import type { ChangeEvent, MobileStatus, NewTodo, OrbitBridge, Provider, RenameReach, RequestAnswer, SendRequest, TodoPatch, Worktree, WorktreeCleanup } from '../shared/types'
-import { homeRelative } from '../shared/outside'
+import { homeRelative, isObserved } from '../shared/outside'
 import { searchFolderPath } from '../shared/search'
 import { discover } from './previews'
 import { ThreadUpdates } from '../shared/threadUpdates'
 import { SCRATCH, sessionFromKey, sessionKey as threadKey, type SessionRef } from '../shared/thread'
 import { acceptMessage, isRecorded, sendOrDiscard } from './attachments'
-import { mentioned } from '../shared/attachments'
+import { mentioned, type UserMessage } from '../shared/attachments'
 import { type ApprovalHookPaths, approvalHookInfo, setApprovalHook } from './hooks/approvalHook'
 import { chromeInstalled } from './chrome'
 import type { ApprovalServer } from './approvals/server'
@@ -70,6 +71,7 @@ import { checkResend, childDefaults, claudeHandoffRefusal, ownOutsideSession, pa
 import { parseCommandTarget, type CommandCatalog } from './skills/catalog'
 import { oneDiscoveryPerAction } from './skills/discover'
 import { ManagedAgentConversation } from './sessionTools/managedAgents'
+import { answerTyped } from './typedAnswers'
 import type { SessionToolsServer } from './sessionTools/server'
 import { type OrbitUpdateTools, type ReadUsage, orbitUpdateHandler, sessionToolHandlers } from './sessionTools/tools'
 import type { TurnWaits } from './sessionTools/waits'
@@ -537,6 +539,17 @@ export function registerIpc(
     return mentioned(command ? { ...message, command } : { ...message, composerRequest: message.text })
   }
 
+  /**
+   * A plain yes or no Chad types while run `runId` waits on him answers what it waits on, as his click would, and is not
+   * sent (typedAnswers). Only his composer messages come here: a command or an image makes it more than an answer.
+   */
+  const answeredTyped = async (runId: string | undefined, message: UserMessage, picked: string | undefined) =>
+    runId !== undefined && picked === undefined && !message.images.length && await answerTyped({
+      db,
+      answerManaged: (id, request, accept) => managedConversation.answer(id, request, accept),
+      answerPending: (pendingId, answer) => supervisor.answer(pendingId, answer),
+    }, runId, message.text)
+
   // The supervisor claims the request atomically, so the CLI gets one answer however many arrive.
   handle('orbit:pending:answer', (_e, pendingId: string, answer: RequestAnswer) => {
     if (!isValidAnswer(answer)) throw new Error('Invalid answer')
@@ -548,6 +561,7 @@ export function registerIpc(
   handle('orbit:runs:continue', (_e, runId: string, text: unknown, images: unknown, command: unknown) => oneDiscoveryPerAction(async () => {
     const picked = pickedCommand(command)
     const message = await acceptMessage(text, images)
+    if (await answeredTyped(runId, message, picked)) return
     return sendOrDiscard(message, async () => supervisor.continueRun(runId, await typed({ runId }, message, picked)), isRecorded)
   }))
   handle('orbit:runs:interrupt', (_e, runId: string) => supervisor.interrupt(runId))
@@ -989,10 +1003,18 @@ export function registerIpc(
     broadcast,
     quitting,
   )
-  const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, (runId) => {
+  const composerChanged = (runId: string) => {
     broadcast({ kind: 'managed-request', runId })
     broadcast({ kind: 'sessions', runIds: [runId] })
     sessionTools?.waits.changed(runId)
+  }
+  const managedConversation = new ManagedAgentConversation(db, portable, managed, sessions.home, composerChanged)
+  // A side session start an agent proposed tells the windows and waits as a managed request does.
+  onComposerRequests(db, composerChanged)
+  handle('orbit:runs:proposals', (_e, runId: unknown) => startProposals(db, id(runId, 'run')))
+  handle('orbit:runs:answerProposal', (_e, runId: unknown, proposal: unknown, accept: unknown) => {
+    if (typeof accept !== 'boolean') throw new Error('Choose whether to start this side session.')
+    return answerStartProposal(db, id(runId, 'run'), id(proposal, 'proposal'), accept)
   })
   handle('orbit:managed:conversation', (_e, runId: string, requestOnly?: boolean) => managedConversation.conversation(runId, requestOnly))
   handle('orbit:managed:answer', (_e, runId: string, requestId: string, accept: unknown) => {
@@ -1137,6 +1159,8 @@ export function registerIpc(
       refuseReplyEarly(sessions, from)
       const picked = pickedCommand(command)
       const message = await acceptMessage(text, images)
+      const resolved = from.type === 'outside' ? null : resolveSession(db, from)
+      if (await answeredTyped(resolved && 'run' in resolved && !isObserved(resolved.run) ? resolved.run.id : undefined, message, picked)) return from
       const recorded = (err: unknown) => err instanceof RecordedReplyError
       return await sendOrDiscard(
         message,

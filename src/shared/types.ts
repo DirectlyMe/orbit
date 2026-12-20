@@ -113,6 +113,7 @@ export type ChangeEvent =
   | { kind: 'standing' }
   | { kind: 'portable'; archivedId?: string }
   | { kind: 'managed' }
+  /** The run's composer requests changed: its managed agent request or the side session starts it proposed. */
   | { kind: 'managed-request'; runId: string }
   /** A published site changed (a session published or updated one, a ChatGPT Sites fetch); sites.list() reads them. */
   | { kind: 'sites' }
@@ -582,6 +583,10 @@ export interface OrbitBridge {
     resolveDelivery(runId: string, action: DeliveryAction, deliverySeq?: number): Promise<{ ok: boolean }>
     /** Records that the run's final output was seen. No-op without unseen output. */
     markSeen(runId: string): Promise<void>
+    /** The side session starts run `runId`'s agent proposed and the user has yet to approve, oldest first. */
+    proposals(runId: string): Promise<StartProposal[]>
+    /** Approves or dismisses one; false when it already ended (answered, cancelled with its turn, or expired). */
+    answerProposal(runId: string, id: string, accept: boolean): Promise<boolean>
   }
   /** Orbit's settings by key (settingKeys.ts): any key Orbit knows reads; only a window key writes. */
   settings: {
@@ -1173,6 +1178,20 @@ export interface RunOutside {
 /** Decisions that do not require a persistent grant token. */
 export const APPROVAL_DECISIONS = ['accept', 'acceptForSession', 'decline'] as const
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
+
+/**
+ * A side session an agent asked to start outside its session's folder, in a project the user did not name: it starts
+ * once the user approves it in the composer (a click, or a typed "yes"). Shown as Orbit will start it.
+ */
+export interface StartProposal {
+  id: string
+  provider: CliProvider
+  /** The model as Orbit names it, such as "GPT-6.2 Astra". */
+  model: string
+  folder: string
+  /** The start of the task the side session would get. */
+  task: string
+}
 
 /** The user's answer to a pending request: a decision for an approval, chosen option labels for a question. */
 export type RequestAnswer =

@@ -15,7 +15,7 @@ import { ThreadUpdates } from '../../src/shared/threadUpdates'
 import type { SessionRef, SessionThread, ThreadItem } from '../../src/shared/thread'
 import type { SessionCost } from '../../src/shared/cost'
 import { PROVIDER_TRAITS } from '../../src/shared/providerTraits'
-import type { ChangeEvent, OrbitBridge, PendingRequest, RenameReach } from '../../src/shared/types'
+import type { ChangeEvent, OrbitBridge, PendingRequest, RenameReach, StartProposal } from '../../src/shared/types'
 import type { NewShiftItem, ShiftItem, ShiftLink } from '../../src/shared/shifts'
 import { attachedFiles } from './attached'
 import { deferred } from '../deferred'
@@ -101,6 +101,8 @@ function fakeBridge(first: SessionThread) {
       setEffort: vi.fn(async () => {}),
       setModel: vi.fn(async () => {}),
       resolveDelivery: vi.fn(async (_runId: string, _action: string, _seq?: number) => ({ ok: true })),
+      proposals: vi.fn(async (_runId: string): Promise<StartProposal[]> => []),
+      answerProposal: vi.fn(async (_runId: string, _id: string, _accept: boolean) => false),
     },
     attachments: { url: (path: string) => `orbit-attachment://${path}` },
     outside: { open: vi.fn(async () => {}) },
@@ -178,6 +180,38 @@ it('reviews the right side session from its parent and keeps unrelated drafts ou
   await act(async () => result.reject(new Error('Revision changed')))
   expect(await screen.findByText(/Plan two · Revision changed/)).toBeVisible()
   await waitFor(() => expect(screen.getByRole('region', { name: 'Session transcript' })).toHaveFocus())
+})
+
+it('shows a side session start the agent proposed with its whole task, and Start answers it', async () => {
+  const f = fakeBridge(thread())
+  const proposal: StartProposal = {
+    id: 'p1', provider: 'codex', model: 'GPT-5.5', folder: '/Users/example/work/billing-api',
+    task: 'Read the changelog and list the breaking changes.\n\nWrite the list to notes/breaking.md and change no code.',
+  }
+  f.fake.runs.proposals.mockResolvedValue([proposal])
+  f.fake.runs.answerProposal.mockResolvedValue(true)
+  render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
+  const card = within(await screen.findByRole('region', { name: 'Start Codex (GPT-5.5) side session' }))
+  expect(card.getByText(proposal.folder)).toBeVisible()
+  expect(card.getByText(/change no code/)).toBeVisible()
+  fireEvent.click(card.getByRole('button', { name: 'Start' }))
+  await waitFor(() => expect(f.fake.runs.answerProposal).toHaveBeenCalledExactlyOnceWith('r1', 'p1', true))
+  f.fake.runs.proposals.mockResolvedValue([])
+  act(() => f.emit({ kind: 'managed-request', runId: 'r1' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: /side session$/ })).toBeNull())
+})
+
+it('shows a side session’s proposed start in its parent, named by the side session, and answers it there', async () => {
+  const f = fakeBridge(thread())
+  const proposal: StartProposal = { id: 'p2', provider: 'gemini', model: 'Gemini 3.5 Pro', folder: '/Users/example/work/docs', task: 'Fix the broken links.' }
+  f.fake.runs.proposals.mockImplementation(async (runId: string) => runId === 'side-1' ? [proposal] : [])
+  f.fake.runs.answerProposal.mockResolvedValue(true)
+  render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} sideReviews={[{ id: 'side-1', title: 'Docs pass' }]} />)
+  const side = within(await screen.findByRole('region', { name: 'Side session requests' }))
+  const card = within(await side.findByRole('region', { name: 'Start Antigravity (Gemini 3.5 Pro) side session' }))
+  expect(card.getByText('Side session · Docs pass')).toBeVisible()
+  fireEvent.click(card.getByRole('button', { name: 'Dismiss' }))
+  await waitFor(() => expect(f.fake.runs.answerProposal).toHaveBeenCalledExactlyOnceWith('side-1', 'p2', false))
 })
 
 const approval = (id: string, command: string): PendingRequest =>

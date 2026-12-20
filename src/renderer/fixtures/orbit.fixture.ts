@@ -99,6 +99,7 @@ import type {
   Run,
   SendPreviewRow,
   SendResult,
+  StartProposal,
   TaskGroup,
   TaskPassRate,
   TaskScreen,
@@ -214,6 +215,8 @@ const runView = ({ kind: _kind, finishedAt: _finished, items, ...run }: FixtureS
 
 export interface FixtureSeed {
   mobile?: MobileStatus['state']
+  /** Side session starts waiting on the user's approval, by the run whose agent proposed them. */
+  proposals?: Record<string, StartProposal[]>
   runs?: Run[]
   events?: RunEvent[]
   pending?: PendingRequest[]
@@ -343,6 +346,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   const runs = clone(seed.runs ?? [])
   const events = clone(seed.events ?? [])
   const pending = clone(seed.pending ?? [])
+  const proposals = new Map(Object.entries(clone(seed.proposals ?? {})))
   const settings = new Map(Object.entries(seed.settings ?? {}))
   const contextualReplies = new Map(Object.entries(seed.contextualReplies ?? {}))
   const agents: DetectedAgents = clone(seed.agents ?? everyAgent('unknown'))
@@ -1403,6 +1407,15 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         const r = run(runId)
         const { effort, fast } = choiceForModel(model, r.fast, r, r.provider)
         relaunchSetting(runId, { model, effort, fast })
+      },
+      proposals: async (runId) => proposals.get(runId) ?? [],
+      // As main answers one: it ends once, and the panel reads the run's list again.
+      answerProposal: async (runId, id) => {
+        const open = proposals.get(runId) ?? []
+        if (!open.some((p) => p.id === id)) return false
+        proposals.set(runId, open.filter((p) => p.id !== id))
+        emit({ kind: 'managed-request', runId })
+        return true
       },
       continue: async (runId, text, images) => {
         const r = run(runId)

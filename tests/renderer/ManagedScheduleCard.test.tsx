@@ -204,7 +204,7 @@ it('makes the two schedules and the single replacement click explicit', async ()
   conversation.request = { id: 'swap', action: 'configure', draft, config, enable: true, timeZone: 'UTC',
     replace: { draft: old, config: { ...config, time: '08:00' } } }
   await update({ kind: 'managed-request', runId: 'run' })
-  expect(await screen.findByText(/Click Review request/)).toBeVisible()
+  expect(await screen.findByText(/Review it, or reply yes or no/)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Review request' }))
   const dialog = within(screen.getByRole('dialog'))
   expect(dialog.getByText(/Approve the first agent’s instructions/)).toBeVisible()
