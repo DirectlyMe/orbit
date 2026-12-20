@@ -9,7 +9,9 @@ import { DOT_ENABLED_KEY, DOT_UPDATES_KEY } from '../../src/shared/dot'
 import { HOUSEKEEPING_KEY, SUGGESTED_REPLIES_KEY } from '../../src/shared/housekeeping'
 import { MODELS_SHOWN_KEY } from '../../src/shared/models'
 import { REMOTE_CONTROL_KEYS } from '../../src/shared/remoteControl'
-import { isSettingKey, isWindowSettingKey, SENDING, sendingOf, settingValueFits } from '../../src/shared/settingKeys'
+import { COMPANY_OF } from '../../src/shared/agents'
+import { SENDING, sendingsOf } from '../../src/shared/sending'
+import { isSettingKey, isWindowSettingKey, settingValueFits } from '../../src/shared/settingKeys'
 import type { OrbitBridge } from '../../src/shared/types'
 
 /**
@@ -66,20 +68,32 @@ describe('the setting key registry', () => {
     expect(settingValueFits('not.a.setting', 'on')).toBe(false)
   })
 
-  it('marks the settings that send session content to a provider, each naming its Settings page by name', () => {
-    expect(['claude.remoteControl', 'codex.remoteControl', 'dot.enabled', 'dot.updates'].map(sendingOf)).toEqual([
-      'claudeRemoteControl',
-      'codexRemoteControl',
-      'dotUpdates',
-      'dotUpdates',
+  it('marks the settings that decide which company gets session content, each naming its Settings page by name', () => {
+    expect(['claude.remoteControl', 'codex.remoteControl', 'dot.enabled', 'dot.updates', 'housekeeping.backend', 'foryou.mode', 'foryou.provider'].map(sendingsOf)).toEqual([
+      ['claudeRemoteControl'],
+      ['codexRemoteControl'],
+      ['dotUpdates'],
+      ['dotUpdates'],
+      ['housekeeping'],
+      ['tasks'],
+      ['tasks'],
     ])
-    expect(['ui.layout', 'housekeeping.backend', 'claude.chrome'].map(sendingOf)).toEqual([null, null, null])
-    const pages = { providers: 'Settings > Providers', experimental: 'Settings > Experimental' }
+    // The default agent moves both settings that follow it.
+    expect(['agent.preferred', 'providers.hidden'].map(sendingsOf)).toEqual([
+      ['housekeeping', 'tasks'],
+      ['housekeeping', 'tasks'],
+    ])
+    // Suggested replies go to housekeeping's company; live voice to a Codex session's own; the rest stay on the Mac.
+    expect(['ui.layout', 'housekeeping.suggestedReplies', 'voice.live.voice', 'voice.live.style', 'voice.speak.voice', 'foryou.model', 'claude.chrome'].map(sendingsOf)).toEqual([[], [], [], [], [], [], []])
+    const pages = { general: 'Settings > General', providers: 'Settings > Providers', 'for-you': 'Settings > Tasks', experimental: 'Settings > Experimental' }
     for (const s of Object.values(SENDING)) {
-      expect(s.body).toContain(`Turn it off in ${pages[s.section]}.`)
-      // One or two plain sentences, no em dash.
-      expect(s.body.split(/(?<=\.) /).length).toBeLessThanOrEqual(2)
-      expect(`${s.title} ${s.body}`).not.toMatch(/\u2014/)
+      for (const to of new Set(Object.values(COMPANY_OF))) {
+        const { title, body } = s.notice(to)
+        expect(body).toContain(`Turn it off in ${pages[s.section]}.`)
+        // One or two plain sentences, no em dash.
+        expect(body.split(/(?<=\.) /).length).toBeLessThanOrEqual(2)
+        expect(`${title} ${body}`).not.toMatch(/\u2014/)
+      }
     }
   })
 })

@@ -1,11 +1,8 @@
-import { DOT_ENABLED_KEY, DOT_UPDATES_KEY, dotUpdatesOn } from './dot'
-import { offUnlessOn, onUnlessOff } from './onOff'
-import { REMOTE_CONTROL_KEYS } from './remoteControl'
 import type { Provider } from './types'
 
 /**
- * Every key of Orbit's settings table, in one registry: who may write it and the shape its value takes. SENDING, below,
- * names the keys whose turning on makes Orbit send session content to a provider beyond the session's own model call.
+ * Every key of Orbit's settings table, in one registry: who may write it and the shape its value takes. SENDING
+ * (sending.ts) names the keys that decide which company Orbit sends session content to.
  *
  * `getSetting` and `setSetting` take only a SettingKey, and the window's settings calls only a key registered here (a
  * write only a `window` key), so a key read or written anywhere but here fails the typecheck, and one the window names
@@ -17,9 +14,6 @@ import type { Provider } from './types'
  * `flag` is '0' or '1'; `json` parses as JSON; `number` is a finite number; `text` is any string.
  */
 export type SettingShape = 'on-off' | 'flag' | 'json' | 'number' | 'text'
-
-/** The settings that send session content to a provider once on: each a key of SENDING. */
-export type SendingId = 'claudeRemoteControl' | 'codexRemoteControl' | 'dotUpdates'
 
 interface SettingSpec {
   /** Whether the window may write it through its settings call; false for what only main writes. */
@@ -165,54 +159,3 @@ export function settingValueFits(key: string, value: unknown): value is string {
       return true
   }
 }
-
-/** The Settings pages where a sending setting is turned off, by their section in Settings. */
-export type SendingSection = 'providers' | 'experimental'
-
-/** What a sending setting sends once on, and how Orbit tells someone it turned on. */
-export interface Sending {
-  /** The settings it is read from: a write to one of them can turn it on. */
-  keys: readonly SettingKey[]
-  /** Whether it is sending, from the settings as stored. */
-  on(get: (key: SettingKey) => string | null): boolean
-  /** The notice: what is now on, then what is sent, to whom, and where it is turned off. */
-  title: string
-  body: string
-  section: SendingSection
-}
-
-/**
- * The settings that make Orbit send session content to a provider beyond the session's own model call. A notice is
- * posted when one goes from off to on (store/settings.ts), by whatever path: never when it was already on.
- */
-export const SENDING: Record<SendingId, Sending> = {
-  claudeRemoteControl: {
-    keys: [REMOTE_CONTROL_KEYS.claude],
-    on: (get) => offUnlessOn(get(REMOTE_CONTROL_KEYS.claude)),
-    title: 'Claude remote control is on',
-    body: "Anthropic now keeps your Claude sessions' conversations on its servers so the Claude app can show them. Turn it off in Settings > Providers.",
-    section: 'providers',
-  },
-  codexRemoteControl: {
-    keys: [REMOTE_CONTROL_KEYS.codex],
-    on: (get) => offUnlessOn(get(REMOTE_CONTROL_KEYS.codex)),
-    title: 'Codex remote control is on',
-    body: "OpenAI now keeps your Codex sessions' conversations on its servers so the ChatGPT app can show them. Turn it off in Settings > Providers.",
-    section: 'providers',
-  },
-  // The dot is on unless turned off (on when one is found), and so are its updates: both must be on for Orbit to send.
-  dotUpdates: {
-    keys: [DOT_ENABLED_KEY, DOT_UPDATES_KEY],
-    on: (get) => onUnlessOff(get(DOT_ENABLED_KEY)) && dotUpdatesOn(get(DOT_UPDATES_KEY)),
-    title: 'Updates to your dot are on',
-    body: 'Orbit now tells your ChatGPT dot, through OpenAI, which sessions need you or are done, by title, and the text of new agent tasks. Turn it off in Settings > Experimental.',
-    section: 'experimental',
-  },
-}
-
-const SENDING_BY_KEY = new Map<string, SendingId>(
-  Object.entries(SENDING).flatMap(([id, sending]) => sending.keys.map((key) => [key, id as SendingId] as const)),
-)
-
-/** The sending setting `key` is part of, if any. */
-export const sendingOf = (key: string): SendingId | null => SENDING_BY_KEY.get(key) ?? null

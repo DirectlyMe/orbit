@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { SendingId } from '../../shared/settingKeys'
+import type { SendingId } from '../../shared/sending'
 import type { SessionNotice } from '../notices'
 import { stmt } from './db'
 

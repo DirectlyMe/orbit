@@ -17,7 +17,8 @@ import {
   updateNotification,
 } from '../shared/notifications'
 import { parseOrbitUrl } from '../shared/orbitLinks'
-import { SENDING, type SendingId, type SettingKey } from '../shared/settingKeys'
+import { isSendingId, SENDING } from '../shared/sending'
+import type { SettingKey } from '../shared/settingKeys'
 import { readTextSync } from './jsonl'
 import type { SessionNotice } from './notices'
 import { stmt, transaction } from './store/db'
@@ -283,8 +284,6 @@ export class Notifications {
     return rows.map(keptNotice)
   }
 }
-
-const isSendingId = (v: string | null): v is SendingId => v !== null && Object.hasOwn(SENDING, v)
 
 /** A session_notices row as the bell lists it: a sending notice when it names a sending setting, else a session's. */
 function keptNotice(r: NoticeRow): SessionNotification | SendingNotification {

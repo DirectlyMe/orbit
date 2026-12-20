@@ -1,4 +1,4 @@
-import type { SendingSection } from './settingKeys'
+import type { SendingSection } from './sending'
 
 /**
  * Orbit's own notifications (the bell in the navigation), and the release history the packaged app carries. Each
@@ -73,8 +73,8 @@ export interface SessionNotification {
 }
 
 /**
- * Orbit's notice that a setting turned on that sends session content to a provider (SENDING in settingKeys.ts), by
- * whatever path it turned on: what is now sent, to whom, and the Settings page that turns it off.
+ * Orbit's notice that a setting started sending session content to a company (SENDING in sending.ts), by whatever
+ * path it changed: what is now sent, to whom, and the Settings page that turns it off.
  */
 export interface SendingNotification {
   /** `sending:<n>`, n counted with the session notifications' (they are kept together). */

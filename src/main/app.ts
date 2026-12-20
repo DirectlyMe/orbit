@@ -1029,9 +1029,10 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const desktop = (open: (link: string) => void) =>
     Notification.isSupported() ? nativeNotices({ create: (options) => new Notification(options), open }) : undefined
   const sessionDesktop = desktop((link) => deepLinks.open(link))
-  // A setting that started sending session content to a provider (store/settings.ts keeps its notice in the bell as it
-  // turns on, by any path): shown once on the desktop, at the turn-on or, for one kept before this listener (a write at
-  // startup, or one the last run quit before showing), here at launch. A click opens the Settings page that turns it off.
+  // A setting that started sending session content to a company (store/settings.ts keeps its notice in the bell as it
+  // moves there, by any path, reading housekeeping's and Tasks' agent from the detection as found): shown once on the
+  // desktop, at the change or, for one kept before this listener (a write at startup, or one the last run quit before
+  // showing), here at launch. A click opens the Settings page that turns it off.
   const sendingDesktop = desktop((place) => deepLinks.showPlace(place))
   const showSending = () => {
     for (const n of notifications.takeUnshownSending()) {
@@ -1039,7 +1040,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
         console.warn(`[orbit] a sending notice was not shown on the desktop (it is in the bell): ${errorMessage(err)}`))
     }
   }
-  onSendingNotice(db, showSending)
+  onSendingNotice(db, showSending, agents.found)
   showSending()
   const attention = { focused: () => BrowserWindow.getFocusedWindow() !== null, log: (message: string) => console.warn(message) }
   const needsYouNotices = new NeedsYouNotices({

@@ -111,6 +111,11 @@ describe('orbit:// links in the renderer', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Providers' })).toHaveAttribute('aria-selected', 'true'))
     await fire(settingsPlace('experimental'))
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Experimental' })).toHaveAttribute('aria-selected', 'true'))
+    // Housekeeping's and Tasks' pages, by every section a sending notice can name.
+    await fire(settingsPlace('for-you'))
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Tasks' })).toHaveAttribute('aria-selected', 'true'))
+    await fire(settingsPlace('general'))
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true'))
   })
 
   it('Release notes held from before the page loaded open once it has', async () => {
