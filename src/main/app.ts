@@ -424,6 +424,21 @@ function createWindow(): void {
   })
 
   if (SMOKE) {
+    // Smoke ends from the page's load, so a page that never loads would leave it running for good. Its renderer ending
+    // (one killed at launch, say, for a signature or entitlement it was refused) or its load failing ends the launch at
+    // once, saying why: a check that waits on the process (scripts/launch-check.mjs) never waits on a clock. A helper
+    // that ends (a GPU process Chromium restarts or falls back from) is named, not failed.
+    const smokeFailed = (check: string, why: string): void => {
+      console.error(`[orbit] smoke: ${why}`)
+      console.log(`ORBIT_SMOKE ${check}=fail`)
+      app.exit(1)
+    }
+    win.webContents.once('render-process-gone', (_event, details) => smokeFailed('page', `the page's process ended (${details.reason}, exit ${details.exitCode})`))
+    win.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+      // -3 is ERR_ABORTED: a navigation replaced by another, not a failure.
+      if (isMainFrame && code !== -3) smokeFailed('load', `the page did not load (${description}, ${code}): ${url}`)
+    })
+    app.on('child-process-gone', (_event, details) => console.error(`[orbit] smoke: the ${details.type} process ended (${details.reason}, exit ${details.exitCode})`))
     win.webContents.once('did-finish-load', () => {
       void win.webContents.executeJavaScript('typeof window.orbit').then(async (kind: string) => {
         console.log(`ORBIT_SMOKE preload=${kind}`)

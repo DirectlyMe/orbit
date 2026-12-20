@@ -5,8 +5,9 @@
 // <extract-dir> with ditto, as macOS unpacks an app, and checks the app inside against electron-builder.yml: its version
 // is <version>, its bundle id is `appId`, it refuses downgrades, and its Electron fuses are the ones `electronFuses` sets.
 // A signed release also checks that the app is signed by Apple team <id> and that the signature verifies deeply and
-// strictly, passes Gatekeeper and carries its notarization ticket. --unsigned (a dry run) leaves those four out. Every
-// problem found is printed, and any problem exits 1.
+// strictly, passes Gatekeeper and carries its notarization ticket, and that each executable in it is signed with exactly
+// its entitlements (scripts/entitlements.mjs, so none is granted unsigned executable memory). --unsigned (a dry run)
+// leaves those five out. Every problem found is printed, and any problem exits 1.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, readFileSync, rmSync, statSync } from 'node:fs'
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses'
 import yaml from 'js-yaml'
 import { readPlist } from './after-pack.mjs'
+import { entitlementProblems } from './entitlements.mjs'
 
 /** @electron/fuses's FuseState (not exported from its index): the byte each fuse holds in the binary's fuse wire. */
 export const FUSE_ON = 49
@@ -98,7 +100,10 @@ function tool(command, args) {
   return { ok: result.status === 0, output: `${result.stdout ?? ''}${result.stderr ?? ''}${result.error?.message ?? ''}` }
 }
 
-/** Problems with a signed `app`: team, deep and strict signature, Gatekeeper, and the stapled notarization ticket. */
+/**
+ * Problems with a signed `app`: team, deep and strict signature, Gatekeeper, the stapled notarization ticket, and each
+ * executable's entitlements.
+ */
 function signatureProblems(app, team) {
   const problems = []
   const signedBy = tool('codesign', ['-d', '--verbose=2', app]).output.match(/^TeamIdentifier=(.+)$/m)?.[1]
@@ -111,6 +116,7 @@ function signatureProblems(app, team) {
     const result = tool(command, args)
     if (!result.ok) problems.push(`${what}: ${result.output.trim()}`)
   }
+  problems.push(...entitlementProblems(app))
   return problems
 }
 
@@ -137,7 +143,7 @@ export async function main(argv) {
 
   for (const problem of problems) console.error(`::error::${entry.url}: ${problem}`)
   if (problems.length) return 1
-  console.log(`${entry.url} matches latest-mac.yml and holds ${config.productName} ${version} (${config.appId}) with the fuses electron-builder.yml sets${team ? `, signed by team ${team}, notarized` : ', unsigned (dry run)'}`)
+  console.log(`${entry.url} matches latest-mac.yml and holds ${config.productName} ${version} (${config.appId}) with the fuses electron-builder.yml sets${team ? `, signed by team ${team} with each executable's entitlements, notarized` : ', unsigned (dry run)'}`)
   return 0
 }
 

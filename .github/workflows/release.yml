@@ -251,6 +251,23 @@ jobs:
             xcrun stapler validate "$dmg"
           fi
 
+      # The app as installed copies get it (the updater ZIP the step above extracted) is launched once in its smoke mode,
+      # on a temp data folder of its own: its window, store, IPC, page and a shell in the terminal host (node-pty in a
+      # utility process) must all work, and it must exit 0 by itself (scripts/launch-check.mjs). A release whose signed
+      # app does not start publishes nothing; a dry run launches its unsigned app the same way. The check ends when the
+      # app exits; the step's limit only stops a launch that hangs. A dry run of a branch or tag from before the script
+      # launches nothing, and says so.
+      - name: Launch the app once before anything is published
+        timeout-minutes: 10
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ "$DRY_RUN" == "true" && ! -f scripts/launch-check.mjs ]]; then
+            echo "::notice::this ref has no scripts/launch-check.mjs, so its app is not launched"
+            exit 0
+          fi
+          node scripts/launch-check.mjs "$RUNNER_TEMP/update/Orbit.app"
+
       - name: List the release files
         run: |
           ls -la dist

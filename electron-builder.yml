@@ -46,8 +46,9 @@ mac:
   minimumSystemVersion: '26.0'
   icon: resources/bin/AppIcon.icns
   hardenedRuntime: true
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
+  # Signs as electron-builder does, but with each executable's own entitlements (scripts/entitlements.mjs says which
+  # and why), not one set for every nested executable.
+  sign: ./scripts/sign.mjs
   notarize: true
   extendInfo:
     CFBundleIconName: AppIcon
