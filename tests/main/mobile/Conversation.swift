@@ -552,6 +552,7 @@ struct Conversation: View {
                             sendLabel: controls == nil ? "Send message" : "Queue follow-up",
                             editing: $composing, locked: session.busy,
                             supportsAttachments: controls == nil && page.attachments == true,
+                            macTakesAttachments: page.attachments == true,
                             sendAllowed: !controlsDisabled && !blocked && (controls?.queue ?? true)) {
                 submit(controls == nil ? "reply" : "queue", target)
             }.id(ObjectIdentifier(session.composer))

@@ -627,6 +627,7 @@ private struct StartComposer: View {
             }
             MessageComposer(draft: draft.message, prompt: "Start a session", sendLabel: "Start session",
                             editing: $editing, locked: locked, supportsAttachments: draft.choices.attachments,
+                            macTakesAttachments: draft.choices.attachments,
                             sendAllowed: draft.hasApprovedSelection) {
                 Task { await device.startSession(draft, revision: revision, retryID: nil) }
             }
