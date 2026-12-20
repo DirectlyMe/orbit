@@ -1051,6 +1051,7 @@ export interface OrbitBridge {
     close(id: string): Promise<void>
     input(id: string, data: string): void
     resize(id: string, cols: number, rows: number): void
+    visible(id: string, visible: boolean): void
     /** This window fell behind drawing the terminal's output (`paused`), or caught up: main stops or resumes reading it. */
     flow(id: string, paused: boolean): void
     /** Opens the terminal's native context menu (at `anchor` when opened from the keyboard, else at the pointer). */

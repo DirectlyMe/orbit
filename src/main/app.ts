@@ -295,6 +295,7 @@ const restartBusy = (): boolean =>
  * whose runs end with Orbit (see ./quitGuard), then while the quit is prepared (prepareQuit).
  */
 const quitGuard = new QuitGuard({
+  probe: () => terminals?.hasRunningTerminal() ? terminals.probe() : undefined,
   // Until the launch check settles last time's runs, none is live: a run left running by a crash is not a turn.
   activeTurns: () => quitWorkCount(endingWithOrbit),
   ask: async (n) => {
@@ -325,6 +326,11 @@ setOrbitPage(appUrl)
 // Every web contents, the window's and any made later, keeps to Orbit's page and opens no window or webview.
 app.on('web-contents-created', (_event, contents) => guardWebContents(contents))
 
+function resumeReads(): void {
+  usage?.resume()
+  ticketRefresher?.resume()
+}
+
 function createWindow(): void {
   // Where the window was last (size, position, maximized or full screen), unless that is on no display now.
   const place = savedPlace(db)
@@ -351,6 +357,7 @@ function createWindow(): void {
   const contents = win.webContents
   const pageGone = (): void => {
     forgetThreadUpdates(contents)
+    terminals?.hideAll()
     void liveVoice?.stopAll()
     speech?.cancelAll()
     watches?.closeAll()
@@ -358,6 +365,8 @@ function createWindow(): void {
   }
   win.webContents.on('render-process-gone', pageGone)
   win.on('closed', pageGone)
+  win.on('show', resumeReads)
+  win.on('restore', resumeReads)
   if (place?.maximized) win.maximize()
   // A launch right after quitting from full screen (an update's restart) can open windowed while macOS still removes
   // the last full screen Space (measured 2026-12-04: 1 in 4 such restarts). Once the page has loaded it is asked again,
@@ -786,7 +795,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // change follows every command's end, so a pending quit-when-idle hears of it there.
   shellRuns = new ShellRuns((key, shells, outputOnly) => {
     broadcast({ kind: 'shells', key, shells, outputOnly })
-    quitGuard.turnEnded()
+    if (!outputOnly) quitGuard.turnEnded()
   })
   // The thread view's terminal panels. Each change goes to the views; a terminal that stops being busy may let a pending
   // quit-when-idle go ahead.
@@ -1076,7 +1085,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   app.on('browser-window-blur', () => setImmediate(() => approvals?.recheckHolds()))
   // Usage and model reads skipped while Orbit was out of view are caught up when Chad comes back to it.
   app.on('browser-window-focus', () => {
-    usage?.resume()
+    resumeReads()
     models?.resume()
   })
   createWindow()
@@ -1287,6 +1296,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       // Linear connector); nothing runs while housekeeping is off.
       const owners: SessionRef[] = []
       ticketRefresher = new TicketRefresher(housekeeper, () => rowData.send(owners.splice(0)), {
+        active: inView,
         openTickets: (limit) => openTickets(db, limit),
         apply: (asked, states, at) => applyTicketStates(db, asked, states, at, owners),
         limit: (fn) => housekeeperJobs.limited(fn),

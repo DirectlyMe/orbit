@@ -273,6 +273,7 @@ const orbit: OrbitBridge = {
     close: (id) => ipcRenderer.invoke('orbit:terminals:close', id),
     input: (id, data) => ipcRenderer.send('orbit:terminals:input', id, data),
     resize: (id, cols, rows) => ipcRenderer.send('orbit:terminals:resize', id, cols, rows),
+    visible: (id, visible) => ipcRenderer.send('orbit:terminals:visible', id, visible),
     flow: (id, paused) => ipcRenderer.send('orbit:terminals:flow', id, paused),
     menu: (id, hasSelection, anchor) => ipcRenderer.send('orbit:terminals:menu', id, hasSelection, anchor),
     copyText: (token, text) => ipcRenderer.send('orbit:terminals:copyText', token, text),

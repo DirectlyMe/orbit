@@ -48,6 +48,9 @@ export function registerTerminalIpc(ready: Promise<unknown>, sessions: SessionTe
   onFromOrbit('orbit:terminals:input', (_e, id: unknown, data: unknown) => {
     if (!quitting() && isUuid(id) && typeof data === 'string' && data.length <= TERMINAL_INPUT_MAX) terminals.input(id, data)
   })
+  onFromOrbit('orbit:terminals:visible', (_e, id: unknown, visible: unknown) => {
+    if (isUuid(id) && typeof visible === 'boolean') terminals.visible(id, visible)
+  })
   // Each window's pauses, so one that goes away (closed, reloaded, crashed) before catching up lets its ptys read again.
   const pausedBy = new Map<WebContents, Set<string>>()
   onFromOrbit('orbit:terminals:flow', (e, id: unknown, paused: unknown) => {
