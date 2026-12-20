@@ -4,6 +4,7 @@ import { Settings as SettingsIcon } from 'lucide-react'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
+import { HomeSky } from './board/HomeSky'
 import { useHostFilter } from './board/HostFilter'
 import { OpenExternal, OpenLink } from './openExternal'
 import { SessionNames } from './sessionNames'
@@ -130,12 +131,14 @@ function StartDock({
   draft,
   voice,
   dockRef,
+  backdrop,
   children,
 }: {
   mode: ComposerMode
   draft: Draft
   voice: OrbitBridge
   dockRef?: Ref<HTMLDivElement>
+  backdrop?: ReactNode
   children: ReactNode
 }) {
   // Reuse the composer element when only the page changes. The composer still follows its draft and contexts.
@@ -145,6 +148,7 @@ function StartDock({
   )
   return (
     <div className={styles.boardView}>
+      {backdrop}
       <div className={styles.boardScroll}>{children}</div>
       <div ref={dockRef} className={composerStyles.dock}>
         <div className={styles.measure}>{composer}</div>
@@ -819,7 +823,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                   ) : view.kind === 'session' ? (
                     sessionPane
                   ) : (
-                    <StartDock key="board" mode={startMode} draft={homeDraft} voice={bridge}>
+                    <StartDock key="board" backdrop={<HomeSky />} mode={startMode} draft={homeDraft} voice={bridge}>
                       <Board
                         families={families}
                         now={now}

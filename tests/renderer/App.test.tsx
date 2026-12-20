@@ -48,6 +48,29 @@ describe('App', () => {
     expect(await screen.findByRole('region', { name: 'Needs you' })).toBeInTheDocument()
   })
 
+  it('keeps one decorative sky on Home and pauses it behind Settings or a hidden window', async () => {
+    await renderHome()
+    const sky = () => document.querySelectorAll('[aria-hidden="true"][data-paused]')
+    expect(sky()).toHaveLength(1)
+    const layer = sky()[0]
+    expect(layer).toHaveAttribute('data-paused', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(layer).toHaveAttribute('data-paused', 'true')
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      expect(layer).toHaveAttribute('data-paused', 'true')
+    } finally {
+      visibility.mockRestore()
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    expect(layer).toHaveAttribute('data-paused', 'false')
+    fireEvent.click(screen.getByRole('tab', { name: /Tasks/ }))
+    await screen.findByRole('heading', { name: 'Tasks' })
+    expect(sky()).toHaveLength(0)
+  })
+
   it('search sits in the top strip before the bell; the host filter sits over the board columns, keeping its choice', async () => {
     // A default agent is stored, as after first-run setup, so the board shows.
     render(<App bridge={createFixtureBridge({ ...sampleSeed(), settings: { 'agent.preferred': 'claude' } })} />)

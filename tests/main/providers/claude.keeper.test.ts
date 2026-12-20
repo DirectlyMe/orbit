@@ -1427,11 +1427,6 @@ describe('claude adapter: a reattach that waits for its open requests', () => {
     }
     return { clients, close, send: (m: Json) => clients.at(-1)!.write(`${JSON.stringify(m)}\n`) }
   }
-  /** Waits in real time (immediates are never faked) until `pred` holds. */
-  async function until(pred: () => boolean): Promise<void> {
-    for (let i = 0; i < 2000 && !pred(); i++) await new Promise((r) => setImmediate(r))
-    expect(pred()).toBe(true)
-  }
 
   it('a turn start and end the keeper buffered carry when it received them; one with no time, and a live one, carry none', async () => {
     const run = newRun()
@@ -1497,7 +1492,7 @@ describe('claude adapter: a reattach that waits for its open requests', () => {
     try {
       let result: string | null = null
       const attempt = b.reattach({ ...run, nativeRef: randomUUID() }).then((x) => (result = x))
-      await until(() => b.hold(run.runId).live)
+      await waitUntil(() => expect(b.hold(run.runId).live).toBe(true), attempt)
       await vi.advanceTimersByTimeAsync(4_999)
       expect(result).toBeNull()
       // The supervisor gives a reattach 10 s; the request lines' wait ends at half that.
@@ -1518,7 +1513,7 @@ describe('claude adapter: a reattach that waits for its open requests', () => {
     try {
       let result: string | null = null
       const attempt = b.reattach({ ...run, nativeRef: randomUUID() }, undefined, Date.now() + 1000).then((x) => (result = x))
-      await until(() => b.hold(run.runId).live)
+      await waitUntil(() => expect(b.hold(run.runId).live).toBe(true), attempt)
       expect(result).toBeNull()
       await vi.advanceTimersByTimeAsync(999)
       expect(result).toBe('attached')
@@ -1537,7 +1532,7 @@ describe('claude adapter: a reattach that waits for its open requests', () => {
     try {
       let result: string | null = null
       const attempt = b.reattach({ ...run, nativeRef: randomUUID() }).then((x) => (result = x))
-      await until(() => b.hold(run.runId).live)
+      await waitUntil(() => expect(b.hold(run.runId).live).toBe(true), attempt)
       await vi.advanceTimersByTimeAsync(99)
       expect(result).toBeNull()
       await vi.advanceTimersByTimeAsync(1)

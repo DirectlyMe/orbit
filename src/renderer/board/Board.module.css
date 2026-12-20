@@ -129,6 +129,10 @@
   cursor: grab;
 }
 
+.board .card {
+  background: var(--bg-base);
+}
+
 .card {
   display: flex;
   flex-direction: column;
