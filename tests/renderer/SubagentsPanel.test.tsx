@@ -1,3 +1,4 @@
+import { SearchContext } from '../../src/renderer/search/SearchButton'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -89,15 +90,26 @@ describe('SessionSubagents', () => {
       agent('wf/a3', 'Plan step', 'finished', { workflowRunId: 'wf' }),
       agent('a4', 'Slow path', 'stopped'),
     ])
-    render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
+    const search = vi.fn()
+    render(
+      <SearchContext.Provider value={{ search, today: '2026-12-08', onLand: vi.fn(), onOpenSession: vi.fn() }}>
+        <SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>
+      </SearchContext.Provider>,
+    )
     const panel = await screen.findByRole('complementary', { name: 'Subagents' })
     expect(within(panel).getByText('Survey')).toBeInTheDocument()
     expect(within(panel).getByText('Read a.ts')).toBeInTheDocument()
     expect(within(panel).queryByText('Check layout')).toBeNull()
     // Search finds a row inside the folded group, a workflow's named by its run.
-    fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: 'plan' } })
-    expect(within(panel).getByText('wf: Plan step')).toBeInTheDocument()
-    fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: '' } })
+    expect(within(panel).queryByRole('searchbox')).toBeNull()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Search Session & children' }))
+    const input = screen.getByRole('combobox', { name: 'Search' })
+    fireEvent.change(input, { target: { value: 'plan' } })
+    expect(screen.getByRole('option')).toHaveTextContent('wf: Plan step')
+    expect(search).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByText('Answer of wf/a3')).toBeInTheDocument()
+    fireEvent.click(within(panel).getByRole('button', { name: /^Session$/ }))
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'half typed' } })
     fireEvent.click(within(panel).getByText('Survey'))
@@ -107,7 +119,7 @@ describe('SessionSubagents', () => {
     expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull()
     expect(screen.getByTestId('covered')).toHaveTextContent('true')
 
-    fireEvent.click(within(panel).getByRole('button', { name: /Session/ }))
+    fireEvent.click(within(panel).getByRole('button', { name: /^Session$/ }))
     expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('half typed')
     expect(screen.getByTestId('covered')).toHaveTextContent('false')
     expect(screen.queryByText('Answer of a1')).toBeNull()
@@ -267,6 +279,35 @@ describe('SessionSubagents', () => {
     ]
     const groupRows = (panel: HTMLElement, label: string) =>
       within(within(panel).getByRole('region', { name: label })).getAllByRole('listitem').map((li) => li.textContent)
+
+    it('searches the same parent and siblings from a child and widens with the query intact', async () => {
+      const { bridge } = bridgeWith(() => [])
+      const search = vi.fn(async () => ({ sessions: [], sites: [], agents: [], tasks: [] }))
+      const onShowSession = vi.fn()
+      const topSession = { row: outsideRow({ id: 'o1', title: 'Parent task' }), ownPlacement: place('recent') }
+      render(
+        <SearchContext.Provider value={{ search, today: '2026-12-08', onLand: vi.fn(), onOpenSession: vi.fn() }}>
+          <SessionSubagents bridge={bridge} session={{ type: 'outside', id: 'c2' }} provider={null}
+            topSession={topSession} sides={SIDES} activeSideId="c2" onShowSession={onShowSession}>
+            {SessionView(JOB)}
+          </SessionSubagents>
+        </SearchContext.Provider>,
+      )
+      const button = screen.getByRole('button', { name: 'Search Session & children' })
+      fireEvent.click(button)
+      expect(screen.getAllByRole('option')).toHaveLength(1 + SIDES.length)
+      fireEvent.click(screen.getByRole('option', { name: /Parent task/ }))
+      expect(onShowSession).toHaveBeenCalledWith(null)
+      fireEvent.click(button)
+      const input = screen.getByRole('combobox', { name: 'Search' })
+      fireEvent.change(input, { target: { value: 'closed' } })
+      expect(screen.getByRole('option')).toHaveTextContent('Closed out')
+      expect(search).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Remove scope: Session & children' }))
+      expect(input).toHaveValue('closed')
+      expect(screen.queryByRole('option')).toBeNull()
+      await waitFor(() => expect(search).toHaveBeenCalledWith('closed'))
+    })
 
     it('lists them with subagents in one panel: Needs you, Working, Idle, then Finished folded, each side session marked', async () => {
       const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working'), agent('a2', 'Check layout', 'finished')])

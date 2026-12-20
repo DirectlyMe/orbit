@@ -27,7 +27,7 @@ import { Shifts } from './shifts/Shifts'
 import { defaultShiftFolder, useShiftsState } from './shifts/useShifts'
 import { Sites } from './sites/Sites'
 import type { SiteSession } from '../shared/sites'
-import { SearchBar } from './search/Search'
+import { SearchButton, SearchContext } from './search/SearchButton'
 import type { SearchTarget } from './search/Search'
 import { NotificationBell } from './NotificationBell'
 import { DelegationControls, useDelegationControls } from './composer/DelegationPicker'
@@ -244,8 +244,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const hostFilter = useHostFilter()
   const [host, setHost] = hostFilter
   const { layout, view } = orbit
-  // Command K focuses the search field (in the top strip, or at the navigation row's end in the left layout).
-  const searchRef = useRef<HTMLInputElement>(null)
+  // Command K opens search (in the top strip, or at the navigation row's end in the left layout).
+  const searchRef = useRef<HTMLButtonElement>(null)
   // The local day, turned at midnight even when no follow-up changes, so the count moves with the day.
   const today = useToday()
   const { select, startSession } = orbit
@@ -419,35 +419,21 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     void orbit.select(BOARD)
   }
 
-  // Command K (Control K off the Mac) focuses search from anywhere in the window.
+  // Command K (Control K off the Mac) opens search from anywhere in the window.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         // Another dialog (a rename, a preview) keeps the keyboard; search waits for it to close.
-        if (document.querySelector('[role="dialog"]')) return
+        if (e.isComposing || e.defaultPrevented || document.querySelector('[role="dialog"]')) return
         e.preventDefault()
-        searchRef.current?.focus()
-        searchRef.current?.select()
+        searchRef.current?.click()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // In the top strip before the update arrow (top layout), or at the navigation row's end (left layout). A layout change
-  // mounts it afresh in its new place, an unsent query with it.
-  const searchBar = (
-    <SearchBar
-      ref={searchRef}
-      search={bridge.search}
-      today={today}
-      onOpenSession={(session) => {
-        setSettingsSection(null)
-        void orbit.viewSession({ type: session.kind, id: session.id })
-      }}
-      onLand={landOn}
-    />
-  )
+  const searchBar = <SearchButton buttonRef={searchRef} />
 
   const controls = (
     <>
@@ -493,6 +479,19 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     <SessionNames.Provider value={sessionName}>
       {/* While setup shows, dialogs (rendered under document.body, outside the inert parts) and Settings' Escape stand down. */}
       <SetupCovers.Provider value={asking}>
+        <SearchContext.Provider value={{
+          search: bridge.search,
+          today,
+          boardRows,
+          todos: orbit.todos,
+          standing: orbit.standing,
+          sites: orbit.sites,
+          onOpenSession: (session) => {
+            setSettingsSection(null)
+            void orbit.viewSession({ type: session.kind, id: session.id })
+          },
+          onLand: landOn,
+        }}>
         {/* An agent's image thumbnails, on any page, open full size here; inside SetupCovers, so the viewer stands down too. */}
         <ImageViewer>
         <div className={styles.shell} data-layout={layout}>
@@ -815,6 +814,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
           </div>
         </div>
         </ImageViewer>
+        </SearchContext.Provider>
       </SetupCovers.Provider>
     </SessionNames.Provider>
     </Signals.Provider>

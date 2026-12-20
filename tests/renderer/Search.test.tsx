@@ -52,23 +52,20 @@ const noLists = { tasks: [], sites: [], agents: [] }
 const found = (...rows: ReturnType<typeof outsideRow>[]): SearchResults => ({ ...noLists, sessions: rows.map(sessionHit) })
 
 describe('Search', () => {
-  it('the field sits at the end of the pinned row with no pins, and cmd+k focuses it', async () => {
+  it('replaces the permanent field with one button and opens recent sessions on Command K', async () => {
     setup()
-    await screen.findByRole('tab', { name: 'Home' })
-    const input = screen.getByRole('combobox', { name: 'Search' })
-    expect(input).not.toHaveFocus()
-    expect(input).toHaveAttribute('title', 'Search sessions, tasks, sites and agents (Command K)')
-    // No dialog and no separate search button: the field itself is search.
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument()
-    fireEvent.keyDown(window, { key: 'k', metaKey: true })
-    await waitFor(() => expect(input).toHaveFocus())
+    expect(await screen.findByRole('button', { name: 'Search' })).toHaveAttribute('aria-keyshortcuts', 'Meta+K Control+K')
+    expect(screen.queryByRole('combobox', { name: 'Search' })).toBeNull()
+    await openSearch()
+    expect(screen.getByRole('dialog', { name: 'Search Orbit' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Recent sessions' })).toHaveTextContent('Write the vendor brief')
   })
 
-  it('the field shows in the left layout too', async () => {
+  it('opens from the icon in the left layout too', async () => {
     setup((s) => (s.settings!['ui.layout'] = 'left'))
-    await screen.findByRole('tab', { name: 'Home' })
-    expect(screen.getByRole('combobox', { name: 'Search' })).toBeInTheDocument()
+    await screen.findByRole('navigation', { name: 'Main navigation' })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(screen.getByRole('combobox', { name: 'Search' })).toHaveFocus()
   })
 
   it('debounces typing into one search for the final text', async () => {
@@ -113,7 +110,7 @@ describe('Search', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(openThread()).toHaveTextContent('Liability cap review'))
     // Picking clears the field and leaves it, so the list is gone.
-    expect(input).toHaveValue('')
+    expect(input).not.toBeInTheDocument()
     expect(input).not.toHaveFocus()
     expect(shownResults()).not.toBeInTheDocument()
   })
@@ -196,7 +193,6 @@ describe('Search', () => {
   it('cmd+k does nothing while another dialog is open', async () => {
     setup()
     await screen.findByRole('tab', { name: 'Home' })
-    const input = screen.getByRole('combobox', { name: 'Search' })
     // Another dialog (a rename, a preview) is open: it keeps the key.
     const dialog = document.createElement('div')
     dialog.setAttribute('role', 'dialog')
@@ -204,26 +200,25 @@ describe('Search', () => {
     try {
       expect(fireEvent.keyDown(window, { key: 'k', metaKey: true })).toBe(true)
       await new Promise((r) => setTimeout(r, 50))
-      expect(input).not.toHaveFocus()
+      expect(screen.queryByRole('combobox', { name: 'Search' })).toBeNull()
     } finally {
       dialog.remove()
     }
     // Closed, cmd+k is search's again.
     expect(fireEvent.keyDown(window, { key: 'k', metaKey: true })).toBe(false)
-    await waitFor(() => expect(input).toHaveFocus())
+    expect(screen.getByRole('combobox', { name: 'Search' })).toHaveFocus()
   })
 
-  it('escape clears the field, then leaves it', async () => {
+  it('Escape closes in one press and the next search starts fresh', async () => {
     setup()
     const input = await openSearch()
     fireEvent.change(input, { target: { value: 'brief' } })
     await screen.findByRole('option', { name: /Write the vendor brief/ })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input).toHaveValue('brief')
     fireEvent.keyDown(input, { key: 'Escape' })
-    expect(input).toHaveValue('')
-    expect(shownResults()).not.toBeInTheDocument()
-    expect(input).toHaveFocus()
-    fireEvent.keyDown(input, { key: 'Escape' })
-    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(await openSearch()).toHaveValue('')
   })
 
   it('the list hides when the field loses focus and comes back on focus', async () => {
@@ -293,7 +288,7 @@ describe('Search: sessions', () => {
     fireEvent.change(input, { target: { value: 'login bug' } })
     fireEvent.click(await screen.findByRole('option', { name: /Fix the login bug/ }))
     await waitFor(() => expect(openThread()).toHaveTextContent('Fix the login bug'))
-    expect(input).toHaveValue('')
+    expect(input).not.toBeInTheDocument()
   })
 
   it('enter opens the active session, including one gone off the board', async () => {
@@ -576,22 +571,13 @@ describe('SearchBar', () => {
     expect(other.querySelector('path')!.getAttribute('d')).toBe(PATHS.codex)
   })
 
-  it('the second Escape hands focus back to what had it before the field', () => {
-    render(
-      <>
-        <textarea aria-label="Composer" />
-        <SearchBar today="2026-12-08" onLand={vi.fn()} search={none} onOpenSession={vi.fn()} />
-      </>,
-    )
-    const composer = screen.getByRole('textbox', { name: 'Composer' })
-    const input = screen.getByRole('combobox', { name: 'Search' })
-    composer.focus()
-    input.focus()
-    fireEvent.change(input, { target: { value: 'x' } })
+  it('Escape restores the previous focus after a keyboard search', async () => {
+    setup()
+    const previous = await screen.findByRole('button', { name: 'Settings' })
+    previous.focus()
+    const input = await openSearch()
     fireEvent.keyDown(input, { key: 'Escape' })
-    expect(input).toHaveFocus()
-    fireEvent.keyDown(input, { key: 'Escape' })
-    expect(composer).toHaveFocus()
+    await waitFor(() => expect(previous).toHaveFocus())
   })
 
   it('an Escape that belongs to an input method composition leaves the text alone', () => {

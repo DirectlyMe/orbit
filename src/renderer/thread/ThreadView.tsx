@@ -1,3 +1,4 @@
+import { SearchButton } from '../search/SearchButton'
 import { Button, HStack, HoverTooltip, Input, Text } from '@orbit/design-system'
 import { ArrowRight, ArrowUpRight, ChevronRight, MoveHorizontal, Plus, SquareTerminal } from 'lucide-react'
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
@@ -1011,10 +1012,10 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
         <Text variant="body-sm" tone={data.status.tone} as="span">
           {data.status.text}
         </Text>
-        {folders && (
+        {folders && data.folder && (
           <span title={folders.title}>
             {' · '}
-            {folders.label}
+            <SearchButton scope={{ folder: data.folder }}>{folders.label}</SearchButton>
           </span>
         )}
         {data.git && (

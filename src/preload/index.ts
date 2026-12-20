@@ -236,7 +236,7 @@ const orbit: OrbitBridge = {
       }
     },
   },
-  search: (query) => ipcRenderer.invoke('orbit:search', query),
+  search: (query, folder) => ipcRenderer.invoke('orbit:search', query, folder),
   openExternal: (url) => ipcRenderer.invoke('orbit:openExternal', url),
   openLink: (href, folder) => ipcRenderer.invoke('orbit:openLink', href, folder),
   revealLink: (href, folder) => ipcRenderer.invoke('orbit:revealLink', href, folder),

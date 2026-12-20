@@ -27,7 +27,7 @@ import { describePending } from '../../shared/pendingPrompt'
 import { searchTerms } from '../../shared/text'
 import { addDays, todayLocal } from '../../shared/dates'
 import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, sessionNoticeNumber, updateNotification } from '../../shared/notifications'
-import { searchLists } from '../../shared/search'
+import { searchFolderPath, searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF, SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../../shared/housekeeping'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
@@ -1380,16 +1380,19 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       sttCancel: () => {},
       onEvent: () => () => {},
     },
-    search: async (query) => {
+    search: async (query, folder) => {
       const terms = searchTerms(query.toLowerCase())
-      if (terms.length === 0) return { sessions: [], tasks: [], sites: [], agents: [] }
+      const scope = folder === undefined ? undefined : searchFolderPath(folder, HOME)
+      if (terms.length === 0 && scope === undefined) return { sessions: [], tasks: [], sites: [], agents: [] }
       const holds = (text: string) => terms.every((t) => text.toLowerCase().includes(t))
       // Like main: one result per card, by title, first message and folder, title matches first, then the newest.
       const sessions = oneRowPerCard([...outside, ...runs.map(runRow)])
+        .filter((r) => scope === undefined || (!!r.folder && searchFolderPath(r.folder, HOME) === scope))
         .filter((r) => holds([rowTitle(r), r.firstMessage, r.folder ?? ''].join('\n')))
         .map(sessionHit)
         .sort((a, b) => Number(holds(b.title)) - Number(holds(a.title)) || b.activityAt.localeCompare(a.activityAt))
         .slice(0, SESSION_HITS_MAX)
+      if (scope !== undefined) return { sessions, tasks: [], sites: [], agents: [] }
       return { sessions, ...searchLists(query, { todos: listedTodos(), today: todayLocal(), sites, standing }) }
     },
     runs: {

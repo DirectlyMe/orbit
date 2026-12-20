@@ -1253,7 +1253,7 @@ describe('outside session channels', () => {
 const NO_LISTS = { tasks: [], sites: [], agents: [] }
 
 describe('orbit:search', () => {
-  it('answers with the sessions matching the query, and refuses a query that is not text', async () => {
+  it('answers global and folder-scoped queries and validates the arguments', async () => {
     const { homedir } = await import('node:os')
     const { upsertExternalSession } = await import('../../src/main/store/external')
     const { createRun } = await import('../../src/main/store/runs')
@@ -1292,6 +1292,16 @@ describe('orbit:search', () => {
     expect(await call('orbit:search', '   ')).toEqual({ ...NO_LISTS, sessions: [] })
     await expect(call('orbit:search', 42)).rejects.toThrow('Invalid query')
     await expect(call('orbit:search')).rejects.toThrow('Invalid query')
+
+    const { createTodo } = await import('../../src/main/store/todos')
+    const todo = createTodo(db, { text: 'Zebracorn follow-up', by: 'chad', origin: 'manual' })
+    expect(await call('orbit:search', 'zebracorn')).toMatchObject({ tasks: [expect.objectContaining({ id: todo.id })] })
+    expect(await call('orbit:search', 'zebracorn', '/opt/fixture/plain/')).toEqual({ ...NO_LISTS, sessions: [found.sessions[0]] })
+    expect(await call('orbit:search', 'zebracorn', '~/fixture/outside///')).toEqual({ ...NO_LISTS, sessions: [found.sessions[1]] })
+    expect(await call('orbit:search', '   ', `${homedir()}/fixture/outside`)).toEqual({ ...NO_LISTS, sessions: [found.sessions[1]] })
+    for (const folder of [null, 42, '', 'fixture/outside', '~other/folder', '/bad\0path']) {
+      await expect(call('orbit:search', 'zebracorn', folder)).rejects.toThrow('Invalid folder')
+    }
   })
 
   it('when the session index cannot be read, the tasks, sites and agents still answer, with why the sessions failed', async () => {

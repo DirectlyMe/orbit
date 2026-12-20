@@ -51,7 +51,7 @@ describe('App', () => {
     // A default agent is stored, as after first-run setup, so the board shows.
     render(<App bridge={createFixtureBridge({ ...sampleSeed(), settings: { 'agent.preferred': 'claude' } })} />)
     await screen.findByRole('region', { name: 'Needs you' })
-    const search = screen.getByRole('combobox', { name: 'Search' })
+    const search = screen.getByRole('button', { name: 'Search' })
     const main = screen.getByRole('main')
     // Search is in the top strip, with the tabs, before the update arrow's place and the bell; the pinned row is left
     // to pins.
@@ -91,10 +91,10 @@ describe('App', () => {
   it("in the left layout search stays at the pinned row's end: the rail has no room for it", async () => {
     render(<App bridge={createFixtureBridge({ ...sampleSeed(), settings: { 'agent.preferred': 'claude', 'ui.layout': 'left' } })} />)
     const rail = await screen.findByRole('navigation', { name: 'Main navigation' })
-    const search = screen.getByRole('combobox', { name: 'Search' })
+    const search = screen.getByRole('button', { name: 'Search' })
     expect(rail).not.toContainElement(search)
     expect(screen.getByRole('main').previousElementSibling).toContainElement(search)
-    expect(screen.getAllByRole('combobox', { name: 'Search' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Search' })).toHaveLength(1)
   })
 
   it("Home's prompt box keeps unsent text while a card or another page is open", async () => {

@@ -27,6 +27,7 @@ import { NO_UPDATE } from '../shared/updates'
 import { type CliProvider, isCliProvider } from '../shared/types'
 import type { ChangeEvent, MobileStatus, NewTodo, OrbitBridge, Provider, RenameReach, RequestAnswer, SendRequest, TodoPatch, Worktree, WorktreeCleanup } from '../shared/types'
 import { homeRelative } from '../shared/outside'
+import { searchFolderPath } from '../shared/search'
 import { discover } from './previews'
 import { ThreadUpdates } from '../shared/threadUpdates'
 import { SCRATCH, sessionFromKey, sessionKey as threadKey, type SessionRef } from '../shared/thread'
@@ -1428,11 +1429,16 @@ export function registerIpc(
   mutate('orbit:sites:leave', (key: unknown) => leaveSiteGroup(db, siteKey(key)), sitesChanged)
   mutate('orbit:sites:renameGroup', (groupId: unknown, label: unknown) => renameSiteGroup(db, id(groupId, 'group', 512), checkGroupLabel(label)), sitesChanged)
   mutate('orbit:sites:ungroup', (groupId: unknown) => ungroupSites(db, id(groupId, 'group', 512)), sitesChanged)
-  handle('orbit:search', (_e, query: unknown) => {
+  handle('orbit:search', (_e, query: unknown, folder: unknown) => {
     if (typeof query !== 'string') throw new Error('Invalid query')
     const text = query.trim().slice(0, MAX_QUERY)
+    const home = homedir()
+    if (folder !== undefined) {
+      const sessions = searchSessions(db, home, text, undefined, searchFolderPath(folder, home))
+      return { sessions, tasks: [], sites: [], agents: [] }
+    }
     return searchEverything(text, {
-      sessions: () => searchSessions(db, homedir(), text),
+      sessions: () => searchSessions(db, home, text),
       todos: () => listTodos(db, Date.now(), outside.sources).todos,
       sites: () => sites()?.lastList(),
       standing: () => standing()?.list(),

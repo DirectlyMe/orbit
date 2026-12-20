@@ -955,8 +955,10 @@ export interface OrbitBridge {
   voice: VoiceBridge
   /**
    * The tracked sessions matching every word of the query, by title, first message and folder, best first.
+   * With a folder scope (absolute or home-relative), only sessions whose primary folder matches are searched.
+   * An empty scoped query returns the most recently active sessions in that folder.
    */
-  search(query: string): Promise<SearchResults>
+  search(query: string, folder?: string): Promise<SearchResults>
   /** Opens an http(s) URL in the default browser; any other URL is rejected. */
   openExternal(url: string): Promise<void>
   /**

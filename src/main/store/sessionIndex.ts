@@ -85,8 +85,8 @@ export interface SessionMatch {
  * and uncut: the caller ranks them all, then keeps the best, so a match stays small: `messageChars` is how much of a
  * naming first message is read (what its line can show, never the whole message).
  */
-export function matchSessions(db: DatabaseSync, words: readonly Word[], messageChars: number): SessionMatch[] {
-  if (words.length === 0) return []
+export function matchSessions(db: DatabaseSync, words: readonly Word[], messageChars: number, folder?: string): SessionMatch[] {
+  if (words.length === 0 && folder === undefined) return []
   const indexed = words.every((w) => w.every((t) => [...t].length >= MIN_TRIGRAM))
   const any = (w: Word, one: string): string => (w.length === 1 ? one : `(${w.map(() => one).join(' OR ')})`)
   // With a short word, LIKE still decides every match (including case and path aliases). A required ASCII
@@ -106,6 +106,10 @@ export function matchSessions(db: DatabaseSync, words: readonly Word[], messageC
       where.push(any(w, `s.text LIKE ? ESCAPE '\\'`))
       params.push(...w.map(likePattern))
     }
+  }
+  if (folder !== undefined) {
+    where.push("rtrim(nullif(coalesce(os.folder, r.folder), ''), '/') = rtrim(?, '/')")
+    params.push(folder)
   }
   return stmt(
     db,

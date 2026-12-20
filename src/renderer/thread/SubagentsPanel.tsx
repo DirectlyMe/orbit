@@ -1,3 +1,4 @@
+import { SearchButton } from '../search/SearchButton'
 import { Button, Text, useHoverTooltip } from '@orbit/design-system'
 import { PanelRightClose, PanelRightOpen, Split } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -267,20 +268,27 @@ export function SessionSubagents({
           label={name}
           pinned={{ label: 'Session' }}
           groups={groups}
-          search={{ label: `Search ${named}`, none: `No ${named}`, noMatch: 'Nothing matches' }}
+          empty={`No ${named}`}
           openId={selected}
           onOpen={onOpen}
           top={
-            <Button
-              hierarchy="ghost"
-              size="xs"
-              startIcon={<PanelRightClose />}
-              iconOnly
-              aria-label={`Hide ${named}`}
-              title={`Hide ${named}`}
-              ref={toggleRef}
-              onClick={toggle}
-            />
+            <>
+              <SearchButton scope={{
+                parent: topSession ? rowTitle(topSession.row) : breadcrumb?.levels.at(-1)?.label ?? 'Session',
+                rows: [...side, ...subs],
+                open: onOpen,
+              }} />
+              <Button
+                hierarchy="ghost"
+                size="xs"
+                startIcon={<PanelRightClose />}
+                iconOnly
+                aria-label={`Hide ${named}`}
+                title={`Hide ${named}`}
+                ref={toggleRef}
+                onClick={toggle}
+              />
+            </>
           }
         />
       ) : (

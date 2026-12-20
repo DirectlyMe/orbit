@@ -1,3 +1,4 @@
+import { SearchButton } from '../search/SearchButton'
 import type { OrbitBridge } from '../../shared/types'
 import { ManagedAgents } from './ManagedAgents'
 import { Button, HoverTooltip, Text } from '@orbit/design-system'
@@ -85,6 +86,7 @@ export function Agents({ bridge, onNew, standing, errors, running, now, onRefres
         <Text variant="heading-h3" as="h1">
           Agents
         </Text>
+        <SearchButton scope="agents" />
         <HoverTooltip content="Refresh" focusable={false}>
           <Button
             hierarchy="ghost"
