@@ -6,13 +6,13 @@ import {
   Text,
   useRefs,
 } from '@orbit/design-system'
-import { ArrowUpRight, Circle, CircleCheck, MessageSquare } from 'lucide-react'
-import { forwardRef, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ArrowUpRight, Bot, ChevronRight, Circle, CircleCheck, Globe, ListTodo, MessageSquare } from 'lucide-react'
+import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { dueLabel } from '../../shared/dates'
 import { errorMessage } from '../../shared/errors'
 import { SECTION_SHOWN, searchLists, type SearchLists } from '../../shared/search'
-import type { AgentHit, SiteHit, TaskHit } from '../../shared/search'
+import type { AgentHit, ListHits, SiteHit, TaskHit } from '../../shared/search'
 import { formatAgo } from '../../shared/status'
 import type { OutsideRow, Provider, SearchResults, SessionHit } from '../../shared/types'
 import { HostBadge, type HostKey } from '../board/brands'
@@ -51,6 +51,18 @@ export interface SearchBarProps extends Partial<SearchLists> {
 /** The sections, in screen order. */
 const labels = { sessions: 'Sessions', tasks: 'Tasks', sites: 'Sites', agents: 'Agents' }
 type SectionId = keyof typeof labels
+const sectionIcons = { sessions: MessageSquare, tasks: ListTodo, sites: Globe, agents: Bot }
+
+function SectionHeading({ section, onScope }: { section: Section; onScope(id: SectionId): void }) {
+  const Icon = sectionIcons[section.id]
+  return (
+    <button type="button" className={styles.groupHead} aria-label={`Search ${labels[section.id]}`} onClick={() => onScope(section.id)}>
+      <Icon size={15} aria-hidden className={styles.category} />
+      {section.label}
+      <ChevronRight size={14} aria-hidden />
+    </button>
+  )
+}
 
 interface FamilyScope {
   parent: string
@@ -66,7 +78,7 @@ export function scopeLabel(scope: SearchScope): string {
 
 type Item =
   | { kind: 'conversation'; row: PanelRow | null; title: string }
-  | { kind: 'session'; session: SessionHit }
+  | { kind: 'session'; session: SessionHit; recentKey?: string }
   | { kind: 'task'; task: TaskHit; target: SearchTarget }
   | { kind: 'site'; site: SiteHit; target: SearchTarget }
   | { kind: 'agent'; agent: AgentHit; target: SearchTarget }
@@ -94,9 +106,9 @@ interface Answer extends SearchResults {
 const NO_RESULTS: SearchResults = { sessions: [], tasks: [], sites: [], agents: [] }
 
 /** Each section's results as items, in screen order; a section with none is left out. */
-function sectionsOf(results: SearchResults, expanded: ReadonlySet<SectionId>): Section[] {
+function sectionsOf(results: ListHits, sessions: Item[], expanded: ReadonlySet<SectionId>): Section[] {
   const kinds: { id: SectionId; label: string; all: Item[] }[] = [
-    { id: 'sessions', label: labels.sessions, all: results.sessions.map((session) => ({ kind: 'session', session })) },
+    { id: 'sessions', label: labels.sessions, all: sessions },
     { id: 'tasks', label: labels.tasks, all: results.tasks.map((task) => ({ kind: 'task', task, target: { view: 'for-you', key: task.id } })) },
     {
       id: 'sites',
@@ -187,7 +199,7 @@ function itemKey(item: Item): string {
     case 'conversation':
       return item.row ? `child:${item.row.id}` : 'parent'
     case 'session':
-      return `session:${item.session.kind}:${item.session.id}`
+      return item.recentKey ? `card:${item.recentKey}` : `session:${item.session.kind}:${item.session.id}`
     case 'task':
       return `task:${item.task.id}`
     case 'site':
@@ -207,6 +219,30 @@ function conversations(family: FamilyScope, text: string): Section[] {
     return words.every((w) => title.toLowerCase().includes(w)) ? [{ kind: 'conversation' as const, row, title }] : []
   })
   return all.length ? [{ id: 'sessions', label: labels.sessions, all, shown: all }] : []
+}
+
+/**
+ * Hold places before cutting the recent list. A tool call can otherwise replace even the first row
+ * with a session from outside the cutoff. Keep the board's card identity across a continuation,
+ * and the run id while a new run is still getting its native card key.
+ */
+function useRecentSessions(rows: readonly OutsideRow[] | undefined) {
+  type Place = { row: OutsideRow; key: string }
+  const shown = useRef<Place[]>([])
+  const recent = useMemo(() => {
+    if (!rows) return []
+    const remaining = new Map(rows.map((row) => [row.cardKey, row]))
+    const held: Place[] = []
+    for (const { row: old, key } of shown.current) {
+      const row = remaining.get(old.cardKey) ?? (old.kind === 'run' && rows.find((r) => r.kind === 'run' && r.id === old.id))
+      if (row && remaining.delete(row.cardKey)) held.push({ row, key })
+    }
+    if (held.length === SECTION_SHOWN) return held
+    const newest = [...remaining.values()].sort((a, b) => activityAt(b).localeCompare(activityAt(a)))
+    return held.concat(newest.slice(0, SECTION_SHOWN - held.length).map((row) => ({ row, key: row.cardKey })))
+  }, [rows])
+  useLayoutEffect(() => { shown.current = recent }, [recent])
+  return recent
 }
 
 export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function SearchBar(
@@ -266,13 +302,14 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
   const answerHere = answer?.folder === folder ? answer : null
   const answered = answerHere?.query === text && answerHere.asked === asked ? answerHere : null
   const recent = !text && !folder && !family
+  const recentSessions = useRecentSessions(recent && (!scope || scope === 'sessions') ? boardRows : undefined)
   const live = recent || !!family || !!answered
   const sections = useMemo(() => {
     if (family) return conversations(family, text)
     if (recent) {
-      const sessions = [...(boardRows ?? [])].sort((a, b) => activityAt(b).localeCompare(activityAt(a))).slice(0, SECTION_SHOWN).map(sessionHit)
+      const sessions = recentSessions.map(({ row, key }): Item => ({ kind: 'session', session: sessionHit(row), recentKey: key }))
       const lists = searchLists(null, { today, todos: todos ?? [], sites: sites ?? null, standing: standing ?? null })
-      const groups = sectionsOf({ ...lists, sessions }, expanded)
+      const groups = sectionsOf(lists, sessions, expanded)
       if (scope) return groups.filter((s) => s.id === scope)
       return groups.map((group) => ({
         ...group,
@@ -280,9 +317,10 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
         shown: group.shown.slice(0, group.id === 'sessions' ? 3 : 2),
       }))
     }
-    const groups = sectionsOf(answerHere ?? NO_RESULTS, expanded)
+    const results = answerHere ?? NO_RESULTS
+    const groups = sectionsOf(results, results.sessions.map((session) => ({ kind: 'session', session })), expanded)
     return typeof scope === 'string' ? groups.filter((s) => s.id === scope) : groups
-  }, [family, text, recent, boardRows, today, todos, sites, standing, expanded, answerHere, scope])
+  }, [family, text, recent, recentSessions, today, todos, sites, standing, expanded, answerHere, scope])
   // The order on screen: each section's shown rows, so the keys follow this, not the index.
   const items = useMemo<Item[]>(() => (live ? sections.flatMap((s) => s.shown) : []), [sections, live])
   const optionId = (i: number) => `${listId}-${i}`
@@ -405,12 +443,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
           <DropdownMenuList id={listId} role="listbox" aria-label="Results" hidden={!drawn}>
             {sections.map((section) => (
               <div key={section.id} role="group" aria-label={section.label} className={styles.group}>
-                {!scope && (
-                  <button type="button" className={styles.groupHead} aria-label={`Search ${labels[section.id]}`}
-                    onClick={() => changeScope(section.id)}>
-                    {section.label} <ArrowUpRight size={12} aria-hidden />
-                  </button>
-                )}
+                {!scope && <SectionHeading section={section} onScope={changeScope} />}
                 {section.shown.map((item) => option(item))}
               </div>
             ))}

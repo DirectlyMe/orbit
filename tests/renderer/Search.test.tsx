@@ -479,6 +479,90 @@ describe('SearchBar', () => {
     sessionHit(outsideRow({ id, title, firstMessage: title, folder: '~/code', lastActivityAt: new Date(now - minutes * 60_000).toISOString() }))
   const none = async (): Promise<SearchResults> => ({ ...noLists, sessions: [] })
 
+  it('keeps recent sessions under the pointer through activity and ranks them afresh on reopening', () => {
+    const row = (id: string, minutes: number) => outsideRow({ id, title: id, lastActivityAt: new Date(now - minutes * 60_000).toISOString() })
+    const initial = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'].map((id, i) => row(id, i + 1))
+    const onOpenSession = vi.fn()
+    const bar = (rows: typeof initial) => (
+      <SearchBar today="2026-12-08" boardRows={rows} onLand={vi.fn()} search={none} onOpenSession={onOpenSession} />
+    )
+    const view = render(bar(initial))
+    fireEvent.focus(screen.getByRole('combobox'))
+    const visible = () => screen.getAllByRole('option').map((o) => o.querySelector('[title]')?.getAttribute('title'))
+    expect(visible()).toEqual(['Alpha', 'Beta', 'Gamma'])
+    const target = screen.getAllByRole('option')[1]!
+    fireEvent.mouseMove(target)
+    fireEvent.mouseDown(target)
+    // A session outside even the five scoped rows gets new output. Beta also works and gets renamed.
+    const updated = [row('Zeta', 0), { ...row('Beta', 1.5), title: 'Beta updated' }, initial[0]!, ...initial.slice(2, 5)]
+    view.rerender(bar(updated))
+    expect(visible()).toEqual(['Alpha', 'Beta updated', 'Gamma'])
+    expect(screen.getAllByRole('option')[1]).toBe(target)
+    expect(target).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(target)
+    expect(onOpenSession).toHaveBeenCalledWith(sessionHit(updated[1]!))
+    view.unmount()
+    render(bar(updated))
+    fireEvent.focus(screen.getByRole('combobox'))
+    expect(visible()).toEqual(['Zeta', 'Alpha', 'Beta updated'])
+  })
+
+  it('ranks recent sessions when they first appear after widening a different scope', () => {
+    const initial = seed().outside!
+    const bar = (rows: typeof initial) => (
+      <SearchBar initialScope="tasks" today="2026-12-08" boardRows={rows} onLand={vi.fn()} search={none} onOpenSession={vi.fn()} />
+    )
+    const view = render(bar(initial))
+    const input = screen.getByRole('combobox')
+    fireEvent.focus(input)
+    view.rerender(bar([initial[0]!, { ...initial[1]!, recordActivityAt: '2026-12-01T10:07:00.000Z' }]))
+    fireEvent.keyDown(input, { key: 'Backspace' })
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Liability cap review')
+  })
+
+  it('keeps a recent session in place when continued in Orbit and drops rows that disappear', () => {
+    const onOpenSession = vi.fn()
+    const initial = seed().outside!
+    const bar = (rows: typeof initial) => (
+      <SearchBar today="2026-12-08" boardRows={rows} onLand={vi.fn()} search={none} onOpenSession={onOpenSession} />
+    )
+    const view = render(bar(initial))
+    const input = screen.getByRole('combobox')
+    fireEvent.focus(input)
+    fireEvent.click(screen.getByRole('button', { name: 'Search Sessions' }))
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    const selected = screen.getAllByRole('option')[1]!
+    const continued = { ...initial[1]!, id: 'new-run', kind: 'run' as const, recordActivityAt: new Date(now).toISOString() }
+    view.rerender(bar([continued, initial[0]!]))
+    expect(screen.getAllByRole('option')[1]).toBe(selected)
+    expect(selected).toHaveAttribute('aria-selected', 'true')
+    expect(selected).toHaveTextContent('Liability cap review')
+    view.rerender(bar([continued]))
+    expect(screen.getByRole('option')).toHaveTextContent('Liability cap review')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onOpenSession).toHaveBeenCalledWith(sessionHit(continued))
+  })
+
+  it('keeps the selected row when a new run receives its native card key', () => {
+    const first = outsideRow({ id: 'first', title: 'Current session' })
+    const run = outsideRow({ kind: 'run', id: 'starting', cardKey: 'run:starting', title: 'Starting', lastActivityAt: new Date(now - 60_000).toISOString() })
+    const onOpenSession = vi.fn()
+    const bar = (row: typeof run) => (
+      <SearchBar today="2026-12-08" boardRows={[row, first]} onLand={vi.fn()} search={none} onOpenSession={onOpenSession} />
+    )
+    const view = render(bar(run))
+    const input = screen.getByRole('combobox')
+    fireEvent.focus(input)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    const selected = screen.getByRole('option', { selected: true })
+    const active = { ...run, cardKey: 'claude:assigned', recordActivityAt: new Date(now + 60_000).toISOString() }
+    view.rerender(bar(active))
+    expect(screen.getAllByRole('option')[1]).toBe(selected)
+    expect(selected).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onOpenSession).toHaveBeenCalledWith(sessionHit(active))
+  })
+
   it('lists only the sessions the search returns, and picking one calls onOpenSession with it', async () => {
     const onOpenSession = vi.fn()
     const search = vi.fn(async (): Promise<SearchResults> => ({ ...noLists, sessions: [hit('a', 'alpha task', 1), hit('b', 'beta task', 2)] }))

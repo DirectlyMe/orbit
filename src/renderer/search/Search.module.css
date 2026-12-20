@@ -45,25 +45,57 @@
   text-decoration: underline;
 }
 
-.widen,
-.groupHead {
+.widen {
   color: var(--fg-secondary);
   font-size: var(--type-body-sm-size);
 }
 
-.widen:hover,
-.groupHead:hover {
+.widen:hover {
   color: var(--fg-primary);
 }
 
-.group + .group {
-  margin-top: var(--padding-sm);
+.group {
+  padding: 0 var(--padding-sm);
 }
 
-/* A section's head over its results: Sessions, Tasks, Sites or Agents. */
+.group + .group {
+  margin-top: var(--padding-md);
+  padding-top: var(--padding-sm);
+  border-top: var(--border-width-thin) solid var(--border-primary);
+}
+
 .groupHead {
-  font-weight: var(--type-body-emphasis-sm-weight);
-  padding: var(--padding-sm) var(--padding-lg) var(--padding-xs);
+  display: flex;
+  width: 100%;
+  gap: var(--gap-lg);
+  padding: var(--padding-sm) var(--padding-md);
+  border-radius: var(--border-radius-xs);
+  color: var(--fg-primary);
+  font-size: var(--type-body-title-sm-size);
+  font-weight: var(--type-body-title-sm-weight);
+  line-height: var(--type-body-title-sm-line-height);
+}
+
+.category {
+  color: var(--fg-accent-blue);
+}
+
+.groupHead > :last-child {
+  margin-left: auto;
+  color: var(--fg-tertiary);
+}
+
+.groupHead:hover {
+  background: var(--bg-interactive-ghost-light-hover);
+}
+
+.groupHead:hover > :last-child {
+  color: var(--fg-primary);
+}
+
+.group [role='option'] {
+  padding-inline: var(--padding-md);
+  border-radius: var(--border-radius-xs);
 }
 
 /* The design system's option, its label a row: a mark (a host, or a task's state) then the text, ellipsized. */
