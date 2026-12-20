@@ -1,3 +1,4 @@
+import type { AllowRule } from '../providers/claude/stream'
 import { posix } from 'node:path'
 import type { OutsideApproval, OutsideApprovalAnswer } from '../../shared/outsideApproval'
 import { isRecord } from '../../shared/guards'
@@ -160,6 +161,16 @@ function alwaysSuggestions(raw: unknown, home: string): PermissionSuggestion[] {
   return text.length <= MAX_GRANT_CHARS && visible(text) === text && !/[\n\t]/.test(text) ? (raw as PermissionSuggestion[]) : []
 }
 
+// A native Claude prompt may bundle a project rule with directory access or a change of mode.
+// Offer only the project rules and keep their validated scope with this delivery.
+export function projectGrant(raw: unknown, home: string) {
+  if (!Array.isArray(raw)) return
+  const updates = alwaysSuggestions(raw.filter(s => s?.type === 'addRules' &&
+    (s.destination === 'localSettings' || s.destination === 'projectSettings')), home)
+  if (!updates.length) return
+  return { scope: grantText(updates), rules: updates as AllowRule[] }
+}
+
 /** What one suggestion grants, in words: "Bash(npm test) in this project", "Mode acceptEdits for this session". */
 function grant(s: PermissionSuggestion): string {
   const where = DESTINATION[s['destination'] as string]!
@@ -240,6 +251,7 @@ export function describeRequest(r: ForwardedRequest, home: string): { view: Omit
       reason: reasonText === null ? null : previews[parts.length]!,
       cwd: r.cwd ? visible(homeRelative(r.cwd, home)) : null,
       always: r.suggestions.length > 0 ? grantText(r.suggestions) : null,
+      ...(r.suggestions.length && r.suggestions.every(s => s.destination === 'session') ? { sessionOnly: true } : {}),
       cut: cutChars === 0 ? null : full === null ? `Input too long to show in full (${more})` : `Input truncated, ${more}`,
       expandable: full !== null,
     },

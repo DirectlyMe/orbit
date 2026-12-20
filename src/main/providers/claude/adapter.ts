@@ -2,11 +2,13 @@ import type { OutgoingMessage } from '../types'
 import { spawn as spawnChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { firstTargetString, TOOL_SUMMARY_KEYS } from '../../../shared/toolTarget'
 import { errorMessage } from '../../../shared/errors'
 import { isRecord } from '../../../shared/guards'
+import { projectGrant } from '../../approvals/protocol'
 import { APPROVAL_DECISIONS, type BackgroundJob } from '../../../shared/types'
 import { TERMINAL_CHILD_STUCK, TERMINAL_JOBS } from '../../../shared/terminal'
 import type { ReportedCommand } from '../../../shared/commands'
@@ -54,6 +56,7 @@ import {
   readMessages,
   userMessage,
   writeMessage,
+  type AllowRule,
   type CanUseToolRequest,
   type PermissionResult,
   type PermissionRule,
@@ -1258,7 +1261,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  private readonly occurrences = new WeakMap<CanUseToolRequest, { generation: string; line?: number }>()
+  private readonly occurrences = new WeakMap<CanUseToolRequest, { generation: string; line?: number; rules?: AllowRule[] }>()
 
   currentRequest(runId: string, id: string) {
     const proc = this.sessions.get(runId)?.proc
@@ -1274,10 +1277,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (proc?.answered.has(providerRequestId)) return // a repeat answer is a no-op: the CLI got exactly one
     const req = proc?.requests.get(providerRequestId)
     if (!proc || !req) throw new RequestGoneError(`No open Claude request ${providerRequestId} for run ${runId}`)
-    const result = permissionResult(providerRequestId, req, answer)
+    if (answer.kind === 'approval' && answer.decision === 'acceptAlways' &&
+        this.currentRequest(runId, providerRequestId)?.generation !== answer.generation) throw new Error('Claude approval changed')
+    const occurrence = this.occurrences.get(req)
+    const result = permissionResult(providerRequestId, req, answer, occurrence?.rules)
     const response = controlResponse(providerRequestId, result)
     if (generation !== undefined && this.currentRequest(runId, providerRequestId)?.generation !== generation) throw new RequestGoneError('Approval changed')
-    if (!(await this.respond(proc, this.occurrences.get(req)?.line, response))) throw new RequestGoneError('Approval changed before it reached Claude')
+    if (!(await this.respond(proc, occurrence?.line, response))) throw new RequestGoneError('Approval changed before it reached Claude')
     if (proc.requests.get(providerRequestId) !== req) return
     proc.requests.delete(providerRequestId)
     proc.answered.add(providerRequestId)
@@ -2216,14 +2222,16 @@ export class ClaudeAdapter implements ProviderAdapter {
           this.respondNow(runId, proc, line, controlResponse(id, { behavior: 'allow', updatedInput: req.input } satisfies PermissionResult))
           return
         }
-        this.occurrences.set(req, { generation: randomUUID(), line })
+        const generation = randomUUID()
+        const grant = req.tool_name === QUESTION_TOOL ? undefined : projectGrant(req.permission_suggestions, homedir())
+        this.occurrences.set(req, { generation, line, rules: grant?.rules })
         proc.requests.set(id, req)
         this.emit(runId, {
           type: 'request.opened',
           providerRequestId: id,
           kind: req.tool_name === QUESTION_TOOL ? 'question' : 'approval',
           // The card needs to know up front what "accept for session" would grant (null: nothing safe).
-          prompt: { ...req, sessionScope: sessionScopeText(req) },
+          prompt: { ...req, sessionScope: sessionScopeText(req), always: grant && { scope: grant.scope, generation } },
         })
         return
       }
@@ -2335,18 +2343,21 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 }
 
-function permissionResult(id: string, req: CanUseToolRequest, answer: RequestAnswer): PermissionResult {
+function permissionResult(id: string, req: CanUseToolRequest, answer: RequestAnswer, rules?: AllowRule[]): PermissionResult {
   if (req.tool_name === QUESTION_TOOL) {
     if (answer.kind !== 'question') throw new Error(`Claude request ${id} needs answers, not a decision`)
     // AskUserQuestion reads answers keyed by question text, valued with the chosen option label.
     return { behavior: 'allow', updatedInput: { ...req.input, answers: answer.answers } }
   }
   if (answer.kind !== 'approval') throw new Error(`Claude request ${id} needs a decision, not answers`)
+  if (answer.decision === 'acceptAlways') {
+    if (!rules?.length) throw new Error('Claude did not offer a persistent rule')
+    return { behavior: 'allow', updatedInput: req.input, updatedPermissions: rules }
+  }
   if (!(APPROVAL_DECISIONS as readonly string[]).includes(answer.decision)) throw new Error(`Claude request ${id}: unknown decision ${String(answer.decision)}`)
   if (answer.decision === 'decline') return { behavior: 'deny', message: DECLINED }
   const rule = answer.decision === 'acceptForSession' ? sessionScopeFor(req.tool_name, req.input) : null
-  // The CLI's own permission_suggestions can change the whole mode (setMode acceptEdits), so they
-  // are never forwarded. A tool with no safe scope gets a single accept; the UI says so up front.
+  // A session decision never applies suggestions that could change the whole permission mode.
   if (!rule) return { behavior: 'allow', updatedInput: req.input }
   return {
     behavior: 'allow',

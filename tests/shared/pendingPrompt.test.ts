@@ -60,7 +60,7 @@ describe('describePending: Gemini (ACP session/request_permission)', () => {
       cwd: null,
       reason: 'Read hello.txt contents',
       sessionScope: null,
-      decisions: { accept: 'Allow', decline: 'Deny' },
+      decisions: { accept: 'Allow once', decline: 'Deny' },
     })
   })
 
@@ -72,7 +72,7 @@ describe('describePending: Gemini (ACP session/request_permission)', () => {
       cwd: null,
       reason: null,
       sessionScope: null,
-      decisions: { accept: 'Allow', decline: 'Deny' },
+      decisions: { accept: 'Allow once', decline: 'Deny' },
     })
   })
 
@@ -173,7 +173,7 @@ describe('describePending: ChatGPT dot confirmation', () => {
 
   it("leaves every other provider's approval on Allow and Deny, with nothing blocking Allow", () => {
     const view = describePending({ kind: 'approval', prompt: { tool_name: 'Bash', input: { command: 'ls' } } })
-    expect(view).toMatchObject({ decisions: { accept: 'Allow', decline: 'Deny' } })
+    expect(view).toMatchObject({ decisions: { accept: 'Allow once', decline: 'Deny' } })
     expect(view).not.toHaveProperty('acceptBlocked')
   })
 })

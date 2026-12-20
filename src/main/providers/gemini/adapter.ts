@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { isFile, withFileLines, type UserMessage } from '../../../shared/attachments'
 import { geminiModelId } from '../../../shared/models'
 import type { ReportedCommand } from '../../../shared/commands'
-import { GEMINI_PERMISSION_METHOD } from '../../../shared/pendingPrompt'
+import { GEMINI_PERMISSION_METHOD, geminiOption } from '../../../shared/pendingPrompt'
 import { acpEditPath } from '../../../shared/toolTarget'
 import { loadAttachments } from '../../attachments'
 import { unlessAborted, withDeadline } from '../../timeout'
@@ -92,6 +92,7 @@ const ORBIT_TOOLS = new Set(TOOL_NAMES.map((tool) => `mcp_${SESSION_TOOLS_SERVER
 const isOrbitTool = (name: unknown): boolean => typeof name === 'string' && ORBIT_TOOLS.has(name)
 
 interface PermissionOption {
+  name?: string
   optionId: string
   kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
 }
@@ -186,7 +187,9 @@ interface OpenRequest {
   turn: Turn
   generation: string
   request: { method: string; params: unknown }
-  options: PermissionOption[]
+  once: ReturnType<typeof geminiOption>
+  always: ReturnType<typeof geminiOption>
+  deny: ReturnType<typeof geminiOption>
 }
 
 /** Which agy child a session runs in: the one with agy's tools, or the tool-less one (cfg.tools 'none'). */
@@ -585,10 +588,10 @@ export class GeminiAdapter implements ProviderAdapter {
     const req = this.requests.get(key)
     if (!req || req.conn.gone) throw new RequestGoneError(`No open Gemini request ${providerRequestId} for run ${runId}`)
     if (answer.kind !== 'approval') throw new Error(`Gemini request ${providerRequestId} needs a decision, not answers`)
-    // Gemini approvals offer allow once and deny only; a session-wide grant is never widened from allow_always.
+    if (answer.decision === 'acceptAlways' && req.generation !== answer.generation) throw new Error('Gemini approval changed')
     if (answer.decision === 'acceptForSession') throw new Error('Gemini approvals cannot be allowed for the session: allow once or deny')
-    const kind = answer.decision === 'accept' ? 'allow_once' : 'reject_once'
-    const option = req.options.find((o) => o.kind === kind)
+    const option = answer.decision === 'acceptAlways' ? req.always : answer.decision === 'accept' ? req.once : req.deny
+    if (!option && answer.decision === 'acceptAlways') throw new Error('Gemini did not offer a persistent option')
     if (!option && answer.decision === 'accept') throw new Error(`Gemini request ${providerRequestId} offers no allow-once option`)
     this.requests.delete(key)
     this.answered.add(key)
@@ -1189,6 +1192,7 @@ export class GeminiAdapter implements ProviderAdapter {
     }
     const p = params as { sessionId?: unknown; options?: PermissionOption[]; toolCall?: PermissionToolCall }
     const options = Array.isArray(p.options) ? p.options : []
+    const once = geminiOption(options, 'allow_once')
     const at = this.live(p.sessionId)
     if (!at || at.session.conn !== conn) {
       // No turn of Orbit's runs there (it was interrupted, or the session is unknown): nothing may be allowed.
@@ -1207,9 +1211,14 @@ export class GeminiAdapter implements ProviderAdapter {
     }
     const open = () => {
       if (conn.permissionDeliveries.get(id) !== generation) return
-      const request = { method, params }
+      const always = geminiOption(options, 'allow_always')
+      const deny = geminiOption(options, 'reject_once')
+      const name = always?.name?.trim()
+      const scope = name && !/^(always allow|allow always|always)$/i.test(name)
+        ? name : 'Gemini did not specify which future requests this covers.'
+      const request = { method, params, ...(always ? { always: { scope, generation } } : {}) }
       this.answered.delete(key)
-      this.requests.set(key, { runId: session.runId, conn, rpcId: id, turn, generation, request, options })
+      this.requests.set(key, { runId: session.runId, conn, rpcId: id, turn, generation, request, once, always, deny })
       this.emit(session.runId, { type: 'request.opened', providerRequestId, kind: 'approval', prompt: request })
     }
     // A redelivered prompt is already awaiting a decision. Replace its live details immediately.
@@ -1219,8 +1228,8 @@ export class GeminiAdapter implements ProviderAdapter {
       resolve(denial(options))
       return
     }
-    const allowOnce = this.forcePrompts ? undefined : options.find((o) => o.kind === 'allow_once')
-    const allow = (option: PermissionOption) => resolve(selected(option))
+    const allowOnce = this.forcePrompts ? undefined : once
+    const allow = (option: { optionId: string }) => resolve(selected(option))
     const profile = session.cfg.permissionProfile
     if (allowOnce && profile === 'full') return allow(allowOnce)
     // Orbit's own session tools go through under auto without asking, as they do in Claude's and Codex's auto: they

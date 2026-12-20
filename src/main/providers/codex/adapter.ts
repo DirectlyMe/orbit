@@ -18,14 +18,14 @@ import { rolloutOpenTurn } from './rollout'
 import { unwrappedScript, webSearchTarget } from '../../outside/thread/codex'
 import { isoFromSeconds } from '../../../shared/dates'
 import { errorMessage } from '../../../shared/errors'
-import { isRecord } from '../../../shared/guards'
+import { canonicalJson, isRecord } from '../../../shared/guards'
 import { effortsFor, findModel, modelRoute, replacementEffort } from '../../../shared/models'
 import { type CodexRoute, OPENROUTER_NO_KEY, OPENROUTER_PROVIDER_ID, type ResolveRoute } from '../../openrouter/route'
 import { newestHeadline } from '../../../shared/text'
 import { sameFolders } from '../../../shared/extraFolders'
 import { codexCommandDecision } from '../../../shared/pendingPrompt'
 import { APPROVAL_METHODS, MCP_APPROVAL_QUESTION_PREFIX, MCP_ELICITATION_METHOD, QUESTION_METHOD, requestKey } from './requests'
-import { autoReviewNotice, connectorApproval, connectorApprovalReply, elicitationReply, type ConnectorApproval } from './approvals'
+import { autoReviewNotice, commandGrant, connectorApproval, connectorApprovalReply, elicitationReply, type ConnectorApproval } from './approvals'
 import {
   CODEX_INITIALIZE,
   binIdentity,
@@ -515,6 +515,7 @@ interface OpenRequest {
   method: string
   params: Record<string, unknown>
   connector: ConnectorApproval | undefined
+  command: ReturnType<typeof commandGrant>
 }
 
 /**
@@ -3124,15 +3125,18 @@ export class CodexAdapter implements ProviderAdapter {
     const generation = randomUUID()
     const providerRequestId = connector ? generation : requestKey(params)
     const key = `${s.runId}:${providerRequestId}`
-    const repeat = this.requests.has(key)
+    const previous = this.requests.get(key)
     // For item-based requests, redelivery keeps the card and updates the wire ID that receives its answer.
     const delivery = {
       runId: s.runId, generation, conn, rpcId: req.id, method: req.method, connector,
+      command: req.method === 'item/commandExecution/requestApproval' ? commandGrant(params.availableDecisions) : undefined,
       params: connector ? { threadId, turnId: params['turnId'] } : params,
     }
     conn.requestKeys.set(req.id, { key, providerRequestId, request: delivery })
     this.requests.set(key, delivery)
-    if (repeat) return
+    // A persistent offer can change or disappear, and its token belongs to this delivery.
+    if (previous && !previous.command && !delivery.command &&
+        (!isApproval || (previous.method === req.method && canonicalJson(previous.params) === canonicalJson(params)))) return
     // Asked again after Orbit answered it: that answer never reached the server, so it can be answered anew.
     this.answered.delete(key)
     this.emit(s.runId, {
@@ -3144,8 +3148,10 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private requestPrompt(req: OpenRequest, threadId: string) {
-    if (req.connector) return { connector: req.connector.view }
-    return { method: req.method, params: req.params, ...this.promptExtras(req.method, threadId, req.params) }
+    const scope = req.connector?.alwaysScope ?? req.command?.scope
+    const grant = scope ? { always: { scope, generation: req.generation } } : {}
+    if (req.connector) return { connector: req.connector.view, ...grant }
+    return { method: req.method, params: req.params, ...this.promptExtras(req.method, threadId, req.params), ...grant }
   }
 
   /** What the approval card needs that the request params lack: the paths a file change touches. */
@@ -3157,6 +3163,9 @@ export class CodexAdapter implements ProviderAdapter {
 }
 
 function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
+  if (answer.kind === 'approval' && answer.decision === 'acceptAlways' && answer.generation !== req.generation) {
+    throw new Error('Codex approval changed')
+  }
   if (req.connector) return connectorApprovalReply(req.connector, answer)
   if (req.method === QUESTION_METHOD) {
     if (answer.kind !== 'question') throw new Error(`Codex request ${String(req.rpcId)} needs answers, not a decision`)
@@ -3165,6 +3174,11 @@ function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
     return { answers } satisfies ToolRequestUserInputResponse
   }
   if (answer.kind !== 'approval') throw new Error(`Codex request ${String(req.rpcId)} needs a decision, not answers`)
+  if (answer.decision === 'acceptAlways') {
+    const grant = req.command
+    if (!grant) throw new Error('Codex did not offer a persistent rule')
+    return { decision: grant.decision } satisfies CommandExecutionRequestApprovalResponse
+  }
   if (req.method === 'item/permissions/requestApproval') {
     const requested = (req.params['permissions'] ?? {}) as PermissionsRequestApprovalResponse['permissions']
     const permissions: PermissionsRequestApprovalResponse['permissions'] = {}

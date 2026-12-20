@@ -1951,7 +1951,7 @@ export class RunSupervisor {
       else await adapter.answer(run.id, pending.providerRequestId, answer)
     } catch (err) {
       // A replacement request may already have reopened this row while the keeper replied.
-      if (guard && getPending(this.db, pendingId)?.state === 'open') return { ok: false, reason: 'expired' }
+      if (getPending(this.db, pendingId)?.state === 'open') return { ok: false, reason: 'expired' }
       if (guard && err instanceof RequestChangedError) {
         reopenPending(this.db, pendingId)
         this.broadcast(run.id)

@@ -693,8 +693,8 @@ export function setRunError(db: DatabaseSync, runId: string, error: string | nul
 }
 
 /**
- * Records a request the provider opened. A delivery of a request already open is a no-op: it keeps its row, state and
- * time. One the provider asks again after its row was answered or expired opens that row again, as new: the provider
+ * Records a request the provider opened. A changed approval keeps its place, but gets a fresh card ID.
+ * An in-flight answer for the previous card can neither claim nor expire its replacement. One the provider asks again after its row was answered or expired opens that row again, as new: the provider
  * asks again only when it never got an answer (an answer it did get closes the request there), so the turn waits on
  * it. Nothing is ever sent to the provider here.
  */
@@ -708,8 +708,11 @@ export function openPending(
     db,
     `INSERT INTO pending_requests(id, run_id, provider_request_id, kind, prompt, state, created_at) VALUES(?,?,?,?,?,'open',?)
      ON CONFLICT(run_id, provider_request_id) DO UPDATE SET
-       state = 'open', answer = NULL, answered_at = NULL, kind = excluded.kind, prompt = excluded.prompt, created_at = excluded.created_at
-     WHERE pending_requests.state != 'open'`,
+       id = CASE WHEN excluded.kind = 'approval' AND pending_requests.prompt != excluded.prompt
+                 THEN excluded.id ELSE pending_requests.id END,
+       state = 'open', answer = NULL, answered_at = NULL, kind = excluded.kind, prompt = excluded.prompt,
+       created_at = CASE WHEN pending_requests.state = 'open' THEN pending_requests.created_at ELSE excluded.created_at END
+     WHERE pending_requests.state != 'open' OR (excluded.kind = 'approval' AND pending_requests.prompt != excluded.prompt)`,
   ).run(id, runId, req.providerRequestId, req.kind, JSON.stringify(req.prompt ?? null), Date.now())
   const row = stmt(db, 'SELECT * FROM pending_requests WHERE run_id = ? AND provider_request_id = ?')
     .get(runId, req.providerRequestId) as unknown as PendingRow

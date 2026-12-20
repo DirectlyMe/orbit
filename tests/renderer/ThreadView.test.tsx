@@ -1104,7 +1104,7 @@ describe('ThreadView', () => {
   it('shows an open approval and answers it', async () => {
     const { fake } = show(thread({ pending: [approval('p1', 'rm -rf build')], status: { text: 'Waiting for you', tone: 'tertiary' } }))
     const card = await screen.findByRole('group', { name: 'Needs you' })
-    fireEvent.click(within(card).getByRole('button', { name: 'Allow' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow once' }))
     await waitFor(() => expect(fake.pending.answer).toHaveBeenCalledWith('p1', { kind: 'approval', decision: 'accept' }))
   })
 
@@ -3118,6 +3118,19 @@ describe('ThreadView: a new session in this card', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
       expect(await screen.findByText('Sent')).toBeInTheDocument()
       expect(fake.approvals.answer).toHaveBeenCalledWith('ap1', 'allow', true)
+    })
+
+    it('keeps a session-only grant disabled until the complete request is visible', async () => {
+      const a = approval({ always: 'Mode acceptEdits for this session', sessionOnly: true, cut: 'Input truncated', expandable: true })
+      const { fake } = show(thread({ ref: OUTSIDE_REF, run: null, approvals: [a] }), OUTSIDE_REF)
+      fake.approvals.full.mockResolvedValueOnce('Full request')
+      const session = await screen.findByRole('button', { name: 'Allow for session' })
+      expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull()
+      expect(session).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Show full input' }))
+      await screen.findByTestId('full-input')
+      fireEvent.click(session)
+      expect(fake.approvals.answer).toHaveBeenCalledWith('ap1', 'always', true)
     })
 
     it('an input too long to show offers only Deny, and says to allow it in the app', async () => {

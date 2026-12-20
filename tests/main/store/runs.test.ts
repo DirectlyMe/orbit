@@ -51,6 +51,18 @@ it.each([
   expect(!!board?.approvalId).toBe(quick)
 })
 
+it('replaces a redelivered grant token without leaving the stale card answerable', () => {
+  const id = newRun()
+  const deliver = (generation: string) => openPending(db, id, {
+    providerRequestId: 'r1', kind: 'approval', prompt: { always: { scope: 'Demo', generation } },
+  })
+  const first = deliver('first')
+  const next = deliver('second')
+  expect(next.id).not.toBe(first.id)
+  expect(next).toMatchObject({ state: 'open', prompt: { always: { generation: 'second' } } })
+  expect(states()).toEqual(['open'])
+})
+
 describe('setRunStatus transition guard', () => {
   for (const terminal of ['failed', 'completed', 'interrupted'] as RunStatus[]) {
     it(`a ${terminal} run never moves without allowTerminal`, () => {

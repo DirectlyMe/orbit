@@ -248,6 +248,22 @@ describe('GeminiAdapter', () => {
     expect(of('request.closed')).toEqual([{ type: 'request.closed', providerRequestId: 'gi.1:1' }])
   })
 
+  it('uses only the explicit persistent ACP option on the matching delivery', async () => {
+    const fixture = loadAcpFixture(WRITE_AND_RUN)
+    const params = fixture.find(m => m.method === GEMINI_PERMISSION_METHOD)!.params as Json
+    params.options = [{ optionId: 'pin', name: 'Always allow writes here', kind: 'allow_always' }]
+    const { adapter, agent, of, waitFor } = setup(fixture)
+    await adapter.start(cfg(), msg('write it'))
+    await waitFor(() => of('request.opened').length === 1)
+    const { always } = of('request.opened')[0]!.prompt as { always: { generation: string; scope: string } }
+    expect(always.scope).toEqual('Always allow writes here')
+    await expect(adapter.answer('run-1', 'gi.1:1', { kind: 'approval', decision: 'acceptAlways', generation: 'old' })).rejects.toThrow('changed')
+    await expect(adapter.answer('run-1', 'gi.1:1', { kind: 'approval', decision: 'accept' })).rejects.toThrow('no allow-once')
+    await adapter.answer('run-1', 'gi.1:1', { kind: 'approval', decision: 'acceptAlways', generation: always.generation })
+    await waitFor(() => agent().responsesTo('1').length > 0)
+    expect(agent().responsesTo('1')[0]?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'pin' } })
+  })
+
   it('never grants for the session: acceptForSession is refused and the request stays open', async () => {
     const { adapter, agent, of, waitFor } = setup(WRITE_AND_RUN)
     await adapter.start(cfg(), msg('write it'))

@@ -88,6 +88,13 @@ describe('Always allow', () => {
   const rule = (toolName: string, ruleContent?: string) => ({ toolName, ...(ruleContent === undefined ? {} : { ruleContent }) })
   const rules = (destination: string, ...r: unknown[]) => ({ type: 'addRules', rules: r, behavior: 'allow', destination })
 
+  it('labels only session suggestions as temporary', () => {
+    const temporary = rules('session', rule('Read'))
+    const view = (...permission_suggestions: unknown[]) => describe_(claudeRequest({ permission_suggestions }))
+    expect(view(temporary).sessionOnly).toBe(true)
+    expect(view(temporary, SUGGESTION).sessionOnly).toBeUndefined()
+  })
+
   it('spells out every grant it offers, exactly and in full', () => {
     expect(
       grantOf([

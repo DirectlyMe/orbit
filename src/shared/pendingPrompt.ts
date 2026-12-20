@@ -30,6 +30,8 @@ export type PromptView =
        * when a session grant is not offered.
        */
       sessionScope: string | null
+      /** Only the live provider delivery that supplied this scope can receive a persistent approval. */
+      always?: { scope: string; generation: string }
       /** The words on its accept and decline buttons: Allow and Deny (ALLOW_DENY), or the dot's Approve and Decline. */
       decisions: { accept: string; decline: string }
       /**
@@ -89,7 +91,7 @@ function questions(
 }
 
 /** An agent CLI's approval buttons' words. */
-const ALLOW_DENY = { accept: 'Allow', decline: 'Deny' }
+const ALLOW_DENY = { accept: 'Allow once', decline: 'Deny' }
 
 function claudeApproval(prompt: Json): PromptView {
   const tool = asString(prompt['tool_name']) ?? 'tool'
@@ -166,7 +168,7 @@ function codexApproval(prompt: Json): PromptView {
       cwd: asString(params['cwd']),
       reason: asString(params['reason']),
       sessionScope: 'These permissions',
-      decisions: ALLOW_DENY,
+      decisions: { accept: 'Allow for this turn', decline: 'Deny' },
     }
   }
   const command = asString(params['command'])
@@ -209,11 +211,11 @@ function connectorApproval(raw: unknown): PromptView {
   }
   return {
     kind: 'approval',
-    title: connector ? `Allow ${connector} to run a tool` : 'Allow a connector action',
+    title: connector === 'Computer Use' ? 'Computer Use' : connector ? `Allow ${connector} to run a tool` : 'Allow a connector action',
     details,
     cwd: null,
     reason: asString(view['message']),
-    sessionScope: null,
+    sessionScope: asString(view['sessionScope']),
     decisions: ALLOW_DENY,
   }
 }
@@ -223,6 +225,16 @@ function connectorApproval(raw: unknown): PromptView {
  * `{ method, params }`, params as the Antigravity CLI sent them.
  */
 export const GEMINI_PERMISSION_METHOD = 'session/request_permission'
+
+/** Each choice must map to one unambiguous ACP id, also when a prompt comes from the store. */
+export function geminiOption(raw: unknown, kind: 'allow_once' | 'allow_always' | 'reject_once') {
+  if (!Array.isArray(raw)) return
+  const matches = raw.filter(isRecord).filter(o => o.kind === kind)
+  const option = matches[0]
+  if (matches.length !== 1 || !option || typeof option.optionId !== 'string' || !option.optionId.trim() ||
+      raw.some(o => o !== option && isRecord(o) && o.optionId === option.optionId)) return
+  return { optionId: option.optionId, name: asString(option.name) }
+}
 
 /** How many lines a diff side holds (a final newline ends the last line rather than starting another). */
 function lineCount(text: string): number {
@@ -244,11 +256,11 @@ function diffSummary(diff: Json): string | null {
 /**
  * A Gemini approval (an ACP `session/request_permission`): "Run a command" and the exact command for a command (whose
  * title is that command), "Write" or "Edit" and the absolute file for an edit (agy's title for one is a path relative to
- * its own working folder), else the tool's title. Then each file and what its diff does, else the paths it names. agy
- * offers allow-once and reject-once only, so no session grant is ever offered.
+ * its own working folder), else the tool's title. Then each file and what its diff does, else the paths it names. ACP distinguishes one-time and persistent grants.
  */
 function geminiApproval(prompt: Json): PromptView {
-  const call = asObject(asObject(prompt['params'])['toolCall'])
+  const params = asObject(prompt['params'])
+  const call = asObject(params['toolCall'])
   const input = asObject(call['rawInput'])
   const editPath = acpEditPath(call)
   const title = editPath
@@ -276,6 +288,8 @@ function geminiApproval(prompt: Json): PromptView {
     details,
     cwd: null,
     reason: asString(input['toolSummary']),
+    ...(!geminiOption(params.options, 'allow_once')
+      ? { acceptBlocked: 'No one-time approval offered' } : {}),
     sessionScope: null,
     decisions: ALLOW_DENY,
   }
@@ -325,13 +339,23 @@ function dotApproval(raw: unknown): PromptView {
 /** Turns a stored pending prompt (dot, Claude, Codex or Gemini shape) into what the card renders. */
 export function describePending(pending: Pick<PendingRequest, 'kind' | 'prompt'>): PromptView {
   const prompt = asObject(pending.prompt)
+  const view = describePrompt(pending.kind, prompt)
+  const grant = asObject(prompt.always)
+  if (view.kind === 'approval' && typeof grant.scope === 'string' && grant.scope &&
+      typeof grant.generation === 'string' && grant.generation) {
+    view.always = { scope: grant.scope, generation: grant.generation }
+  }
+  return view
+}
+
+function describePrompt(kind: PendingRequest['kind'], prompt: Json): PromptView {
   if ('connector' in prompt) return connectorApproval(prompt['connector'])
   // The dot's confirmations first: they are approvals whatever else the prompt carries.
   if ('dot' in prompt) return dotApproval(prompt['dot'])
   // Gemini asks only for approvals; checked first, since Codex prompts carry a method too.
   if (prompt['method'] === GEMINI_PERMISSION_METHOD) return geminiApproval(prompt)
   const isCodex = typeof prompt['method'] === 'string'
-  if (pending.kind === 'question') {
+  if (kind === 'question') {
     // Codex says per question whether "Other" is allowed (options may also be null); Claude's AskUserQuestion
     // always accepts a typed "Other" answer in place of an option.
     return isCodex

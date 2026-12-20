@@ -269,6 +269,40 @@ describe('CodexAdapter', () => {
     expect(server().responsesTo(0)[0]?.['result']).toEqual({ decision: 'cancel' })
   })
 
+  it('applies only the command prefix offered on this delivery', async () => {
+    const { adapter, server, events, waitFor } = setup('approval')
+    await adapter.start(cfg(), msg('run the command'))
+    const opened = () => events.flatMap(({ e }) => e.type === 'request.opened' ? [e] : [])[0]
+    await waitFor(() => !!opened())
+    const { always, params } = opened()!.prompt as { always: { generation: string; scope: string }; params: { availableDecisions: unknown[] } }
+    expect(always.scope).toContain('Commands starting with ["/bin/zsh","-lc",')
+    const id = fixtureRequestKey('approval')
+    await expect(adapter.answer('run-1', id, { kind: 'approval', decision: 'acceptAlways', generation: 'old' })).rejects.toThrow('changed')
+    expect(server().responsesTo(0)).toEqual([])
+    await adapter.answer('run-1', id, { kind: 'approval', decision: 'acceptAlways', generation: always.generation })
+    expect(server().responsesTo(0)[0]?.result).toEqual({ decision: params.availableDecisions[1] })
+  })
+
+  it.each(['session', 'always'] as const)('returns just the chosen %s mode for Computer Use', async mode => {
+    const { adapter, server, events, waitFor } = setup('simple', { holdAfter: m => m.method === 'turn/started' })
+    await adapter.start(cfg(), msg('Inspect the editor'))
+    server().emitLine({ id: 48, method: 'mcpServer/elicitation/request', params: {
+      threadId: fixtureThreadId('simple'), turnId: fixtureTurnId('simple'),
+      mode: 'form', serverName: 'demo', requestedSchema: { type: 'object', properties: {} },
+      message: 'Use Editor?', _meta: { codex_approval_kind: 'mcp_tool_call', connector_name: 'Computer Use',
+        tool_name: 'get_app_state', persist: ['session', 'always'], tool_params_display: [{ display_name: 'App', value: 'Editor' }] },
+    } })
+    const opened = () => events.flatMap(({ e }) => e.type === 'request.opened' ? [e] : [])[0]
+    await waitFor(() => !!opened())
+    const { providerRequestId } = opened()!
+    const scope = 'Computer Use may take other actions in Editor'
+    expect(describePending(opened()!)).toMatchObject({ sessionScope: scope, always: { scope, generation: providerRequestId } })
+    await adapter.answer('run-1', providerRequestId, mode === 'always'
+      ? { kind: 'approval', decision: 'acceptAlways', generation: providerRequestId }
+      : { kind: 'approval', decision: 'acceptForSession' })
+    expect(server().responsesTo(48)[0]?.result).toEqual({ action: 'accept', content: null, _meta: { persist: mode } })
+  })
+
   it.each(['auto', 'forced'] as const)('opens separate one-time connector approvals (%s)', async (mode) => {
     const env = mode === 'forced' ? { ORBIT_FORCE_PROMPTS: '1' } : {}
     const { adapter, server, waitFor, events } = setup('simple', { holdAfter: (m) => m['method'] === 'turn/started' }, undefined, { env })
@@ -307,13 +341,14 @@ describe('CodexAdapter', () => {
         { label: 'Missing', code: '[value unavailable]' },
         { label: 'Some action details were omitted.' },
       ]
-      expect(e.prompt).toEqual({ connector: { connector: 'Demo Tickets', tool: 'Update ticket', message: 'Update demo ticket?', details } })
+      expect(e.prompt).toEqual({ always: { scope: 'Future calls to Update ticket on Demo Tickets may use different inputs', generation: e.providerRequestId },
+        connector: { connector: 'Demo Tickets', tool: 'Update ticket', message: 'Update demo ticket?', details } })
       expect(describePending(e)).toMatchObject({
         title: 'Allow Demo Tickets to run a tool', sessionScope: null, details: [{ label: 'Tool', code: 'Update ticket' }, ...details],
       })
     }
     expect(server().responsesTo(44)).toEqual([])
-    await expect(adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'acceptForSession' })).rejects.toThrow('one-time')
+    await expect(adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'acceptForSession' })).rejects.toThrow('did not offer')
     await adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'accept' })
     expect(server().responsesTo(44)[0]?.['result']).toEqual({ action: 'accept', content: {}, _meta: null })
     server().emitLine({ method: 'serverRequest/resolved', params: { threadId: params.threadId, requestId: 44 } })
@@ -327,6 +362,7 @@ describe('CodexAdapter', () => {
     server().emitLine({ id: 44, method, params: { ...params, _meta: { codex_approval_kind: 'mcp_tool_call' } } })
     await waitFor(() => opened().length === 3)
     const fresh = opened()[2]!
+    await expect(adapter.answer('run-1', fresh.providerRequestId, { kind: 'approval', decision: 'acceptAlways', generation: fresh.providerRequestId })).rejects.toThrow('did not offer')
     expect(fresh.providerRequestId).not.toBe(allow!.providerRequestId)
     expect(describePending(fresh)).toMatchObject({ details: [{ label: 'Codex provided no action details.' }] })
     await expect(adapter.answer('run-1', allow!.providerRequestId, { kind: 'approval', decision: 'decline' })).rejects.toThrow('No open Codex request')
@@ -350,6 +386,11 @@ describe('CodexAdapter', () => {
     expect(opened()).toMatchObject({ kind: 'approval', prompt: { connector: { message: 'Allow Demo Tickets to update the ticket?' } } })
     await adapter.answer('run-1', opened().providerRequestId, { kind: 'approval', decision: 'decline' })
     expect(server().responsesTo(48)[0]?.['result']).toEqual({ answers: { [id]: { answers: ['Cancel'] } } })
+    sendQuestion(50, ['Allow', 'Allow for this session', 'Cancel'])
+    const latest = () => events.flatMap(({ e }) => e.type === 'request.opened' ? [e] : [])[1]
+    await waitFor(() => !!latest())
+    await adapter.answer('run-1', latest()!.providerRequestId, { kind: 'approval', decision: 'acceptForSession' })
+    expect(server().responsesTo(50)[0]?.result).toEqual({ answers: { [id]: { answers: ['Allow for this session'] } } })
     sendQuestion(49, ['Allow for this session', 'Cancel'])
     expect(server().responsesTo(49)[0]?.['error']).toMatchObject({ message: 'Orbit could not identify a one-time connector approval decision' })
   })

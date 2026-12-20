@@ -1162,13 +1162,14 @@ export interface RunOutside {
   step?: SessionStep
 }
 
-/** Every decision an approval answer can carry. */
+/** Decisions that do not require a persistent grant token. */
 export const APPROVAL_DECISIONS = ['accept', 'acceptForSession', 'decline'] as const
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
 
 /** The user's answer to a pending request: a decision for an approval, chosen option labels for a question. */
 export type RequestAnswer =
   | { kind: 'approval'; decision: ApprovalDecision }
+  | { kind: 'approval'; decision: 'acceptAlways'; generation: string }
   | { kind: 'question'; answers: Record<string, string> }
 
 /** What a pending-request answer did. Only the first answer to a request is delivered. */
