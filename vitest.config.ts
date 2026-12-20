@@ -1,3 +1,5 @@
+import type { ChildProcess } from 'node:child_process'
+import { channel } from 'node:diagnostics_channel'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
@@ -60,6 +62,18 @@ const EXCLUDE = ['tests/live/**', 'tests/bench/**', 'node_modules/**']
 // binary (package.json `test`), which starts about twice as fast and still waits in that queue.
 const PROCESS_TIMEOUTS = { testTimeout: 30_000, hookTimeout: 30_000 }
 
+const workerPreload = `--require=${resolve(__dirname, 'tests/fixtures/vitestWorkerLifetime.cjs')}`
+
+// The pool can report only "Channel closed" after a fork dies. Observe the exit in the runner,
+// even for SIGKILL, before the pool's own exit handler. Normal recycling sends SIGTERM.
+function observeFork(event: unknown): void {
+  const child = (event as { process: ChildProcess }).process
+  child.once('exit', (code, signal) => {
+    if (!child.spawnargs.includes(workerPreload) || (child.killed && signal === 'SIGTERM')) return
+    process.stderr.write(`[vitest] worker ${child.pid} exited with ${signal ? `signal ${signal}` : `code ${code}`}\n`)
+  })
+}
+
 export default defineConfig({
   plugins: [react()],
   // Orbit's copy of the parts of the Section design system it uses; electron.vite.config.ts matches.
@@ -73,7 +87,14 @@ export default defineConfig({
     // Each project names its own files: a project that extends the root adds to its include rather than replacing it.
     exclude: EXCLUDE,
     pool: 'forks',
-    poolOptions: { forks: { execArgv: [`--require=${resolve(__dirname, 'tests/fixtures/vitestWorkerLifetime.cjs')}`] } },
+    poolOptions: { forks: { execArgv: [workerPreload] } },
+    reporters: ['default', {
+      onInit(vitest) {
+        const children = channel('child_process')
+        children.subscribe(observeFork)
+        vitest.onClose(() => { children.unsubscribe(observeFork) })
+      },
+    }],
     // A quarter of the cores: each real-process test's worker starts children that need CPU of their own. Measured
     // 2026-12-03 on 14 cores: one worker per core failed 40 of these on time limits, half the cores 40, four workers 4
     // (the keeper races since fixed), and four took no longer in all (198 s against 195 s).

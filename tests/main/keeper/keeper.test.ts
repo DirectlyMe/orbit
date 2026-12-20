@@ -12,7 +12,7 @@ import { keptClaudeArgs, parseClientMessage, rawInputRefusal, startClaudeKeeper,
 import type { KeptClaudeChild } from '../../../src/main/providers/claude/args'
 import { KEEPER_FILES, KEEPER_PROTOCOL, keeperDir, keeperSocket, keeperWriter, newKeeperGen, parseKeeperBuffer, type KeeperHello, type KeeperMeta } from '../../../src/main/keeper/protocol'
 import { fakeJobs } from '../../fakeJobs'
-import { alive, killAll, shortOrbitHome, waitUntil } from '../../processes'
+import { alive, killAll, shortOrbitHome, waitForPid, waitUntil } from '../../processes'
 import { fakeClaudeBin } from '../../fixtures/nodeLauncher'
 import { parseJsonObject } from '../../../src/main/jsonl'
 
@@ -1035,8 +1035,7 @@ describe('spawnKept: a kill before the keeper was reached', () => {
       (err: Error) => err.message,
     )
     child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'never sent' } })}\n`)
-    await waitUntil(() => expect(existsSync(pidFile)).toBe(true), ready)
-    const keeperPid = Number(readFileSync(pidFile, 'utf8'))
+    const keeperPid = await waitForPid(pidFile, ready)
     pids.push(keeperPid)
     expect(child.reached).toBe(false)
 

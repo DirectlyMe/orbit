@@ -2,7 +2,7 @@
 import { observeFixture } from '../../folderWatchFixture'
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -282,7 +282,8 @@ describe('SessionWatcher exclusions', () => {
   it('temp folders are excluded; Claude desktop scratch workspaces and other folders are kept', async () => {
     const tmp = tmpdir()
     const keep = claude({ folder: '/Users/placeholder/fixture/work' })
-    const desktopScratch = claude({ folder: join(homedir(), 'Library', 'Application Support', 'Claude', 'scratch-workspaces', 'a', 'b') })
+    // The test runner's home can itself be under /tmp.
+    const desktopScratch = claude({ folder: '/Users/placeholder/Library/Application Support/Claude/scratch-workspaces/a/b' })
     const { w } = watcher({
       listClaude: async () => [
         claude({ folder: join(tmp, 'orbit-housekeeping-abc123') }),

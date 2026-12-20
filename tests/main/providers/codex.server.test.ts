@@ -34,6 +34,7 @@ import { JsonRpcClient } from '../../../src/main/providers/jsonrpc'
 import { alive, killAll, shortOrbitHome, waitUntil } from '../../processes'
 import type { NormalizedEvent, RunConfig } from '../../../src/main/providers/types'
 import { FakeAppServer, HOLD, loadFixture, noSkills } from './fakeAppServer'
+import { startFreshServer } from '../../fixtures/codex/freshServer'
 import { fakeCodexBin } from '../../fixtures/nodeLauncher'
 import { ps } from '../../../src/main/outside/liveness'
 import * as detached from '../../../src/main/detached'
@@ -81,7 +82,8 @@ afterEach(async () => {
 
 describe('ensureCodexServer', () => {
   it('starts a server on $ORBIT_HOME/run/codex.sock, detached with cwd /, and records it', async () => {
-    const record = await ensure()
+    const record = await startFreshServer(FAKE, ARGS)
+    started.add(record.pid)
     expect(record.sock).toBe(join(home, 'run', 'codex.sock'))
     expect(codexServerSocket()).toBe(record.sock)
     expect(record.version).toBe('codex-cli 1.0.0')

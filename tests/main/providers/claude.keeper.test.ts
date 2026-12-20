@@ -15,7 +15,7 @@ import { ClaudeAdapter, type ClaudeAdapterOptions, memoryKeeperState, RECENT_PID
 import { ProcessAwayError, StoppedBeforeSendError, type NormalizedEvent, type RunConfig } from '../../../src/main/providers/types'
 import { resolveClaudeBin } from '../../../src/main/providers/claude/binary'
 import { fakeJobs } from '../../fakeJobs'
-import { alive, killAll, shortOrbitHome, waitUntil } from '../../processes'
+import { alive, killAll, shortOrbitHome, waitForPid, waitUntil } from '../../processes'
 import { noSkills } from './fakeAppServer'
 import { msg } from '../helpers'
 import { fakeClaudeBin } from '../../fixtures/nodeLauncher'
@@ -1663,8 +1663,7 @@ describe('claude adapter: a start whose keeper is held', () => {
   const release = () => writeFileSync(holdFile(), '')
   /** The pid of the held keeper started last, once it runs; `unless` settling first fails the wait. */
   const heldKeeper = async (unless: Promise<unknown>): Promise<number> => {
-    await waitUntil(() => expect(existsSync(`${holdFile()}.pid`)).toBe(true), unless)
-    const pid = Number(readFileSync(`${holdFile()}.pid`, 'utf8'))
+    const pid = await waitForPid(`${holdFile()}.pid`, unless)
     pids.push(pid)
     rmSync(`${holdFile()}.pid`)
     return pid
