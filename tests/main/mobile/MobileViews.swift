@@ -3,26 +3,6 @@ import SwiftUI
 #if os(iOS)
 import AVFoundation
 
-private struct OrbitMark: View {
-    @Environment(\.orbitTheme) private var theme
-    var body: some View {
-        Canvas { context, size in
-            let unit = size.width / 44
-            context.translateBy(x: size.width / 2, y: size.height / 2)
-            context.scaleBy(x: unit, y: unit)
-            context.rotate(by: .degrees(-18))
-            for (radius, angle, color) in [(21.0, 2.1, Color.pink), (16, 4.1, Color.purple), (11, 0.38, theme.accent)] {
-                let height = radius * 0.4
-                let ring = CGRect(x: -radius, y: -height, width: radius * 2, height: height * 2)
-                context.stroke(Path(ellipseIn: ring), with: .color(theme.primary.opacity(0.52)), lineWidth: 0.9)
-                let dot = CGRect(x: radius * cos(angle) - 2.5, y: height * sin(angle) - 2.5, width: 5, height: 5)
-                context.fill(Path(ellipseIn: dot), with: .color(color))
-            }
-            context.fill(Path(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10)), with: .color(theme.primary))
-        }.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
-    }
-}
-
 private struct PrimaryAction: ButtonStyle {
     @Environment(\.orbitTheme) private var theme
     @Environment(\.isEnabled) var enabled
@@ -149,7 +129,7 @@ struct MobileRoot: View {
             ScrollView {
                 VStack(spacing: 20) {
                     Spacer(minLength: 30)
-                    OrbitMark().frame(width: 102)
+                    Image("Vortex").resizable().scaledToFit().frame(width: 102).accessibilityHidden(true)
                     if !device.code.isEmpty {
                         Text("Confirm on your Mac").font(.title.bold())
                         Text(verbatim: device.code).font(.system(size: 42, weight: .semibold, design: .monospaced))

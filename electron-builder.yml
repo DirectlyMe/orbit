@@ -42,7 +42,7 @@ mac:
   category: public.app-category.developer-tools
   # The bundled orbit-speech helper needs macOS 26.
   minimumSystemVersion: '26.0'
-  icon: build/icon.png
+  icon: build/AppIcon.icon
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

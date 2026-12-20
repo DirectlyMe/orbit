@@ -68,7 +68,7 @@ The two standalone Mac windows and the version 1 test QR use a separate pilot. T
 
 ## Build and run
 
-On Apple Silicon use the full Xcode installation with its iPhone SDK, Node 24, installed repo dependencies and a Go installation that supports toolchain selection. The script uses Go 1.27.5 by default, verifies [Tailcat v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0), stages an independent iPhone project and checks the unsigned Release build. Use a fresh build directory each time.
+On Apple Silicon use Xcode 26 or later with its iPhone SDK, Node 24, installed repo dependencies and a Go installation that supports toolchain selection. The script uses Go 1.27.5 by default, verifies [Tailcat v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0), stages an independent iPhone project and checks the unsigned Release build. Use a fresh build directory each time.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

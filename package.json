@@ -16,7 +16,6 @@
     "build": "node scripts/build-speech.mjs && electron-vite build",
     "build:mobile": "bash scripts/build-mobile.sh",
     "build:speech": "node scripts/build-speech.mjs",
-    "build:icon": "node scripts/build-icon.mjs",
     "package:local": "pnpm build && electron-builder --mac --dir -c.mac.identity=- -c.forceCodeSigning=false -c.mac.hardenedRuntime=false -c.mac.notarize=false --publish never",
     "release": "node scripts/release.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.scripts.json",
