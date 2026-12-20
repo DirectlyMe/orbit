@@ -4,7 +4,7 @@ import { sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isRecord, isUuid } from '../../shared/guards'
 import {
-  hasManagedSchedule, managedEffort, managedModelError, managedTiming, MANAGED_ACTIONS, type ManagedConfig, type ManagedConversation,
+  hasManagedSchedule, managedEffort, managedModelError, managedSchedule, MANAGED_ACTIONS, type ManagedConfig, type ManagedConversation,
   type ManagedDraft, type ManagedModel, type ManagedRequest,
 } from '../../shared/managedRuns'
 import { parsePortableDefinition, type AgentDraft, type Revision } from '../../shared/portableAgents'
@@ -220,7 +220,7 @@ export class ManagedAgentConversation {
       view.proposed = { id: draft.id, revision: draft.revision + 1, definition }
       view.enable = binding?.enabled
     } else if (action === 'configure') {
-      only(args, [...fields, 'destinationFolder', 'provider', 'model', 'effort', 'time', 'cadence', 'days', 'cron', 'enable', 'replace'])
+      only(args, [...fields, 'destinationFolder', 'provider', 'model', 'effort', 'time', 'cadence', 'days', 'cron', 'slackCheck', 'enable', 'replace'])
       if (args.enable !== undefined && typeof args.enable !== 'boolean') throw new Error('Choose whether to enable the schedule.')
       if (args.destinationFolder !== undefined) destination = this.selectProject(args.destinationFolder)
       const moving = binding && destination.folder !== binding.folder
@@ -268,7 +268,9 @@ export class ManagedAgentConversation {
     signal?.throwIfAborted()
     // The user's own words in this turn asked for it: they are the approval, so it applies as a click would.
     const words = userWords(this.db, getRun(this.db, runId)!)
-    if (words && userAskedFor(words.texts, view)) {
+    // Scheduling alone does not grant a new Slack source or remove an existing filter.
+    const checkChanged = action === 'configure' && JSON.stringify(binding?.slackCheck) !== JSON.stringify(view.config?.slackCheck)
+    if (!checkChanged && words && userAskedFor(words.texts, view)) {
       return this.apply(runId, { view, caller, project, destination, token: bindingVersion, replaceToken, finishedAttempt })
         .then(() => accepted(view) + ' The user asked for it in their message, so it applied without a separate review.')
     }
@@ -298,7 +300,8 @@ export class ManagedAgentConversation {
     const effort = args.effort === undefined ? savedEffort : managedEffort(args.effort)
     const error = managedModelError(model, effort)
     if (error) throw new Error(error)
-    return { folder: project.folder, provider: model.provider, model: model.id, effort, ...managedTiming(args) }
+    const check = args.slackCheck === undefined ? binding?.slackCheck : args.slackCheck
+    return { folder: project.folder, provider: model.provider, model: model.id, effort, ...managedSchedule(args, check) }
   }
 
   async answer(runId: string, requestId: string, accept: boolean) {

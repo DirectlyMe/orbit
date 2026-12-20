@@ -75,3 +75,29 @@ matches either one. Orbit uses this Mac's local time while open. A clock
 change skips nonexistent minutes and uses the first occurrence of repeated
 minutes. After sleep or a busy check, only today's newest eligible slot
 can catch up. Manual runs leave scheduled slots alone.
+
+## Check Slack before a scheduled run
+
+Choose **Every 30 minutes** under Repeat to run on the hour and half hour.
+Choose **Add Slack check** and enter a public channel ID and a short rule.
+Orbit needs Codex with Slack connected and housekeeping enabled. It reads
+the latest public message to verify the channel ID before reading history
+for files. It also searches public messages for replies to older
+threads. The channel needs a searchable public message. Each check overlaps the preceding hour to catch delayed indexing.
+The first check starts one hour before activation.
+
+With no new messages, Orbit starts no model turn. Otherwise the configured
+housekeeping model screens up to 12 new messages and 3,000 characters in
+one tool-free call. Possible matches, files and larger batches start the
+agent with its saved model, effort and instructions. The agent must verify
+relevance and read any needed context itself. **Run now** skips screening.
+
+Local schedule state keeps timestamps for duplicate detection. Failed reads
+retry from the previous checkpoint. A matching batch advances only after
+the managed turn completes. Each batch covers up to 20 new messages, oldest
+first. Further messages remain eligible for the next check. Review Recent
+runs for errors and skipped runs.
+
+For session configuration, supply `slackCheck` with `channelId` and `match`.
+Omit it to keep the rule or pass `null` to remove it. Review changes to the
+channel or matching rule in the composer before they take effect.

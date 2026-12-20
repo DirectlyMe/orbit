@@ -1,3 +1,4 @@
+import { isRecord } from './guards'
 import { parseCron } from './standing'
 import { isDays, isTime } from './schedule'
 import type { AgentPlan, Revision } from './portableAgents'
@@ -50,7 +51,26 @@ export function managedTiming({ time, cadence = 'daily', days, cron }: Record<st
   return { time, cadence }
 }
 
+export interface SlackCheck {
+  channelId: string
+  match: string
+}
+
+export function validSlackCheck(value: unknown): value is SlackCheck {
+  return isRecord(value) && typeof value.channelId === 'string' && /^C[A-Z0-9]{8,15}$/.test(value.channelId) &&
+    typeof value.match === 'string' && !!value.match.trim() && value.match.length <= 500
+}
+
+export function managedSchedule(raw: Record<string, unknown>, value = raw.slackCheck): ManagedTiming & { slackCheck?: SlackCheck } {
+  const timing = managedTiming(raw)
+  if (value == null) return timing
+  if (!hasManagedSchedule(timing)) throw new Error('Set a schedule before adding a Slack check.')
+  if (!validSlackCheck(value)) throw new Error('Choose a Slack channel ID and a short matching rule.')
+  return { ...timing, slackCheck: { channelId: value.channelId, match: value.match.trim() } }
+}
+
 export interface ManagedConfig extends ManagedTiming {
+  slackCheck?: SlackCheck
   folder: string
   provider: CliProvider
   model: string
@@ -77,7 +97,7 @@ export function managedModelError(model: ManagedModel | undefined, effort: Manag
   return null
 }
 
-export type ManagedOutcome = 'starting' | 'handed_off' | 'completed' | 'failed' | 'interrupted'
+export type ManagedOutcome = 'quiet' | 'filtered' | 'starting' | 'handed_off' | 'completed' | 'failed' | 'interrupted'
 export interface ManagedAttempt {
   id: string
   at: number
@@ -109,7 +129,7 @@ export interface ManagedState {
   canRun: boolean
   status: string | null
   lastAt: number | null
-  lastAttempt: 'preparing' | 'sent' | 'failed' | 'interrupted' | null
+  lastAttempt: 'quiet' | 'filtered' | 'preparing' | 'sent' | 'failed' | 'interrupted' | null
   error: string | null
   history: ManagedAttempt[]
 }

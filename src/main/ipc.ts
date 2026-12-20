@@ -1,3 +1,4 @@
+import { slackScreen } from './managedSlack'
 import { ManagedRuns, projectFolder } from './managedRuns'
 import { answerStartProposal, onComposerRequests, startProposals } from './managedRequests'
 import { PortableAgents, readAgentJson } from './portableAgents'
@@ -1002,6 +1003,8 @@ export function registerIpc(
     { ...sessions, providerShown: (provider) => isCliProvider(provider) && !!agents.current?.() && providerShown?.(provider) === true },
     broadcast,
     quitting,
+    Date.now,
+    slackScreen(jobs),
   )
   const composerChanged = (runId: string) => {
     broadcast({ kind: 'managed-request', runId })

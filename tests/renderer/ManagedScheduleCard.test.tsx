@@ -258,3 +258,23 @@ it('reviews the exact expression, human cadence and local zone before approving 
     draft, 'saved', { ...config, time: null, effort: null, cadence: 'cron', cron }, project,
   ))
 })
+
+it('reviews a half-hour Slack check before saving the schedule', async () => {
+  const { api } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Schedule settings' }))
+  fireEvent.click(dialog.getByRole('button', { name: /Repeat:/ }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Every 30 minutes' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Add Slack check' }))
+  expect(dialog.getByRole('button', { name: 'Review changes' })).toBeDisabled()
+  const slackCheck = { channelId: 'C0123456789', match: 'Review requests' }
+  fireEvent.change(dialog.getByLabelText('Public Slack channel ID'), { target: { value: slackCheck.channelId } })
+  fireEvent.change(dialog.getByLabelText('When should the agent run?'), { target: { value: slackCheck.match } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Review changes' }))
+  expect(await dialog.findByText(slackCheck.match, { selector: 'dd' })).toBeVisible()
+  expect(api.configure).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve revision 3' }))
+  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(
+    draft, 'saved', { ...config, time: null, effort: null, cadence: 'cron', cron: '*/30 * * * *', slackCheck }, project,
+  ))
+})

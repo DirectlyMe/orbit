@@ -9,7 +9,7 @@ import { useAction } from '../state/useAction'
 import boardStyles from '../board/Board.module.css'
 import styles from './ManagedAgents.module.css'
 import { ManagedRunHistory } from './ManagedRunHistory'
-import { MANAGED_SESSION_CHANGE, ManagedCron, scheduleEdit, timingForm, ManagedDays, managedDate, ManagedEffort, ManagedRepeat } from './ManagedScheduleFields'
+import { MANAGED_SESSION_CHANGE, SlackFields, ManagedCron, scheduleEdit, timingForm, ManagedDays, managedDate, ManagedEffort, ManagedRepeat } from './ManagedScheduleFields'
 import { useManagedState } from './useManagedState'
 
 const modelKey = (provider: string, id: string) => provider + '/' + id
@@ -38,7 +38,7 @@ export function ManagedRunControls({
   const savedEffort = saved?.effort ?? null
   const effort = form ? form.effort : savedEffort
   const fields = form ?? timingForm(saved)
-  const { time, cadence, days, cron } = fields
+  const { time, cadence, days, cron, slackCheck } = fields
   const schedule = scheduleEdit(fields, saved)
   const options = state?.models.map((m) => ({ value: modelKey(m.provider, m.id), label: PROVIDER_NAME[m.provider] + ' · ' + m.label })) ?? []
   const selected = state?.models.find((m) => modelKey(m.provider, m.id) === model)
@@ -50,7 +50,7 @@ export function ManagedRunControls({
   const stale = !saved?.approved
   const formStale = !!form && form.token !== token
   const edit = (patch: Partial<Omit<NonNullable<typeof form>, 'token'>>) =>
-    setForm({ token: form ? form.token : token, folder, model, effort, time, cadence, days, cron, ...patch })
+    setForm({ token: form ? form.token : token, folder, model, effort, time, cadence, days, cron, slackCheck, ...patch })
   const modelError = model ? managedModelError(selected, effort) : null
   const error = readError ?? settings.error ?? modelError ?? state?.error ?? launch.error
   const ready = !dirty && !changed && !stale && !formStale && !readError && !modelError
@@ -89,7 +89,7 @@ export function ManagedRunControls({
             </div>
           )}
           <div className={styles.executionSettings}>
-            {cadence !== 'cron' && <label>
+            {cadence !== 'cron' && cadence !== 'half-hour' && <label>
               Schedule time
               <Input type="time" value={time} onChange={(e) => edit({ time: e.target.value })} disabled={settings.busy} />
             </label>}
@@ -101,6 +101,7 @@ export function ManagedRunControls({
         </div>
         {cadence === 'cron' && <ManagedCron value={cron} disabled={settings.busy} onChange={(cron) => edit({ cron })} />}
         {cadence === 'custom' && <ManagedDays days={days} disabled={settings.busy} onChange={(days) => edit({ days })} />}
+        <SlackFields value={slackCheck} disabled={settings.busy} onChange={slackCheck => edit({ slackCheck })} />
         <span>{state.timeZone}</span>
         <Text variant="body-sm" tone="tertiary">
           Uses Auto permissions. Scheduled checks run while Orbit is open, catching up only the latest missed time today.

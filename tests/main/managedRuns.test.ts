@@ -1477,3 +1477,93 @@ it('does not backfill earlier minutes on enable or consume a cron slot with a ma
   expect(provider.callsOf('send')).toHaveLength(1)
   expect(managed.state(draft).nextAt).toBe(local(18, 9, 40))
 })
+
+const gated = { channelId: 'C0123456789', match: 'Find new releases' }
+function withScreen(screen: NonNullable<ConstructorParameters<typeof ManagedRuns>[5]>) {
+  managed.dispose()
+  managed = new ManagedRuns(agents, sessions(), vi.fn(), () => quitting, () => clock, screen)
+  config = { ...config, provider: 'codex', model: CODEX_MODEL, effort: 'high', time: null,
+    cadence: 'cron', cron: '*/30 * * * *', slackCheck: gated }
+  return approve(true)
+}
+
+it('screens exactly once per half hour and starts the selected model and effort only on a match', async () => {
+  const screen = vi.fn().mockImplementation(async (_check, _previous, at) => ({
+    cursor: { through: at, seen: [] }, ids: ['1700000000.000100'],
+    outcome: at === local(18, 9) ? 'filtered' : at === local(18, 9, 30) ? 'match' : 'quiet',
+  }))
+  const draft = withScreen(screen)
+  expect(managed.state(draft).binding?.slackCheck).toEqual(gated)
+  for (const time of [local(18, 8, 30), local(18, 9)]) {
+    clock = time
+    await Promise.all([managed.tick(), managed.tick()])
+    expect(codex.calls).toHaveLength(0)
+  }
+  expect(screen).toHaveBeenCalledTimes(2)
+  expect(managed.state(draft).history.map(r => r.outcome)).toEqual(['filtered', 'quiet'])
+  clock = local(18, 9, 30)
+  await managed.tick()
+  expect(codex.callsOf('start')[0]).toMatchObject({ cfg: { model: CODEX_MODEL, effort: 'high' },
+    firstMessage: expect.stringContaining('1700000000.000100') })
+  const id = managed.state(draft).runId!
+  codex.emit(id, { type: 'turn.completed' })
+  clock = local(18, 10)
+  await managed.tick()
+  expect(screen.mock.calls[3]?.[1].through).toBe(local(18, 9, 30))
+  expect(codex.callsOf('start')).toHaveLength(1)
+  await managed.runNow(draft, token(draft))
+  expect(screen).toHaveBeenCalledTimes(4)
+})
+
+it('honors a pause while screening and does not dispatch a stale match', async () => {
+  const screen = vi.fn()
+  const draft = withScreen(screen)
+  screen.mockImplementation(async () => {
+    managed.schedule(draft, token(draft), false)
+    return { outcome: 'match', cursor: { through: clock, seen: [] }, ids: [] }
+  })
+  clock = local(18, 8, 30)
+  await managed.tick()
+  expect(screen).toHaveBeenCalledOnce()
+  expect(managed.state(draft).binding?.enabled).toBe(false)
+  expect(codex.calls).toHaveLength(0)
+})
+
+it('validates and reviews Slack settings, keeping the check during unrelated schedule changes', async () => {
+  const caller = managedChat()
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const draft = agents.save(PLAN, undefined, false, caller)
+  const ref = { id: draft.id, revision: draft.revision }
+  const { folder: _folder, ...settings } = config
+  const request = (args: Record<string, unknown>) => chat.call(caller, 'request', {
+    ...ref, action: 'configure', bindingVersion: managed.state(draft).binding?.token ?? null, ...settings, ...args,
+  })
+  expect(() => request({ slackCheck: { ...gated, channelId: 'D0123456789' } })).toThrow(/channel ID/)
+  expect(() => request({ slackCheck: gated, time: null })).toThrow(/schedule/)
+  for (const args of [{ slackCheck: gated }, { time: '13:30' }, { slackCheck: null }]) {
+    request(args)
+    const proposal = chat.conversation(caller).request!
+    const expected = args.slackCheck === null ? undefined : gated
+    expect(proposal.config?.slackCheck).toEqual(expected)
+    await chat.answer(caller, proposal.id, true)
+    expect(JSON.parse(chat.call(caller, 'verify', ref)).binding.slackCheck).toEqual(expected)
+  }
+})
+
+it('retries failed reads and failed handoffs from the previous Slack checkpoint', async () => {
+  const screen = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockImplementation(async () => ({
+    outcome: 'match', ids: ['1700000000.000100'], cursor: { through: clock, seen: ['1700000000.000100'] },
+  }))
+  const draft = withScreen(screen)
+  clock = local(18, 8, 30)
+  await managed.tick()
+  expect(managed.state(draft).lastAttempt).toBe('failed')
+  expect(codex.calls).toHaveLength(0)
+  clock = local(18, 9)
+  await managed.tick()
+  codex.emit(managed.state(draft).runId!, { type: 'run.failed', message: 'Failed' })
+  expect(managed.state(draft).history[0]?.outcome).toBe('failed')
+  clock = local(18, 9, 30)
+  await managed.tick()
+  expect(screen.mock.calls.map(call => call[1])).toEqual(Array(3).fill({ through: local(18, 8), seen: [] }))
+})

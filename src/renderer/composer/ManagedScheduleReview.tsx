@@ -41,6 +41,12 @@ export function ManagedScheduleReview({ draft, config, timeZone, showAgent = tru
         <dt>Schedule</dt><dd>{scheduleLabel(config)}
           {hasManagedSchedule(config) && <span className={styles.exact}>{localZone ? `${localZone} (${timeZone})` : timeZone}</span>}
         </dd>
+        {config.slackCheck && <>
+          <dt>Slack check</dt><dd>{config.slackCheck.channelId}
+            <span className={styles.exact}>Codex reads this channel. Housekeeping screens new excerpts. Files and large batches go straight to the agent.</span>
+          </dd>
+          <dt>Run when</dt><dd>{config.slackCheck.match}</dd>
+        </>}
         <dt>Model</dt><dd>{PROVIDER_NAME[config.provider]} · {model}
           {model !== config.model && <code className={styles.exact}>{config.model}</code>}
         </dd>

@@ -6,7 +6,7 @@ import { PROVIDER_NAME } from '../../shared/providerNames'
 import { folderName } from '../board/folders'
 import type { useAction } from '../state/useAction'
 import { ManagedRunHistory } from '../agents/ManagedRunHistory'
-import { MANAGED_SESSION_CHANGE, ManagedCron, scheduleEdit, timingForm, ManagedDays, ManagedEffort, ManagedRepeat } from '../agents/ManagedScheduleFields'
+import { MANAGED_SESSION_CHANGE, SlackFields, ManagedCron, scheduleEdit, timingForm, ManagedDays, ManagedEffort, ManagedRepeat } from '../agents/ManagedScheduleFields'
 import { ManagedInstructions, ManagedScheduleReview } from './ManagedScheduleReview'
 import styles from './ManagedScheduleCard.module.css'
 
@@ -116,7 +116,7 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
             <ManagedRepeat cadence={form.cadence} disabled={unavailable}
               onChange={(cadence) => setForm((prev) => ({ ...prev, cadence }))} />
           </div>
-          {form.cadence !== 'cron' && <label className={styles.field}>
+          {form.cadence !== 'cron' && form.cadence !== 'half-hour' && <label className={styles.field}>
             <Text variant="body-emphasis-sm" as="span">Local time</Text>
             <Input type="time" value={form.time} disabled={unavailable}
               onChange={(event) => setForm({ ...form, time: event.target.value })} />
@@ -126,9 +126,11 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
           onChange={(cron) => setForm((prev) => ({ ...prev, cron }))} />}
         {form.cadence === 'custom' && <ManagedDays days={form.days} disabled={unavailable}
           onChange={(days) => setForm((prev) => ({ ...prev, days }))} />}
+        <SlackFields value={form.slackCheck} disabled={unavailable}
+          onChange={slackCheck => setForm(prev => ({ ...prev, slackCheck }))} />
       </div>
       <Text variant="body-sm" tone="tertiary">
-        {form.cadence !== 'cron' && 'Leave time blank for manual runs. '}Orbit uses Auto permissions while open and catches up only the latest missed time today.
+        {form.cadence !== 'cron' && form.cadence !== 'half-hour' && 'Leave time blank for manual runs. '}Orbit uses Auto permissions while open and catches up only the latest missed time today.
       </Text>
       <ManagedInstructions draft={draft} />
       {state.runId && (
