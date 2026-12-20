@@ -2404,6 +2404,22 @@ describe('ThreadView: live refresh', () => {
     expect(f.fake.sessions.thread).toHaveBeenCalledTimes(2)
   })
 
+  it('rechecks an outside hold when the quiet period ends without another session moving', async () => {
+    vi.useFakeTimers()
+    try {
+      const outside = { ref: OUTSIDE_REF, run: null }
+      const f = show(thread({ ...outside, quietAt: Date.now() + 1000, reply: { mode: 'hold', message: 'Waiting for quiet' } }))
+      await act(async () => {})
+      expect(screen.getByText('Waiting for quiet')).toBeInTheDocument()
+      f.set(thread(outside))
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(screen.queryByText('Waiting for quiet')).toBeNull()
+      expect(f.fake.sessions.thread).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reevaluates an observed run’s quiet period on a step from another session', async () => {
     const observed = run({
       id: RUN_REF.id, provider: 'claude',
@@ -2681,13 +2697,33 @@ describe('ThreadView: where you left off', () => {
     expect(marker()!.nextElementSibling).toHaveTextContent('Tagged and pushed.')
     expect(readLeftOff('run:r1')).toEqual({ item: 'a2', size: 'Tagged and pushed.'.length })
     // A hidden window is away too.
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     visibility('hidden')
     set(withItems(answer('a2', 'Tagged and pushed.'), answer('a3', 'CI is green.')))
     act(() => emit({ kind: 'thread', key: 'run:r1' }))
-    await screen.findByText('CI is green.')
+    await act(async () => {})
+    expect(screen.queryByText('CI is green.')).toBeNull()
     expect(readLeftOff('run:r1')).toEqual({ item: 'a2', size: 'Tagged and pushed.'.length })
+    hidden.mockRestore()
     visibility('visible')
+    await screen.findByText('CI is green.')
     expect(marker()!.nextElementSibling).toHaveTextContent('CI is green.')
+  })
+
+  it('keeps the pre-hide marker when an older read finishes just after showing', async () => {
+    const { fake, emit, set } = show(thread())
+    await waitFor(() => expect(readLeftOff('run:r1')).toEqual(AT_END))
+    const previous = deferred<SessionThread>()
+    fake.sessions.thread.mockReturnValueOnce(previous.promise)
+    await act(async () => emit({ kind: 'sessions' }))
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    visibility('hidden')
+    set(withItems(answer('after', 'New while hidden')))
+    await act(async () => emit({ kind: 'thread', key: 'run:r1' }))
+    hidden.mockRestore()
+    visibility('visible')
+    await act(async () => previous.resolve(thread()))
+    expect(marker()!.nextElementSibling).toHaveTextContent('New while hidden')
   })
 
   it('coming back with nothing new keeps the marker where it was', async () => {

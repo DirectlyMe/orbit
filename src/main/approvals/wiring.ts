@@ -21,7 +21,7 @@ export function shownInThread(db: DatabaseSync, watching: (key: string) => boole
 export function approvalEvents(db: DatabaseSync, provider: Provider, sessionId: string): { events: ChangeEvent[]; unlisted: boolean } {
   const refs = refsOfSession(db, provider, sessionId)
   const events: ChangeEvent[] = keysOf(refs).map((key) => ({ kind: 'thread', key }))
-  if (refs.outside.length > 0) events.push({ kind: 'outside', outsideIds: refs.outside })
+  if (refs.outside.length > 0) events.push({ kind: 'outside', listOnly: true, outsideIds: refs.outside })
   if (refs.runs.length > 0) events.push({ kind: 'sessions', runIds: refs.runs })
   return { events, unlisted: refs.outside.length === 0 && refs.runs.length === 0 }
 }

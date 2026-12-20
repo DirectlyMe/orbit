@@ -14,7 +14,7 @@ import { TERMINAL_HOLDS } from '../shared/terminal'
 import { guardedPath } from '../shared/folderAccess'
 import { sessionContextOf } from '../shared/orbitContext'
 import { assertEffort, DEFAULT_MODEL, findModel, modelRoute } from '../shared/models'
-import { continueBlock, isObserved, OUTSIDE_PLACE, outsideLine, startedIn as defaultStartedIn } from '../shared/outside'
+import { continueBlock, isObserved, OUTSIDE_QUIET_MS, OUTSIDE_PLACE, outsideLine, startedIn as defaultStartedIn } from '../shared/outside'
 import { runDisplayTitle, runHeader, runTurnLive, STOPPING, WAITING_FOR_YOU, WORKING } from '../shared/runs'
 import { joinParagraphs } from '../shared/text'
 import { withShellContext, type ShellRun } from '../shared/shell'
@@ -1247,8 +1247,10 @@ export async function sessionThread(deps: SessionsDeps, ref: SessionRef, { opene
   const status = outsideStatus(s, approvals.length > 0, now)
   const answerComplete = completedOutsideAnswer(record, s.lastTurn, iso(s.recordActivityAt))
   const contextualReply = answerComplete ? outsideContextualReply(deps, s, record, thread) : undefined
+  const quietAt = s.recordActivityAt === null ? 0 : s.recordActivityAt + OUTSIDE_QUIET_MS
   const view: SessionThread = {
     ref,
+    ...(quietAt > now && quietAt - now <= OUTSIDE_QUIET_MS ? { quietAt } : {}),
     provider: s.provider,
     title: outsideTitle(s),
     sync: s.sessionSync,

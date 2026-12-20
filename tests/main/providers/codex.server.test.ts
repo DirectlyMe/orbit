@@ -36,6 +36,7 @@ import type { NormalizedEvent, RunConfig } from '../../../src/main/providers/typ
 import { FakeAppServer, HOLD, loadFixture, noSkills } from './fakeAppServer'
 import { fakeCodexBin } from '../../fixtures/nodeLauncher'
 import { ps } from '../../../src/main/outside/liveness'
+import * as detached from '../../../src/main/detached'
 import { letRunsGo } from '../../../src/main/supervisor'
 
 const FAKE = fakeCodexBin()
@@ -418,14 +419,21 @@ int main(int argc, char **argv) {
   })
 
   it('a server that exits before it answers fails with its output, and leaves no record', async () => {
-    // No poll or handshake timer fires. The process exit itself must end the wait.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // Keep real timers for the preflight process scan: ps can need a retry while another process execs.
+    // Freeze at spawn so only the exit, never a poll or handshake timer, can end the server wait.
+    const spawnServer = detached.spawnDetached
+    const launch = vi.spyOn(detached, 'spawnDetached').mockImplementationOnce((...args) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      return spawnServer(...args)
+    })
     try {
       const err = await failure(ensure({ FAKE_CODEX_FAIL: 'fatal: config.toml is broken' }))
       expect(err).toBeInstanceOf(Error)
+      expect(launch).toHaveBeenCalledOnce()
       expect(err.message).toMatch(/config\.toml is broken/)
       expect(existsSync(codexServerRecordPath())).toBe(false)
     } finally {
+      launch.mockRestore()
       vi.useRealTimers()
     }
   })

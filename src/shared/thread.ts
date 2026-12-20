@@ -279,6 +279,8 @@ export interface UndeliveredMessage {
 
 /** What the thread view shows for one board session. */
 export interface SessionThread {
+  /** When an outside session may become replyable without a record write. */
+  quietAt?: number
   ref: SessionRef
   provider: Provider
   title: string

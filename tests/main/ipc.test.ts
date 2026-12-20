@@ -2679,7 +2679,7 @@ describe('orbit:sessions:rename', () => {
     let settle!: (v: RenameReach) => void
     const push = vi.fn((_provider: string, _ref: string) => new Promise<RenameReach>((resolve) => (settle = resolve)))
     const { sent, call } = await setup(push)
-    const told = [{ kind: 'thread', key: `outside:${id}` }, { kind: 'outside', outsideIds: [id] }]
+    const told = [{ kind: 'thread', key: `outside:${id}` }, { kind: 'outside', listOnly: true, outsideIds: [id] }]
 
     const renamed = call('orbit:sessions:rename', { type: 'outside', id }, '  Harbor release notes ')
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith('claude', REF))

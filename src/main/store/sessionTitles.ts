@@ -201,7 +201,7 @@ export function tellTitleChanges(
 ): void {
   for (const id of outside) broadcast({ kind: 'thread', key: sessionKey({ type: 'outside', id }) })
   for (const id of runs) broadcast({ kind: 'thread', key: sessionKey({ type: 'run', id }) })
-  if (outside.size) broadcast({ kind: 'outside', outsideIds: [...outside] })
+  if (outside.size) broadcast({ kind: 'outside', listOnly: true, outsideIds: [...outside] })
   if (runs.size) broadcast({ kind: 'sessions', runIds: [...runs] })
   const sourced = stmt(db, 'SELECT 1 FROM todos WHERE source_provider = ? AND source_ref = ? AND deleted_at IS NULL LIMIT 1')
   if (sessions.some(s => sourced.get(s.provider, s.nativeRef))) broadcast({ kind: 'todos' })

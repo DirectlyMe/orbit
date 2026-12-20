@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '../deferred'
 import { mockClipboard } from './helpers'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed, sampleSites } from '../../src/renderer/fixtures/orbit.fixture'
@@ -313,6 +314,33 @@ describe('useOrbit’s sites', () => {
     await broadcast()
     expect(list).toHaveBeenCalledTimes(5)
     expect(result.current.sites).toBe(held)
+  })
+
+  it('keeps the newer Sites list after a pre-hide read completes late', async () => {
+    const bridge = createFixtureBridge({ settings: { 'ui.selected': 'sites' } })
+    const broadcast = handBroadcasts(bridge)
+    const { result } = renderHook(() => useOrbit(bridge))
+    await waitFor(() => expect(result.current.sites).not.toBeNull())
+    await waitFor(() => expect(result.current.sitesFetching).toBe(false))
+    const before = deferred<SiteList>()
+    const fresh = { ...result.current.sites!, sites: [artifact('new', 'New page')] }
+    vi.spyOn(bridge.sites, 'list').mockReturnValueOnce(before.promise).mockResolvedValue(fresh)
+    await broadcast()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    await broadcast()
+    hidden.mockRestore()
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(result.current.sites).toEqual(fresh)
+    await act(async () => before.resolve({ ...fresh, sites: [] }))
+    expect(result.current.sites).toEqual(fresh)
+
+    const late = deferred<SiteList>()
+    vi.mocked(bridge.sites.list).mockReturnValueOnce(late.promise).mockRejectedValueOnce(new Error('List unavailable'))
+    await broadcast()
+    await broadcast()
+    await act(async () => late.resolve({ ...fresh, sites: [] }))
+    expect(result.current.sites).toEqual(fresh)
+    expect(result.current.sitesErrors).toEqual(['List unavailable'])
   })
 
   it('reads nothing after a fetch that ends once the tab is left', async () => {

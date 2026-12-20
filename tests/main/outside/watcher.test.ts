@@ -1367,6 +1367,20 @@ describe('SessionWatcher waiting checks', () => {
     return { w, changes, reads, logs, scan, idOf, needsYou, judgedAt }
   }
 
+  it('names only the outside session whose record advanced', async () => {
+    const a = claude({ lastActivityAt: NOW - 3000 })
+    const b = claude({ lastActivityAt: NOW - 2000 })
+    const records = new Map([a, b].map((s) => [s.nativeRef, record('in_progress', s.lastActivityAt)]))
+    const onChange = vi.fn()
+    const { scan, idOf } = setup([a, b], records, { onChange })
+    await scan()
+    onChange.mockClear()
+    b.lastActivityAt = NOW
+    records.set(b.nativeRef, record('completed', NOW))
+    await scan()
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([idOf(b)])
+  })
+
   /** The shared model-call slots held busy until `free()`: a call through `limit` waits for it. */
   function heldSlot() {
     let free!: () => void

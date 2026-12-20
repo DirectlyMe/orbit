@@ -42,7 +42,7 @@ import { useInlineEdit } from '../state/useInlineEdit'
 import type { VoiceStart } from '../views'
 import { finalAnswer } from '../voice/finalAnswer'
 import { useVoiceFollow } from '../voice/VoiceProvider'
-import { itemSize, markBefore, readLeftOff, saveLeftOff } from './leftOff'
+import { itemSize, markBefore, readLeftOff, saveLeftOff, type LeftOff } from './leftOff'
 import { LiveStatus, unshownStep } from './LiveStatus'
 import { Markdown } from './Markdown'
 import { NextStepCard } from './NextStepCard'
@@ -61,6 +61,8 @@ import type { ToolView } from './toolViews'
 import { LocalImageRow, RefreshImages, ShowAllImageHistory } from './LocalImages'
 import { localImageRef } from '../../shared/localImages'
 import type { LocalImageRef } from '../../shared/localImages'
+import { visibleReads } from '../state/visibleReads'
+import { sameData } from '../state/shareRows'
 import { useCovered } from '../state/covered'
 import { useModels } from '../state/useModels'
 import type { ShiftLink } from '../../shared/shifts'
@@ -72,6 +74,9 @@ import { isTextField } from '../textField'
 /** Within this many pixels of the end counts as at the bottom: new messages keep the view pinned there. */
 const BOTTOM_SLACK = 48
 export const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK
+
+const tailSeen = (place: LeftOff | null, tail: ThreadItem | null | undefined) =>
+  !tail || (place?.item === tail.id && place.size === itemSize(tail))
 
 export interface ThreadViewProps {
   bridge: OrbitBridge
@@ -170,6 +175,11 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
     let pending = false
     const read = threadReader(bridge.sessions, sessionRef)
     let asOpened = opened
+    let resumeAt: { revision: number; place: LeftOff | null } | undefined
+    const reads = visibleReads(() => { resumeAt = { revision: refreshRevision.current + 1, place: seen.current } })
+    let last: SessionThread | undefined
+    let resolvedRun: string | null | undefined
+    let quietTimer: ReturnType<typeof setTimeout> | undefined
     let driven = false
     let hintsInvalidatedAt = 0
     let reading: Map<string, ShellChange> | null = null
@@ -182,6 +192,10 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
       // Combine broadcasts in the same turn and let a discarded effect clean up before starting its first read.
       await Promise.resolve()
       while (active && pending) {
+        if (document.hidden) {
+          reads.request(refresh)
+          break
+        }
         pending = false
         const revision = refreshRevision.current
         const options = asOpened ? { opened: true } : undefined
@@ -189,15 +203,36 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
         try {
           const next = await read(options)
           if (!active) return
+          resolvedRun = next.run?.id ?? null
+          if (resumeAt && revision >= resumeAt.revision) {
+            // The first new output can now arrive after focus returns. Preserve the pre-hide marker.
+            const tail = next.thread?.items.at(-1)
+            if (!tailSeen(resumeAt.place, tail)) setLeftOff(resumeAt.place)
+            resumeAt = undefined
+          }
+          clearTimeout(quietTimer)
+          if (next.quietAt && next.reply.mode === 'hold') {
+            quietTimer = setTimeout(() => reads.request(refresh), Math.max(0, next.quietAt - Date.now()))
+          }
           driven = !!next.run && !isObserved(next.run)
           // Show each completed snapshot while broadcasts keep arriving. Shell storage can belong to a filed run.
           const latest = during.get(next.shellsKey)
+          // Full broadcasts can include an unchanged thread. The reader shares unchanged item arrays,
+          // so comparing the rest never walks the transcript. Unseen output still needs its revision.
+          const unchanged = last && last.thread?.items === next.thread?.items && sameData(last, next)
+          last = latest || revision < hintsInvalidatedAt ? undefined : next
+          if (!latest && unchanged && !(next.run?.hasOutput && next.run.outputSeenAt === null) &&
+              !next.run?.outside?.jobs.some((job) => job.kind === 'loop' && job.until)) {
+            during.clear()
+            continue
+          }
           setSnapshot((prev) => {
             const shells = keepShells(prev?.data.shells ?? [], latest ? applyShells(next.shells, latest) : next.shells)
             return { data: { ...next, shells, ...(revision < hintsInvalidatedAt ? { contextualReply: undefined } : {}) }, revision }
           })
           setLoadError(null)
         } catch (err) {
+          last = undefined
           if (active && !pending) setLoadError(errorMessage(err))
         }
         during.clear()
@@ -222,6 +257,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
       }
       // Shell commands change only themselves: no re-read of the record while their output streams.
       if (e.kind === 'shells') {
+        if (last?.shellsKey === e.key) last = undefined
         const buffered = reading?.get(e.key)
         reading?.set(e.key, buffered && !buffered.outputOnly && e.outputOnly
           ? { ...buffered, shells: applyShells(buffered.shells, e) } : e)
@@ -231,13 +267,20 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
       // Retire the hint immediately while a record or setting change is being read.
       if ((e.kind === 'settings' && housekeepingSetting(e.key)) || (e.kind === 'thread' && e.key === key) ||
         (e.kind === 'sessions' && sessionRef.type === 'run' && e.runIds?.includes(sessionRef.id))) {
+        last = undefined
         hintsInvalidatedAt = refreshRevision.current + 1
         setSnapshot((s) => s?.data.contextualReply ? { ...s, data: { ...s.data, contextualReply: undefined } } : s)
-        return void refresh()
+        return reads.request(refresh)
       }
-      // Outside refs can be filed. Observed runs can become replyable as their quiet period passes without a write.
-      if (e.kind === 'sessions' && e.runIds && driven && sessionRef.type === 'run' && !e.runIds.includes(sessionRef.id)) return
-      if (e.kind === 'sessions' || (e.kind === 'outside' && !e.pairedWithSessions && sessionRef.type === 'outside')) void refresh()
+      if (e.kind === 'outside' && !e.pairedWithSessions && !e.listOnly && sessionRef.type === 'outside') {
+        if (!e.outsideIds || e.outsideIds.includes(sessionRef.id)) reads.request(refresh)
+      }
+      if (e.kind !== 'sessions') return
+      // A filed outside ref follows its resolved run. Observed runs also recheck their quiet period.
+      if (sessionRef.type === 'outside' && e.runIds && resolvedRun !== undefined &&
+          (resolvedRun === null || !e.runIds.includes(resolvedRun))) return
+      if (e.runIds && driven && sessionRef.type === 'run' && !e.runIds.includes(sessionRef.id)) return
+      reads.request(refresh)
     })
     void refresh()
     void bridge.sessions.watch(sessionRef).catch(() => {})
@@ -245,6 +288,8 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
       active = false
       refreshRevision.current++
       reading?.clear()
+      clearTimeout(quietTimer)
+      reads.dispose()
       off()
       void bridge.sessions.unwatch(sessionRef).catch(() => {})
     }
@@ -279,7 +324,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
   const lastSize = last ? itemSize(last) : 0
   // The newest item, at its current size, counts as seen once Chad is at the end of the thread with it on screen.
   const seen = useRef(leftOff)
-  const lastSeen = () => !last || (seen.current?.item === last.id && seen.current.size === lastSize)
+  const lastSeen = () => tailSeen(seen.current, last)
   const noteSeen = () => {
     if (!onScreen || !atBottom.current || !last || lastSeen()) return
     seen.current = { item: last.id, size: lastSize }

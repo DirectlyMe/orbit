@@ -639,7 +639,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // Todo and shift notifications do not identify every affected check or shift link across the two lists.
   // A check closed (by Tasks, a done session, age, or Chad from a card's checks chip) leaves its session's card: the
   // board rows reload with every todos change, at once for the first in a quiet spell and throttled through a burst.
-  const throttledBoardRows = throttle(() => broadcast({ kind: 'outside' }), COST_BROADCAST_MS, { leading: true })
+  const throttledBoardRows = throttle(() => broadcast({ kind: 'outside', listOnly: true }), COST_BROADCAST_MS, { leading: true })
   stopTodoRows = onBroadcast((e) => {
     if (e.kind === 'todos') throttledBoardRows()
   })
@@ -1270,12 +1270,10 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
         },
         // Session rename, app to Orbit: the sessions a scan found named by their app (or whose Orbit rename landed there)
         // re-read in every view that shows them, each view told once per scan; onChange, called after, already covers
-        // the board's outside list. A landed rename stops waiting for its confirmation.
+        // the outside list and its threads. A landed rename stops waiting for its confirmation.
         onTitleChange: (changes, rows) => {
           for (const c of changes) if (c.result === 'landed') renamePush.landed(c.provider, c.nativeRef)
-          tellTitleChanges(db, changes, (e) => {
-            if (e.kind !== 'outside') broadcast(e)
-          }, rows)
+          tellTitleChanges(db, changes, broadcast, { runs: rows.runs, outside: new Set() })
         },
         // A session Orbit drives is read for what happens there only while no process of Orbit's holds it.
         orbitHold: (runId) => supervisor.orbitHold(runId),

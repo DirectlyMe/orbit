@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { visibleReads } from '../state/visibleReads'
 import { latestRead } from '../state/useBridgeRead'
 import { errorMessage } from '../../shared/errors'
 import type { ManagedBridge, ManagedState } from '../../shared/managedRuns'
@@ -21,13 +22,15 @@ export function useManagedState(api: ManagedBridge, draft: Revision, onChange: O
       setLoaded({ key, state: next })
       setFailure(undefined)
     }, (err) => setFailure({ key, message: errorMessage(err) }))
+    const reads = visibleReads()
     const off = onChange((event) => {
       if (event.kind === 'managed' || event.kind === 'portable' || event.kind === 'settings' || event.kind === 'models' ||
-          (hasSession && ((event.kind === 'outside' && !event.pairedWithSessions) || (event.kind === 'sessions' && event.runIds?.length !== 0)))) void reread()
+          (hasSession && ((event.kind === 'outside' && !event.pairedWithSessions) || (event.kind === 'sessions' && event.runIds?.length !== 0)))) reads.request(reread)
     })
     readCurrent.current = refresh
     void reread()
     return () => {
+      reads.dispose()
       dispose()
       readCurrent.current = undefined
       off()

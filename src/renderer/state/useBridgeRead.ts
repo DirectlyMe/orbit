@@ -62,8 +62,11 @@ export function useBridgeRead<T>(
     })
     manualRead.current = refresh
     // Subscribed first, so a change while the first read is on its way is read too.
+    let dirty = false
     const off = onChange((e) => {
-      if (rereads(e)) void reread()
+      if (!rereads(e)) return
+      if (document.hidden) dirty = true
+      else void reread()
     })
     let timer: ReturnType<typeof setInterval> | undefined
     const tick = () => {
@@ -71,10 +74,13 @@ export function useBridgeRead<T>(
       timer = intervalMs === undefined || document.hidden ? undefined : setInterval(() => void reread(), intervalMs)
     }
     const onVisibility = () => {
-      if (!document.hidden) void reread()
+      if (!document.hidden && (dirty || intervalMs !== undefined)) {
+        dirty = false
+        void reread()
+      }
       tick()
     }
-    if (intervalMs !== undefined) document.addEventListener('visibilitychange', onVisibility)
+    document.addEventListener('visibilitychange', onVisibility)
     tick()
     void reread()
     return () => {

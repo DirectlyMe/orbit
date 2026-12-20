@@ -79,7 +79,7 @@ describe('pushing to Codex', () => {
     const { push, events } = pusher({ codex: { setThreadName } })
     const done = push.push('codex', THREAD)
     expect(row('codex', THREAD)).toMatchObject({ sync: { state: 'sending', error: null } })
-    expect(events).toContainEqual({ kind: 'outside', outsideIds: [id] })
+    expect(events).toContainEqual({ kind: 'outside', listOnly: true, outsideIds: [id] })
     release()
     expect(await done).toEqual({ orbitOnly: false })
     expect(setThreadName).toHaveBeenCalledWith(THREAD, 'Enterprise proposal')
@@ -170,7 +170,7 @@ describe('pushing to Claude', () => {
     vi.advanceTimersByTime(1)
     expect(row()).toMatchObject({ sync: { state: 'failed', error: NOT_CONFIRMED } })
     expect(NOT_CONFIRMED).toBe('Claude did not confirm the rename')
-    expect(events).toContainEqual({ kind: 'outside', outsideIds: [expect.any(String)] })
+    expect(events).toContainEqual({ kind: 'outside', listOnly: true, outsideIds: [expect.any(String)] })
   })
 
   it('a landing within 120 s stands: the timer changes nothing', async () => {

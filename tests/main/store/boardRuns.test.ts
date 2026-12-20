@@ -354,7 +354,7 @@ describe('drivenActiveCount', () => {
 describe('approval wiring', () => {
   it('a session with an outside row gets its thread event and one outside board event', () => {
     const id = upsertExternalSession(db, { provider: 'claude', nativeRef: 'w-out', folder: null, title: 'T', firstMessage: 'x', lastActivityAt: 1_000 }).id
-    expect(approvalEvents(db, 'claude', 'w-out')).toEqual({ events: [{ kind: 'thread', key: `outside:${id}` }, { kind: 'outside', outsideIds: [id] }], unlisted: false })
+    expect(approvalEvents(db, 'claude', 'w-out')).toEqual({ events: [{ kind: 'thread', key: `outside:${id}` }, { kind: 'outside', listOnly: true, outsideIds: [id] }], unlisted: false })
   })
 
   it('a run gets its thread event and one sessions event', () => {

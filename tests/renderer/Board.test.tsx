@@ -10,10 +10,10 @@ import * as startComposer from '../../src/renderer/composer/StartComposer'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { EMPTY_LAYOUT, pinnedOnBoard } from '../../src/shared/board'
 import { sessionFamilies } from '../../src/shared/outside'
-import type { BoardGroup, BoardLayout, ChangeEvent, OutsideRow, SessionStep } from '../../src/shared/types'
+import type { BoardGroup, BoardLayout, OutsideRow, SessionStep } from '../../src/shared/types'
 import * as signals from '../../src/renderer/state/signals'
 import * as cost from '../../src/shared/cost'
-import { dt, memorySettings, outsideRow } from './helpers'
+import { broadcasts, dt, memorySettings, outsideRow } from './helpers'
 import { fakeJobs } from '../fakeJobs'
 
 type BoardOfProps = Omit<BoardProps, 'families'> & { outside?: OutsideRow[] }
@@ -869,20 +869,6 @@ describe('Board tracks outside sessions', () => {
 })
 
 describe('Board on the fixture bridge', () => {
-  function broadcasts(bridge: ReturnType<typeof createFixtureBridge>) {
-    const listeners = new Set<(event: ChangeEvent) => void>()
-    const onChange = bridge.onChange
-    bridge.onChange = (listener) => {
-      const off = onChange(listener)
-      listeners.add(listener)
-      return () => {
-        off()
-        listeners.delete(listener)
-      }
-    }
-    return (event: ChangeEvent) => act(async () => listeners.forEach((listener) => listener(event)))
-  }
-
   it.each(['outside', 'run'] as const)('renders only the changed %s card and skips an unchanged broadcast', async (kind) => {
     const now = Date.now()
     vi.useFakeTimers({ now })

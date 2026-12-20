@@ -287,7 +287,7 @@ describe('app titles reach Orbit (Codex session index)', () => {
     expect(ids).toHaveLength(2)
     // Each session's own thread, then their list once for both.
     expect(events).toHaveLength(3)
-    expect(events).toEqual(expect.arrayContaining([...ids.map((id) => ({ kind: 'thread', key: `outside:${id}` })), { kind: 'outside', outsideIds: expect.arrayContaining(ids) }]))
+    expect(events).toEqual(expect.arrayContaining([...ids.map((id) => ({ kind: 'thread', key: `outside:${id}` })), { kind: 'outside', listOnly: true, outsideIds: expect.arrayContaining(ids) }]))
   })
 
   it('a missing index names nothing and logs nothing', async () => {
