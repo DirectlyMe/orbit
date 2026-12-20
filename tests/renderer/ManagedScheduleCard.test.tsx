@@ -239,3 +239,22 @@ it('identifies both projects and the session change before approving a move from
   expect(dialog.getByText(/next run starts a new session/)).toBeVisible()
   expect(api.answer).not.toHaveBeenCalled()
 })
+
+it('reviews the exact expression, human cadence and local zone before approving cron', async () => {
+  const { api } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit schedule' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Schedule settings' }))
+  fireEvent.click(dialog.getByRole('button', { name: /Repeat:/ }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Cron' }))
+  expect(dialog.getByRole('button', { name: 'Review changes' })).toBeDisabled()
+  const cron = '*/15 * * * *'
+  fireEvent.change(dialog.getByLabelText('Cron expression'), { target: { value: cron } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Review changes' }))
+  expect(await dialog.findByText('Every 15 minutes · ' + cron)).toBeVisible()
+  expect(dialog.getByText(/America\/New_York/)).toBeVisible()
+  expect(api.configure).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve revision 3' }))
+  await waitFor(() => expect(api.configure).toHaveBeenCalledWith(
+    draft, 'saved', { ...config, time: null, effort: null, cadence: 'cron', cron }, project,
+  ))
+})

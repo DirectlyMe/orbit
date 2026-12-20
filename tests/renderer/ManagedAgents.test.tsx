@@ -451,3 +451,23 @@ it('shows the saved legacy handoff when recent runs are empty', async () => {
   expect(last.getByText(/Sent to session/)).toBeVisible()
   expect(last.queryByText(/completed|manual|scheduled/i)).toBeNull()
 })
+
+it('validates a recurring schedule and clears the previous local time', async () => {
+  const { state, managed, chatDraft } = localExecution()
+  state.binding = { ...CONFIG, token: 'scheduled', revision: 1, approved: true, enabled: true }
+  await chatDraft(PLAN)
+  await click(PLAN.name)
+  fireEvent.click(await screen.findByRole('button', { name: /Repeat:/ }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Cron' }))
+  const field = screen.getByLabelText('Cron expression')
+  const approve = screen.getByRole('button', { name: 'Approve revision 1' })
+  fireEvent.change(field, { target: { value: '0 9 31 2 *' } })
+  expect(approve).toBeDisabled()
+  expect(screen.getByText(/never occurs/)).toBeVisible()
+  const cron = '0 8,16 * * MON-FRI'
+  fireEvent.change(field, { target: { value: cron } })
+  fireEvent.click(approve)
+  await waitFor(() => expect(managed.configure).toHaveBeenCalledWith(
+    { id: 'a', revision: 1 }, 'scheduled', { ...CONFIG, time: null, effort: null, cadence: 'cron', cron },
+  ))
+})

@@ -1,12 +1,13 @@
 import { Text } from '@orbit/design-system'
 import { effortLabel, modelLabel } from '../../shared/models'
-import type { ManagedConfig, ManagedDraft } from '../../shared/managedRuns'
+import { hasManagedSchedule, type ManagedConfig, type ManagedDraft, type ManagedTiming } from '../../shared/managedRuns'
 import { PROVIDER_NAME } from '../../shared/providerNames'
-import { MANAGED_DEFAULT_EFFORT, managedDaysLabel } from '../agents/ManagedScheduleFields'
+import { MANAGED_DEFAULT_EFFORT, cronLabel, managedDaysLabel } from '../agents/ManagedScheduleFields'
 import { folderName } from '../board/folders'
 import styles from './ManagedScheduleCard.module.css'
 
-export function scheduleLabel(config: Pick<ManagedConfig, 'time' | 'cadence' | 'days'>) {
+export function scheduleLabel(config: ManagedTiming) {
+  if (config.cron) return cronLabel(config.cron)
   const { time } = config
   if (!time) return 'Manual runs only'
   const clock = new Date(`2000-01-01T${time}:00Z`).toLocaleTimeString(undefined, {
@@ -31,14 +32,14 @@ export function ManagedScheduleReview({ draft, config, timeZone, showAgent = tru
   showAgent?: boolean
 }) {
   const model = modelLabel(config.model, config.provider)
-  const localZone = config.time && new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: 'longGeneric' })
+  const localZone = hasManagedSchedule(config) && new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: 'longGeneric' })
     .formatToParts().find(({ type }) => type === 'timeZoneName')?.value
   return (
     <>
       <dl className={styles.facts}>
         {showAgent && <><dt>Agent</dt><dd>{draft.definition.name}</dd></>}
         <dt>Schedule</dt><dd>{scheduleLabel(config)}
-          {config.time && <span className={styles.exact}>{localZone ? `${localZone} (${timeZone})` : timeZone}</span>}
+          {hasManagedSchedule(config) && <span className={styles.exact}>{localZone ? `${localZone} (${timeZone})` : timeZone}</span>}
         </dd>
         <dt>Model</dt><dd>{PROVIDER_NAME[config.provider]} · {model}
           {model !== config.model && <code className={styles.exact}>{config.model}</code>}

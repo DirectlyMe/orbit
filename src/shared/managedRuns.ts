@@ -1,8 +1,9 @@
+import { parseCron } from './standing'
 import { isDays, isTime } from './schedule'
 import type { AgentPlan, Revision } from './portableAgents'
 import type { CliProvider } from './types'
 
-export const MANAGED_CADENCES = ['daily', 'weekdays', 'custom'] as const
+export const MANAGED_CADENCES = ['daily', 'weekdays', 'custom', 'cron'] as const
 export type ManagedCadence = (typeof MANAGED_CADENCES)[number]
 export const isManagedCadence = (value: unknown): value is ManagedCadence =>
   MANAGED_CADENCES.some((cadence) => cadence === value)
@@ -13,9 +14,31 @@ export interface ManagedTiming {
   cadence?: ManagedCadence
   /** Custom weekdays, 0 = Sunday through 6 = Saturday. */
   days?: number[]
+  /** Five local cron fields, mutually exclusive with time and days. */
+  cron?: string
 }
 
-export function managedTiming({ time, cadence = 'daily', days }: Record<string, unknown>): ManagedTiming {
+export const hasManagedSchedule = (timing: ManagedTiming) => !!(timing.time || timing.cron)
+
+export function managedCronError(value: string): string | null {
+  const parsed = value.length <= 256 && parseCron(value)
+  if (!parsed) return 'Enter five cron fields, for example */15 * * * *.'
+  // A restricted weekday can also match by itself. Otherwise check against a leap year.
+  if (!parsed.dayOrWeekday && ![...parsed.months].some(month =>
+    Math.min(...parsed.days) <= new Date(2000, month, 0).getDate()))
+    return 'This date never occurs. Check the day and month.'
+  return null
+}
+
+export function managedTiming({ time, cadence = 'daily', days, cron }: Record<string, unknown>): ManagedTiming {
+  if (cadence === 'cron') {
+    if (time != null || days !== undefined || typeof cron !== 'string')
+      throw new Error('Supply a cron expression without a separate time or days.')
+    const error = managedCronError(cron)
+    if (error) throw new Error(error)
+    return { time: null, cadence, cron: cron.trim().replace(/\s+/g, ' ') }
+  }
+  if (cron !== undefined) throw new Error('Choose Cron to set a cron expression.')
   if (time !== null && !isTime(time)) throw new Error('Enter a valid local schedule time or leave it blank.')
   if (!isManagedCadence(cadence)) throw new Error('Choose a schedule repeat option.')
   if (cadence === 'custom') {

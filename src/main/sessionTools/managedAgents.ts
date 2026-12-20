@@ -4,7 +4,7 @@ import { sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isRecord, isUuid } from '../../shared/guards'
 import {
-  managedEffort, managedModelError, managedTiming, MANAGED_ACTIONS, type ManagedConfig, type ManagedConversation,
+  hasManagedSchedule, managedEffort, managedModelError, managedTiming, MANAGED_ACTIONS, type ManagedConfig, type ManagedConversation,
   type ManagedDraft, type ManagedModel, type ManagedRequest,
 } from '../../shared/managedRuns'
 import { parsePortableDefinition, type AgentDraft, type Revision } from '../../shared/portableAgents'
@@ -220,7 +220,7 @@ export class ManagedAgentConversation {
       view.proposed = { id: draft.id, revision: draft.revision + 1, definition }
       view.enable = binding?.enabled
     } else if (action === 'configure') {
-      only(args, [...fields, 'destinationFolder', 'provider', 'model', 'effort', 'time', 'cadence', 'days', 'enable', 'replace'])
+      only(args, [...fields, 'destinationFolder', 'provider', 'model', 'effort', 'time', 'cadence', 'days', 'cron', 'enable', 'replace'])
       if (args.enable !== undefined && typeof args.enable !== 'boolean') throw new Error('Choose whether to enable the schedule.')
       if (args.destinationFolder !== undefined) destination = this.selectProject(args.destinationFolder)
       const moving = binding && destination.folder !== binding.folder
@@ -232,17 +232,18 @@ export class ManagedAgentConversation {
         }
       }
       const settings = moving ? {
-        provider: binding.provider, model: binding.model, time: binding.time, cadence: binding.cadence,
+        provider: binding.provider, model: binding.model, time: args.cadence === 'cron' ? null : binding.time, cadence: binding.cadence,
+        cron: args.cadence === undefined || args.cadence === 'cron' ? binding.cron : undefined,
         days: args.cadence === undefined || args.cadence === 'custom' ? binding.days : undefined,
         ...args,
       } : args
       view.config = this.requestConfig(settings, destination, binding, models)
       view.enable = args.enable === undefined ? !!moving && binding.enabled : args.enable
-      if (view.enable && !view.config.time) throw new Error('Set a schedule time before enabling the schedule.')
+      if (view.enable && !hasManagedSchedule(view.config)) throw new Error('Set a schedule time before enabling the schedule.')
     } else {
       only(args, action === 'enable' ? [...fields, 'replace'] : fields)
       if (!binding && action !== 'archive') throw new Error('Configure this agent in Orbit first.')
-      if (action === 'enable' && (!binding?.approved || !binding.time))
+      if (action === 'enable' && (!binding?.approved || !hasManagedSchedule(binding)))
         throw new Error('Approve a revision with a schedule time first.')
       if (action === 'pause' && !binding?.enabled) throw new Error('The schedule is already paused.')
       if (action === 'run_now' && !state.canRun) throw new Error('The agent is not ready to run. Verify its state.')

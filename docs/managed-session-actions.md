@@ -58,3 +58,20 @@ tool. Cancellation or expiry withdraws a pending proposal.
   docs/cross-provider-handoffs.md: the user naming its project in the message
   that asks for it approves it, and any other project becomes a start the user
   approves in the composer.
+
+## Recurring local schedules
+
+Choose **Cron** under Repeat in either schedule editor, or configure with
+\`cadence: "cron"\` and a \`cron\` string. Omit the separate time and days.
+The five fields are minute, hour, day of month, month number and weekday.
+Use lists, ranges or steps. Sunday is 0 or 7. Weekday names work too.
+
+- \`*/15 * * * *\` checks every 15 minutes.
+- \`0 9,17 * * MON-FRI\` checks at 9 am and 5 pm on weekdays.
+- \`30 8 1 * *\` checks at 8:30 am on the first day of each month.
+
+Steps restart in each field. Restricting both day of month and weekday
+matches either one. Orbit uses this Mac's local time while open. A clock
+change skips nonexistent minutes and uses the first occurrence of repeated
+minutes. After sleep or a busy check, only today's newest eligible slot
+can catch up. Manual runs leave scheduled slots alone.

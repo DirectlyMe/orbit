@@ -3,7 +3,7 @@ import { Button, Text } from '@orbit/design-system'
 import { CalendarClock, Play, Settings2, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../../shared/errors'
-import type { ManagedAction, ManagedBridge, ManagedConversation, ManagedDraft, ManagedRequest } from '../../shared/managedRuns'
+import { hasManagedSchedule, type ManagedAction, type ManagedBridge, type ManagedConversation, type ManagedDraft, type ManagedRequest } from '../../shared/managedRuns'
 import { ARCHIVE_AGENT_EFFECT, MANAGED_AGENTS_LABEL } from '../../shared/portableAgents'
 import type { OrbitBridge } from '../../shared/types'
 import { useManagedState } from '../agents/useManagedState'
@@ -22,7 +22,7 @@ const REQUESTS: Record<ManagedAction, { action: string; effect: string }> = {
   detach: { action: 'Detach session', effect: 'Pause scheduling and leave the conversation running. The next check will start a fresh session.' },
   configure: { action: 'Approve configuration', effect: 'Save these settings and approve this revision. The schedule will be paused.' },
   approve: { action: 'Approve revision', effect: 'Approve these instructions. The schedule will be paused.' },
-  enable: { action: 'Enable schedule', effect: 'Orbit will run this revision while the app is open, with one catch-up per scheduled day.' },
+  enable: { action: 'Enable schedule', effect: 'Orbit will run this revision while the app is open, catching up only the latest missed time today.' },
   pause: { action: 'Pause schedule', effect: 'Pause future scheduled runs. You can still run this agent manually.' },
   run_now: { action: 'Run now', effect: 'Start a run using the approved instructions and settings below.' },
 }
@@ -181,7 +181,7 @@ function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing
   const launch = useAction()
   const saved = state?.binding
   const status = readError ? 'Unavailable' : !state ? 'Loading' : !saved?.approved ? 'Needs approval'
-    : saved.enabled ? 'Active' : saved.time ? 'Paused' : 'Manual'
+    : saved.enabled ? 'Active' : hasManagedSchedule(saved) ? 'Paused' : 'Manual'
   const next = saved?.enabled && state?.nextAt != null ? managedDate(state.nextAt, state.timeZone) : null
   const error = readError ?? launch.error ?? state?.error
   return (

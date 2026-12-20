@@ -1,11 +1,13 @@
-import { DropdownSelect, Text } from '@orbit/design-system'
-import { isManagedCadence, type ManagedCadence, type ManagedModel, type ManagedTiming } from '../../shared/managedRuns'
+import { DropdownSelect, Input, Text } from '@orbit/design-system'
+import { isManagedCadence, managedCronError, type ManagedCadence, type ManagedModel, type ManagedTiming } from '../../shared/managedRuns'
 import { effortLabel } from '../../shared/models'
+import { nextCronFire, scheduleInWords } from '../../shared/standing'
 import { DAY_SHORT } from '../../shared/schedule'
 import { DayToggles } from '../DayToggles'
 
 const CADENCES = [
   { value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }, { value: 'custom', label: 'Specific days' },
+  { value: 'cron', label: 'Cron' },
 ]
 
 export function managedDaysLabel({ cadence, days }: Pick<ManagedTiming, 'cadence' | 'days'>) {
@@ -50,5 +52,48 @@ export function ManagedDays({ days, disabled, onChange }: {
   return <>
     <DayToggles label="Schedule days" days={days} disabled={disabled} onChange={onChange} />
     {!days.length && <Text variant="body-sm" tone="secondary">Choose one or more days.</Text>}
+  </>
+}
+
+export function cronLabel(cron: string) {
+  const words = scheduleInWords(cron)
+  return words === cron ? cron : words + ' · ' + cron
+}
+
+export function timingForm(saved?: ManagedTiming | null) {
+  return { time: saved?.time ?? '', cadence: saved?.cadence ?? 'daily', days: saved?.days ?? [], cron: saved?.cron ?? '' }
+}
+
+export function scheduleEdit(form: ReturnType<typeof timingForm>, saved?: ManagedTiming | null) {
+  const { time, cadence, days, cron } = form
+  const prior = timingForm(saved)
+  const timing: ManagedTiming = cadence === 'cron' ? { time: null, cadence, cron: cron.trim() }
+    : { time: time || null, cadence, ...(cadence === 'custom' && { days }) }
+  const dirty = cadence !== prior.cadence || (cadence === 'cron' ? cron.trim() !== prior.cron
+    : time !== prior.time || (cadence === 'custom' && days.join() !== prior.days.join()))
+  const invalid = cadence === 'cron' ? !!managedCronError(cron) : cadence === 'custom' && !days.length
+  return { timing, dirty, invalid }
+}
+
+export function ManagedCron({ value, disabled, onChange }: {
+  value: string
+  disabled: boolean
+  onChange(value: string): void
+}) {
+  const error = managedCronError(value)
+  const next = error ? null : nextCronFire(value, new Date())
+  const label = scheduleInWords(value)
+  const hint = next && label === value
+    ? 'Next local time ' + next.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    : label
+  return <>
+    <label>
+      Cron expression
+      <Input value={value} placeholder="*/15 * * * *" disabled={disabled} maxLength={256}
+        onChange={(event) => onChange(event.target.value)} />
+    </label>
+    <Text variant="body-sm" tone={error && value ? 'system-destructive' : 'secondary'}>
+      {value ? error ?? hint : 'Minute, hour, day of month, month, weekday. Use */15 * * * * for every 15 minutes.'}
+    </Text>
   </>
 }
