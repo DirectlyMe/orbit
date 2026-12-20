@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
 import { guardWebContents, isOrbitPage, onAppReload, setOrbitPage } from '../../src/main/navigation'
-import { ORBIT_PAGE } from './orbitEvent'
+import { OLD_FILE_PAGE, ORBIT_PAGE } from './orbitEvent'
 
 function fakeContents() {
   let openHandler: ((d: { url: string }) => { action: string }) | null = null
@@ -75,5 +75,13 @@ describe('navigation guards', () => {
     expect(reload).not.toHaveBeenCalled()
     listener!({ url: app, isMainFrame: true, isSameDocument: false })
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Orbit’s page after the move to its own scheme', () => {
+  it('never takes a file: URL as Orbit’s page', () => {
+    expect(() => setOrbitPage(OLD_FILE_PAGE)).toThrow('never a file: URL')
+    expect(isOrbitPage(OLD_FILE_PAGE)).toBe(false)
+    expect(isOrbitPage(ORBIT_PAGE)).toBe(true)
   })
 })

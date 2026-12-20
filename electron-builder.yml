@@ -69,6 +69,9 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   enableCookieEncryption: true
+  # The packaged page loads from Orbit's own scheme (src/main/appScheme.ts), so file: pages get no privileges past a
+  # browser's: no fetching other files, no service workers, no reach into file: frames.
+  grantFileProtocolExtraPrivileges: false
 dmg:
   # The website links to releases/latest/download/Orbit.dmg. Only the updater ZIP needs a versioned name.
   artifactName: Orbit.dmg

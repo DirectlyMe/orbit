@@ -1,8 +1,7 @@
-import { mkdtempSync, rmSync, watch as watchFs, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, watch as watchFs, writeFileSync } from 'node:fs'
 import { lstat, mkdir, readlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray } from 'electron'
 import { mobileMenu } from './mobile/menu'
 import { savedGround, startThemes, watchThemes } from './themes'
@@ -90,6 +89,8 @@ import { runOfTerminalKey } from '../shared/terminal'
 import { wireContextMenu } from './contextMenu'
 import { handleFromOrbit } from './ipcGate'
 import { guardWebContents, onAppReload, setOrbitPage } from './navigation'
+import { APP_ORIGIN, APP_PAGE_URL, APP_SCHEME, serveAppScheme } from './appScheme'
+import { carriedMarker, carryOnce, carryToAppScheme } from './pageStorage'
 import { guardPermissions } from './permissions'
 import type { ClaudeLiveness } from './outside/liveness'
 import { liveReplies } from './outside/liveReplies'
@@ -159,8 +160,12 @@ const RUN_BROADCAST_MS = 75
  * every pass, so a cost the hover shows may lag this much.
  */
 const COST_BROADCAST_MS = 5_000
-// Smoke runs against a temp ORBIT_HOME so it never touches real data.
-if (SMOKE) process.env['ORBIT_HOME'] = mkdtempSync(join(tmpdir(), 'orbit-smoke-'))
+// Smoke runs against a temp ORBIT_HOME so it never touches real data, and keeps Electron's profile (the page's storage
+// among it) in a folder of its own there.
+if (SMOKE) {
+  process.env['ORBIT_HOME'] = mkdtempSync(join(tmpdir(), 'orbit-smoke-'))
+  app.setPath('userData', join(process.env['ORBIT_HOME'], 'electron'))
+}
 // One Orbit on the real data root, dev or packaged (see instanceLock): a second launch hands its link (or just the
 // focus) to the first and quits before it opens anything; a dev launch asks again for a moment first, while
 // electron-vite's hot restart stops the old one. Smoke and ORBIT_HOME launches take no lock.
@@ -180,7 +185,10 @@ const envAdopted = MANAGES_USER_HOOKS ? ownLock.then((mine) => (mine ? adoptTerm
 // Saved attached images, and local images an agent's message links to, load in the renderer from their own schemes,
 // registered before ready as standard, secure origins (so the page's CSP can allow them by name); their handlers are
 // set once the app is ready.
+// The packaged page loads from Orbit's own scheme (./appScheme), standard and secure too: a real origin of its own,
+// with local storage and the secure context the voice worklet needs.
 protocol.registerSchemesAsPrivileged([
+  { scheme: APP_SCHEME, privileges: { standard: true, secure: true } },
   { scheme: ATTACHMENT_SCHEME, privileges: { standard: true, secure: true } },
   { scheme: LOCAL_IMAGE_SCHEME, privileges: { standard: true, secure: true } },
 ])
@@ -319,9 +327,10 @@ function smokeDb(): boolean {
   return row.n === 4
 }
 
-const rendererFile = join(__dirname, '../renderer/index.html')
+/** The built renderer: the only folder Orbit's scheme serves. */
+const rendererDir = join(__dirname, '../renderer')
 const devUrl = rendererDevUrl(app.isPackaged, process.env)
-const appUrl = devUrl ?? pathToFileURL(rendererFile).href
+const appUrl = devUrl ?? APP_PAGE_URL
 setOrbitPage(appUrl)
 // Every web contents, the window's and any made later, keeps to Orbit's page and opens no window or webview.
 app.on('web-contents-created', (_event, contents) => guardWebContents(contents))
@@ -329,6 +338,23 @@ app.on('web-contents-created', (_event, contents) => guardWebContents(contents))
 function resumeReads(): void {
   usage?.resume()
   ticketRefresher?.resume()
+}
+
+let storageCarried: Promise<void> | undefined
+
+/**
+ * Settles once the page's local storage is carried from the file: origin older builds loaded the page from to Orbit's
+ * scheme (./pageStorage), at the first launch that loads it there; the window loads the page after. It never rejects:
+ * a carry that fails is logged and the page loads anyway. A dev launch loads the dev server, whose origin never changed.
+ */
+function pageStorageCarried(): Promise<void> {
+  const userData = app.getPath('userData')
+  const log = (message: string): void => console.log(message)
+  // Only a launch whose Electron profile is its own carries: on the real data root, a smoke run (its own profile) or
+  // one given its own --user-data-dir. A check on a temp ORBIT_HOME shares the real profile, and must not mark it done.
+  const ownsProfile = MANAGES_USER_HOOKS || SMOKE || app.commandLine.hasSwitch('user-data-dir')
+  storageCarried ??= devUrl || !ownsProfile ? Promise.resolve() : carryOnce(userData, (last) => carryToAppScheme(rendererDir, userData, last, log), log)
+  return storageCarried
 }
 
 function createWindow(): void {
@@ -387,9 +413,12 @@ function createWindow(): void {
     writeText: (text) => void clipboard.writeText(text).catch(() => {}),
     popup: (template, options) => Menu.buildFromTemplate(template).popup(options),
   })
-  // The exact URL isOrbitPage trusts: loadFile would build its own, which writes a '%' in the path unescaped.
-  console.log(`[orbit] loading ${appUrl}`)
-  void win.loadURL(appUrl)
+  // The exact URL isOrbitPage trusts, once the page's saved entries are on its origin (pageStorageCarried).
+  void pageStorageCarried().then(() => {
+    if (win.isDestroyed()) return
+    console.log(`[orbit] loading ${appUrl}`)
+    void win.loadURL(appUrl)
+  })
 
   if (SMOKE) {
     win.webContents.once('did-finish-load', () => {
@@ -438,6 +467,41 @@ function createWindow(): void {
           rmSync(png, { force: true })
         }
         console.log(`ORBIT_SMOKE image=${imageOk ? 'ok' : 'fail'}`)
+        // Everything the page loads from Orbit's scheme loads under its CSP: its stylesheets and fonts, every script
+        // chunk (the terminal's lazily loaded one among them) and the voice worklet.
+        let assetsOk = false
+        try {
+          const assets = readdirSync(join(rendererDir, 'assets')).filter((name) => name.endsWith('.js'))
+          const worklets = assets.filter((name) => name.includes('.worklet'))
+          const chunks = assets.filter((name) => !worklets.includes(name))
+          assetsOk =
+            (await win.webContents.executeJavaScript(
+              `(async () => {
+                const at = (name) => new URL('assets/' + name, location.href).href
+                await Promise.all(${JSON.stringify(chunks)}.map((name) => import(at(name))))
+                const audio = new AudioContext()
+                try { for (const name of ${JSON.stringify(worklets)}) await audio.audioWorklet.addModule(at(name)) } finally { await audio.close() }
+                const fonts = [...document.fonts]
+                await Promise.all(fonts.map((font) => font.load()))
+                const sheets = [...document.styleSheets]
+                return sheets.length > 0 && sheets.every((sheet) => sheet.cssRules.length > 0) && fonts.length > 0 && fonts.every((font) => font.status === 'loaded')
+              })()`,
+            )) === true && chunks.some((name) => name.startsWith('TerminalPanelContent')) && worklets.length > 0
+        } catch (err) {
+          console.error(err)
+        }
+        console.log(`ORBIT_SMOKE assets=${assetsOk ? 'ok' : 'fail'}`)
+        // The page keeps local storage on its own origin, and its saved entries were carried there (pageStorage).
+        let storageOk = false
+        try {
+          storageOk =
+            (await win.webContents.executeJavaScript(
+              `(() => { localStorage.setItem('orbit.smoke', '1'); const ok = localStorage.getItem('orbit.smoke') === '1'; localStorage.removeItem('orbit.smoke'); return ok && location.origin === ${JSON.stringify(APP_ORIGIN)} })()`,
+            )) === true && readFileSync(carriedMarker(app.getPath('userData')), 'utf8').startsWith('carried')
+        } catch (err) {
+          console.error(err)
+        }
+        console.log(`ORBIT_SMOKE storage=${storageOk ? 'ok' : 'fail'}`)
         // A shell runs in a pty in the terminal host (the utility process and node-pty as this build ships them).
         let terminalOk = false
         try {
@@ -453,7 +517,7 @@ function createWindow(): void {
         // (the launch's scans start Orbit's app-server lazily) and stops the server, detached and otherwise left
         // running on the smoke's temp home, starting no watcher.
         await codex?.closeForSmoke().catch((err: unknown) => console.error(`[orbit] smoke could not stop codex: ${errorMessage(err)}`))
-        app.exit(kind === 'object' && dbOk && ipcOk && uiOk && imageOk && terminalOk ? 0 : 1)
+        app.exit(kind === 'object' && dbOk && ipcOk && uiOk && imageOk && assetsOk && storageOk && terminalOk ? 0 : 1)
       })
     })
   }
@@ -467,6 +531,7 @@ function createWindow(): void {
  */
 function openOrbit(ready: Promise<void>): () => Promise<void> {
   guardPermissions(session.defaultSession)
+  protocol.handle(APP_SCHEME, serveAppScheme(rendererDir))
   protocol.handle(ATTACHMENT_SCHEME, serveAttachment)
   db = openOrbitDb()
   // No hook or relay survives its owner. An orphaned wait can still bound its original turn.

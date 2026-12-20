@@ -4,14 +4,20 @@ import { httpUrl } from '../shared/urls'
 /** Orbit's own page, set once at launch before any window or IPC exists. Until then nothing is Orbit's page. */
 let orbitPage: URL | null = null
 
+/**
+ * Sets Orbit's own page: the page on Orbit's scheme (./appScheme), or the dev server's under a dev launch. A file: URL
+ * is refused, since every local HTML file shares that origin.
+ */
 export function setOrbitPage(url: string): void {
-  orbitPage = new URL(url)
+  const page = new URL(url)
+  if (page.protocol === 'file:') throw new Error('Orbit’s page is never a file: URL')
+  orbitPage = page
 }
 
 /**
- * Whether url is Orbit's own page (same protocol, host and path; a hash or query is fine): the packaged file page, or
- * the dev server's under a dev launch. Every check that trusts a page (IPC senders, permissions, navigation, a reload)
- * asks here, so the page moving elsewhere changes one place.
+ * Whether url is Orbit's own page (same protocol, host and path; a hash or query is fine): the page on Orbit's scheme,
+ * or the dev server's under a dev launch. Every check that trusts a page (IPC senders, permissions, navigation, a
+ * reload) asks here, so the page moving elsewhere changes one place.
  */
 export function isOrbitPage(url: string): boolean {
   if (!orbitPage) return false

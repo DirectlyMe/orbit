@@ -104,6 +104,7 @@ describe("the app's fuses", () => {
       [FuseV1Options.EnableNodeCliInspectArguments]: OFF,
       [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: ON,
       [FuseV1Options.OnlyLoadAppFromAsar]: ON,
+      [FuseV1Options.GrantFileProtocolExtraPrivileges]: OFF,
     })
   })
 
