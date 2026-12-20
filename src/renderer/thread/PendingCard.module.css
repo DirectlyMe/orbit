@@ -45,13 +45,13 @@
 }
 
 .value {
+  composes: wrapped from '../shared.module.css';
   margin: 0;
   color: var(--text-code-block);
   font-family: var(--font-mono);
   font-variant-ligatures: none;
   font-size: var(--type-body-sm-size);
   line-height: var(--type-body-sm-line-height);
-  white-space: pre-wrap;
 }
 
 .actions .verbatim {
@@ -101,9 +101,17 @@
    its lines; with .verbatim, long ones wrap instead of scrolling sideways. */
 .command {
   composes: pre from './Markdown.module.css';
+  composes: wrapped from '../shared.module.css';
   margin: 0;
   background: var(--bg-base);
-  white-space: pre-wrap;
+}
+
+/* A long command, patch or value scrolls inside a bounded box instead of pushing the composer away. Paired with
+   .value here and .command in the outside approval box. */
+.detail {
+  position: relative;
+  max-height: 12rem;
+  overflow-y: auto;
 }
 
 /* One question of several: a hairline and equal air above and below it, so each reads as its own decision. The

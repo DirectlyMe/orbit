@@ -3039,7 +3039,13 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
   const editPath = '/Users/me/work/vendor-contracts/notes/redline-summary.md'
   const editPrompt = {
     tool_name: 'Edit',
-    input: { file_path: editPath },
+    input: {
+      file_path: editPath,
+      old_string: '## Liability\n\nNo changes yet.',
+      new_string:
+        '## Liability\n\n- Cap drops from 12 to 6 months of fees.\n- Indemnity no longer covers data incidents.\n- Renewal notice shortens from 60 to 30 days.',
+      replace_all: false,
+    },
     description: 'Adds the three liability changes to the summary',
     sessionScope: `Edit(/${editPath})`,
   }
@@ -3385,8 +3391,8 @@ export function sampleSeed(now = Date.now()): FixtureSeed {
               '```',
               '',
               '```bash',
-              '# rerun the timings',
-              'pnpm ttv --flows "$FLOWS" --out results.json',
+              '# rerun the timings against last month and write the report',
+              'pnpm ttv --flows "$FLOWS" --out results.json --baseline results/2026-11-baseline.json --runs 5 --report docs/time-to-value.md',
               '```',
               '',
               '```python',

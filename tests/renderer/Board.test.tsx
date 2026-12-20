@@ -1909,4 +1909,16 @@ describe('Board names why a Needs you card waits', () => {
     expect(within(column).getAllByRole('button', { name: /^Approve\?/ }).length).toBeGreaterThan(0)
     for (const name of ['Previous work', 'Recent · Idle', 'Working']) expect(chips(screen.getByRole('region', { name }))).toEqual([])
   })
+
+  it("a Home card's approval keeps its one-line Approve button: the call's arguments show only in its session", async () => {
+    render(<App bridge={createFixtureBridge(sampleSeed())} />)
+    const column = await screen.findByRole('region', { name: 'Needs you' })
+    const buttons = await within(column).findAllByRole('button', { name: /^Approve\?/ })
+    expect(buttons.length).toBeGreaterThan(1)
+    for (const button of buttons) expect(button).toHaveTextContent(/^Approve\?$/)
+    // The sample's Bash and Edit approvals carry a command, an Edit's old and new text and replace_all: none is on Home.
+    for (const text of ['git push -u origin', 'old_string', 'No changes yet', 'Cap drops from 12', 'replace_all']) {
+      expect(column).not.toHaveTextContent(text)
+    }
+  })
 })

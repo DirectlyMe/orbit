@@ -1878,7 +1878,7 @@ describe('codexPermissions', () => {
       params: {
         threadId,
         turnId,
-        item: { type: 'fileChange', id: 'fc1', changes: [{ path: '/work/a.ts', kind: { type: 'update', move_path: null }, diff: '' }, { path: '/work/b.ts', kind: { type: 'add' }, diff: '' }], status: 'inProgress' },
+        item: { type: 'fileChange', id: 'fc1', changes: [{ path: '/work/a.ts', kind: { type: 'update', move_path: null }, diff: '-a\n+b\n' }, { path: '/work/b.ts', kind: { type: 'add' }, diff: '' }], status: 'inProgress' },
       },
     })
     server().emitLine({
@@ -1889,13 +1889,28 @@ describe('codexPermissions', () => {
     await waitFor(() => events.some((x) => x.e.type === 'request.opened'))
     const opened = events.find((x) => x.e.type === 'request.opened')!.e as { prompt: Json }
     expect(opened.prompt['paths']).toEqual(['/work/a.ts', '/work/b.ts'])
+    // Each file's diff goes with it, so the card shows what the change writes, not only where.
+    expect(opened.prompt['changes']).toEqual([
+      { path: '/work/a.ts', kind: { type: 'update', move_path: null }, diff: '-a\n+b\n' },
+      { path: '/work/b.ts', kind: { type: 'add' }, diff: '' },
+    ])
     expect(opened.prompt['method']).toBe('item/fileChange/requestApproval')
     const started = events.find((x) => x.e.type === 'tool.started' && x.e.name === 'file change')!.e
     expect(started).toMatchObject({ paths: ['/work/a.ts', '/work/b.ts'] })
 
-    // Once the item completes its paths are dropped: a later approval for it has none to show.
-    const paths = (adapter as unknown as { fileChangePaths: Map<string, string[]> }).fileChangePaths
+    // A patch update replaces what the item started with, so a later approval shows the patch as it now stands; one for
+    // an item never seen keeps nothing.
+    const paths = (adapter as unknown as { fileChanges: Map<string, unknown> }).fileChanges
+    const moved = [{ path: '/work/a.ts', kind: { type: 'update', move_path: '/work/c.ts' }, diff: '-a\n+c\n' }]
+    server().emitLine({ method: 'item/fileChange/patchUpdated', params: { threadId, turnId, itemId: 'fc1', changes: moved } })
+    server().emitLine({ method: 'item/fileChange/patchUpdated', params: { threadId, turnId, itemId: 'fc-unseen', changes: moved } })
+    server().emitLine({ id: 51, method: 'item/fileChange/requestApproval', params: { threadId, turnId, itemId: 'fc1', startedAtMs: 2, reason: 'edit again' } })
+    await waitFor(() => events.filter((x) => x.e.type === 'request.opened').length === 2)
+    const reopened = events.filter((x) => x.e.type === 'request.opened')[1]!.e as { prompt: Json }
+    expect(reopened.prompt['changes']).toEqual(moved)
     expect(paths.size).toBe(1)
+
+    // Once the item completes its changes are dropped: a later approval for it has none to show.
     server().emitLine({
       method: 'item/completed',
       params: { threadId, turnId, item: { type: 'fileChange', id: 'fc1', changes: [], status: 'completed' } },

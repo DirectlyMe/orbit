@@ -1,7 +1,8 @@
 import { isRecord } from './guards'
 import { capitalize } from './text'
-import { acpEditPath, firstTargetString } from './toolTarget'
+import { acpEditPath, inputParts } from './toolTarget'
 import type { PendingRequest } from './types'
+import { visible } from './visibleText'
 
 export interface QuestionView {
   /** The key the answer is submitted under: the question text for Claude, the question id for Codex. */
@@ -21,7 +22,10 @@ export type PromptView =
       kind: 'approval'
       /** What is being approved, for example "Run a command" or "Write". */
       title: string
-      /** What it would do, a line each: the exact command or paths, and what a grant covers. */
+      /**
+       * What it would do, a line each: what it acts on (the exact command or paths) first, then every other argument
+       * by name, and what a grant covers. Every text is shown through visible().
+       */
       details: DetailLine[]
       cwd: string | null
       reason: string | null
@@ -44,12 +48,14 @@ export type PromptView =
   | { kind: 'question'; questions: QuestionView[] }
 
 /**
- * One line of what an approval would do: words (`label`, such as "Network access" or "Writes under"), a literal
- * command, path or pattern (`code`, shown exactly as code), or words introducing a literal. At least one is set.
+ * One line of what an approval would do: words (`label`, such as "Network access" or "Writes under", or an argument's
+ * name), a literal command, path, pattern or value (`code`, shown exactly as code), or words introducing a literal. At
+ * least one is set. `note` says, under the code, how much of a long value it shows.
  */
 export interface DetailLine {
   label?: string
   code?: string
+  note?: string
 }
 
 type Json = Record<string, unknown>
@@ -93,13 +99,45 @@ function questions(
 /** An agent CLI's approval buttons' words. */
 const ALLOW_DENY = { accept: 'Allow once', decline: 'Deny' }
 
+/** The most of one argument's value an approval card shows; past it, the card says how much the value holds. */
+export const ARGUMENT_CHARS = 10_000
+
+const count = (n: number) => n.toLocaleString('en-US')
+
+/**
+ * A value shown as code, cut to its first ARGUMENT_CHARS characters (code points) of the value itself, with a note saying
+ * how many it holds. shownApproval escapes what is kept.
+ */
+function capped(text: string): Pick<DetailLine, 'code' | 'note'> {
+  // UTF-16 length bounds the code points from above: most values end here without counting.
+  if (text.length <= ARGUMENT_CHARS) return { code: text }
+  let n = 0
+  let end = 0
+  for (const c of text) if (n++ < ARGUMENT_CHARS) end += c.length
+  return n <= ARGUMENT_CHARS ? { code: text } : { code: text.slice(0, end), note: `First ${count(ARGUMENT_CHARS)} of ${count(n)} characters` }
+}
+
+/** A detail row's value as shown: text as is, a number or yes/no as written, anything else as its JSON (indented by `indent`). */
+const shownValue = (v: unknown, indent?: number): string =>
+  typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : (JSON.stringify(v, null, indent) ?? '')
+
+/** One argument of a call: its name over its value, text as is (an empty one as ""), anything else as indented JSON. */
+function argumentLine(name: string, value: unknown): DetailLine {
+  return { label: name, ...capped(shownPath(shownValue(value, 2))) }
+}
+
+/** A Claude tool call: what it acts on (its command, path, URL or pattern), then every other argument by name. */
 function claudeApproval(prompt: Json): PromptView {
   const tool = asString(prompt['tool_name']) ?? 'tool'
-  const target = firstTargetString(asObject(prompt['input']))
+  const input = asObject(prompt['input'])
+  const [target] = inputParts(input).targets
   return {
     kind: 'approval',
     title: tool,
-    details: target ? [{ code: target }] : [],
+    details: [
+      ...(target ? [{ code: target[1] }] : []),
+      ...Object.entries(input).filter(([k]) => k !== target?.[0]).map(([k, v]) => argumentLine(k, v)),
+    ],
     cwd: null,
     reason: asString(prompt['description']),
     // The adapter stores the session rule's text (such as "Edit(//path)"); the card shows it verbatim.
@@ -147,13 +185,29 @@ function codexApproval(prompt: Json): PromptView {
   const method = asString(prompt['method'])
   const params = asObject(prompt['params'])
   if (method === 'item/fileChange/requestApproval') {
-    const paths = Array.isArray(prompt['paths']) ? (prompt['paths'] as unknown[]).filter((p): p is string => typeof p === 'string').map(shownPath) : []
+    // Each file, an add or delete by its kind and a move with where it goes, then its diff, when the adapter kept them;
+    // else (an older stored request) its path alone.
+    const changes = Array.isArray(prompt['changes']) ? (prompt['changes'] as unknown[]).map(asObject) : null
+    const files: DetailLine[] = changes
+      ? changes.flatMap((c) => {
+          const kind = asObject(c['kind'])
+          const type = asString(kind['type'])
+          const moveTo = asString(kind['move_path'])
+          const diff = asString(c['diff'])
+          return [
+            { code: shownPath(asString(c['path']) ?? '') },
+            ...(type && type !== 'update' ? [argumentLine('kind', type)] : []),
+            ...(moveTo ? [argumentLine('move_path', moveTo)] : []),
+            ...(diff ? [argumentLine('diff', diff)] : []),
+          ]
+        })
+      : (Array.isArray(prompt['paths']) ? (prompt['paths'] as unknown[]) : []).filter((p): p is string => typeof p === 'string').map((p) => ({ code: shownPath(p) }))
     const grantRoot = asString(params['grantRoot'])
     return {
       kind: 'approval',
       title: 'Change files',
       // A grantRoot widens the approval to every write under it, so it is always shown.
-      details: [...paths.map((code) => ({ code })), ...(grantRoot ? [{ label: 'Writes under', code: grantRoot }] : [])],
+      details: [...files, ...(grantRoot ? [{ label: 'Writes under', code: grantRoot }] : [])],
       cwd: null,
       reason: asString(params['reason']),
       sessionScope: grantRoot ? `Writes under ${grantRoot}` : 'These file changes',
@@ -282,22 +336,22 @@ function geminiApproval(prompt: Json): PromptView {
       if (path) details.push({ code: path })
     }
   }
+  // Then every argument not already on the card (the command, a path, the summary shown as the reason) by name.
+  const reason = asString(input['toolSummary'])
+  const shown = new Set([...details.flatMap((d) => (d.code === undefined ? [] : [d.code])), ...(reason ? [reason] : [])])
+  for (const [k, v] of Object.entries(input)) if (!(typeof v === 'string' && shown.has(v))) details.push(argumentLine(k, v))
   return {
     kind: 'approval',
     title: command && title === command ? 'Run a command' : title,
     details,
     cwd: null,
-    reason: asString(input['toolSummary']),
+    reason,
     ...(!geminiOption(params.options, 'allow_once')
       ? { acceptBlocked: 'No one-time approval offered' } : {}),
     sessionScope: null,
     decisions: ALLOW_DENY,
   }
 }
-
-/** A detail row's value as shown: text as is, a number or yes/no as written, anything else as its JSON. */
-const shownValue = (v: unknown): string =>
-  typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : (JSON.stringify(v) ?? '')
 
 /** What a dot confirmation's card says when it replaced the one Chad answered: that one was not sent. */
 export const DOT_CONFIRMATION_CHANGED = 'This confirmation changed; look at it again'
@@ -336,8 +390,33 @@ function dotApproval(raw: unknown): PromptView {
   }
 }
 
+const shownLine = (d: DetailLine): DetailLine => ({
+  ...d,
+  ...(d.label === undefined ? {} : { label: visible(d.label) }),
+  ...(d.code === undefined ? {} : { code: visible(d.code) }),
+})
+
+/** An approval as the card shows it: every text the agent wrote through visible(), so none hides or reorders what shows. */
+function shownApproval(view: Extract<PromptView, { kind: 'approval' }>): PromptView {
+  const text = (s: string | null) => (s === null ? null : visible(s))
+  return {
+    ...view,
+    title: visible(view.title),
+    details: view.details.map(shownLine),
+    cwd: text(view.cwd),
+    reason: text(view.reason),
+    sessionScope: text(view.sessionScope),
+    ...(view.always ? { always: { ...view.always, scope: visible(view.always.scope) } } : {}),
+  }
+}
+
 /** Turns a stored pending prompt (dot, Claude, Codex or Gemini shape) into what the card renders. */
 export function describePending(pending: Pick<PendingRequest, 'kind' | 'prompt'>): PromptView {
+  const view = describeRaw(pending)
+  return view.kind === 'approval' ? shownApproval(view) : view
+}
+
+function describeRaw(pending: Pick<PendingRequest, 'kind' | 'prompt'>): PromptView {
   const prompt = asObject(pending.prompt)
   const view = describePrompt(pending.kind, prompt)
   const grant = asObject(prompt.always)

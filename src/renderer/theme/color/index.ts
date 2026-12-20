@@ -1,8 +1,9 @@
+import themeCss from '../../theme.css?raw'
 import { GROUNDS } from '../../../shared/themes'
 import { applyVars, colorBytes, isBuiltIn, registerLevel, registerThemes, type ThemeDef } from '../core'
 import { defaultColor } from './default'
 import { EDITOR_DARK, EDITOR_LIGHT } from './editors'
-import { light } from './light'
+import { declaredVars, light } from './light'
 import { slate } from './slate'
 
 /** A color theme: design-system token overrides (CSS custom properties) put on :root over theme.css. */
@@ -15,6 +16,15 @@ export type ColorTheme = ThemeDef<Record<string, string>>
 export const COLOR_THEMES: readonly ColorTheme[] = [defaultColor, slate, ...EDITOR_DARK, light, ...EDITOR_LIGHT]
 
 /**
+ * The color tokens a theme file may set: every one a built-in color theme sets, and the agents' mark colors theme.css
+ * declares (--host-*, which the theme files guide names), read from both so the list follows them.
+ */
+export const COLOR_TOKENS: ReadonlySet<string> = new Set([
+  ...COLOR_THEMES.flatMap((t) => Object.keys(t.data)),
+  ...Object.keys(declaredVars(themeCss)).filter((name) => name.startsWith('--host-')),
+])
+
+/**
  * The color level: a theme's tokens go on :root, and the page's native controls and scrollbars take its light or
  * dark. A theme file for this level has the same shape (its kind is required).
  */
@@ -24,6 +34,11 @@ export function register(): void {
     level: 'color',
     label: 'Color',
     defaultId: defaultColor.id,
+    // Main checked each value is a color (checkThemeDef); the names need the built-ins, so they are checked here.
+    check: (def) => {
+      const name = Object.keys(def.data).find((n) => !COLOR_TOKENS.has(n))
+      if (name !== undefined) throw new Error(`color theme "${def.id}" data "${name}" is not a color token`)
+    },
     apply: (def) => {
       applyVars('color', def.data)
       const root = document.documentElement

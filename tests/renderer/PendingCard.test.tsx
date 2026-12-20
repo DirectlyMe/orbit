@@ -555,3 +555,36 @@ describe('PendingCard free text answers', () => {
     expect(screen.queryByText(/answered$/)).toBeNull()
   })
 })
+
+describe('PendingCard approval: every argument', () => {
+  const claude = (tool_name: string, input: Record<string, unknown>) =>
+    render(<PendingCard folder={null} pending={{ ...claudeBash, prompt: { tool_name, input } }} onAnswer={okAnswer} />)
+
+  it('an MCP approval lists every argument, each name over its value as code that scrolls inside the card', () => {
+    claude('mcp__chat__send_message', { channel: '#launch-room', text: 'Shipping at noon' })
+    const box = screen.getByRole('group', { name: 'Needs you' })
+    expect(box).toHaveTextContent('mcp__chat__send_message')
+    for (const [name, value] of [['channel', '#launch-room'], ['text', 'Shipping at noon']] as const) {
+      expect(screen.getByText(name).tagName).not.toBe('PRE')
+      const code = screen.getByText(value)
+      expect(code.tagName).toBe('PRE')
+      // Long values stay in the card: wrapped and bounded, scrolling from the keyboard too.
+      expect(code.className).toMatch(/detail/)
+      expect(code).toHaveAttribute('tabindex', '0')
+    }
+  })
+
+  it("a Write approval shows its content, a long one capped with how many characters it holds", () => {
+    claude('Write', { file_path: '/work/big.txt', content: 'x'.repeat(10_500) })
+    expect(screen.getByText('/work/big.txt').tagName).toBe('PRE')
+    expect(screen.getByText('x'.repeat(10_000)).tagName).toBe('PRE')
+    expect(screen.getByRole('note')).toHaveTextContent('First 10,000 of 10,500 characters')
+  })
+
+  it('a command holding a right-to-left override renders with the override written out, never applied', () => {
+    claude('Bash', { command: 'cat notes\u202etxt.exe' })
+    const code = screen.getByText('cat notes\\u{202e}txt.exe')
+    expect(code.tagName).toBe('PRE')
+    expect(code.textContent).not.toContain('\u202e')
+  })
+})

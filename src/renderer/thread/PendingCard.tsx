@@ -1,5 +1,5 @@
 import { Button, Input, InputControlItem, RadioGroup, Stack, Text } from '@orbit/design-system'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { describePending } from '../../shared/pendingPrompt'
 import type { QuestionView } from '../../shared/pendingPrompt'
 import type { AnswerResult, PendingRequest, RequestAnswer } from '../../shared/types'
@@ -24,7 +24,7 @@ export function PendingCard({ pending, onAnswer, folder }: PendingCardProps) {
   // Answering locks the card; a failed send unlocks it again.
   const answer = useAnswerOnce((result: AnswerResult) => ({ settled: result.ok ? 'Sent' : result.reason === 'expired' ? 'Expired' : 'Already answered' }))
   const locked = answer.locked || pending.state !== 'open'
-  const view = describePending(pending)
+  const view = useMemo(() => describePending(pending), [pending])
 
   const send = (a: RequestAnswer) => {
     if (!locked) answer.send(() => onAnswer(a))
@@ -65,7 +65,13 @@ function ApprovalBody({
           {view.details.map((d, i) => (
             <div key={i} className={styles.row}>
               {d.label && <Text variant="body-sm" tone="secondary" className={styles.verbatim}>{d.label}</Text>}
-              {d.code !== undefined && <pre className={`${styles.verbatim} ${styles.value}`}>{d.code}</pre>}
+              {d.code !== undefined && (
+                <div>
+                  {/* Focusable so a long value scrolls from the keyboard; unlabeled, so a screen reader reads the value itself. */}
+                  <pre className={`${styles.verbatim} ${styles.value} ${styles.detail}`} tabIndex={0}>{d.code}</pre>
+                  {d.note && <Text variant="body-sm" tone="secondary" role="note">{d.note}</Text>}
+                </div>
+              )}
             </div>
           ))}
         </div>

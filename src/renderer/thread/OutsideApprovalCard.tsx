@@ -5,7 +5,6 @@ import { ApprovalControls, ApprovalHeading } from './ApprovalControls'
 import { PROVIDER_LABEL } from '../composer/send'
 import pending from './PendingCard.module.css'
 import { useAnswerOnce } from '../state/useAnswerOnce'
-import styles from './OutsideApprovalCard.module.css'
 
 export interface OutsideApprovalCardProps {
   approval: OutsideApproval
@@ -58,7 +57,7 @@ export function OutsideApprovalCard({ approval, onAnswer, loadFull }: OutsideApp
           // Focusable so a long input scrolls from the keyboard; unlabeled, so a screen reader reads the input itself.
           <pre
             key={i}
-            className={`${pending.verbatim} ${pending.command} ${styles.detail}`}
+            className={`${pending.verbatim} ${pending.command} ${pending.detail}`}
             tabIndex={0}
             data-testid={expanded ? 'full-input' : undefined}
           >

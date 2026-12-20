@@ -1,7 +1,7 @@
-import { visible } from '../../approvals/protocol'
 import { maskCredentials } from '../../../shared/contextualReply'
 import { isRecord } from '../../../shared/guards'
 import type { DetailLine } from '../../../shared/pendingPrompt'
+import { visible } from '../../../shared/visibleText'
 import type { RequestAnswer } from '../types'
 import type { ServerRequest } from './protocol/ServerRequest'
 import type { ItemGuardianApprovalReviewCompletedNotification } from './protocol/v2/ItemGuardianApprovalReviewCompletedNotification'

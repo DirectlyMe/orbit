@@ -55,6 +55,7 @@ import type { JsonValue } from './protocol/serde_json/JsonValue'
 import type { ConfigReadParams } from './protocol/v2/ConfigReadParams'
 import type { ConfigReadResponse } from './protocol/v2/ConfigReadResponse'
 import { delegationInput, unwrapDelegation } from './delegation'
+import type { FileUpdateChange } from './protocol/v2/FileUpdateChange'
 import type { GetAccountResponse } from './protocol/v2/GetAccountResponse'
 import type { GetAccountRateLimitsParams } from './protocol/v2/GetAccountRateLimitsParams'
 import type { GetAccountRateLimitsResponse } from './protocol/v2/GetAccountRateLimitsResponse'
@@ -685,8 +686,8 @@ export class CodexAdapter implements ProviderAdapter {
   /** How many starts and resumes wait before their run has a session (beforeSession), on a connection still being made, say. */
   private waitingBeforeSession = 0
   private requests = new Map<string, OpenRequest>()
-  /** Paths of started file-change items, so a file change approval can show what it would touch. */
-  private fileChangePaths = new Map<string, string[]>()
+  /** The changes of started file-change items, so a file change approval can show each file and its diff. */
+  private fileChanges = new Map<string, FileChange[]>()
   private hub = new EventHub()
   private realtimeListeners = new Set<(runId: string, e: RealtimeEvent) => void>()
   /** The account's rate limits as last read or updated, so a sparse update has something to merge into. */
@@ -2063,7 +2064,7 @@ export class CodexAdapter implements ProviderAdapter {
       if (running && items.at(-1)?.type === 'agentMessage') session.heldAnswer = items.pop() as AgentMessageItem
       let emitted = false
       for (const item of items) {
-        if (running && item.type === 'fileChange') this.fileChangePaths.set(`${session.threadId}:${item.id}`, item.changes.map((c) => c.path))
+        if (running && item.type === 'fileChange') this.fileChanges.set(`${session.threadId}:${item.id}`, fileChanges(item.changes))
         // A thought is live only while its turn runs: a finished turn's would be stale.
         const e = item.type === 'agentMessage' ? answerEvent(item) : item.type === 'reasoning' ? (running ? thoughtEvent(item) : null) : startedEvent(item)
         if (!(running && item.type === 'reasoning')) session.seen.add(item.id)
@@ -2897,7 +2898,7 @@ export class CodexAdapter implements ProviderAdapter {
     this.threadToRun.clear()
     this.abandoned.clear()
     this.requests.clear()
-    this.fileChangePaths.clear()
+    this.fileChanges.clear()
     this.hub.forget()
   }
 
@@ -2997,7 +2998,7 @@ export class CodexAdapter implements ProviderAdapter {
         const s = this.route(n.params.threadId, n.params.turnId)
         if (!s) return
         const { item } = n.params
-        if (item.type === 'fileChange') this.fileChangePaths.set(`${n.params.threadId}:${item.id}`, item.changes.map((c) => c.path))
+        if (item.type === 'fileChange') this.fileChanges.set(`${n.params.threadId}:${item.id}`, fileChanges(item.changes))
         this.flushHeldAnswer(s)
         // A prompt of Orbit's spends its id. On a thread the Codex TUI in Orbit's terminal joined, a prompt Orbit did not
         // send is one typed there, whichever client's turn it lands in: it is the run's too.
@@ -3008,11 +3009,17 @@ export class CodexAdapter implements ProviderAdapter {
         else this.heartbeat(s)
         return
       }
+      case 'item/fileChange/patchUpdated': {
+        // The patch as it now stands replaces the one the item started with, so an approval shows what will be written.
+        const key = `${n.params.threadId}:${n.params.itemId}`
+        if (this.fileChanges.has(key)) this.fileChanges.set(key, fileChanges(n.params.changes))
+        return
+      }
       case 'item/completed': {
         const s = this.route(n.params.threadId, n.params.turnId)
         if (!s) return
         const item = n.params.item
-        if (item.type === 'fileChange') this.fileChangePaths.delete(`${n.params.threadId}:${item.id}`)
+        if (item.type === 'fileChange') this.fileChanges.delete(`${n.params.threadId}:${item.id}`)
         if (item.type === 'agentMessage') {
           this.flushHeldAnswer(s, item.id)
           if (s.heldAnswer?.id === item.id) s.heldAnswer = null
@@ -3154,13 +3161,18 @@ export class CodexAdapter implements ProviderAdapter {
     return { method: req.method, params: req.params, ...this.promptExtras(req.method, threadId, req.params), ...grant }
   }
 
-  /** What the approval card needs that the request params lack: the paths a file change touches. */
-  private promptExtras(method: string, threadId: string, params: Record<string, unknown>): { paths?: string[] } {
+  /** What the approval card needs that the request params lack: the paths a file change touches, and each one's diff. */
+  private promptExtras(method: string, threadId: string, params: Record<string, unknown>): { paths?: string[]; changes?: FileChange[] } {
     if (method !== 'item/fileChange/requestApproval') return {}
-    const paths = this.fileChangePaths.get(`${threadId}:${String(params['itemId'])}`)
-    return paths ? { paths } : {}
+    const changes = this.fileChanges.get(`${threadId}:${String(params['itemId'])}`)
+    return changes ? { paths: changes.map((c) => c.path), changes } : {}
   }
 }
+
+/** One file a file-change item touches, whether it adds, deletes, updates or moves it, and its diff, as a file change approval shows them. */
+type FileChange = Pick<FileUpdateChange, 'path' | 'kind' | 'diff'>
+
+const fileChanges = (changes: readonly FileChange[]): FileChange[] => changes.map(({ path, kind, diff }) => ({ path, kind, diff }))
 
 function buildResponse(req: OpenRequest, answer: RequestAnswer): unknown {
   if (answer.kind === 'approval' && answer.decision === 'acceptAlways' && answer.generation !== req.generation) {
