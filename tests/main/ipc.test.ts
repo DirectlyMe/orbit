@@ -2551,7 +2551,7 @@ describe('the approval hook channels', () => {
   const tempPaths = (): ApprovalHookPaths => ({
     signalsDir: join(root, 'signals', 'claude'),
     settingsPath: join(root, 'claude-config', 'settings.json'),
-    forwarderPath: join(root, 'hooks', 'orbit-approval-forwarder.pl'),
+    hooksDir: join(root, 'hooks'),
     socketPath: join(root, 'run', 'approvals.sock'),
     codexHooksPath: join(root, 'codex', 'hooks.json'),
     codexConfigPath: join(root, 'codex', 'config.toml'),

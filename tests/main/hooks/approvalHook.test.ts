@@ -1,15 +1,13 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
 import { applyApprovalHook, approvalHookInfo, type ApprovalHookPaths, managesUserHooks, setApprovalHook } from '../../../src/main/hooks/approvalHook'
 import { forwarderCommand, LEGACY_SIGNAL_TAG, ORBIT_HOOK_TAG } from '../../../src/main/hooks/claudeSettings'
 import { openDb } from '../../../src/main/store/db'
 import { getSetting } from '../../../src/main/store/settings'
-
-const FORWARDER = readFileSync(resolve(__dirname, '../../../resources/hooks/orbit-approval-forwarder.pl'), 'utf8')
 
 let root: string
 let paths: ApprovalHookPaths
@@ -18,9 +16,9 @@ let db: DatabaseSync
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'orbit-approval-hook-'))
   paths = {
+    hooksDir: join(root, 'orbit', 'hooks'),
     signalsDir: join(root, 'orbit', 'signals', 'claude'),
     settingsPath: join(root, 'claude', 'settings.json'),
-    forwarderPath: join(root, 'orbit', 'hooks', 'orbit-approval-forwarder.pl'),
     socketPath: join(root, 'orbit', 'run', 'approvals.sock'),
     codexHooksPath: join(root, 'codex', 'hooks.json'),
     codexConfigPath: join(root, 'codex', 'config.toml'),
@@ -33,7 +31,34 @@ afterEach(() => {
 })
 
 const settingsText = () => readFileSync(paths.settingsPath, 'utf8')
-const claudeHooks = () => JSON.parse(settingsText()).hooks as Record<string, { matcher: string; hooks: { command: string; timeout: number }[] }[]>
+const codexText = () => readFileSync(paths.codexHooksPath, 'utf8')
+type Entry = { matcher?: string; hooks: { type?: string; command: string; timeout?: number }[] }
+const claudeHooks = () => JSON.parse(settingsText()).hooks as Record<string, Entry[]>
+const codexHooks = () => JSON.parse(codexText()).hooks as Record<string, Entry[]>
+const orbitOf = (entries: Entry[] = []) => entries.filter((e) => e.hooks.some((h) => h.command.includes(ORBIT_HOOK_TAG)))
+/** The forwarder file builds before the inline forwarder wrote, and their commands ran. */
+const oldForwarder = () => join(paths.hooksDir, 'orbit-approval-forwarder.pl')
+/** An entry as those builds installed it, running oldForwarder. */
+const fileEntry = (provider: 'claude' | 'codex', mode: string, matcher = '*') => ({
+  matcher,
+  hooks: [{ type: 'command', command: `/usr/bin/perl '${oldForwarder()}' '${paths.socketPath}' ${provider} ${mode} ${ORBIT_HOOK_TAG}${provider === 'codex' ? ' trust-0123abcd' : ''}` }],
+})
+const MINE = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-permission-audit' }] }
+/** The user's settings with Orbit's file-based entries beside their own, as an older build left them. */
+function installOld(): void {
+  mkdirSync(paths.hooksDir, { recursive: true })
+  writeFileSync(oldForwarder(), '#!/usr/bin/perl\n')
+  mkdirSync(join(root, 'claude'), { recursive: true })
+  mkdirSync(join(root, 'codex'), { recursive: true })
+  writeFileSync(
+    paths.settingsPath,
+    JSON.stringify({
+      model: 'opus',
+      hooks: { Notification: [fileEntry('claude', `notify '${paths.signalsDir}'`, 'permission_prompt')], PermissionRequest: [MINE, fileEntry('claude', 'approve 1800')] },
+    }),
+  )
+  writeFileSync(paths.codexHooksPath, JSON.stringify({ hooks: { PermissionRequest: [MINE, fileEntry('codex', 'approve 30')] } }))
+}
 
 describe('managesUserHooks', () => {
   it('only a launch on the real data root (ORBIT_HOME unset) manages the hooks', () => {
@@ -46,16 +71,17 @@ describe('managesUserHooks', () => {
 })
 
 describe('applyApprovalHook for Claude', () => {
-  it('on writes the forwarder (0755) and installs it for both events', async () => {
+  it('on installs the forwarder inline for both events, writing no script, in a settings file it creates 0600', async () => {
     expect(await applyApprovalHook('claude', true, paths)).toEqual({ state: 'installed', path: paths.settingsPath })
-    expect(readFileSync(paths.forwarderPath, 'utf8')).toBe(FORWARDER)
-    expect(statSync(paths.forwarderPath).mode & 0o777).toBe(0o755)
     expect(claudeHooks()['Notification']).toEqual([
-      { matcher: 'permission_prompt', hooks: [{ type: 'command', command: forwarderCommand(paths.forwarderPath, paths.socketPath, 'claude', { notify: paths.signalsDir }), timeout: 10 }] },
+      { matcher: 'permission_prompt', hooks: [{ type: 'command', command: forwarderCommand(paths.socketPath, 'claude', { notify: paths.signalsDir }), timeout: 10 }] },
     ])
     expect(claudeHooks()['PermissionRequest']).toEqual([
-      { matcher: '*', hooks: [{ type: 'command', command: forwarderCommand(paths.forwarderPath, paths.socketPath, 'claude', { approve: 1800 }), timeout: 1810 }] },
+      { matcher: '*', hooks: [{ type: 'command', command: forwarderCommand(paths.socketPath, 'claude', { approve: 1800 }), timeout: 1810 }] },
     ])
+    expect(settingsText()).not.toContain(paths.hooksDir)
+    expect(existsSync(paths.hooksDir)).toBe(false)
+    expect(statSync(paths.settingsPath).mode & 0o777).toBe(0o600)
     expect(await approvalHookInfo('claude', paths)).toEqual({ state: 'installed', path: paths.settingsPath })
   })
 
@@ -81,26 +107,13 @@ describe('applyApprovalHook for Claude', () => {
     expect(settingsText()).not.toContain(ORBIT_HOOK_TAG)
     expect(await approvalHookInfo('claude', paths)).toEqual({ state: 'absent', path: paths.settingsPath })
   })
-
-  it('rewrites a forwarder whose content differs, and leaves an unchanged one alone', async () => {
-    await applyApprovalHook('claude', true, paths)
-    const mtime = statSync(paths.forwarderPath).mtimeMs
-    await new Promise((r) => setTimeout(r, 20))
-    await applyApprovalHook('claude', true, paths)
-    expect(statSync(paths.forwarderPath).mtimeMs).toBe(mtime)
-    writeFileSync(paths.forwarderPath, 'old')
-    await applyApprovalHook('claude', true, paths)
-    expect(readFileSync(paths.forwarderPath, 'utf8')).toBe(FORWARDER)
-    expect(statSync(paths.forwarderPath).mode & 0o777).toBe(0o755)
-  })
 })
 
 describe('applyApprovalHook for Codex', () => {
-  const codexText = () => readFileSync(paths.codexHooksPath, 'utf8')
-
-  it('on writes the forwarder and installs it in Codex\'s hooks file with a 30 s wait, needing trust', async () => {
+  it('installs the forwarder inline in Codex\'s hooks file with a 30 s wait, needing trust', async () => {
     expect(await applyApprovalHook('codex', true, paths)).toEqual({ state: 'needs_trust', path: paths.codexHooksPath })
-    expect(readFileSync(paths.forwarderPath, 'utf8')).toBe(FORWARDER)
+    expect(codexText()).not.toContain(oldForwarder())
+    expect(statSync(paths.codexHooksPath).mode & 0o777).toBe(0o600)
     expect(JSON.parse(codexText())).toEqual({
       hooks: {
         PermissionRequest: [
@@ -109,7 +122,7 @@ describe('applyApprovalHook for Codex', () => {
         ],
       },
     })
-    expect(codexText()).toContain(JSON.stringify(`${forwarderCommand(paths.forwarderPath, paths.socketPath, 'codex', { approve: 30 })} trust-`).slice(0, -1))
+    expect(codexText()).toContain(JSON.stringify(`${forwarderCommand(paths.socketPath, 'codex', { approve: 30 })} trust-`).slice(0, -1))
     expect(await approvalHookInfo('codex', paths)).toEqual({ state: 'needs_trust', path: paths.codexHooksPath })
   })
 
@@ -118,6 +131,37 @@ describe('applyApprovalHook for Codex', () => {
     expect(await applyApprovalHook('codex', false, paths)).toEqual({ state: 'absent', path: paths.codexHooksPath })
     expect(codexText()).not.toContain(ORBIT_HOOK_TAG)
     expect(() => settingsText()).toThrow()
+  })
+})
+
+describe('applyApprovalHook over an install whose commands ran the forwarder file', () => {
+  it('replaces each provider\'s entries with one inline entry, keeps the user\'s, and leaves the old file as it was', async () => {
+    installOld()
+    await applyApprovalHook('claude', true, paths)
+    expect(orbitOf(claudeHooks()['Notification'])).toHaveLength(1)
+    expect(orbitOf(claudeHooks()['PermissionRequest'])).toEqual([{ matcher: '*', hooks: [{ type: 'command', command: forwarderCommand(paths.socketPath, 'claude', { approve: 1800 }), timeout: 1810 }] }])
+    expect(claudeHooks()['PermissionRequest']![0]).toEqual(MINE)
+    expect(JSON.parse(settingsText()).model).toBe('opus')
+    expect(settingsText()).not.toContain(oldForwarder())
+    await applyApprovalHook('codex', true, paths)
+    expect(codexHooks()['PermissionRequest']![0]).toEqual(MINE)
+    expect(orbitOf(codexHooks()['PermissionRequest'])).toHaveLength(1)
+    expect(codexText()).not.toContain(oldForwarder())
+    // A Codex session started before may still run it (approvalHook.ts legacyScript): neither removed nor rewritten.
+    expect(readFileSync(oldForwarder(), 'utf8')).toBe('#!/usr/bin/perl\n')
+    // The next launch changes nothing.
+    const [claudeNow, codexNow] = [settingsText(), codexText()]
+    await applyApprovalHook('claude', true, paths)
+    await applyApprovalHook('codex', true, paths)
+    expect([settingsText(), codexText()]).toEqual([claudeNow, codexNow])
+  })
+
+  it('off removes the file-based entries too, the user\'s kept', async () => {
+    installOld()
+    expect(await applyApprovalHook('claude', false, paths)).toEqual({ state: 'absent', path: paths.settingsPath })
+    expect(await applyApprovalHook('codex', false, paths)).toEqual({ state: 'absent', path: paths.codexHooksPath })
+    expect(claudeHooks()).toEqual({ Notification: [], PermissionRequest: [MINE] })
+    expect(codexHooks()).toEqual({ PermissionRequest: [MINE] })
   })
 })
 
@@ -134,9 +178,12 @@ describe('setApprovalHook', () => {
   })
 
   it('saves nothing when applying fails', async () => {
-    // The forwarder's folder is a file: writing the forwarder fails.
-    writeFileSync(join(root, 'blocker'), '')
-    await expect(setApprovalHook(db, 'claude', true, { ...paths, forwarderPath: join(root, 'blocker', 'fwd.pl') })).rejects.toThrow()
+    // The settings file's folder cannot be written: writing the settings fails.
+    const locked = join(root, 'locked')
+    mkdirSync(locked, { mode: 0o500 })
+    chmodSync(locked, 0o500)
+    await expect(setApprovalHook(db, 'claude', true, { ...paths, settingsPath: join(locked, 'settings.json') })).rejects.toThrow()
+    chmodSync(locked, 0o700)
     expect(getSetting(db, 'claude.approval_hook')).toBeNull()
   })
 

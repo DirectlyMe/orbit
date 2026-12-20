@@ -67,7 +67,10 @@ export function forYouHome(): string {
   return join(orbitHome(), 'for-you')
 }
 
-/** Where Orbit keeps the hook scripts it installs into other tools' settings, at a path that does not move with the app. */
+/**
+ * Where Orbit keeps its notes on the hooks it installs into other tools' settings (the hooks carry their scripts in
+ * their commands; older builds wrote the scripts here).
+ */
 export function hooksDir(): string {
   return join(orbitHome(), 'hooks')
 }

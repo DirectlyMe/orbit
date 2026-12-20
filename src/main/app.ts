@@ -1161,9 +1161,9 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     // The ChatGPT dot is looked for now, with the terminal's PATH in (it reads the sign-in through Codex). Only a launch
     // on the real data root, or one that asks (ORBIT_DOT=1), reaches chatgpt.com: in tests, smoke and checks it reads off.
     void dotWiring?.service.refresh()
-    // Orbit's approval hooks (Chad's call: on by default, each off in Settings): the scripts are written under
-    // ORBIT_HOME/hooks, then each provider's entries are installed in or removed from its user settings (Claude's
-    // settings.json, Codex's hooks.json, which Chad trusts once in Codex), where the environment puts them.
+    // Orbit's approval hooks (Chad's call: on by default, each off in Settings): each provider's entries, which carry
+    // the forwarder in their command, are installed in or removed from its user settings (Claude's settings.json,
+    // Codex's hooks.json, which Chad trusts once in Codex), where the environment puts them.
     if (approvals) {
       const paths = approvalHookPaths()
       hookPaths = paths
