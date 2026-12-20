@@ -3,6 +3,7 @@ import { lstat, mkdir, readlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray } from 'electron'
+import { refreshVortexIcon } from './dockIcon'
 import { mobileMenu } from './mobile/menu'
 import { savedGround, startThemes, watchThemes } from './themes'
 import { DEFAULT_SIZE, keepPlace, savedPlace, savePlace } from './windowBounds'
@@ -1170,7 +1171,8 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   })
   createWindow()
   // After the window is on its way, so reading the history never holds it up.
-  notifications.noteLaunch()
+  const release = notifications.noteLaunch()
+  if (release && process.platform === 'darwin' && app.isPackaged && !SMOKE) refreshVortexIcon(db, release)
   // The menu bar icon: what waits on Chad, reachable without the window. Not in smoke, which checks a headless launch.
   // It reads the board once the launch is ready, after the window's first reads.
   if (!SMOKE) {

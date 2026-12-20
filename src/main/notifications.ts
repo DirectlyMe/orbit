@@ -162,8 +162,9 @@ export class Notifications {
    * At launch: the first launch of a released build (a plain X.Y.Z version whose own release is in the history it
    * carries) records its version as the first seen, so nothing before it is news. A dev build carries no history (or a
    * stale one without its version) and a dry run's build is 0.0.0-dryrun, so neither takes that place.
+   * Return whether this is the first release seen here so other launch work can tell an upgrade from a new install.
    */
-  noteLaunch(now = Date.now()): void {
+  noteLaunch(now = Date.now()): 'first' | 'returning' | undefined {
     // Only a strictly later visit or done mark can retire a saved notice. Neither the bell's read bit
     // nor a run's output_seen_at (also set while the window is hidden) proves a visit.
     transaction(this.db, () => {
@@ -182,7 +183,8 @@ export class Notifications {
     if (!RELEASE_VERSION.test(this.version)) return
     const current = this.history().releases?.find((r) => r.version === this.version)
     if (!current) return
-    if (getSetting(this.db, FIRST_SEEN_VERSION_KEY) === null) setSetting(this.db, FIRST_SEEN_VERSION_KEY, this.version)
+    const first = getSetting(this.db, FIRST_SEEN_VERSION_KEY) === null
+    if (first) setSetting(this.db, FIRST_SEEN_VERSION_KEY, this.version)
     // The build precedes publication. Its own bell entry arrives on the first launch of this version.
     // A later bundle knows the actual publication time. Date-only histories keep their original day.
     if (releaseTime(current)) {
@@ -194,6 +196,7 @@ export class Notifications {
         setSetting(this.db, key, this.installedAt)
       }
     }
+    return first ? 'first' : 'returning'
   }
 
   /**

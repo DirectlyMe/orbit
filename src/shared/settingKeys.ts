@@ -82,6 +82,7 @@ const KEYS = {
   'notifications.updateShown': main(),
   'orbit.folderGrants': main(),
   'orbit.lastQuitAt': main(),
+  'orbit.vortexIcon': main(),
   'tasks.extraFolders': main(),
   'outside.orbitPosters': main(),
   'retention.attachmentRefsSince': main(),

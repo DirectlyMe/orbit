@@ -19,12 +19,14 @@ files:
 # in app.asar.unpacked, where electron-builder unpacks a module holding a .node file). A rebuild would not recognise them
 # as prebuilt and compile it with node-gyp instead.
 npmRebuild: false
-# Build both mobile helpers before extraResources is copied, for local and release packages alike.
+# Build the icon catalog and both mobile helpers before extraResources is copied, for local and release packages alike.
 beforePack: ./scripts/before-pack.mjs
 # Run keepers run as a background-only bundle of their own nested in Orbit.app, made here before signing.
 afterPack: ./scripts/after-pack.mjs
 # The speech helper is a native executable: it runs from Contents/Resources/bin, never from inside app.asar.
 extraResources:
+  - from: resources/bin/Assets.car
+    to: Assets.car
   - from: resources/bin
     to: bin
     filter: [orbit-pairing, orbit-mobile, Tailcat-LICENSE]
@@ -42,12 +44,13 @@ mac:
   category: public.app-category.developer-tools
   # The bundled orbit-speech helper needs macOS 26.
   minimumSystemVersion: '26.0'
-  icon: build/AppIcon.icon
+  icon: resources/bin/AppIcon.icns
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   notarize: true
   extendInfo:
+    CFBundleIconName: AppIcon
     # Squirrel.Mac refuses an update whose CFBundleShortVersionString is lower than the running app's (SQRLUpdater.m
     # verifyUpdate:fromBundle:, read from the installed app, so it guards updates from the first release that carries it).
     ElectronSquirrelPreventDowngrades: true
