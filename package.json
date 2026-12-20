@@ -22,6 +22,7 @@
     "smoke": "ORBIT_SMOKE=1 electron .",
     "test": "ELECTRON_RUN_AS_NODE=1 \"node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper\" node_modules/vitest/vitest.mjs run",
     "test:live": "ORBIT_LIVE=1 vitest run --passWithNoTests --config vitest.live.config.ts",
+    "bench:board": "node --run test -- --config vitest.bench.config.ts",
     "acceptance": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/acceptance.ts",
     "keeper:packaged-check": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/keeper-packaged-check.ts",
     "acceptance:voice": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/voice-acceptance.ts",

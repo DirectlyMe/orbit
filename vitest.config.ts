@@ -51,7 +51,7 @@ const FOLDER_WATCHES = [
   'tests/main/themes.test.ts',
   'tests/main/watchFiles.test.ts',
 ]
-const EXCLUDE = ['tests/live/**', 'node_modules/**']
+const EXCLUDE = ['tests/live/**', 'tests/bench/**', 'node_modules/**']
 
 // On a Mac with an endpoint-security agent every start of one that is
 // not Apple's waits in the agent's queue, shared with every other process on the machine. Measured 2026-12-04
