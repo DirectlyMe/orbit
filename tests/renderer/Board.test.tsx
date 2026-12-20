@@ -27,6 +27,11 @@ function BoardOf({ outside = [], ...props }: BoardOfProps) {
   return <Board {...props} families={sessionFamilies(outside, props.now ?? Date.now(), pinnedOnBoard(props.layout ?? EMPTY_LAYOUT))} />
 }
 
+function cardMenu(card: HTMLElement) {
+  fireEvent.click(within(card).getByRole('button', { name: /^More actions for / }))
+  return within(within(card).getByRole('menu'))
+}
+
 describe('Board', () => {
   it('shows the four columns in order, oldest work first', () => {
     render(<BoardOf />)
@@ -87,7 +92,7 @@ describe('Board tracks outside sessions', () => {
       expect(card).toHaveTextContent('2m ago')
       rerender(<BoardOf outside={[quiet, updated]} now={NOW + 60_000} onRenameRow={vi.fn()} />)
       expect(card).toHaveTextContent('3m ago')
-      expect(within(card).getByRole('button', { name: /Rename/ })).toBeInTheDocument()
+      expect(cardMenu(card).getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument()
     } finally {
       costs.mockRestore()
     }
@@ -109,13 +114,13 @@ describe('Board tracks outside sessions', () => {
     expect(card.className).toMatch(/assistant/)
     expect(card).not.toHaveAttribute('draggable', 'true')
     expect(card.querySelector('[data-host="dot"] path')!.getAttribute('d')).toBe(openAiMark)
-    // "New" sits at the right, just before the host mark, outside the title's button.
+    // "New" sits at the right, before the actions, outside the title's button.
     const tag = within(card).getByText('New').closest<HTMLElement>('[data-color]')!
-    expect(tag.nextElementSibling).toBe(card.querySelector('[data-host="dot"]'))
+    expect(tag.nextElementSibling).toContainElement(within(card).getByRole('button', { name: 'More actions for Mira' }))
     expect(within(card).getByRole('button', { name: 'Open Mira' })).not.toContainElement(tag)
     expect(within(card).queryByRole('button', { name: /^(Pin|Unpin) Mira/ })).not.toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: 'Mark Mira done' })).not.toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'Rename Mira' })).toBeInTheDocument()
+    expect(cardMenu(card).getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument()
     cleanup()
     // Its answers seen, no New; working, it leaves Recent for Working.
     const seen = setup({ outside: [...outside, mira({ seenAt: at(0) })] })
@@ -146,10 +151,11 @@ describe('Board tracks outside sessions', () => {
     expect(screen.getByRole('region', { name: 'Working' })).toHaveTextContent(/Working\s*2/)
   })
 
-  it('each session shows where it is hosted at the right of its title bar, with a one-line title', () => {
+  it('each session shows its host before its project, with a one-line title', () => {
     const { col } = setup()
     const harbor = col('Working').getByRole('listitem', { name: 'Harbor development' })
     const codex = col('Recent · Idle').getByRole('listitem', { name: 'Finished ask' })
+    expect(harbor.querySelector('[data-host]')!.parentElement!.nextElementSibling).toContainElement(within(harbor).getByText('harbor'))
     // Hovering the mark names the host right away.
     fireEvent.mouseEnter(harbor.querySelector('[data-host]')!)
     expect(screen.getByRole('tooltip')).toHaveTextContent('Hosted by Anthropic')
@@ -357,7 +363,7 @@ describe('Board tracks outside sessions', () => {
     expect(within(card).getByTitle('Working in background: 2 jobs: Build approval box, codex review')).toBeInTheDocument()
   })
 
-  it('clicking a card opens its thread in Orbit; the out-arrow opens it in its app', async () => {
+  it('clicking a card opens its thread in Orbit; its menu opens it in its app', async () => {
     const onOpenOutside = vi.fn(async () => {})
     const onViewSession = vi.fn()
     const rows = [
@@ -371,20 +377,17 @@ describe('Board tracks outside sessions', () => {
     expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['app', 'term'])
     expect(onOpenOutside).not.toHaveBeenCalled()
 
-    const claudeOut = screen.getByRole('button', { name: 'Open In Claude desktop in Claude' })
-    fireEvent.mouseEnter(claudeOut.parentElement!)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Open in Claude')
-    fireEvent.mouseLeave(claudeOut.parentElement!)
-    const codexOut = screen.getByRole('button', { name: 'Open In Codex in Codex' })
-    fireEvent.mouseEnter(codexOut.parentElement!)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Open in Codex')
-    fireEvent.click(claudeOut)
-    fireEvent.click(codexOut)
+    for (const [title, app] of [['In Claude desktop', 'Claude'], ['In Codex', 'Codex']] as const) {
+      const card = screen.getByRole('listitem', { name: title })
+      const menu = cardMenu(card)
+      expect(menu.queryByRole('menuitem', { name: 'Rename' })).toBeNull()
+      fireEvent.click(menu.getByRole('menuitem', { name: `Open in ${app}` }))
+      expect(within(card).queryByRole('menu')).toBeNull()
+    }
     await waitFor(() => expect(vi.mocked(onOpenOutside).mock.calls).toEqual([['app'], ['cx']]))
     expect(onViewSession).toHaveBeenCalledTimes(2)
-    // A terminal session has no app to open: no out-arrow.
-    expect(within(screen.getByRole('listitem', { name: 'In a terminal' })).queryByRole('button', { name: /in Claude$/ })).not.toBeInTheDocument()
-    // The card body and the out-arrow are siblings, never a button inside a button.
+    // No app and no rename handler means no empty menu.
+    expect(within(screen.getByRole('listitem', { name: 'In a terminal' })).queryByRole('button', { name: /More actions/ })).toBeNull()
     for (const b of screen.getAllByRole('button')) expect(b.querySelector('button')).toBeNull()
   })
 
@@ -554,6 +557,114 @@ describe('Board tracks outside sessions', () => {
     for (const b of within(card).getAllByRole('button')) expect(b.querySelector('button')).toBeNull()
   })
 
+  it('summarizes 65 side sessions, filtering working and recent unseen results without losing older rows', () => {
+    const parent = session({ id: 'p', title: 'Launch' })
+    const child = (id: string, over: Partial<OutsideRow>) => session({ id, title: id, parentId: 'p', ...over })
+    const old = Array.from({ length: 61 }, (_, i) => child(`Older ${i}`, { lastActivityAt: at(1600), recordActivityAt: at(1600) }))
+    const seen = child('Seen', { seenAt: at(1) })
+    const rows = [parent, ...old, seen, child('Fresh', {}), child('Active', { lastTurn: 'in_progress' }), child('Jobs', { jobs: fakeJobs(2) })]
+    const { rerender } = render(<BoardOf now={NOW} outside={rows} />)
+    const card = within(screen.getByRole('listitem', { name: 'Launch' }))
+    const all = card.getByRole('button', { name: '65 side sessions' })
+    expect(all).toHaveTextContent(/^65$/)
+    expect(all.querySelectorAll('svg')).toHaveLength(2)
+    const working = card.getByRole('button', { name: '2 side sessions working' })
+    const fresh = card.getByRole('button', { name: '1 side session with new output' })
+    const list = () => within(card.getByRole('list', { name: 'Side sessions' })).getAllByRole('listitem')
+    fireEvent.click(working)
+    expect(list().map((li) => within(li).getByRole('button', { name: /^Open [^ ]+$/ }).textContent)).toEqual(['Active', 'Jobs'])
+    fireEvent.click(fresh)
+    expect(working).toHaveAttribute('aria-expanded', 'false')
+    expect(list().map((li) => within(li).getByRole('button', { name: /^Open [^ ]+$/ }).textContent)).toEqual(['Fresh'])
+    fireEvent.click(all)
+    expect(list()).toHaveLength(65)
+    fireEvent.click(fresh)
+    within(list()[0]!).getByRole('button', { name: 'Open Fresh' }).focus()
+    rerender(<BoardOf now={NOW} outside={rows.filter((r) => r.id !== 'Fresh')} />)
+    expect(card.queryByRole('list')).toBeNull()
+    expect(all).toHaveFocus()
+    expect(card.queryByRole('button', { name: /with new output/ })).toBeNull()
+    rerender(<BoardOf now={NOW} outside={rows} />)
+    expect(card.queryByRole('list')).toBeNull()
+  })
+
+  it('shows one review shortcut and lets the waiting count find every request, including a direct approval', async () => {
+    const approval = { source: 'pending', id: 'deploy' } as const
+    const onApprove = vi.fn(async () => ({ ok: true as const }))
+    const onViewSession = vi.fn()
+    setup({
+      outside: [
+        session({ id: 'p', title: 'Release' }),
+        session({ id: 'a', title: 'Notes', parentId: 'p', needsYou: true, waitingReason: 'question' }),
+        session({ id: 'b', title: 'Deploy', parentId: 'p', needsYou: true, waitingReason: 'approval', approval }),
+        session({ id: 'c', title: 'Manual', parentId: 'p', seenAt: at(0) }),
+      ],
+      onApprove, onViewSession,
+    })
+    const card = within(screen.getByRole('listitem', { name: 'Release' }))
+    expect(card.getByRole('button', { name: 'Review Deploy' })).toHaveAccessibleDescription('Approval')
+    fireEvent.click(card.getByRole('button', { name: 'Review Deploy' }))
+    expect(onViewSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b' }))
+    await act(async () => fireEvent.click(card.getByRole('button', { name: 'Approve? Deploy' })))
+    expect(onApprove).toHaveBeenCalledExactlyOnceWith(approval)
+    expect(onViewSession).toHaveBeenCalledTimes(1)
+    fireEvent.click(card.getByRole('button', { name: '2 side sessions awaiting you' }))
+    const list = within(card.getByRole('list', { name: 'Side sessions' }))
+    expect(list.getAllByRole('listitem')).toHaveLength(2)
+    expect(list.getByText('Notes')).toBeInTheDocument()
+    expect(list.getByText('Deploy')).toBeInTheDocument()
+  })
+
+  it('closes the waiting list when only the request in the review row remains', () => {
+    const rows = [
+      session({ id: 'p', title: 'Launch' }),
+      session({ id: 'a', parentId: 'p', title: 'Copy', needsYou: true }),
+      session({ id: 'b', parentId: 'p', title: 'Images', needsYou: true }),
+    ]
+    const { rerender } = render(<BoardOf now={NOW} outside={rows} />)
+    fireEvent.click(screen.getByRole('button', { name: '2 side sessions awaiting you' }))
+    expect(screen.getByRole('list', { name: 'Side sessions' })).toBeInTheDocument()
+    rerender(<BoardOf now={NOW} outside={rows.slice(0, 2)} />)
+    expect(screen.queryByRole('list', { name: 'Side sessions' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /awaiting you/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Review Copy' })).toBeInTheDocument()
+  })
+
+  it('returns focus to the stack when a focused activity count disappears', () => {
+    const parent = session({ id: 'p', title: 'Build', lastTurn: 'in_progress' })
+    const child = session({ id: 'c', title: 'Test', parentId: 'p', lastTurn: 'in_progress' })
+    const { rerender } = render(<BoardOf now={NOW} outside={[parent, child]} />)
+    screen.getByRole('button', { name: '1 side session working' }).focus()
+    rerender(<BoardOf now={NOW} outside={[parent, { ...child, lastTurn: 'completed' }]} />)
+    expect(screen.getByRole('button', { name: '1 side session' })).toHaveFocus()
+    rerender(<BoardOf now={NOW} outside={[parent]} />)
+    expect(screen.getByRole('button', { name: 'Open Build' })).toHaveFocus()
+  })
+
+  it('closes an open menu when a provider link arrives instead of changing the highlighted action', () => {
+    const row = session({ id: 'a', title: 'Notes', opensIn: null })
+    const props = { now: NOW, onRenameRow: vi.fn() }
+    const { rerender } = render(<BoardOf {...props} outside={[row]} />)
+    const card = screen.getByRole('listitem', { name: 'Notes' })
+    expect(cardMenu(card).getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument()
+    rerender(<BoardOf {...props} outside={[{ ...row, opensIn: 'claude' }]} />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('button', { name: 'More actions for Notes' })).toHaveFocus()
+    expect(cardMenu(card).getByRole('menuitem', { name: 'Open in Claude' })).toBeInTheDocument()
+    // A title alone changes neither the actions nor the selection.
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' })
+    rerender(<BoardOf {...props} outside={[{ ...row, title: 'Project notes', opensIn: 'claude' }]} />)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Enter' })
+    expect(screen.getByRole('textbox', { name: 'Session name' })).toHaveValue('Project notes')
+  })
+
+  it('a session without a provider app link still offers Rename alone', () => {
+    setup({ outside: [session({ id: 'g', provider: 'gemini', opensIn: null, title: 'Notes' })] })
+    const menu = cardMenu(screen.getByRole('listitem', { name: 'Notes' }))
+    expect(menu.getAllByRole('menuitem')).toHaveLength(1)
+    expect(menu.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument()
+  })
+
   it('a side session waiting on Chad brings its parent into Needs you, naming the child', () => {
     render(
       <BoardOf
@@ -562,7 +673,7 @@ describe('Board tracks outside sessions', () => {
       />,
     )
     const card = within(screen.getByRole('region', { name: 'Needs you' })).getByRole('listitem', { name: 'Build the feature' })
-    expect(card).toHaveTextContent('Waiting on you in Approve the schema')
+    expect(within(card).getByRole('button', { name: 'Review Approve the schema' })).toHaveTextContent('Review')
     expect(within(card).getByRole('button', { name: '1 side session' })).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: 'Mark Build the feature done' })).toHaveAttribute('aria-pressed', 'false')
     cleanup()
@@ -581,7 +692,7 @@ describe('Board tracks outside sessions', () => {
     expect(lifted).toHaveTextContent('1m ago')
   })
 
-  it('every session card, an outside session and a run alike, offers Rename and no menu', () => {
+  it('every session card, an outside session and a run alike, offers Rename in its menu', () => {
     const { col } = setup({
       outside: [...outside, session({ id: 'run1', kind: 'run', firstMessage: 'Run ask', cardKey: 'run:run1' })],
     })
@@ -592,9 +703,11 @@ describe('Board tracks outside sessions', () => {
       col('Previous work').getByRole('listitem', { name: 'Old ask' }),
     ]
     for (const card of cards) {
-      const name = card.getAttribute('aria-label')!
-      expect(within(card).getByRole('button', { name: `Rename ${name}` })).toBeInTheDocument()
+      const menu = cardMenu(card)
+      expect(menu.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument()
+      fireEvent.keyDown(within(card).getByRole('menu'), { key: 'Escape' })
       expect(within(card).queryByRole('menu')).not.toBeInTheDocument()
+      expect(within(card).getByRole('button', { name: /^More actions/ })).toHaveFocus()
     }
   })
 
@@ -604,7 +717,7 @@ describe('Board tracks outside sessions', () => {
     })
     const rename = async (name: string, next: string) => {
       const card = col('Recent · Idle').getByRole('listitem', { name })
-      fireEvent.click(within(card).getByRole('button', { name: `Rename ${name}` }))
+      fireEvent.click(cardMenu(card).getByRole('menuitem', { name: 'Rename' }))
       const field = within(card).getByRole('textbox', { name: 'Session name' })
       expect(field).toHaveValue(name)
       expect(field).toHaveFocus()
@@ -625,7 +738,7 @@ describe('Board tracks outside sessions', () => {
     const { col, onRenameRow } = setup()
     const card = () => col('Recent · Idle').getByRole('listitem', { name: /^(Finished ask|Legal research)$/ })
     const open = () => {
-      fireEvent.click(within(card()).getByRole('button', { name: /^Rename / }))
+      fireEvent.click(cardMenu(card()).getByRole('menuitem', { name: 'Rename' }))
       return within(card()).getByRole('textbox', { name: 'Session name' })
     }
     let field = open()
@@ -646,7 +759,7 @@ describe('Board tracks outside sessions', () => {
 
   it('a board given no onRenameRow offers no Rename', () => {
     render(<BoardOf outside={outside} now={NOW} />)
-    expect(screen.queryByRole('button', { name: /^Rename / })).not.toBeInTheDocument()
+    expect(cardMenu(screen.getByRole('listitem', { name: 'Finished ask' })).queryByRole('menuitem', { name: 'Rename' })).toBeNull()
   })
 
   it('the check marks a session done, moving it to previous work, and marks it not done again', async () => {
@@ -708,11 +821,11 @@ describe('Board tracks outside sessions', () => {
     for (const b of within(card).getAllByRole('button')) expect(b.querySelector('button')).toBeNull()
   })
 
-  it('the rename button says what it does on hover', () => {
+  it('the menu button says what it does on hover', () => {
     const { col } = setup()
-    const trigger = within(col('Recent · Idle').getByRole('listitem', { name: 'Finished ask' })).getByRole('button', { name: 'Rename Finished ask' })
+    const trigger = within(col('Recent · Idle').getByRole('listitem', { name: 'Finished ask' })).getByRole('button', { name: 'More actions for Finished ask' })
     fireEvent.mouseEnter(trigger.parentElement!)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Rename')
+    expect(screen.getByRole('tooltip')).toHaveTextContent('More')
   })
 })
 
@@ -1592,7 +1705,7 @@ describe('Board card tools: pin and group', () => {
     const card = screen.getByRole('listitem', { name: 'Build the feature' })
     // The card's title and its waiting line both open the side session that needs Chad, under names of their own.
     fireEvent.click(within(card).getByRole('button', { name: 'Open Approve the schema' }))
-    fireEvent.click(within(card).getByRole('button', { name: 'Waiting on you in Approve the schema' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Review Approve the schema' }))
     fireEvent.click(within(screen.getByRole('listitem', { name: 'Solo ask' })).getByRole('button', { name: 'Open Solo ask' }))
     const group = within(col('Needs you')).getByRole('listitem', { name: 'Ops' })
     // The waiting line is the group's way in to the session that needs Chad.
@@ -1607,8 +1720,7 @@ describe('Board card rename on the fixture bridge', () => {
   /** Clicks the card's Rename; returns the card and the field its title turned into. */
   const renameFrom = async () => {
     const card = await screen.findByRole('listitem', { name: TITLE })
-    // Rename is the card's own button: no menu opens on the way.
-    fireEvent.click(within(card).getByRole('button', { name: `Rename ${TITLE}` }))
+    fireEvent.click(cardMenu(card).getByRole('menuitem', { name: 'Rename' }))
     expect(within(card).queryByRole('menu')).toBeNull()
     return { card, field: within(card).getByRole('textbox', { name: 'Session name' }) as HTMLInputElement }
   }

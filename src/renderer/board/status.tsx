@@ -70,11 +70,13 @@ export function ReasonTag({
   reason,
   row,
   onApprove,
-}: Pick<Placement, 'reason'> & { row?: OutsideRow | null; onApprove?: ApproveAction }) {
+  approvalOnly,
+}: Pick<Placement, 'reason'> & { row?: OutsideRow | null; onApprove?: ApproveAction; approvalOnly?: boolean }) {
   if (!reason) return null
   if (reason === 'approval' && row?.approval && onApprove) {
     return <ApproveButton key={row.approval.id} approval={row.approval} title={rowTitle(row)} onApprove={onApprove} />
   }
+  if (approvalOnly) return null
   return (
     <Tag color="warning" className={styles.reason}>
       {NEEDS_YOU_LABEL[reason]}
