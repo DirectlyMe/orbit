@@ -612,7 +612,7 @@ describe('the Agents tab in the app', () => {
     expect(rowNames('Running now').filter((n) => n === 'pnpm test in Reconcile seats')).toHaveLength(1)
     fireEvent.click(within(row).getByRole('button', { name: 'Go to session Reconcile seats' }))
     await waitFor(async () => expect(await bridge.settings.get('ui.selected')).toBe('session:run:r-seats'))
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Reconcile seats'))
+    await waitFor(() => expect(document.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]')).toHaveTextContent('Reconcile seats'))
   })
 
   it('Refresh reads the list again, so a read that failed clears once one succeeds, though nothing changed', async () => {

@@ -44,6 +44,11 @@
     padding-inline: 0;
   }
 
+  /* At short heights the terminal can push the figures above the footer beside the session icons. */
+  :global(main:has([data-panel='closed'])) .corner {
+    right: calc(var(--size-height-standard-xs) + 3 * var(--padding-xs));
+  }
+
   /* Leave the gap between items, but give three-digit percentages the full gutter. */
   .corner .item {
     padding-inline: 0;

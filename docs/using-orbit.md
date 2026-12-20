@@ -13,7 +13,7 @@ See the [README](../README.md#install) for installation and the [feature table](
 
 Click **Pins** at the far left or press **⌘P** to open your pins. The badge counts pins that need your attention. Use the arrow keys and Return to open a pin. Drag pins to reorder them or right-click one to move or unpin it.
 
-The breadcrumb shows your path from Home or a shift brief to the session you’re reading. Click any earlier name to return there. The panel on the right lets you search and switch between side sessions and inspect Claude and Codex subagents. Subagent conversations are read-only. Click the parent session in the breadcrumb to return to your draft. You can hide and reopen the panel.
+The breadcrumb shows your path from Home or a shift brief to the session you’re reading. Click any earlier name to return there. The panel on the right lets you search and switch between side sessions and inspect Claude and Codex subagents. Subagent conversations are read-only. Click the parent session in the breadcrumb to return to your draft. When you collapse the panel, the parent session’s status icon stays first, followed by its side sessions. Hover over an icon or focus it with Tab to see the task and its status. Click it or press Return to switch without expanding the panel.
 
 Use **←** and **→** beside Pins to go back and forward across pages and sessions, including side sessions. The shortcuts are **⌥⌘[** and **⌥⌘]**.
 

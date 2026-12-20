@@ -42,8 +42,8 @@ const openSearch = async () => {
 /** The results list, or null while it is hidden. */
 const shownResults = () => screen.queryByRole('listbox', { name: 'Results' })
 
-/** The thread strip's title once a session's thread is open; null while none is. */
-const openThread = () => document.querySelector('[data-strip-title]')
+/** The current breadcrumb once a session's thread is open; null while none is. */
+const openThread = () => document.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]')
 
 /** A search's answer with no tasks, sites or agents (SearchSections.test.tsx covers those). */
 const noLists = { tasks: [], sites: [], agents: [] }
@@ -292,7 +292,7 @@ describe('Search: sessions', () => {
     const input = await openSearch()
     fireEvent.change(input, { target: { value: 'login bug' } })
     fireEvent.click(await screen.findByRole('option', { name: /Fix the login bug/ }))
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Fix the login bug'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Fix the login bug'))
     expect(input).toHaveValue('')
   })
 
@@ -302,7 +302,7 @@ describe('Search: sessions', () => {
     fireEvent.change(input, { target: { value: 'pricing notes' } })
     await screen.findByRole('option', { name: /Old pricing notes/ })
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Old pricing notes'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Old pricing notes'))
   })
 
   it('a failed search shows the failure, and no session left over from an earlier answer is a choice', async () => {
@@ -318,7 +318,7 @@ describe('Search: sessions', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     await new Promise((r) => setTimeout(r, 50))
     expect(input).toHaveValue('login bugs')
-    expect(document.querySelector('[data-strip-title]')).toBeNull()
+    expect(openThread()).toBeNull()
   })
 
   it('when only another kind fails, the sessions found still show and open, with what failed', async () => {
@@ -335,7 +335,7 @@ describe('Search: sessions', () => {
     expect(screen.queryByText('No matches')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Fix the login bug/ })).toHaveAttribute('aria-selected', 'true')
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Fix the login bug'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Fix the login bug'))
   })
 
   it('when only the session index fails, the tasks found still show, with what failed', async () => {
@@ -372,7 +372,7 @@ describe('Search: sessions', () => {
     fireEvent.click(held)
     await waitFor(() => expect(search.mock.calls.length).toBe(askedBefore + 1))
     expect(input).toHaveValue('login bug')
-    expect(document.querySelector('[data-strip-title]')).toBeNull()
+    expect(openThread()).toBeNull()
     // Asked again, the search no longer has it.
     answer({ ...noLists, sessions: [] })
     expect(await screen.findByText('No matches')).toBeInTheDocument()
@@ -388,7 +388,7 @@ describe('Search: sessions', () => {
     fireEvent.focus(input)
     await waitFor(() => expect(screen.getByRole('option', { name: /Fix the login bug/ })).toHaveAttribute('aria-selected', 'true'))
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Fix the login bug'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Fix the login bug'))
   })
 
   it('a session title renders markup as text', async () => {
@@ -415,7 +415,7 @@ describe('Search: sessions', () => {
     answer(found(sessions()[0]!))
     expect(await screen.findByRole('option', { name: /Fix the login bug/ })).toHaveAttribute('aria-selected', 'true')
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Fix the login bug'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Fix the login bug'))
   })
 
   it('a session and the run it became are one card, so one result: the run', async () => {
@@ -428,7 +428,7 @@ describe('Search: sessions', () => {
     fireEvent.change(input, { target: { value: 'zebracorn' } })
     expect(await screen.findAllByRole('option')).toHaveLength(1)
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Twice-listed zebracorn'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Twice-listed zebracorn'))
   })
 
   it('a run found by search opens its own thread', async () => {
@@ -440,7 +440,7 @@ describe('Search: sessions', () => {
     const option = await screen.findByRole('option', { name: /Board zebracorn run/ })
     expect(option).toHaveTextContent(/^OpenAIBoard zebracorn runzebra/)
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Board zebracorn run'))
+    await waitFor(() => expect(openThread()).toHaveTextContent('Board zebracorn run'))
   })
 
   it('focusing the field again asks again for the text kept in it', async () => {

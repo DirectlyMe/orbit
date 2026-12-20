@@ -10,6 +10,7 @@ import type { JobOpener } from '../../src/renderer/thread/TaskList'
 import { useCovered } from '../../src/renderer/state/covered'
 import type { Placement } from '../../src/shared/outside'
 import { outsideRow } from './helpers'
+import { tooltipOf } from './tooltip'
 
 const SESSION: SessionRef = { type: 'outside', id: 'o1' }
 const at = new Date().toISOString()
@@ -366,6 +367,61 @@ describe('SessionSubagents', () => {
       expect(within(panel).getByRole('button', { name: /^Just started/ })).toHaveAttribute('aria-current', 'true')
       rerender(view([side('c9', 'Just started', place('working'))]))
       expect(within(panel).getAllByRole('button', { name: /^Just started/ })).toHaveLength(1)
+    })
+
+    it('keeps the parent and every side session on the collapsed panel as their states change', async () => {
+      const { bridge } = bridgeWith(() => [])
+      const onShowSession = vi.fn()
+      const topSession = { row: outsideRow({ id: 'o1', title: 'Parent task' }), ownPlacement: place('recent') }
+      const view = (sides: typeof SIDES, activeSideId: string | null) => (
+        <SessionSubagents bridge={bridge} session={SESSION} provider={null} topSession={topSession} sides={sides}
+          activeSideId={activeSideId} onShowSession={onShowSession}>{SessionView(JOB)}</SessionSubagents>
+      )
+      const { rerender } = render(view(SIDES, null))
+      fireEvent.click(screen.getByRole('button', { name: 'Hide side sessions' }))
+      const rail = within(screen.getByRole('navigation', { name: 'Side sessions' }))
+      const buttons = rail.getAllByRole('button')
+      expect(buttons.map(tooltipOf)).toEqual([
+        'Parent task · Idle', 'Asks a question · Needs you', 'Runs the tests · Working', 'Resting reply · Idle · New output', 'Closed out · Done',
+      ])
+      expect(buttons[0]).toHaveAttribute('aria-current', 'true')
+      fireEvent.click(buttons[2]!)
+      expect(onShowSession).toHaveBeenCalledWith('c2')
+      rerender(view([side('c2', 'Runs the tests', place('recent')), SIDES[0]!], 'c2'))
+      expect(rail.getAllByRole('button')[2]).toBe(buttons[2])
+      expect(buttons[2]).toHaveAttribute('aria-current', 'true')
+      expect(tooltipOf(buttons[2]!)).toBe('Runs the tests · Idle')
+      fireEvent.click(buttons[0]!)
+      expect(onShowSession).toHaveBeenLastCalledWith(null)
+      expect(screen.getByRole('button', { name: 'Show side sessions' })).toBeInTheDocument()
+    })
+
+    it('keeps an open subagent in view across collapse and lets the parent icon return to the draft', async () => {
+      const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'working')])
+      const topSession = { row: outsideRow({ id: 'o1', title: 'Parent task' }), ownPlacement: place('working') }
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude" topSession={topSession}>{SessionView(JOB)}</SessionSubagents>)
+      fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'draft' } })
+      fireEvent.click(await screen.findByText('Survey'))
+      await screen.findByText('Answer of a1')
+      fireEvent.click(screen.getByRole('button', { name: 'Hide subagents' }))
+      expect(screen.getByText('Answer of a1')).toBeInTheDocument()
+      const survey = screen.getByRole('button', { name: 'Survey · Working' })
+      expect(survey).toHaveAttribute('aria-current', 'true')
+      fireEvent.click(screen.getByRole('button', { name: 'Parent task · Working' }))
+      expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('draft')
+      fireEvent.click(survey)
+      await screen.findByText('Answer of a1')
+      expect(screen.getByRole('button', { name: 'Show subagents' })).toBeInTheDocument()
+    })
+
+    it('names a stopped subagent accurately when collapsed', async () => {
+      const { bridge } = bridgeWith(() => [agent('a1', 'Survey', 'stopped')])
+      render(<SessionSubagents bridge={bridge} session={SESSION} provider="claude">{SessionView(JOB)}</SessionSubagents>)
+      fireEvent.click(await screen.findByRole('button', { name: 'Show subagents' }))
+      fireEvent.click(screen.getByRole('button', { name: /Finished/ }))
+      fireEvent.click(screen.getByText('Survey'))
+      fireEvent.click(screen.getByRole('button', { name: 'Hide subagents' }))
+      expect(screen.getByRole('button', { name: 'Survey · Stopped' })).toHaveAttribute('aria-current', 'true')
     })
 
     it('shows the panel for side sessions of a provider whose subagents Orbit does not read, and reads none', async () => {

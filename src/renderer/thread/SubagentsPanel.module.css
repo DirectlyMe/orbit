@@ -37,7 +37,7 @@
 }
 
 /* A read-only conversation has its own usage row. Ignore the hidden session's anchors. */
-.layout[data-subagent-open] > aside {
+.layout[data-subagent-open] > :where(aside, .rail) {
   bottom: 0;
 }
 
@@ -73,10 +73,54 @@
   outline: none;
 }
 
-/* The Show button's own strip beside the view, so it covers nothing of it. */
+/* The expand button stays above a scrollable list, clear of the usage corner. */
 .rail {
   position: absolute;
+  min-height: calc(2 * var(--size-height-standard-xs) + 2 * var(--padding-xs) + var(--gap-sm));
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-sm);
   padding: var(--padding-xs);
+}
+
+.icons {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  overflow-y: auto;
+  scrollbar-width: none;
+  scroll-snap-type: y proximity;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--size-height-standard-xs);
+  aspect-ratio: 1;
+  scroll-snap-align: start;
+  padding: 0;
+  border: none;
+  border-radius: var(--border-radius-sm);
+  background: none;
+  cursor: pointer;
+}
+
+.icon:hover {
+  background: var(--bg-interactive-ghost-hover);
+}
+
+.icon[aria-current] {
+  background: var(--bg-interactive-ghost-focus);
+  box-shadow: inset 2px 0 var(--fg-primary);
+}
+
+.icon:focus-visible {
+  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
+  outline-offset: -2px;
 }
 
 .note {

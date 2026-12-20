@@ -435,8 +435,7 @@ export function FoldToggle({
 }
 
 /**
- * A card's sessions as compact rows (SessionRow): its side sessions on the card, or the card's other sessions (its top
- * one too) in the title's list. Given onSetDone, each has its own done check: marking one done marks only it.
+ * A card's side sessions as compact rows (SessionRow). Given onSetDone, each has its own done check.
  */
 export function SideRows({
   rows,

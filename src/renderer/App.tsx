@@ -55,7 +55,6 @@ import { useStartingChoice } from './composer/send'
 import type { Draft } from './composer/drafts'
 import { SessionSubagents } from './thread/SubagentsPanel'
 import type { Crumb } from './tabs/Breadcrumb'
-import { SideSessionsLink } from './thread/SideSessionsLink'
 import { ThreadView } from './thread/ThreadView'
 import { useAppliedThemes } from './theme/core/appearance'
 import { UsageCorner } from './usage/UsageCorner'
@@ -304,7 +303,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     if (own || !joining || joining.id !== viewedId) return { family: own, pending: null }
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
   }, [families, viewedId, joining])
-  // The open session's title for the top strip, as its tab names it: from every tracked session (one gone quiet off the
+  // The open session's title for the breadcrumb: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
@@ -516,23 +515,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               controls={controls}
               notice={<UpdateBadge bridge={bridge} onInstall={orbit.installUpdate} />}
               search={layout === 'top' && searchBar}
-              // The open session's title; none while Settings covers it.
-              title={settingsOpen ? undefined : sessionTitle}
-              titleTickets={settingsOpen ? undefined : viewedRow?.tickets}
-              titleAside={
-                family && viewedId ? (
-                  <SideSessionsLink
-                    // Fresh for each session: a list left open never carries over to the next one.
-                    key={viewedId}
-                    family={family}
-                    activeId={viewedId}
-                    now={now}
-                    onView={viewRow}
-                    onOpen={(id) => void orbit.openOutside(id)}
-                    onSetDone={familyDone.setDone}
-                  />
-                ) : undefined
-              }
             />
           </div>
           {familyDone.confirm}
@@ -708,6 +690,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             provider={viewedRow?.provider ?? null}
                             visit={orbit.openedVisit}
                             breadcrumb={{ levels: sessionLevels(), into: sessionCrumbs }}
+                            topSession={family}
                             sides={family?.children}
                             pending={pending}
                             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}

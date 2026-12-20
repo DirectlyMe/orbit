@@ -443,6 +443,6 @@ describe('the Sites tab in the app', () => {
     const row = within(region('Claude artifacts')).getByRole('listitem', { name: 'Q4 board deck outline' })
     fireEvent.click(within(row).getByRole('button', { name: 'from Draft the Q4 board deck narrative' }))
     await waitFor(async () => expect(await bridge.settings.get('ui.selected')).toBe('session:run:d1'))
-    await waitFor(() => expect(document.querySelector('[data-strip-title]')).toHaveTextContent('Draft the Q4 board deck narrative'))
+    await waitFor(() => expect(document.querySelector('nav[aria-label="Breadcrumb"] [aria-current="page"]')).toHaveTextContent('Draft the Q4 board deck narrative'))
   })
 })
