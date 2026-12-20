@@ -48,6 +48,9 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   notarize: true
   extendInfo:
+    # Squirrel.Mac refuses an update whose CFBundleShortVersionString is lower than the running app's (SQRLUpdater.m
+    # verifyUpdate:fromBundle:, read from the installed app, so it guards updates from the first release that carries it).
+    ElectronSquirrelPreventDowngrades: true
     NSLocalNetworkUsageDescription: Orbit connects to an iPhone you pair with a session.
     NSMicrophoneUsageDescription: Orbit listens to the microphone only while you dictate or talk to a session.
     NSSpeechRecognitionUsageDescription: Orbit transcribes your dictation on this Mac.

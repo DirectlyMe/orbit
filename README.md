@@ -136,7 +136,8 @@ the way this repository does, through `.github/workflows/release.yml`:
 2. Run `node scripts/release-secrets.mjs` (its header says how); it stores the five secrets the workflow needs on your
    fork, read from your `origin` (or `--repo owner/name`).
 3. Change `owner` and `repo` under `publish` in `electron-builder.yml` to your fork, so your copies update from your
-   releases.
+   releases, and `TEAM_ID` in `.github/workflows/release.yml` to your Apple team ID (the one in your certificate's
+   name), which the workflow checks the app is signed by before it publishes.
 4. Run `pnpm release`, which starts the workflow there. It builds your `origin/main` and tags the version when the
    release is published. Once the secrets are set, the release tick (`.github/workflows/release-tick.yml`) also starts
    a patch release when you push to `main` and when a release run ends, whenever `main` has unreleased changes beyond
