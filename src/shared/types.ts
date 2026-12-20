@@ -28,6 +28,7 @@ import type { DiscoveredModels } from './models'
 import type { WeekHours } from './schedule'
 import type { SessionCost } from './cost'
 import type { OrbitNotification, ReleaseNotes, ShownThrough } from './notifications'
+import type { SettingKey, WindowSettingKey } from './settingKeys'
 
 /** The states a status icon and label show (STATUS_LOOK): a card's, an agent's, a task's. */
 export type StatusKind = 'ready' | 'working' | 'needs_you' | 'ready_to_review' | 'done'
@@ -582,9 +583,10 @@ export interface OrbitBridge {
     /** Records that the run's final output was seen. No-op without unseen output. */
     markSeen(runId: string): Promise<void>
   }
+  /** Orbit's settings by key (settingKeys.ts): any key Orbit knows reads; only a window key writes. */
   settings: {
-    get(key: string): Promise<string | null>
-    set(key: string, value: string): Promise<void>
+    get(key: SettingKey): Promise<string | null>
+    set(key: WindowSettingKey, value: string): Promise<void>
   }
   agents: {
     /**
@@ -1067,7 +1069,7 @@ export interface OrbitBridge {
   onChange(cb: (event: ChangeEvent) => void): () => void
   /**
    * What waits to be shown, cleared as it is taken: the session key (`outside:<id>` or `run:<id>`) of an orbit:// link, or
-   * RELEASE_NOTES_PLACE (Settings > Release notes, from the menu bar); null when nothing waits. Main holds the newest link until the page takes it, so one that arrives before the page is ready waits.
+   * a Settings page's place (settingsPlace: Release notes from the menu bar, or the page a sending notice names); null when nothing waits. Main holds the newest link until the page takes it, so one that arrives before the page is ready waits.
    */
   pendingNavigate(): Promise<string | null>
   /** Subscribe to orbit:// link arrivals; cb then takes the link with pendingNavigate(). Returns an unsubscribe function. */

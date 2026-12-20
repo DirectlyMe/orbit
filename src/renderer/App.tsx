@@ -32,7 +32,7 @@ import { SearchButton, SearchContext } from './search/SearchButton'
 import type { SearchTarget } from './search/Search'
 import { NotificationBell } from './NotificationBell'
 import { DelegationControls, useDelegationControls } from './composer/DelegationPicker'
-import { SettingsPage, type SettingsSection } from './SettingsPage'
+import { isSettingsSection, SettingsPage, type SettingsSection } from './SettingsPage'
 import { UpdateBadge } from './UpdateBadge'
 import { SetupPage } from './setup/SetupPage'
 import { setupPage, setupState } from '../shared/agents'
@@ -197,9 +197,16 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const [sessionCrumbs, setSessionCrumbs] = useState<HTMLDivElement | null>(null)
   const [voiceBar, setVoiceBar] = useState<HTMLDivElement | null>(null)
   // The Settings section showing; null while Settings is closed. The gear opens General, the bell's All release notes
-  // and the menu bar's release notifications Release notes.
+  // and the menu bar's release notifications Release notes, and a sending notice (the bell's, the menu bar's or the
+  // desktop's) the page that turns it off.
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
-  const orbit = useOrbit(bridge, { onSession: () => setSettingsSection(null), onReleaseNotes: () => setSettingsSection('releases') })
+  const orbit = useOrbit(bridge, {
+    onSession: () => setSettingsSection(null),
+    onSettings: (section) => {
+      if (isSettingsSection(section)) setSettingsSection(section)
+      else console.warn(`[orbit] ignored a link to Settings > ${section}: no such page`)
+    },
+  })
   // Setup covers the content area until a preferred agent is chosen or one is installed, and on a first run until its
   // Continue; the tab strip waits under it.
   const agents = useAgents()
@@ -575,7 +582,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
         </Tag>
       )}
       {/* The bell sits between the update arrow (the strip's notice, before these) and the gear. */}
-      <NotificationBell bridge={bridge} onAllReleaseNotes={openReleaseNotes} onSessionOpened={dismissSettings} onInstallUpdate={orbit.installUpdate} />
+      <NotificationBell bridge={bridge} onAllReleaseNotes={openReleaseNotes} onSettings={setSettingsSection} onSessionOpened={dismissSettings} onInstallUpdate={orbit.installUpdate} />
       {/* The gear opens Settings, or, while Settings shows, goes back. */}
       <Button
         ref={gearRef}

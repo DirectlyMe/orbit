@@ -26,7 +26,7 @@ import { isActive, openKinds, runWaitingReason } from '../../shared/status'
 import { describePending } from '../../shared/pendingPrompt'
 import { searchTerms } from '../../shared/text'
 import { addDays, todayLocal } from '../../shared/dates'
-import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, sessionNoticeNumber, updateNotification } from '../../shared/notifications'
+import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, keptNoticeNumber, updateNotification } from '../../shared/notifications'
 import { searchFolderPath, searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF, SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../../shared/housekeeping'
@@ -1757,7 +1757,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       markAllRead: async (through) => {
         const shown = (n: OrbitNotification) =>
           n.kind === 'release' ||
-          (n.kind === 'update' ? n.version === through.update : through.sessions !== null && sessionNoticeNumber(n) <= through.sessions)
+          (n.kind === 'update' ? n.version === through.update : through.sessions !== null && keptNoticeNumber(n) <= through.sessions)
         if (listed().every((n) => n.read || !shown(n))) return
         if (update.ready === through.update) updateRead = update.ready
         notifications = notifications.map((n) => (shown(n) ? { ...n, read: true } : n))

@@ -14,6 +14,7 @@ import { createRun } from '../../src/main/store/runs'
 import { BACKGROUND_STALE_AFTER_MS, OUTSIDE_STALE_AFTER_MS } from '../../src/shared/status'
 import { setSetting } from '../../src/main/store/settings'
 import type { Provider, Run, RunStatus } from '../../src/shared/types'
+import { writeStaleSetting } from './helpers'
 
 let root: string
 let db: DatabaseSync
@@ -631,7 +632,7 @@ describe('createHours', () => {
 
   it('counts weekends, overnights and parallel sessions independently of Monday, shifts and old overrides', async () => {
     setSetting(db, 'schedule', JSON.stringify({ days: [], timeZone: 'Asia/Tokyo' }))
-    setSetting(db, 'hours.capacity.' + MONDAY, JSON.stringify({ eligible: 32, leave: 32 }))
+    writeStaleSetting(db, 'hours.capacity.' + MONDAY, JSON.stringify({ eligible: 32, leave: 32 }))
     events(newRun(), ['turn.started', at(-1, 23)], ['turn.completed', at(0, 8)])
     events(newRun(), ['turn.started', at(0, 2)], ['turn.completed', at(0, 6)])
     expect(await hours({ now: () => at(0, 12) }).get()).toEqual({ agentMs: 13 * HOUR, previousAgentMs: 0 })

@@ -1,7 +1,8 @@
 import { isRecord } from './guards'
+import type { WindowFamilyKey } from './settingKeys'
 
 export const DELEGATION_KEY = 'delegation'
-export const delegationRunKey = (id: string): string => `delegation.run.${id}`
+export const delegationRunKey = (id: string): WindowFamilyKey => `delegation.run.${id}`
 export const STRATEGIES = ['off', 'conservative', 'balanced', 'economy'] as const
 export type DelegationStrategy = (typeof STRATEGIES)[number]
 export const isDelegationStrategy = (value: unknown): value is DelegationStrategy => STRATEGIES.some((s) => s === value)

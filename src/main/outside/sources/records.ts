@@ -20,6 +20,7 @@ import { getSetting, setSetting } from '../../store/settings'
 import { exists, isMissing } from '../../fsErrors'
 import { COMPRESSED_SUFFIX, isCompressedRecord, readLinesFrom, streamCompressedLines } from '../thread/tail'
 import type { SessionSource } from './types'
+import type { SettingKey } from '../../../shared/settingKeys'
 
 /** A session's records as a scan of them finds them (sessionRecords). */
 export interface SessionRecords {
@@ -211,7 +212,7 @@ export interface RecordScanner<T> {
 }
 
 /** The setting saying a scan's table was put back in line for compressed records (requeueForCompressedRecords). */
-export const compressedRequeueKey = (table: ScanTable): string => `scan.${table}.compressed`
+export const compressedRequeueKey = (table: ScanTable): SettingKey => `scan.${table}.compressed`
 
 /**
  * Once per scan: Codex sessions whose scans in `table` found nothing before Orbit read compressed records are put back

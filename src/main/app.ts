@@ -85,7 +85,7 @@ import { DeepLinks, linkInArgv, resolveLink } from './deepLink'
 import { listedNotices, nativeNotices } from './notices'
 import { ORBIT_SCHEME, parseOrbitUrl } from '../shared/orbitLinks'
 import { Updater } from './updater'
-import { NAVIGATE_PENDING_CHANNEL, RELEASE_NOTES_PLACE } from '../shared/navigate'
+import { NAVIGATE_PENDING_CHANNEL, settingsPlace } from '../shared/navigate'
 import { runOfTerminalKey } from '../shared/terminal'
 import { wireContextMenu } from './contextMenu'
 import { handleFromOrbit } from './ipcGate'
@@ -131,7 +131,7 @@ import { setKeeperLaunch } from './keeper/client'
 import { orbitKeeperLaunch } from './keeper/mode'
 import { dotRunOf, drivenActiveCount, drivenNow, keeperStateStore, lastUserTurn, listOpenPendingForRun, storedItemIds } from './store/runs'
 import { QuitGuard, quitChoiceAt, quitDialog, restartDialog } from './quitGuard'
-import { getSetting, setSetting } from './store/settings'
+import { getSetting, onSendingNotice, setSetting } from './store/settings'
 import { DOT_COLORS, DOT_POINTS, dotBitmap } from './menuBar/dots'
 import { ATTENTION_ICON, type MenuBarIconImages, NEWS_ICON, PLAIN_ICON } from './menuBar/icons'
 import { MenuBar, type MenuBarActions, type MenuBarDeps, type MenuDots, menuState } from './menuBar/menuBar'
@@ -962,6 +962,18 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const desktop = (open: (link: string) => void) =>
     Notification.isSupported() ? nativeNotices({ create: (options) => new Notification(options), open }) : undefined
   const sessionDesktop = desktop((link) => deepLinks.open(link))
+  // A setting that started sending session content to a provider (store/settings.ts keeps its notice in the bell as it
+  // turns on, by any path): shown once on the desktop, at the turn-on or, for one kept before this listener (a write at
+  // startup, or one the last run quit before showing), here at launch. A click opens the Settings page that turns it off.
+  const sendingDesktop = desktop((place) => deepLinks.showPlace(place))
+  const showSending = () => {
+    for (const n of notifications.takeUnshownSending()) {
+      sendingDesktop?.({ title: n.title, body: n.body, session: '', link: settingsPlace(n.section) }).catch((err: unknown) =>
+        console.warn(`[orbit] a sending notice was not shown on the desktop (it is in the bell): ${errorMessage(err)}`))
+    }
+  }
+  onSendingNotice(db, showSending)
+  showSending()
   const attention = { focused: () => BrowserWindow.getFocusedWindow() !== null, log: (message: string) => console.warn(message) }
   const needsYouNotices = new NeedsYouNotices({
     ...attention,
@@ -1549,7 +1561,7 @@ function openMenuBar({
           deepLinks.show()
         }
       },
-      releaseNotes: () => deepLinks.showPlace(RELEASE_NOTES_PLACE),
+      settings: (section) => deepLinks.showPlace(settingsPlace(section)),
       // The menu lists the update only once one is downloaded; a failure to restart is logged, and Orbit shown.
       installUpdate: () => {
         try {

@@ -43,6 +43,7 @@ import { boardLayout, joinGroup, leaveGroup, makeGroup, movePin, renameGroup, se
 import { joinSiteGroup, leaveSiteGroup, makeSiteGroup, renameSiteGroup, siteLayout, ungroupSites } from './store/siteGroups'
 import { renameInOrbit, tellTitleChanges } from './store/sessionTitles'
 import { getSetting, setSetting } from './store/settings'
+import { isSettingKey, isWindowSettingKey, settingValueFits } from '../shared/settingKeys'
 import { goneFolders, listableExtraFolders, validateExtraFolders } from './extraFolders'
 import { readThemeFiles, setGround } from './themes'
 import { themesDir } from './paths'
@@ -578,9 +579,16 @@ export function registerIpc(
   })
 
   // Settings and theme files answer at once, not after the launch check: the renderer reads its theme before first
-  // paint, and neither depends on runs.
-  early('orbit:settings:get', (_e, key: string) => getSetting(db, key))
-  handle('orbit:settings:set', (_e, key: string, value: string) => {
+  // paint, and neither depends on runs. Only keys Orbit knows (settingKeys.ts): the window reads any of them, and writes
+  // only those it owns, each value in its key's shape; anything else is refused before the store is touched.
+  early('orbit:settings:get', (_e, key: unknown) => {
+    if (!isSettingKey(key)) throw new Error('Unknown setting')
+    return getSetting(db, key)
+  })
+  handle('orbit:settings:set', (_e, key: unknown, value: unknown) => {
+    if (!isSettingKey(key)) throw new Error('Unknown setting')
+    if (!isWindowSettingKey(key)) throw new Error(`Orbit's window cannot change setting ${key}`)
+    if (!settingValueFits(key, value)) throw new Error(`Invalid value for setting ${key}`)
     if (housekeepingSetting(key) && getSetting(db, key) !== value) jobs.replies?.clear(key !== SUGGESTED_REPLIES_KEY)
     setSetting(db, key, value)
     broadcast({ kind: 'settings', key })

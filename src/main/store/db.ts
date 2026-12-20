@@ -327,7 +327,12 @@ export function migrate(db: DatabaseSync): void {
     { column: 'kind_at', decl: 'INTEGER' },
   ])
   // session_notices shipped before it kept which were Needs you's: those it kept then show as news, and age out.
-  addMissingColumns(db, 'session_notices', [{ column: 'needs_you', decl: 'INTEGER NOT NULL DEFAULT 0' }])
+  addMissingColumns(db, 'session_notices', [
+    { column: 'needs_you', decl: 'INTEGER NOT NULL DEFAULT 0' },
+    // ...and before it kept Orbit's notices of a setting starting to send session content.
+    { column: 'sending', decl: 'TEXT' },
+    { column: 'shown', decl: 'INTEGER NOT NULL DEFAULT 1' },
+  ])
   // Before a session's Needs you notice replaced its older ones (Notifications.addSessionNotice), each was kept: keep the newest.
   db.exec('DELETE FROM session_notices WHERE needs_you = 1 AND id NOT IN (SELECT MAX(id) FROM session_notices WHERE needs_you = 1 GROUP BY link)')
   // task_groups shipped before extra folders.

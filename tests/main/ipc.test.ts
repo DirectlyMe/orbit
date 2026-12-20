@@ -536,6 +536,65 @@ describe('usage channel', () => {
   })
 })
 
+describe('settings channel', () => {
+  const register = () => {
+    const sup = new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
+    registerIpc(db, sup, NO_JOBS, { agents: AGENTS, ready: Promise.resolve() })
+  }
+  const set = async (key: unknown, value: unknown) => handlers.get('orbit:settings:set')!(orbitEvent(), key, value)
+  const get = async (key: unknown) => handlers.get('orbit:settings:get')!(orbitEvent(), key)
+  const stored = () => db.prepare('SELECT key, value FROM settings ORDER BY key').all()
+
+  it('refuses a key Orbit does not know, to read or write, before touching the store', async () => {
+    register()
+    const before = stored()
+    for (const key of ['not.a.setting', 'dot.enabled.extra', '', 'delegation.run.', 42, null]) {
+      await expect(set(key, 'on')).rejects.toThrow('Unknown setting')
+      await expect(get(key)).rejects.toThrow('Unknown setting')
+    }
+    expect(stored()).toEqual(before)
+  })
+
+  it("refuses a key only main writes, and a value that is not in its key's shape", async () => {
+    register()
+    await expect(set('orbit.folderGrants', '["/"]')).rejects.toThrow("Orbit's window cannot change setting orbit.folderGrants")
+    await expect(set('notifications.lastReadVersion', '9.9.9')).rejects.toThrow("Orbit's window cannot change setting")
+    await expect(set('claude.remoteControl', 'yes')).rejects.toThrow('Invalid value for setting claude.remoteControl')
+    await expect(set('claude.remoteControl', true)).rejects.toThrow('Invalid value for setting claude.remoteControl')
+    await expect(set('appearance', '{not json')).rejects.toThrow('Invalid value for setting appearance')
+    await expect(set('ui.railWidth', 'wide')).rejects.toThrow('Invalid value for setting ui.railWidth')
+    expect(await get('orbit.folderGrants')).toBeNull()
+    expect(await get('claude.remoteControl')).toBeNull()
+  })
+
+  it('writes and reads back the keys the window uses, a family key among them', async () => {
+    register()
+    const writes: [string, string][] = [
+      ['ui.layout', 'left'],
+      ['ui.railWidth', '240'],
+      ['appearance', '{"color":"slate"}'],
+      ['codex.chrome', 'off'],
+      ['onboarding.done', '1'],
+      ['delegation.run.r1', 'economy'],
+    ]
+    for (const [key, value] of writes) await set(key, value)
+    for (const [key, value] of writes) expect(await get(key)).toBe(value)
+  })
+
+  it("turning remote control on through the window keeps one notice in the bell and tells the app's listener once", async () => {
+    register()
+    const { Notifications } = await import('../../src/main/notifications')
+    const { onSendingNotice } = await import('../../src/main/store/settings')
+    const heard = vi.fn()
+    onSendingNotice(db, heard)
+    await set('codex.remoteControl', 'on')
+    await set('codex.remoteControl', 'on')
+    const listed = new Notifications(db, '0.1.0', () => ({ releases: null, error: null })).list()
+    expect(listed).toEqual([expect.objectContaining({ kind: 'sending', title: 'Codex remote control is on', section: 'providers', read: false })])
+    expect(heard).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('models channel', () => {
   it('answers the last discovered models at once, and offers no refresh (Check again reads them)', async () => {
     const snap = { codex: [{ id: 'gpt-6-luna', provider: 'codex' as const, label: 'GPT-6 Luna', current: true }] }
@@ -2568,11 +2627,14 @@ describe('the approval hook channels', () => {
     expect(await handlers.get('orbit:approvalHook:status')!(orbitEvent(), 'claude')).toEqual({ state: 'absent', path: paths.settingsPath })
   })
 
-  it('writing the setting through the generic channel touches no hook', async () => {
+  it('the generic settings channel refuses the setting and touches no hook', async () => {
     const paths = tempPaths()
     register(paths)
-    await handlers.get('orbit:settings:set')!(orbitEvent(), 'claude.approval_hook', 'on')
+    await expect(handlers.get('orbit:settings:set')!(orbitEvent(), 'claude.approval_hook', 'on')).rejects.toThrow(
+      "Orbit's window cannot change setting claude.approval_hook",
+    )
     expect(existsSync(paths.settingsPath)).toBe(false)
+    expect(await handlers.get('orbit:settings:get')!(orbitEvent(), 'claude.approval_hook')).toBeNull()
   })
 
   it('rejects a choice that is not a boolean, or a provider it does not know', async () => {

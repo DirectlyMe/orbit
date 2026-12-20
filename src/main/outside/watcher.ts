@@ -27,6 +27,7 @@ import { scanSessionUsage } from '../cost/scan'
 import { scanSessionTickets } from '../tickets/scan'
 import type { AppState, AppTitles, OutsideSession, SessionSource } from './sources/types'
 import { inTempFolder, tempRoots } from './folders'
+import type { SettingKey } from '../../shared/settingKeys'
 
 /** The first scan (no cursor yet) lists sessions active this recently. */
 export const FIRST_SCAN_WINDOW_MS = 30 * 24 * 3_600_000
@@ -38,10 +39,10 @@ export const WATCH_DEBOUNCE_MS = 250
  * Per provider and listing version: the newest activity (epoch ms) any scan has listed, never past a listing's start;
  * the next scan lists from there. A new version (see SessionSource.listingVersion) starts without a cursor.
  */
-export const cursorKey = (provider: Provider, listingVersion = 1): string =>
+export const cursorKey = (provider: Provider, listingVersion = 1): SettingKey =>
   listingVersion === 1 ? `outside.cursor.${provider}` : `outside.cursor.${provider}.v${listingVersion}`
 /** Per provider: the byte offset its app's log of session names (SessionSource.appTitles) is read from next. */
-export const appTitlesKey = (provider: Provider): string => `${provider}.index.offset`
+export const appTitlesKey = (provider: Provider): SettingKey => `${provider}.index.offset`
 /** At most this many relisted Codex rollout revisions are kept across scans. */
 const CODEX_REVISIONS_MAX = OBSERVE_PER_SCAN * 2
 type CodexRevision = { path: string; revision: string; marker?: Awaited<ReturnType<typeof rolloutTurnMarker>> }

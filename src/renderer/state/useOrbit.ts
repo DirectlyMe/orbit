@@ -13,7 +13,7 @@ import { errorMessage } from '../../shared/errors'
 import { opensStarted } from '../composer/send'
 import type { NewSession, SessionRef } from '../../shared/thread'
 import { sessionFromKey } from '../../shared/thread'
-import { RELEASE_NOTES_PLACE } from '../../shared/navigate'
+import { settingsSectionOf } from '../../shared/navigate'
 import { initialHistory, visit, destination, moveVisits } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
 import type { Layout, NavLabels, ThreadWidth, View, ViewIntent, VoiceStart } from '../views'
@@ -21,6 +21,7 @@ import { visibleReads } from './visibleReads'
 import { shareRows } from './shareRows'
 import { useSettingsChoice } from './useSettingsChoice'
 import { clampRailWidth, RAIL_DEFAULT } from '../tabs/railSize'
+import type { SettingKey } from '../../shared/settingKeys'
 
 export const LAYOUT_KEY = 'ui.layout'
 /** The stored layout; anything but 'left' is the top strip. */
@@ -31,7 +32,7 @@ export const RAIL_WIDTH_KEY = 'ui.railWidth'
 /** The one labels choice both navs shared before each had its own: it stands for either until that one is picked. */
 const SHARED_LABELS_KEY = 'ui.navLabels'
 /** A stored labels choice; anything but 'icons' is text. */
-const labelsReader = (key: string) => async (settings: OrbitBridge['settings']): Promise<NavLabels> =>
+const labelsReader = (key: SettingKey) => async (settings: OrbitBridge['settings']): Promise<NavLabels> =>
   ((await settings.get(key)) ?? (await settings.get(SHARED_LABELS_KEY))) === 'icons' ? 'icons' : 'text'
 const readTopLabels = labelsReader(TOP_LABELS_KEY)
 const readRailLabels = labelsReader(RAIL_LABELS_KEY)
@@ -118,8 +119,8 @@ const grew = (shown: KeptWorktree, now: KeptWorktree): boolean =>
 export interface OrbitHooks {
   /** A session was asked for: it shows over anything covering the view, Settings included. */
   onSession?(): void
-  /** Settings > Release notes were asked for. */
-  onReleaseNotes?(): void
+  /** A Settings page was asked for (Release notes, from the menu bar; the page a sending notice names), by its section. */
+  onSettings?(section: string): void
 }
 
 /**
@@ -537,8 +538,9 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
       void act(async () => {
         const key = await bridge.pendingNavigate()
         if (key === null) return
-        if (key === RELEASE_NOTES_PLACE) {
-          hooksLatest.current.onReleaseNotes?.()
+        const section = settingsSectionOf(key)
+        if (section !== null) {
+          hooksLatest.current.onSettings?.(section)
           return
         }
         const ref = sessionFromKey(key)

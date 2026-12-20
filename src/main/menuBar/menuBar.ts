@@ -38,8 +38,8 @@ export interface MenuBarActions {
   session(key: string): void
   /** Shows the session an orbit:// link names (a notification's). */
   link(href: string): void
-  /** Shows Settings > Release notes. */
-  releaseNotes(): void
+  /** Shows Settings at a page: Release notes (`releases`), or the page that turns a sending setting off. */
+  settings(section: string): void
   /** Restarts Orbit into the downloaded update. */
   installUpdate(): void
   /** Brings Orbit's window forward, opening one when none is. */
@@ -176,7 +176,8 @@ export function menuBarTemplate(state: MenuBarState | null, actions: MenuBarActi
 function noticeItem(n: OrbitNotification, actions: MenuBarActions): MenuItemConstructorOptions {
   const label = oneLine(n.title, LABEL_MAX)
   if (n.kind === 'update') return { label, sublabel: 'Restart to update', click: () => actions.installUpdate() }
-  if (n.kind === 'release') return { label, click: () => actions.releaseNotes() }
+  if (n.kind === 'release') return { label, click: () => actions.settings('releases') }
+  if (n.kind === 'sending') return { label, sublabel: oneLine(n.body, LABEL_MAX), click: () => actions.settings(n.section) }
   // What it said and the session it is about, so two alike (Needs you, Approval) tell their sessions apart.
   return { label, sublabel: oneLine([n.body, n.session].filter(Boolean).join(' · '), LABEL_MAX), click: () => actions.link(n.link) }
 }

@@ -177,7 +177,7 @@ describe('NavTabs', () => {
   it.each([
     ['Layout', 'ui.layout', 'Tab layout', 'Left', 'Top', 'top'],
     ['Top nav', 'ui.topLabels', 'Top nav labels', 'Icons', 'Text', null],
-  ])('a %s pick that cannot be saved goes back to what was stored and says why', async (_, key, group, pick, kept, stored) => {
+  ] as const)('a %s pick that cannot be saved goes back to what was stored and says why', async (_, key, group, pick, kept, stored) => {
     const bridge = createFixtureBridge({ settings: { 'ui.selected': 'agents', 'ui.layout': 'top' } })
     const set = bridge.settings.set.bind(bridge.settings)
     vi.spyOn(bridge.settings, 'set').mockImplementation((k, value) => (k === key ? Promise.reject(new Error('disk full')) : set(k, value)))

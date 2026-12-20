@@ -6,6 +6,7 @@ import { keep, useOrbit } from '../../src/renderer/state/useOrbit'
 import type { ChangeEvent } from '../../src/shared/types'
 import { deferred } from '../deferred'
 import { launching, outsideRow } from './helpers'
+import type { SettingKey } from '../../src/shared/settingKeys'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -247,7 +248,7 @@ describe('useOrbit stored selection', () => {
     const bridge = createFixtureBridge({ settings: { 'ui.selected': 'agents' } })
     let answer!: (v: string | null) => void
     const stored = bridge.settings.get
-    bridge.settings.get = vi.fn((key: string) => (key === 'ui.selected' ? new Promise<string | null>((r) => (answer = r)) : stored(key)))
+    bridge.settings.get = vi.fn((key: SettingKey) => (key === 'ui.selected' ? new Promise<string | null>((r) => (answer = r)) : stored(key)))
     const { result } = renderHook(() => useOrbit(bridge))
     await act(async () => new Promise<void>((r) => setTimeout(r, 20)))
     expect(result.current.ready).toBe(false)
@@ -259,7 +260,7 @@ describe('useOrbit stored selection', () => {
   it('a stored selection that cannot be read still opens the shell on the board, with its error', async () => {
     const bridge = createFixtureBridge({ settings: { 'ui.selected': 'agents' } })
     const stored = bridge.settings.get
-    bridge.settings.get = vi.fn((key: string) => (key === 'ui.selected' ? Promise.reject(new Error('The database is locked')) : stored(key)))
+    bridge.settings.get = vi.fn((key: SettingKey) => (key === 'ui.selected' ? Promise.reject(new Error('The database is locked')) : stored(key)))
     const { result } = renderHook(() => useOrbit(bridge))
     await waitFor(() => expect(result.current.ready).toBe(true))
     expect(result.current.error).toBe('The database is locked')
