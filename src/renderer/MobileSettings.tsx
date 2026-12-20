@@ -42,7 +42,7 @@ export function MobileSettings({ bridge }: { bridge: Pick<OrbitBridge, 'mobile' 
           <Text variant="body-sm" tone="secondary">{detail}</Text>
         </div>
         {state === 'off' && <Button hierarchy="primary" startIcon={<QrCode />} disabled={busy} onClick={act('pair')}>Pair iPhone</Button>}
-        {state === 'offline' && <Button hierarchy="primary" startIcon={<RefreshCw />} disabled={busy} onClick={act('reconnect')}>Reconnect</Button>}
+        {(state === 'offline' || status.retrying) && <Button hierarchy="primary" startIcon={<RefreshCw />} disabled={busy} onClick={act('reconnect')}>Reconnect</Button>}
         {(state === 'pairing' || state === 'restoring') && (
           <Button disabled={busy} onClick={act('cancel')}>{state === 'pairing' ? 'Cancel pairing' : 'Cancel connection'}</Button>
         )}

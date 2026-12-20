@@ -58,7 +58,7 @@ A saved test pairing offers **Scan QR code** on launch. Scan a live code from Or
 
 Existing single-session pairings stay limited to that Claude session. To switch access, choose **Revoke access** in **Settings → Mobile**, **Forget Mac** on the phone, then pair again. You can still select just one eligible Claude session instead of Home.
 
-The Mac saves the device grant encrypted with Electron safeStorage. The phone holds its credential in the device Keychain. Orbit starts the helper again when it reopens. If disconnected, choose Reconnect on the phone. In **Settings → Mobile** use **Revoke access** to stop both reads and writes, including after restart. **Forget Mac** deletes only the local phone credential.
+The Mac saves the device grant encrypted with Electron safeStorage. The phone holds its credential in the device Keychain. Orbit starts the helper again when it reopens, and when the helper stops on its own, waiting longer between tries (up to five minutes) until it connects or you cancel or revoke. If disconnected, choose Reconnect on the phone. In **Settings → Mobile** use **Revoke access** to stop both reads and writes, including after restart. **Forget Mac** deletes only the local phone credential.
 
 Keep Orbit open and the Mac awake. [Tailcat](https://github.com/tailscale/tailcat) picks a public relay for discovery and fallback over the internet, including cellular. These relays are rate limited and best effort. Session traffic is end-to-end encrypted. Expect the relay to see endpoint addresses and timing. No public port or account is needed. There is no push delivery. The synthetic test relay described below is never used for real sessions.
 

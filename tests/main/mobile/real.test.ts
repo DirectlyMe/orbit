@@ -536,7 +536,10 @@ it.each(['revoke', 'stop', 'disconnect'] as const)('stops the status listener on
   await new Promise(resolve => setImmediate(resolve))
   expect(h.foreground.sent).toEqual([])
   expect(status.sent).toEqual([])
-  expect(h.host.state).toBe(mode === 'revoke' ? 'off' : 'offline')
+  // A helper that drops its transport is the unexpected stop a saved pairing reconnects from by itself.
+  expect(h.host.state).toBe({ revoke: 'off', stop: 'offline', disconnect: 'connecting' }[mode])
+  expect(h.host.retrying).toBe(mode === 'disconnect')
+  expect(h.problem).not.toHaveBeenCalled()
 })
 
 async function pairing() {
