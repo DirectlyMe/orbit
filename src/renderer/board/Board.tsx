@@ -203,21 +203,7 @@ export function Board({
   }, [fold?.error]) // eslint-disable-line react-hooks/exhaustive-deps
   useFocusFlash(pageRef, cardSelector, focusShown ? focus : null, onFocused)
   return (
-    <div
-      ref={pageRef}
-      className={styles.page}
-      data-home-board=""
-      // Chromium can switch a clicked button to :focus-visible on Shift alone. Keep focus for Tab and Space.
-      onClickCapture={(event) => {
-        const button = event.target instanceof Element && event.target.closest('button')
-        if (button && button === document.activeElement) button.toggleAttribute('data-pointer-focus', event.detail > 0)
-      }}
-      onKeyDownCapture={(event) => {
-        if (event.key === 'Shift' || event.metaKey || event.ctrlKey || event.altKey) return
-        if (event.target instanceof HTMLButtonElement) event.target.removeAttribute('data-pointer-focus')
-      }}
-      onBlurCapture={(event) => event.target.removeAttribute('data-pointer-focus')}
-    >
+    <div ref={pageRef} className={styles.page} data-home-board="">
       {fold?.error && <SettingsError error={fold.error} />}
       {error && (
         <Text variant="body-sm" tone="system-destructive" role="alert">

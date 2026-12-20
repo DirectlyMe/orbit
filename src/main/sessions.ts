@@ -12,13 +12,14 @@ import { warnOnce } from './skills/common'
 import { folderList, FOLDERS_NOT_LOCAL } from '../shared/extraFolders'
 import { TERMINAL_HOLDS } from '../shared/terminal'
 import { guardedPath } from '../shared/folderAccess'
+import { runLink } from '../shared/orbitLinks'
 import { sessionContextOf } from '../shared/orbitContext'
 import { assertEffort, DEFAULT_MODEL, findModel, modelRoute } from '../shared/models'
 import { continueBlock, isObserved, OUTSIDE_QUIET_MS, OUTSIDE_PLACE, outsideLine, startedIn as defaultStartedIn } from '../shared/outside'
 import { runDisplayTitle, runHeader, runTurnLive, STOPPING, WAITING_FOR_YOU, WORKING } from '../shared/runs'
 import { joinParagraphs } from '../shared/text'
 import { withShellContext, type ShellRun } from '../shared/shell'
-import { isActive, isTerminal, liveBackgroundJobs, openKinds, turnLive } from '../shared/status'
+import { isActive, isTerminal, liveBackgroundJobs, openKinds, runWaitingReason, turnLive } from '../shared/status'
 import { isScratchName, SCRATCH, sessionKey } from '../shared/thread'
 import type { CommandTarget } from '../shared/commands'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
@@ -1155,7 +1156,8 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
   const pending = listOpenPendingForRun(db, run.id)
   // The header counts hook approvals and live managed reviews as the board does.
   const held = approvals.length + Number(hasManagedReview(db, run.id))
-  const status = runHeader(run, openKinds(pending.map((p) => p.kind), held), now)
+  const kinds = openKinds(pending.map((p) => p.kind), held)
+  const status = runHeader(run, kinds, now)
   // While its turn runs, the step its card shows (runStep), read for this run alone rather than with the whole board;
   // Orbit's events are read only while it drives that turn and the run's record does not already say. It shows exactly
   // while the header says Working: never while something waits on Chad, nor for an observed turn that stopped where it ran.
@@ -1177,6 +1179,7 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
     ...folderFields(folder, home, access, at, run.extraFolders),
     ...(await workFolderField(folder, at, home, access)),
     status,
+    statusKind: status === WORKING ? 'working' : status === WAITING_FOR_YOU && runWaitingReason(run, kinds) ? 'needs_you' : null,
     working,
     answerComplete,
     ...(step ? { step } : {}),
@@ -1189,6 +1192,7 @@ async function runThread(deps: SessionsDeps, run: Run, now: number, shells: Shel
     run,
     pending,
     approvals,
+    sessionLink: runLink(run),
     opensIn: ways.url ? run.provider : null,
     ...threadReply(deps, working ? null : filed, ways.resume, runReply(run, now, filed, deps.supervisor.terminalHolds?.bind(deps.supervisor)), key, thread),
     // Replies held for the session it was filed from go first (sent from there, in order), then what waits in Orbit's run.
@@ -1258,6 +1262,7 @@ export async function sessionThread(deps: SessionsDeps, ref: SessionRef, { opene
     ...folderFields(s.folder, deps.home, access, at),
     ...(await workFolderField(s.folder, at, deps.home, access)),
     status,
+    statusKind: status === WORKING ? 'working' : status === WAITING_FOR_YOU ? 'needs_you' : null,
     working: false,
     answerComplete,
     ...(contextualReply ? { contextualReply } : {}),
@@ -1270,6 +1275,7 @@ export async function sessionThread(deps: SessionsDeps, ref: SessionRef, { opene
     run: null,
     pending: [],
     approvals,
+    sessionLink: runLink(s),
     opensIn: ways.url ? s.provider : null,
     ...threadReply(deps, s, ways.resume, outsideReply(s, now), sessionKey(ref), thread),
     held: deps.held?.list(s.id) ?? [],

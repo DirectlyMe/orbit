@@ -2,7 +2,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { StrictMode } from 'react'
 import { ImageViewer } from '../../src/renderer/thread/LocalImages'
 import { OpenExternal } from '../../src/renderer/openExternal'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { trackPointerFocus } from '../../src/renderer/pointerFocus'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import type { Drafts } from '../../src/renderer/composer/drafts'
 import { CommandList } from '../../src/renderer/composer/useSlashMenu'
@@ -65,6 +66,8 @@ function thread(over: Partial<SessionThread> = {}): SessionThread {
     reply: { mode: 'continue', message: null },
     held: [],
     shells: [],
+    statusKind: null,
+    sessionLink: null,
     shellsKey: 'run:r1',
     queued: [],
     tasks: null,
@@ -140,6 +143,68 @@ const show = (t: SessionThread, ref: SessionRef = t.ref) => {
   const view = render(<ThreadView bridge={f.bridge} sessionRef={ref} onShow={onShow} />)
   return { ...f, onShow, view }
 }
+
+it('opens the current agent request from the fixed bar without approving or re-reading it', async () => {
+  const f = fakeBridge(thread())
+  const answer = vi.fn()
+  const draft = { id: 'a', revision: 1, definition: { schemaVersion: 2, name: 'Release check', instructions: 'Check releases.' } }
+  const request = { id: 'proposal', action: 'configure', enable: true, draft,
+    config: { provider: 'codex', folder: '/fixture', model: 'test', time: '09:30', cadence: 'weekdays' }, timeZone: 'America/New_York' }
+  const conversation = vi.fn(async () => ({ drafts: [draft], request }))
+  Object.assign(f.bridge, { portable: { managed: { answer, conversation } } })
+  render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
+  const shortcut = await screen.findByRole('button', { name: 'Review agent request' })
+  expect(screen.getByText('Needs you')).toBeVisible()
+  expect(screen.getByText(/Approve and enable ·/)).toHaveTextContent('Approve and enable · Release check')
+  expect(screen.getByText(/Weekdays at/)).toHaveTextContent('Eastern Time')
+  expect(screen.queryByRole('button', { name: 'Set up schedule' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Review request' })).toBeVisible()
+  expect(screen.getByRole('region', { name: 'Session transcript' })).not.toContainElement(shortcut)
+  fireEvent.click(shortcut)
+  const dialog = within(await screen.findByRole('dialog', { name: 'Approve and enable' }))
+  expect(dialog.getByText('Check releases.')).toBeVisible()
+  expect(conversation).toHaveBeenCalledTimes(1)
+  expect(answer).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve and enable' }))
+  expect(answer).toHaveBeenCalledExactlyOnceWith('r1', 'proposal', true)
+})
+
+it.each([true, false])('returns keyboard focus to the fixed bar when the agent request disappears (dialog open: %s)', async (open) => {
+  const f = fakeBridge(thread({ sessionLink: 'orbit://session/claude/native-1' }))
+  const draft = { id: 'a', revision: 1, definition: { schemaVersion: 2, name: 'Release check', instructions: 'Check releases.' } }
+  const request = { id: 'proposal', action: 'archive', draft, config: null, timeZone: 'UTC' }
+  const conversation = vi.fn().mockResolvedValueOnce({ drafts: [], request }).mockResolvedValue({ drafts: [], request: null })
+  Object.assign(f.bridge, { portable: { managed: { conversation } } })
+  render(<ThreadView bridge={f.bridge} sessionRef={RUN_REF} onShow={vi.fn()} />)
+  const shortcut = await screen.findByRole('button', { name: 'Review agent request' })
+  shortcut.focus()
+  if (open) {
+    fireEvent.click(shortcut)
+    await screen.findByRole('dialog')
+  }
+  await act(async () => { f.emit({ kind: 'managed-request', runId: 'r1' }) })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(shortcut).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Copy session ID' })).toHaveFocus())
+})
+
+it('keeps pointer focus on the transcript quiet through Shift and restores keyboard focus styling', async () => {
+  onTestFinished(trackPointerFocus())
+  show(thread())
+  const title = await screen.findByRole('heading', { name: 'Tidy the release script' })
+  const region = screen.getByRole('region', { name: 'Session transcript' })
+  region.focus()
+  fireEvent.click(title, { detail: 1 })
+  fireEvent.keyDown(region, { key: 'Shift', shiftKey: true })
+  expect(region).toHaveAttribute('data-pointer-focus')
+  expect(region).toHaveFocus()
+  fireEvent.keyDown(region, { key: 'Tab', shiftKey: true })
+  expect(region).not.toHaveAttribute('data-pointer-focus')
+  const box = screen.getByRole('combobox', { name: 'Message' })
+  box.focus()
+  fireEvent.click(box, { detail: 1 })
+  expect(box).not.toHaveAttribute('data-pointer-focus')
+})
 
 it('reviews the right side session from its parent and keeps unrelated drafts out of the composer', async () => {
   const f = fakeBridge(thread())
@@ -639,7 +704,8 @@ describe('ThreadView', () => {
     // worktree badge.
     const meta = chip.parentElement!
     expect(meta.tagName).toBe('P')
-    expect(meta.textContent).toMatch(/ · harbor · fix-login · committedBranch fix-login, committed Connect in Terminal$/)
+    expect(meta.textContent).toMatch(/ · harbor · fix-login · committedBranch fix-login, committed$/)
+    expect(meta).not.toContainElement(screen.getByRole('button', { name: 'Connect in Terminal' }))
     expect(header.querySelector('[data-worktree="fix-login"]')).not.toBeNull()
     expect(header.querySelector('h1')!.parentElement!.contains(chip)).toBe(false)
     fireEvent.mouseEnter(chip)
@@ -2270,6 +2336,29 @@ describe('ThreadView', () => {
     expect(within(held).getByText('! ls')).toBeInTheDocument()
     expect(within(held).getByText('Which is new?')).toBeInTheDocument()
     expect(within(held).queryByText(/bash-input/)).not.toBeInTheDocument()
+  })
+
+  it('copies the provider link for a run or an outside session, never the local row ID', async () => {
+    const { writeText } = mockClipboard()
+    const { view } = show(thread({ sessionLink: 'orbit://session/claude/native-1' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy session ID' }))
+    expect(await screen.findByText('Copied')).toBeVisible()
+    expect(writeText).toHaveBeenCalledWith('orbit://session/claude/native-1')
+    view.unmount()
+    show(thread({ ref: OUTSIDE_REF, run: null, provider: 'codex', sessionLink: 'orbit://session/codex/native-two', resumeCommand: null }))
+    writeText.mockRejectedValueOnce(new Error('Unavailable'))
+    const button = await screen.findByRole('button', { name: 'Copy session ID' })
+    fireEvent.click(button)
+    expect(await screen.findByText('Could not copy')).toBeVisible()
+    fireEvent.click(button)
+    expect(await screen.findByText('Copied')).toBeVisible()
+    expect(writeText).toHaveBeenLastCalledWith('orbit://session/codex/native-two')
+  })
+
+  it('omits Copy session ID until a provider session exists', async () => {
+    show(thread({ run: run({ id: 'r1', provider: 'claude', nativeRef: null }) }))
+    await screen.findByRole('heading', { name: 'Tidy the release script' })
+    expect(screen.queryByRole('button', { name: 'Copy session ID' })).toBeNull()
   })
 
   it('the out-arrow opens the session in its app; the resume command copies', async () => {

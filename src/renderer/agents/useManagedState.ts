@@ -28,7 +28,7 @@ export function useManagedState(api: ManagedBridge, draft: Revision, onChange: O
           (hasSession && ((event.kind === 'outside' && !event.pairedWithSessions) || (event.kind === 'sessions' && event.runIds?.length !== 0)))) reads.request(reread)
     })
     readCurrent.current = refresh
-    void reread()
+    reads.request(reread)
     return () => {
       reads.dispose()
       dispose()

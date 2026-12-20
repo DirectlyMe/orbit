@@ -36,6 +36,8 @@ function thread(items: NonNullable<SessionThread['thread']>['items'], working = 
     reply: { mode: 'continue', message: null },
     held: [],
     shells: [],
+    statusKind: null,
+    sessionLink: null,
     shellsKey: 'run:r1',
     queued: [],
     tasks: null,

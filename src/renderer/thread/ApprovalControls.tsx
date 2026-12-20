@@ -1,15 +1,16 @@
 import { Button, Stack, Text } from '@orbit/design-system'
 import { Check, Clock3, Infinity as Forever, ShieldQuestion } from 'lucide-react'
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import styles from './PendingCard.module.css'
 
-export function ApprovalHeading({ title }: { title: string }) {
+export function ApprovalHeading({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
     <Stack direction="row" gap="padding-md" align="center">
       <span className={styles.shield}><ShieldQuestion size={19} aria-hidden /></span>
       <Stack gap="gap-xs">
         <Text variant="body-emphasis-sm" tone="inherit" className={styles.waiting}>Needs you</Text>
         <Text variant="body-emphasis-md" className={styles.verbatim}>{title}</Text>
+        {children}
       </Stack>
     </Stack>
   )

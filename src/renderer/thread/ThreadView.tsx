@@ -19,8 +19,8 @@ import type { ChildDefaults, SessionRef, SessionThread, ThreadItem } from '../..
 import { applyThreadChanges, threadChanges } from '../../shared/threadChanges'
 import { isCliProvider } from '../../shared/types'
 import type { ChangeEvent, OrbitBridge, Provider } from '../../shared/types'
-import { HostBadge, WorktreeBadge } from '../board/brands'
-import { ACCENT_ICON, DoneCheck, PinButton } from '../board/status'
+import { HOST_COLOR, HostBadge, WorktreeBadge } from '../board/brands'
+import { DoneCheck, PinButton, StatusLabel } from '../board/status'
 import { folderSummary } from '../board/folders'
 import { GitChip } from '../board/GitChip'
 import { TicketChip } from '../board/TicketChip'
@@ -36,7 +36,7 @@ import type { SessionComposerProps } from '../composer/SessionComposer'
 import { opensStarted, PROVIDER_LABEL } from '../composer/send'
 import { DeliveryActions } from './DeliveryActions'
 import { PendingCard } from './PendingCard'
-import { ResumeCommand } from './ResumeCommand'
+import { SessionCopyActions } from './SessionCopyActions'
 import { useAttended } from '../state/attended'
 import { useAction } from '../state/useAction'
 import { useInlineEdit } from '../state/useInlineEdit'
@@ -686,6 +686,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
   // Another session's thread does not show this one's failed command.
   useEffect(() => setRunError(null), [key])
 
+  const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null)
   const managed = bridge.portable?.managed
   const showPrompt = !!composerProps && (!shared || !terminalReady || child || draft?.text || !!draft?.files.length)
   const view = (
@@ -694,6 +695,8 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
       <div className={styles.bar}>
         <div className={styles.measure}>
           <div className={styles.topRow}>
+            <div ref={setReviewSlot} className={styles.reviewSlot} />
+            {data && <SessionCopyActions key={key} data={data} />}
             {parent && (
               <HoverTooltip content="New child session" focusable={false}>
                 <Button
@@ -702,7 +705,6 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                   iconOnly
                   startIcon={<Plus />}
                   aria-label="New child session"
-                  className={ACCENT_ICON}
                   disabled={newSession.busy || child !== null}
                   onClick={() => openChild(parent)}
                 />
@@ -716,8 +718,9 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                 iconOnly
                 startIcon={<SquareTerminal />}
                 aria-label="Terminal"
+                data-view-toggle=""
                 aria-pressed={terminalOpen}
-                className={terminalReady ? ACCENT_ICON : `${ACCENT_ICON} ${styles.hiddenInPlace}`}
+                className={terminalReady ? undefined : styles.hiddenInPlace}
                 tabIndex={terminalReady ? undefined : -1}
                 aria-hidden={terminalReady ? undefined : true}
                 onClick={() => setTerminalOpen(!terminalOpen)}
@@ -730,8 +733,8 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                 iconOnly
                 startIcon={<MoveHorizontal />}
                 aria-label="Wide"
+                data-view-toggle=""
                 aria-pressed={wide}
-                className={ACCENT_ICON}
                 onClick={() => setWide(!wide)}
               />
             </HoverTooltip>
@@ -742,14 +745,13 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                   pinned={card.pinned}
                   disabled={cardAction.busy}
                   onToggle={() => void cardAction.run(() => card.onPin(!card.pinned))}
-                  accent
                 />
                 {setCardDone && (
                   <DoneCheck
                     done={card.done}
                     disabled={cardAction.busy}
                     onToggle={() => void cardAction.run(() => setCardDone(!card.done))}
-                    accent
+                    tooltip={card.done ? 'Reopen' : 'Mark done'}
                   />
                 )}
               </>
@@ -984,7 +986,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
               </section>
             )}
             {!child && data?.run?.origin === 'orbit' && managed && (
-              <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={managed}
+              <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={managed} reviewSlot={reviewSlot}
                 onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
             )}
             {!child && data?.run?.origin === 'orbit' && (
@@ -1034,7 +1036,7 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
       setOrbitOnly(reach.orbitOnly ? reach.why : null)
     }),
   )
-  const command = data.resumeCommand
+  const host = modelRoute(data.run?.model, data.provider) ?? data.provider
   const sync = syncLine(data, orbitOnly)
   const folders = data.folder ? folderSummary(data.folder, data.extraFolders) : null
   return (
@@ -1042,7 +1044,7 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
       <div className={styles.titleRow}>
         <span className={styles.host}>
           {data.worktree && <WorktreeBadge worktree={data.worktree} size={16} />}
-          <HostBadge provider={modelRoute(data.run?.model, data.provider) ?? data.provider} size={16} />
+          <span className={styles.provider} style={{ color: HOST_COLOR[host] }}><HostBadge provider={host} size={18} /></span>
         </span>
         <TicketChip tickets={data.tickets} />
         {edit.editing ? (
@@ -1054,7 +1056,7 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
             {...edit.inputProps}
           />
         ) : (
-          <Text variant="heading-h3" as="h1" className={styles.title}>
+          <Text variant="body-title-lg" tone="inherit" as="h1" className={styles.title}>
             {data.renamable ? (
               <button type="button" className={styles.rename} disabled={busy} onClick={edit.begin}>
                 {data.title}
@@ -1068,7 +1070,7 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
           <HoverTooltip content={`Open in ${PROVIDER_LABEL[data.opensIn]}`} focusable={false}>
             <Button
               hierarchy="ghost"
-              size="sm"
+              size="xs"
               iconOnly
               startIcon={<ArrowUpRight />}
               aria-label={`Open in ${PROVIDER_LABEL[data.opensIn]}`}
@@ -1083,9 +1085,9 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
         </Text>
       )}
       <Text variant="body-sm" tone="tertiary" as="p" className={styles.meta}>
-        <Text variant="body-sm" tone={data.status.tone} as="span">
-          {data.status.text}
-        </Text>
+        {data.statusKind ? <StatusLabel status={data.statusKind} label={data.status.text} /> : (
+          <Text variant="body-sm" tone={data.status.tone} as="span">{data.status.text}</Text>
+        )}
         {folders && data.folder && (
           <span title={folders.title}>
             {' · '}
@@ -1098,7 +1100,6 @@ function Header({ bridge, data }: { bridge: OrbitBridge; data: SessionThread }) 
             <GitChip git={data.git} density="header" />
           </>
         )}
-        {command && <ResumeCommand command={command} relay={data.claudeTerminal === 'relay'} />}
       </Text>
       {error && (
         <Text variant="body-sm" tone="system-destructive" role="alert">

@@ -1,18 +1,20 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, Text } from '@orbit/design-system'
-import { CalendarClock, Play, Settings2, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CalendarClock, Play, Settings2, TriangleAlert, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { errorMessage } from '../../shared/errors'
 import { hasManagedSchedule, type ManagedAction, type ManagedBridge, type ManagedConversation, type ManagedDraft, type ManagedRequest } from '../../shared/managedRuns'
 import { ARCHIVE_AGENT_EFFECT, MANAGED_AGENTS_LABEL } from '../../shared/portableAgents'
 import type { OrbitBridge } from '../../shared/types'
 import { useManagedState } from '../agents/useManagedState'
+import { ApprovalHeading } from '../thread/ApprovalControls'
 import { DialogPortal } from '../DialogPortal'
 import dialog from '../dialog.module.css'
 import { useAction } from '../state/useAction'
 import { ManagedScheduleEditor } from './ManagedScheduleEditor'
 import { managedDate } from '../agents/ManagedScheduleFields'
-import { ManagedInstructions, ManagedScheduleReview, scheduleLabel } from './ManagedScheduleReview'
+import { ManagedInstructions, ManagedScheduleReview, scheduleLabel, scheduleZone } from './ManagedScheduleReview'
 import styles from './ManagedScheduleCard.module.css'
 
 const REQUESTS: Record<ManagedAction, { action: string; effect: string }> = {
@@ -70,8 +72,9 @@ type ScheduleBridge = {
   openRun(id: string): void
 }
 
-export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: ScheduleBridge & {
+export function ManagedScheduleCard({ runId, api, onChange, openRun, side, reviewSlot }: ScheduleBridge & {
   runId: string
+  reviewSlot?: HTMLElement | null
   side?: { title: string; reportError(message: string): void; restoreFocus(): void }
 }) {
   const requestOnly = !!side
@@ -79,15 +82,21 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: Sch
   const [readError, setReadError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string>()
   const [editorId, setEditorId] = useState<string>()
-  const [requestId, setRequestId] = useState<string>()
+  const [reviewingFrom, setReviewingFrom] = useState<{ id: string; bar: boolean }>()
   const answer = useAction()
   const row = useRef<HTMLElement>(null)
+  const reviewButton = useRef<HTMLButtonElement>(null)
+  const barButton = useRef<HTMLButtonElement>(null)
+  const beforeRefresh = useRef<{ control: Element; bar: boolean }>()
   useEffect(() => {
     let generation = 0
     const refresh = () => {
       const n = ++generation
       void api.conversation(runId, requestOnly).then((next) => {
         if (n !== generation) return
+        const control = document.activeElement
+        const bar = control === barButton.current
+        beforeRefresh.current = control && (bar || row.current?.contains(control)) ? { control, bar } : undefined
         setConversation(next)
         setEditorId((id) => next.drafts.some((draft) => draft.id === id) ? id : undefined)
         setReadError(null)
@@ -113,8 +122,21 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: Sch
     setEditorId(id)
   }
   const request = conversation?.request
-  const reviewing = !!request && request.id === requestId
+  const reviewing = !!request && request.id === reviewingFrom?.id
+  const timing = useMemo(() => request?.config &&
+    [scheduleLabel(request.config), scheduleZone(request.config, request.timeZone)].filter(Boolean).join(' · '), [request])
   const error = readError ?? answer.error
+  const restoreFocus = (bar: boolean) => {
+    if (side) return side.restoreFocus()
+    if (!bar && row.current) return (reviewButton.current ?? row.current).focus()
+    // The shortcut disappears with its request. Continue at the next available action.
+    reviewSlot?.parentElement?.querySelector<HTMLButtonElement>('button:not(:disabled, [aria-hidden="true"])')?.focus()
+  }
+  useLayoutEffect(() => {
+    const prior = beforeRefresh.current
+    beforeRefresh.current = undefined
+    if (prior && !prior.control.isConnected && document.activeElement === document.body) restoreFocus(prior.bar)
+  }, [conversation])
   if (!draft && !request && !error) return null
   const decide = (proposal: ManagedRequest, accept: boolean) => answer.run(async () => {
     try {
@@ -129,29 +151,31 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: Sch
       throw err
     }
   })
-  const reviewButton = request && (
-    <Button hierarchy="primary" aria-haspopup="dialog" onClick={() => setRequestId(request.id)}>Review request</Button>
-  )
   return (
-    <section className={styles.card} aria-label={MANAGED_AGENTS_LABEL} ref={row} tabIndex={-1}>
-      {draft ? (
-        <ScheduleSummary runId={runId} draft={draft} drafts={drafts} api={api} onChange={onChange}
-          openRun={openRun} editing={draft.id === editorId} editAgent={editAgent} request={request} reviewButton={reviewButton} />
-      ) : request && (
-        <div className={styles.summary}>
-          <CalendarClock className={styles.mark} size={19} aria-hidden />
-          <div className={styles.identity}>
-            <Text variant="body-emphasis-sm" as="div">{request.draft.definition.name}</Text>
-            <Text variant="body-sm" tone="secondary" as="div" className={styles.source}>
-              {reviewCopy(request).action} · {side ? `Side session · ${side.title}` : 'Review it, or reply yes or no'}
-            </Text>
-          </div>
-          <div className={styles.actions}>{reviewButton}</div>
+    <section className={request ? styles.request : styles.card} aria-label={MANAGED_AGENTS_LABEL} ref={row} tabIndex={-1}>
+      {/* The fixed bar opens the same request as the composer, even far up a long transcript. */}
+      {request && reviewSlot && createPortal(
+        <Button ref={barButton} hierarchy="ghost" size="xs" className={styles.review} aria-haspopup="dialog"
+          startIcon={<TriangleAlert />} onClick={() => setReviewingFrom({ id: request.id, bar: true })}>Review agent request</Button>,
+        reviewSlot,
+      )}
+      {request && (
+        <div className={styles.decision}>
+          <ApprovalHeading title={<>{reviewCopy(request).action} · <span>{request.draft.definition.name}</span></>}>
+            {timing && <Text variant="body-sm" tone="secondary">{timing}</Text>}
+            {side && <Text variant="body-sm" tone="secondary" className={styles.source}>Side session · {side.title}</Text>}
+          </ApprovalHeading>
+          <Button ref={reviewButton} hierarchy="primary" aria-haspopup="dialog" onClick={() => setReviewingFrom({ id: request.id, bar: false })}>Review request</Button>
         </div>
+      )}
+      {/* Keep an open editor and its unsaved fields if a proposal arrives mid-edit. */}
+      {draft && (!request || editorId) && (
+        <ScheduleSummary runId={runId} draft={draft} drafts={drafts} api={api} onChange={onChange}
+          openRun={openRun} editing={draft.id === editorId} editAgent={editAgent} fallbackFocus={() => reviewButton.current?.focus()} />
       )}
       {reviewing && (
         <ScheduleDialog title={reviewCopy(request).action} description={reviewCopy(request).effect} busy={answer.busy}
-          close={() => setRequestId(undefined)} fallbackFocus={side?.restoreFocus ?? (() => row.current?.focus())}>
+          close={() => setReviewingFrom(undefined)} fallbackFocus={() => restoreFocus(reviewingFrom.bar)}>
           <RequestReview request={request} />
           {error && <Text variant="body-sm" tone="system-destructive" role="alert">{error}</Text>}
           <div className={styles.footer}>
@@ -167,20 +191,19 @@ export function ManagedScheduleCard({ runId, api, onChange, openRun, side }: Sch
   )
 }
 
-function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing, editAgent, request, reviewButton }: ScheduleBridge & {
+function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing, editAgent, fallbackFocus }: ScheduleBridge & {
   runId: string
   draft: ManagedDraft
   drafts: ManagedDraft[]
   editing: boolean
   editAgent(id?: string): void
-  request: ManagedRequest | null | undefined
-  reviewButton?: ReactNode
+  fallbackFocus(): void
 }) {
   const { state, readError } = useManagedState(api, draft, onChange, runId)
   const settings = useAction()
   const launch = useAction()
   const saved = state?.binding
-  const status = readError ? 'Unavailable' : !state ? 'Loading' : !saved?.approved ? 'Needs approval'
+  const status = readError ? 'Unavailable' : !state ? 'Loading' : !saved?.approved ? 'Draft'
     : saved.enabled ? 'Active' : hasManagedSchedule(saved) ? 'Paused' : 'Manual'
   const next = saved?.enabled && state?.nextAt != null ? managedDate(state.nextAt, state.timeZone) : null
   const error = readError ?? launch.error ?? state?.error
@@ -197,22 +220,19 @@ function ScheduleSummary({ runId, draft, drafts, api, onChange, openRun, editing
             {saved ? scheduleLabel(saved) : state && !readError ? 'Set up local runs' : 'Managed schedule'}
             {next && <span>Next run {next}</span>}
           </Text>
-          {request && <Text variant="body-sm" tone="secondary" as="div" className={styles.pending}>
-            Review it, or reply yes or no · {reviewCopy(request).action}{request.draft.id !== draft.id && ` · ${request.draft.definition.name}`}
-          </Text>}
         </div>
         <div className={styles.actions}>
-          <Button hierarchy={request || saved?.approved ? 'ghost' : 'secondary'} startIcon={<Settings2 />} aria-haspopup="dialog" disabled={!state}
+          <Button hierarchy={saved?.approved ? 'ghost' : 'secondary'} startIcon={<Settings2 />} aria-haspopup="dialog" disabled={!state}
             onClick={() => editAgent(draft.id)}>{drafts.length > 1 ? 'Manage agents' : saved ? 'Edit schedule' : 'Set up schedule'}</Button>
-          {reviewButton || (saved?.approved && (
+          {saved?.approved && (
             <Button hierarchy="primary" startIcon={<Play />} disabled={!state?.canRun || launch.busy || !!readError}
               onClick={() => void launch.run(() => api.runNow(draft, saved.token))}>Run now</Button>
-          ))}
+          )}
         </div>
       </div>
       {error && !editing && <Text variant="body-sm" tone="system-destructive" role="alert">{error}</Text>}
       {editing && (
-        <ScheduleDialog title="Schedule settings" description={draft.definition.name} busy={settings.busy} close={() => editAgent()}>
+        <ScheduleDialog title="Schedule settings" description={draft.definition.name} busy={settings.busy} close={() => editAgent()} fallbackFocus={fallbackFocus}>
           {state ? <ManagedScheduleEditor key={draft.id + ':' + draft.revision} api={api} draft={draft} state={state} readError={readError}
             action={settings} close={() => editAgent()} openRun={openRun} onSelectAgent={editAgent}
             agents={drafts.map(({ id, definition }) => ({ value: id, label: definition.name }))} /> : <Text variant="body-sm" role={readError ? 'alert' : 'status'}>{readError ?? 'Loading settings…'}</Text>}

@@ -12,7 +12,7 @@ import type { DiscoveredModels, ModelInfo } from '../../shared/models'
 import { markCurrent } from '../../shared/modelFamilies'
 import { sessionContextOf } from '../../shared/orbitContext'
 import { linkKind } from '../../shared/urls'
-import { sessionLink } from '../../shared/orbitLinks'
+import { runLink, sessionLink } from '../../shared/orbitLinks'
 import { homeRelative as relativeTo, isObserved, LAST_TURN, OUTSIDE_PLACE, rowTitle, SESSION_HITS_MAX, sessionHit } from '../../shared/outside'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
 import { openDeliveryIndex, resumeCommand, runDisplayTitle, runHeader, WAITING_FOR_YOU, WORKING } from '../../shared/runs'
@@ -906,6 +906,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       const row = runRow(r)
       const approvals = approvalsOf(r.provider, r.nativeRef)
       const open = openPending(r.id)
+      const status = runHeader(r, openKinds(open.map((p) => p.kind), approvals.length), Date.now())
       return {
         ref,
         provider: r.provider,
@@ -915,7 +916,8 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         // Like main: a provider that runs nowhere on this Mac (the dot) has no folder.
         folder: PROVIDER_TRAITS[r.provider].local ? row.folder : null,
         extraFolders: row.extraFolders,
-        status: runHeader(r, openKinds(open.map((p) => p.kind), approvals.length), Date.now()),
+        status,
+        statusKind: status === WORKING ? 'working' : status === WAITING_FOR_YOU && row.needsYou ? 'needs_you' : null,
         working: isActive(r.status),
         ...(contextualReply ? { contextualReply: clone(contextualReply) } : {}),
         stoppable: PROVIDER_TRAITS[r.provider].stoppable,
@@ -925,6 +927,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         run: clone(r),
         pending: clone(open),
         approvals,
+        sessionLink: runLink(r),
         opensIn: row.opensIn,
         resumeCommand: row.resumeCommand,
         ...(row.cost ? { cost: clone(row.cost) } : {}),
@@ -943,6 +946,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     }
     const o = outside.find((x) => x.id === ref.id)
     if (!o) throw new Error(`Unknown session ${ref.id}`)
+    const card = parseCardKey(o.cardKey)
     const desktop = o.provider === 'claude' && o.opensIn === 'claude'
     const working = o.lastTurn === 'in_progress'
     const steps = taskLists.get(o.id)
@@ -960,6 +964,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       ...(o.git ? { git: clone(o.git) } : {}),
       // Like main (outside/file.ts): the board row's step, only while its turn runs.
       ...(working && o.step ? { step: clone(o.step) } : {}),
+      statusKind: working ? 'working' : o.needsYou ? 'needs_you' : null,
       status: working
         ? WORKING
         : o.needsYou
@@ -976,6 +981,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       tasks: fixtureTasks(steps, working, o.jobs ?? []),
       pending: [],
       approvals: approvalsOf(o.provider, o.id),
+      sessionLink: card?.kind === 'session' ? runLink(card) : null,
       opensIn: o.opensIn,
       resumeCommand: o.resumeCommand,
       // A desktop session the fixture treats as open in Claude: the reply goes into it there.

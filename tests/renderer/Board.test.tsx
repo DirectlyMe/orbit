@@ -2,6 +2,7 @@ import { Profiler } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { trackPointerFocus } from '../../src/renderer/pointerFocus'
 import { App } from '../../src/renderer/App'
 import { Board, usePreviousFold } from '../../src/renderer/board/Board'
 import type { BoardOrder, BoardProps } from '../../src/renderer/board/Board'
@@ -574,6 +575,7 @@ describe('Board tracks outside sessions', () => {
   })
 
   it('clears the pointer focus marker on keyboard use or blur but keeps it through modifiers', () => {
+    onTestFinished(trackPointerFocus())
     render(<BoardOf now={NOW} outside={[
       session({ id: 'p', title: 'Build' }),
       session({ id: 'c', title: 'Check', parentId: 'p', lastTurn: 'in_progress' }),

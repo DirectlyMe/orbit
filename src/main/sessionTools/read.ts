@@ -173,7 +173,7 @@ export async function readSessionText(deps: SessionsDeps, scope: ReadScope, raw:
   // An agent's read never checks folders macOS guards: a check can raise a privacy prompt the user did not ask for.
   const view = await sessionThread(deps, ref, { probe: false })
   const resolved = resolveSession(deps.db, ref)
-  const link = runLink('run' in resolved ? resolved.run : resolved.outside)
+  const link = view.sessionLink
   // Its turn works now wherever it runs: the thread view's `working` is only a turn Orbit drives (its Stop).
   const now = Date.now()
   const working = 'run' in resolved ? runTurnLive(resolved.run, now) : outsideTurnLive(resolved.outside, now)

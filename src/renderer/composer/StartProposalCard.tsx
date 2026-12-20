@@ -1,5 +1,5 @@
 import { Button, Text } from '@orbit/design-system'
-import { FolderOpen } from 'lucide-react'
+import { ApprovalHeading } from '../thread/ApprovalControls'
 import { useEffect, useState } from 'react'
 import { SOURCE_LABEL } from '../../shared/commands'
 import { errorMessage } from '../../shared/errors'
@@ -58,15 +58,13 @@ function ProposalCard({ runId, side, proposal, runs }: {
   })
   const title = `Start ${SOURCE_LABEL[proposal.provider]} (${proposal.model}) side session`
   return (
-    <section className={styles.card} aria-label={title}>
-      <div className={styles.summary}>
-        <FolderOpen className={styles.mark} size={19} aria-hidden />
-        <div className={styles.identity}>
-          <Text variant="body-emphasis-sm" as="div">{title}</Text>
+    <section className={styles.request} aria-label={title}>
+      <div className={styles.decision}>
+        <ApprovalHeading title={title}>
           {side && <Text variant="body-sm" tone="secondary" as="div">Side session · {side}</Text>}
           <Text variant="body-sm" tone="secondary" as="div" className={styles.source} title={proposal.folder}>{proposal.folder}</Text>
           {proposal.task && <Text variant="body-sm" tone="secondary" as="div" className={own.task}>{proposal.task}</Text>}
-        </div>
+        </ApprovalHeading>
         <div className={styles.actions}>
           <Button hierarchy="ghost" disabled={answer.busy} onClick={() => void decide(false)}>Dismiss</Button>
           <Button hierarchy="primary" disabled={answer.busy} onClick={() => void decide(true)}>Start</Button>

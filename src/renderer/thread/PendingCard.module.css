@@ -4,8 +4,8 @@
 .box {
   container-type: inline-size;
   padding: var(--padding-lg);
-  background: var(--bg-elevation-1);
-  border: var(--border-width-thin) solid color-mix(in srgb, var(--status-needs-you) 28%, var(--border-primary));
+  background: color-mix(in srgb, var(--status-needs-you) 5%, var(--bg-elevation-1));
+  border: var(--border-width-thin) solid color-mix(in srgb, var(--status-needs-you) 42%, var(--border-primary));
   border-radius: var(--border-radius-md);
 }
 

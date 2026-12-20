@@ -7,10 +7,6 @@
   min-width: 0;
 }
 
-.page button[data-pointer-focus]:focus-visible {
-  outline: none;
-}
-
 /* Four equal columns on the white page; no column fills. Cards are white with a thin rule. The columns' widths come
    from BOARD_COLUMNS (Board.tsx): a folded column takes only its strip's width and the others share the rest.
    Positioned so the cards' visually hidden labels stay inside its sideways scroll instead of widening the page's. */
@@ -399,6 +395,8 @@
 }
 
 .statusLabel {
+  /* A surrounding Text may set a quieter tone. Keep the words in the icon's color. */
+  --text-color: currentColor;
   display: inline-flex;
   align-items: center;
   gap: var(--gap-sm);

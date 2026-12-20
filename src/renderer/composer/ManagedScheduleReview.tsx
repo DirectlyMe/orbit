@@ -16,6 +16,12 @@ export function scheduleLabel(config: ManagedTiming) {
   return `${managedDaysLabel(config)} at ${clock}`
 }
 
+export function scheduleZone(config: ManagedTiming, timeZone: string) {
+  if (!hasManagedSchedule(config)) return null
+  return new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: 'longGeneric' })
+    .formatToParts().find(({ type }) => type === 'timeZoneName')?.value ?? timeZone
+}
+
 export function ManagedInstructions({ draft }: { draft: ManagedDraft }) {
   return (
     <section className={styles.instructions}>
@@ -32,14 +38,13 @@ export function ManagedScheduleReview({ draft, config, timeZone, showAgent = tru
   showAgent?: boolean
 }) {
   const model = modelLabel(config.model, config.provider)
-  const localZone = hasManagedSchedule(config) && new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: 'longGeneric' })
-    .formatToParts().find(({ type }) => type === 'timeZoneName')?.value
+  const localZone = scheduleZone(config, timeZone)
   return (
     <>
       <dl className={styles.facts}>
         {showAgent && <><dt>Agent</dt><dd>{draft.definition.name}</dd></>}
         <dt>Schedule</dt><dd>{scheduleLabel(config)}
-          {hasManagedSchedule(config) && <span className={styles.exact}>{localZone ? `${localZone} (${timeZone})` : timeZone}</span>}
+          {hasManagedSchedule(config) && <span className={styles.exact}>{localZone && localZone !== timeZone ? `${localZone} (${timeZone})` : timeZone}</span>}
         </dd>
         {config.slackCheck && <>
           <dt>Slack check</dt><dd>{config.slackCheck.channelId}

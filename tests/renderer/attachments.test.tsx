@@ -480,6 +480,8 @@ function threadData(over: Partial<SessionThread> = {}): SessionThread {
     reply: { mode: 'continue', message: null },
     held: [],
     shells: [],
+    statusKind: null,
+    sessionLink: null,
     shellsKey: 'run:r1',
     queued: [],
     tasks: null,
