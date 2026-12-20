@@ -76,8 +76,8 @@ export function checkThemeDef(value: unknown): ThemeDef {
     if (level !== 'icon' && LOADS.test(v)) {
       throw new Error(`${level} theme "${id}" data "${key}" can load a resource${level === 'color' ? '; a color theme sets colors only' : ''}`)
     }
-    // A color theme sets colors only. Which tokens it may set comes from the built-in color themes, which only the
-    // renderer has (the color level's check).
+    // A color theme sets colors only. Which tokens it may set comes from the app's stylesheets, which only the renderer
+    // reads (the color level's check).
     if (level === 'color' && !isColorValue(v)) throw new Error(`color theme "${id}" data "${key}" value ${JSON.stringify(v)} is not a color`)
   }
   return { id, label: label.trim(), level, ...(kind ? { kind } : {}), data }

@@ -270,6 +270,16 @@ describe('Appearance section', () => {
     expect(root.style.getPropertyValue('--footer-base')).toBe('')
   })
 
+  it("keeps a file theme's own footer base, translucent or not, and clears it on a switch", () => {
+    const def: ThemeDef = { id: 'own-footer', label: 'Own footer', level: 'color', kind: 'dark', data: { '--bg-base': 'rgba(255, 255, 255, 0.4)', '--footer-base': '#202024' } }
+    registerFileThemes({ themes: [{ file: 'own.json', def }], errors: [] })
+    vi.spyOn(themeCore, 'colorBytes').mockReturnValue([255, 255, 255, 102])
+    applyAppearance({ color: def.id })
+    expect(root.style.getPropertyValue('--footer-base')).toBe('#202024')
+    applyAppearance({ color: 'slate' })
+    expect(root.style.getPropertyValue('--footer-base')).toBe('')
+  })
+
   it('a transparent page background is reported as the plain ground of its kind', async () => {
     document.body.style.backgroundColor = 'transparent'
     try {

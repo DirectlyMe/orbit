@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { COLOR_THEMES, COLOR_TOKENS } from '../../src/renderer/theme/color'
+import { COLOR_THEMES, COLOR_TOKENS, DECLARED } from '../../src/renderer/theme/color'
 import { registerFileThemes, themesFor, useThemeRegistry } from '../../src/renderer/theme/core'
 import { isColorValue } from '../../src/shared/colorValue'
 import { checkThemeDef, checkThemeFile, type ThemeFiles } from '../../src/shared/themes'
@@ -63,7 +63,7 @@ describe('color theme values (checked where main reads theme files)', () => {
   })
 })
 
-describe('color theme tokens (checked by the color level, which has the built-ins)', () => {
+describe('color theme tokens (checked by the color level, which reads the stylesheets)', () => {
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
@@ -72,13 +72,38 @@ describe('color theme tokens (checked by the color level, which has the built-in
     vi.restoreAllMocks()
   })
 
-  it("allows every token a built-in sets and the agents' mark colors the theme files guide names, and nothing else", () => {
+  it('allows every color token the stylesheets declare and none of their other tokens', () => {
+    // What a token is, by its name: a new token outside these families is taken for a color, so a new size or font
+    // fails here until it is named, and a new color the check would refuse fails here too.
+    const notColor = /^--(type|padding|size|gap|motion|shadow|font|cx-font|border-radius|border-width)-/
+    const declared = Object.keys(DECLARED)
+    expect(declared.filter((name) => COLOR_TOKENS.has(name) !== !notColor.test(name))).toEqual([])
+    expect(declared.filter((name) => !notColor.test(name)).length).toBeGreaterThan(100)
     for (const name of ['--cx-gray-1000', '--bg-base', '--fg-data-sky-2', '--status-needs-you', '--tooltip-bg', '--host-claude', '--host-codex', '--host-gemini']) {
       expect(COLOR_TOKENS.has(name)).toBe(true)
     }
-    for (const name of ['--padding-md', '--gap-sm', '--border-radius-md', '--border-width-thin', '--type-body-sm-size', '--font-mono', '--size-height-standard-xs']) {
+    // Each family named above is one the stylesheets declare, so the check above covers real tokens.
+    for (const name of ['--padding-md', '--gap-sm', '--border-radius-md', '--border-width-thin', '--type-body-sm-size', '--font-mono', '--font-font-family-body', '--cx-font-sans', '--size-height-standard-xs', '--shadow-raised', '--motion-quick']) {
+      expect(declared).toContain(name)
       expect(COLOR_TOKENS.has(name)).toBe(false)
     }
+  })
+
+  it('a theme file may set the color tokens no built-in sets', () => {
+    const eight = {
+      '--sidebar-bg': '#1b1b1f',
+      '--footer-bg': 'rgb(20, 20, 24)',
+      '--footer-warning': '#b07a1a',
+      '--footer-error': 'oklch(55% 0.18 25)',
+      '--cx-text': '#e6edf3',
+      '--cx-white': 'white',
+      '--status-done': 'var(--cx-gray-500)',
+      '--status-previous': 'color-mix(in srgb, #94a3b8 80%, black)',
+    }
+    registerFileThemes({ themes: [color('own.json', eight)], errors: [] })
+    const { result } = renderHook(() => useThemeRegistry())
+    expect(result.current.fileErrors).toEqual([])
+    expect(themesFor('color').map((t) => t.id)).toContain('own')
   })
 
   it('a theme file that sets a size or spacing token is rejected whole, its reason listed with the theme file errors', () => {
