@@ -50,6 +50,37 @@ const items = () => within(corner()).getAllByRole('group')
 const tint = (item: HTMLElement) => (item.querySelector('[aria-hidden]:not(svg)') as HTMLElement).style.getPropertyValue('--text-color')
 
 describe('UsageCorner', () => {
+  it('sizes the composer band to the floating rows and clears it when usage takes its own space', async () => {
+    const resize = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe(target: Element) { resize.set(target, this.notify) }
+      disconnect() { resize.clear() }
+    })
+    try {
+      const bridge = renderCorner(THREE)
+      await pollUntil(() => expect(items()).toHaveLength(3))
+      const row = corner()
+      const frame = row.parentElement!
+      const area = frame.parentElement!
+      const band = () => area.style.getPropertyValue('--usage-height')
+      const setHeight = (element: Element, value: number) => {
+        Object.defineProperty(element, 'offsetHeight', { configurable: true, value })
+        resize.get(element)!()
+      }
+      setHeight(row, 48)
+      expect(band()).toBe('48px')
+      setHeight(row, 76)
+      expect(band()).toBe('76px')
+      setHeight(frame, 76)
+      expect(band()).toBe('0px')
+      act(() => bridge.setUsage({}))
+      await pollUntil(() => expect(band()).toBe(''))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('shows every provider in PROVIDERS order, its mark and its headline percent rounded', async () => {
     renderCorner(THREE)
     await pollUntil(() => expect(items()).toHaveLength(3))

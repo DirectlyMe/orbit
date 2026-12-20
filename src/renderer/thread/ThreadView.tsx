@@ -629,9 +629,10 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
   // Another session's thread does not show this one's failed command.
   useEffect(() => setRunError(null), [key])
 
+  const showPrompt = !!composerProps && (!shared || !terminalReady || child || draft?.text || !!draft?.files.length)
   const view = (
     // The viewer steps through every mounted image on the page: the thread's, and those in the cards waiting on Chad.
-    <div className={styles.view} data-image-scope="" data-wide={wide || undefined}>
+    <div className={styles.view} data-image-scope="" data-wide={wide || undefined} data-no-prompt={!showPrompt || undefined}>
       <div className={styles.bar}>
         <div className={styles.measure}>
           <div className={styles.topRow}>
@@ -914,7 +915,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
               <ManagedScheduleCard key={data.run.id} runId={data.run.id} api={bridge.portable.managed}
                 onChange={bridge.onChange} openRun={(id) => onShow({ type: 'run', id })} />
             )}
-            {(!shared || !terminalReady || child || draft?.text || !!draft?.files.length) && (
+            {showPrompt && (
               <SessionComposer key={child ? `${key}:new` : key} {...composerProps} voice={bridge} />
             )}
           </div>

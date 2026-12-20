@@ -9,6 +9,16 @@
   min-height: 0;
 }
 
+/* Keep the standard reading column centred over the composer while there is room on both sides. */
+.bar,
+.scroll {
+  margin-right: var(--session-panel, 0px);
+}
+
+.view:not([data-wide]) :is(.bar, .scroll) {
+  padding-left: clamp(0px, 100% - var(--measure) - var(--session-panel, 0px), var(--session-panel, 0px));
+}
+
 .scroll {
   position: relative;
   flex: 1;

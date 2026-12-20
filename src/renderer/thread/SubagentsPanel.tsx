@@ -230,7 +230,7 @@ export function SessionSubagents({
   // A subagent open goes one level further: the session it opened over closes it.
   const crumbs = breadcrumb && (open ? [...breadcrumb.levels.slice(0, -1), { label: breadcrumb.levels.at(-1)!.label, onOpen: () => setOpenId(null) }, { label: open.name }] : breadcrumb.levels)
   return (
-    <div className={styles.layout}>
+    <div className={styles.layout} data-panel={shown ? 'open' : any ? 'closed' : undefined} data-subagent-open={open ? true : undefined}>
       {breadcrumb?.into && crumbs && createPortal(<Breadcrumb levels={crumbs} />, breadcrumb.into)}
       <div className={styles.conversation}>
         {/* Hidden, not unmounted, while a subagent is open: it keeps its scroll and draft, and does not count as seen. */}
