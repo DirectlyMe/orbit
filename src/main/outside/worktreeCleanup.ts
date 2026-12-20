@@ -28,9 +28,11 @@ async function deleteMergedRemote(common: string, branch: string, upstream: Upst
   // The lease pins the delete to the tip checked above: if someone pushed to the branch since the last fetch, the
   // remote refuses rather than dropping commits this clone has never seen.
   const checked = await git(common, ['rev-parse', upstream.ref])
+  // The remote's name and the ref come from the repository's config: past --end-of-options, one starting with a dash (a
+  // remote named `--receive-pack=<command>`) is a name, never an option of push.
   await git(
     common,
-    ['push', `--force-with-lease=${upstream.remoteRef}:${checked}`, upstream.remote, '--delete', upstream.remoteRef],
+    ['push', `--force-with-lease=${upstream.remoteRef}:${checked}`, '--delete', '--end-of-options', upstream.remote, upstream.remoteRef],
     { timeout: PUSH_TIMEOUT_MS },
   )
 }
