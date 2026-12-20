@@ -685,7 +685,9 @@ function SideCounts({ sides, filter, onChange, allButton }: {
           onClick={() => onChange(open ? null : key)}
         >
           {icon}
-          <Text variant="body-xs" tone="inherit" as="span">{n}</Text>
+          <Text variant="body-xs" tone="inherit" as="span" className={open && key !== 'all' ? sideStyles.activeFilter : undefined}>
+            {n}
+          </Text>
           {key === 'all' && <ChevronRight size={11} aria-hidden className={open ? sideStyles.chevronOpen : sideStyles.chevron} />}
         </button>
       </HoverTooltip>

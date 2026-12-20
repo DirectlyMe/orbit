@@ -71,9 +71,10 @@
   border-radius: var(--border-radius-2xs);
 }
 
-.counts .toggle:hover,
-.counts .toggle[aria-expanded='true'] {
-  background: color-mix(in srgb, currentColor 12%, transparent);
+/* The stack has a chevron. Mark an active status filter on its number without filling the button. */
+.activeFilter {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .icons {

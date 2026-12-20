@@ -573,6 +573,29 @@ describe('Board tracks outside sessions', () => {
     for (const b of within(card).getAllByRole('button')) expect(b.querySelector('button')).toBeNull()
   })
 
+  it('clears the pointer focus marker on keyboard use or blur but keeps it through modifiers', () => {
+    render(<BoardOf now={NOW} outside={[
+      session({ id: 'p', title: 'Build' }),
+      session({ id: 'c', title: 'Check', parentId: 'p', lastTurn: 'in_progress' }),
+    ]} />)
+    const toggle = screen.getByRole('button', { name: '1 side session' })
+    toggle.focus()
+    fireEvent.click(toggle.querySelector('svg')!, { detail: 1 })
+    fireEvent.keyDown(toggle, { key: 'Shift', shiftKey: true })
+    fireEvent.keyDown(toggle, { key: 'Meta', metaKey: true })
+    expect(toggle).toHaveFocus()
+    expect(toggle).toHaveAttribute('data-pointer-focus')
+    fireEvent.keyDown(toggle, { key: 'ArrowDown' })
+    expect(toggle).not.toHaveAttribute('data-pointer-focus')
+    fireEvent.click(toggle, { detail: 1 })
+    fireEvent.click(toggle, { detail: 0 })
+    expect(toggle).not.toHaveAttribute('data-pointer-focus')
+    fireEvent.click(toggle, { detail: 1 })
+    toggle.blur()
+    toggle.focus()
+    expect(toggle).not.toHaveAttribute('data-pointer-focus')
+  })
+
   it('summarizes 65 side sessions, filtering working and recent unseen results without losing older rows', () => {
     const parent = session({ id: 'p', title: 'Launch' })
     const child = (id: string, over: Partial<OutsideRow>) => session({ id, title: id, parentId: 'p', ...over })
