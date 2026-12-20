@@ -238,7 +238,7 @@ export class ManagedRuns {
       throw new Error('The managed session has unexpected permissions or folders. Restore its settings or choose a new session.')
   }
 
-  configure(ref: Revision, token: unknown, raw: unknown, expectedProject?: ManagedProject, enable = false) {
+  configure(ref: Revision, token: unknown, raw: unknown, expectedProject?: ManagedProject, enable = false, finishedAttempt?: string) {
     const plan = this.draft(ref)
     const prior = this.read(ref.id)
     if ((prior?.token ?? null) !== token) throw new Error('Run settings changed. Review them again.')
@@ -250,9 +250,14 @@ export class ManagedRuns {
       throw new Error('The project folder changed. Review it again.')
     const sameSession = prior?.folder === project.folder && prior.folderId === project.folderId &&
       prior.provider === config.provider && prior.model === config.model && (prior.effort ?? null) === (config.effort ?? null)
-    if (!sameSession) this.assertIdle(ref.id, prior?.runId)
+    if (!sameSession) this.checkDetach(ref.id, prior?.runId, finishedAttempt)
+    // Moving an unchanged schedule keeps today's unclaimed slot eligible for catch-up.
+    const keepSlot = prior && prior.folder !== project.folder && prior.time === config.time &&
+      (prior.cadence ?? 'daily') === config.cadence && JSON.stringify(prior.days) === JSON.stringify(config.days) &&
+      approved(prior, ref, plan)
+    const enabledAt = enable ? (keepSlot ? prior.enabledAt : null) ?? this.now() : null
     this.write(ref.id, {
-      ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt: enable ? this.now() : null,
+      ...config, ...project, token: randomUUID(), revision: ref.revision, digest: digest(plan), enabledAt,
       lastDay: prior?.lastDay ?? null, runId: sameSession ? prior.runId : null, last: sameSession ? prior.last : null,
     })
     afterCommit(this.sessions.db, () => this.changed({ kind: 'portable' }))
@@ -314,16 +319,16 @@ export class ManagedRuns {
 
   resetSession(ref: Revision, token: unknown, finishedAttempt?: string) {
     const { binding } = this.checked(ref, token)
-    if (finishedAttempt) {
-      if (this.detachableAttempt(ref.id) !== finishedAttempt) throw new Error('The managed turn changed. Review it again.')
-    } else {
-      this.assertIdle(ref.id, binding.runId)
-    }
+    this.checkDetach(ref.id, binding.runId, finishedAttempt)
     this.write(ref.id, { ...binding, token: randomUUID(), enabledAt: null, runId: null, last: null })
     this.changed({ kind: 'portable' })
   }
 
-  private assertIdle(id: string, runId: string | null | undefined) {
+  private checkDetach(id: string, runId: string | null | undefined, finishedAttempt?: string) {
+    if (finishedAttempt) {
+      if (this.detachableAttempt(id) !== finishedAttempt) throw new Error('The managed turn changed. Review it again.')
+      return
+    }
     if (this.preparing.has(id)) throw new Error('A managed run is already starting.')
     const run = runId ? getRun(this.sessions.db, runId) : null
     if (run) this.assertRunIdle(run)

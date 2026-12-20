@@ -285,7 +285,10 @@ it('frames the first answer as an interview and keeps the session title free of 
   expect(first).toContain(text)
   expect(first).toContain('one question at a time')
   expect(first).toContain('ask before saving')
+  expect(first).toContain('save once with draft_agent without asking again')
+  expect(first).toContain('projectFolder for the intended project')
   expect(first).toContain('draft_agent')
+  expect(first).toContain('Use draft_agent for new scheduled reviewers')
 })
 
 describe('extra folders', () => {

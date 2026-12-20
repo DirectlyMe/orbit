@@ -53,6 +53,7 @@ function openEngine() {
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'orbit-managed-')))
+  vi.stubEnv('ORBIT_HOME', join(root, 'orbit-data'))
   const folder = join(root, 'work')
   mkdirSync(folder)
   agents = new PortableAgents(() => root)
@@ -64,6 +65,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   managed.dispose()
   db.close()
   rmSync(root, { recursive: true, force: true })
@@ -1236,4 +1238,130 @@ it('keeps an unconfigured revision unapproved and returns an expired outcome wit
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('manages a project selected from another session without moving the caller or exposing its run history', async () => {
+  const { caller, chat, propose, view, answer } = proposals()
+  const target = join(root, 'field-notes')
+  mkdirSync(target)
+  const peer = managedChat(target)
+  const draft = agents.save(PLAN, undefined, false, caller)
+  const ref = { id: draft.id, revision: 1, projectFolder: '~/field-notes' }
+  expect(JSON.parse(chat.call(peer, 'list', {}))).toEqual([])
+  expect(JSON.parse(chat.call(caller, 'read', ref))).toMatchObject({ binding: null })
+  const settings = { projectFolder: 'Field Notes', model: MODEL, provider: 'claude', time: '07:00', cadence: 'custom', days: [5], enable: true }
+  propose(draft, 'configure', settings)
+  expect(view()?.config?.folder).toBe(target)
+  expect(managed.state(draft).binding).toBeNull()
+  await answer(false)
+  expect(managed.state(draft).binding).toBeNull()
+  propose(draft, 'configure', settings)
+  await answer()
+  expect(JSON.parse(chat.call(caller, 'verify', ref)).binding).toMatchObject({ folder: target, approved: true, enabled: true, days: [5] })
+  expect(JSON.parse(chat.call(caller, 'list', {}))).toEqual([])
+  expect(JSON.parse(chat.call(caller, 'list', { projectFolder: target }))).toEqual([{ id: draft.id, revision: 1, name: PLAN.name }])
+  propose(draft, 'revise', { projectFolder: target, instructions: 'Review the weekly notes.' })
+  await answer()
+  const current = { ...ref, revision: 2 }
+  expect(managed.state(current).nextAt).toBe(local(25, 7))
+  clock = local(25, 7)
+  await managed.tick()
+  expect(provider.callsOf('start')[0]).toMatchObject({ cfg: { folder: target, permissionProfile: 'auto' },
+    firstMessage: expect.stringContaining('Review the weekly notes.') })
+  expect(JSON.parse(chat.call(caller, 'verify', current))).toMatchObject({ history: [], runId: null, lastAttempt: null })
+  expect(JSON.parse(chat.call(peer, 'verify', current)).history).toHaveLength(1)
+  expect(getRun(db, caller)).toMatchObject({ folder: config.folder, extraFolders: [] })
+})
+
+it('keeps the approved weekly schedule, model and effort on a folder-only move', async () => {
+  const { propose, view, answer } = proposals()
+  const draft = agents.save(PLAN)
+  const saved = { ...config, provider: 'codex' as const, model: CODEX_MODEL, effort: 'high', cadence: 'custom' as const, days: [2, 5] }
+  managed.configure(draft, null, saved, undefined, true)
+  const folder = join(root, 'new-project')
+  mkdirSync(folder)
+  propose(draft, 'configure', { destinationFolder: folder })
+  expect(view()).toMatchObject({ config: { ...saved, folder }, enable: true })
+  await answer()
+  expect(managed.state(draft).binding).toMatchObject({ ...saved, folder, enabled: true })
+  propose(draft, 'configure', { projectFolder: folder, destinationFolder: config.folder, cadence: 'daily', enable: false })
+  await answer()
+  expect(managed.state(draft).binding).toMatchObject({ folder: config.folder, enabled: false, cadence: 'daily' })
+  expect(managed.state(draft).binding?.days).toBeUndefined()
+})
+
+it('reviews folder moves, rechecks both projects and replaces only an active destination schedule', async () => {
+  const { caller, chat, propose, view, answer, ref } = proposals()
+  const source = approve(true)
+  const destinationFolder = join(root, 'destination')
+  mkdirSync(destinationFolder)
+  const move = { destinationFolder, provider: 'claude', model: MODEL, time: '08:00', enable: true }
+  const other = approve(true)
+  expect(() => propose(source, 'configure', { ...move, replace: ref(other) })).toThrow(/scope/)
+  propose(source, 'configure', move)
+  expect(view()?.config?.folder).toBe(destinationFolder)
+  renameSync(destinationFolder, join(root, 'prior'))
+  mkdirSync(destinationFolder)
+  await expect(answer()).rejects.toThrow(/project or agent changed/)
+  expect(managed.state(source).binding).toMatchObject({ folder: config.folder, enabled: true })
+  managed.configure(other, token(other), { ...config, folder: destinationFolder }, undefined, true)
+  propose(source, 'configure', { ...move, replace: ref(other) })
+  await answer()
+  expect(managed.state(other).binding?.enabled).toBe(false)
+  const read = { id: source.id, revision: 1, projectFolder: destinationFolder }
+  expect(JSON.parse(chat.call(caller, 'read', read)).binding).toMatchObject({ folder: destinationFolder, enabled: true })
+  propose(source, 'pause', { projectFolder: destinationFolder })
+  renameSync(destinationFolder, join(root, 'second'))
+  mkdirSync(destinationFolder)
+  await expect(answer()).rejects.toThrow(/project or agent changed/)
+})
+
+it('refuses invalid, broad, missing and protected project selections even through aliases', () => {
+  const { caller, chat, propose, view } = proposals()
+  const plan = agents.save(PLAN, undefined, false, caller)
+  const hidden = join(root, '.git')
+  mkdirSync(hidden)
+  const alias = join(root, 'alias')
+  mkdirSync(join(root, 'orbit-data'))
+  symlinkSync(hidden, alias)
+  for (const projectFolder of [null, 0, '', '  ', root, '/', hidden, alias, '~/orbit-data', '~/missing', '../work']) {
+    expect(() => chat.call(caller, 'list', { projectFolder })).toThrow()
+    expect(() => propose(plan, 'configure', { destinationFolder: projectFolder, provider: 'claude', model: MODEL, time: null })).toThrow()
+  }
+  expect(view()).toBeNull()
+})
+
+it('moves from the agent’s own follow-up only after its check ends and catches up a due slot once', async () => {
+  const { chat, ref } = proposals()
+  const draft = approve(true)
+  await managed.runNow(draft, token(draft))
+  const caller = managed.state(draft).runId!
+  const destinationFolder = join(root, 'next')
+  mkdirSync(destinationFolder)
+  const move = () => chat.call(caller, 'request', { ...ref(draft), action: 'configure', destinationFolder })
+  expect(move).toThrow(/turn to finish/)
+  provider.emit(caller, { type: 'turn.completed' })
+  await supervisor.continueRun(caller, { text: 'Move this agent.', images: [] })
+  clock = local(18, 10)
+  const pending = move()
+  const request = chat.conversation(caller).request!
+  expect(request).toMatchObject({ moveFrom: config.folder, config: { folder: destinationFolder } })
+  await chat.answer(caller, request.id, true)
+  await expect(pending).resolves.toContain('applied')
+  expect(getRun(db, caller)?.status).toBe('running')
+  await managed.tick()
+  await managed.tick()
+  expect(provider.callsOf('start').map(call => call.cfg.folder)).toEqual([config.folder, destinationFolder])
+})
+
+it('allows an interview at home to propose a safe project while refusing home as the working folder', async () => {
+  const caller = managedChat(root)
+  const chat = new ManagedAgentConversation(db, agents, managed, root, vi.fn())
+  const { id, revision } = agents.save(PLAN, undefined, false, caller)
+  const args = { id, revision, action: 'configure', bindingVersion: null, provider: 'claude', model: MODEL, time: null }
+  expect(() => chat.call(caller, 'request', args)).toThrow(/accessible project/)
+  const pending = chat.call(caller, 'request', { ...args, projectFolder: config.folder })
+  await chat.answer(caller, chat.conversation(caller).request!.id, true)
+  await expect(pending).resolves.toContain('applied')
+  expect(managed.state({ id, revision }).binding?.folder).toBe(config.folder)
 })

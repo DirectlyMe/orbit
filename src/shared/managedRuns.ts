@@ -99,6 +99,7 @@ export type ManagedRequest = {
   action: ManagedAction
   draft: ManagedDraft
   config: ManagedConfig | null
+  moveFrom?: string
   proposed?: ManagedDraft
   enable?: boolean
   replace?: { draft: ManagedDraft; config: ManagedConfig }

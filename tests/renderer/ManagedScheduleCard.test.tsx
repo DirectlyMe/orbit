@@ -227,3 +227,15 @@ it('shows proposed instructions and continued scheduling before accepting a revi
   expect(dialog.getByText(/schedule will stay active/)).toBeVisible()
   expect(api.answer).not.toHaveBeenCalled()
 })
+
+it('identifies both projects and the session change before approving a move from a different project', async () => {
+  const { api, conversation, update } = mount([])
+  conversation.request = { id: 'move', action: 'configure', draft, config, enable: true, timeZone: 'UTC', moveFrom: '/original/project' }
+  await update({ kind: 'managed-request', runId: 'run' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Review request' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('/original/project')).toBeVisible()
+  expect(dialog.getByText(config.folder)).toBeVisible()
+  expect(dialog.getByText(/next run starts a new session/)).toBeVisible()
+  expect(api.answer).not.toHaveBeenCalled()
+})

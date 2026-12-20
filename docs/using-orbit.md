@@ -55,6 +55,10 @@ The bell lists session alerts, available updates and release notes newest first.
 
 In the Mac app, ask a session to check for Orbit updates. Orbit downloads an available release in the background. Once it’s ready, ask to restart when idle and confirm the version in Orbit. Orbit waits for active work to finish and for open terminals in Orbit to exit. Switching back to Orbit while it waits cancels the pending restart. After Orbit reopens, ask which version is running to verify the update.
 
+## Manage an agent in another project
+
+You can ask the current session to create, update or move a managed agent for another project. Orbit can use the folder implied by the task. If several projects match, give the folder path. Check the full project path in **Review request** before confirming. Moving an agent keeps its schedule and model settings unless you change them. Its next run starts a fresh conversation. The session making the request keeps its own folder permissions and only sees run history from its own project.
+
 ## Archive a managed agent
 
 Open the agent in **Agents › Orbit Managed**, choose **Archive**, then confirm **Archive agent**. Orbit deletes the schedule and removes the agent from the list. Saved revisions stay on your Mac, and existing conversations stay in Orbit. To stop scheduled runs and keep the agent available, choose **Pause schedule** instead.

@@ -378,7 +378,9 @@ const INTERVIEW = [
   'Orbit agent interview. The message and attachments describe the agent to design. Do not perform that work.',
   'Interview me one question at a time. Ask about one missing decision per turn, in plain chat. Skip anything I already answered.',
   'Clarify what should trigger the agent, what it may read, how to decide, who gets the result and what needs approval. Do not assume a schedule, provider or access.',
-  'Show me a concise draft and ask before saving. Only after approval, save once with draft_agent. Use draft_pr_reviewer instead only for private read-only reviews of newly opened GitHub pull requests. Use no other tools during this interview.',
+  'If I am exploring options, show a concise draft and ask before saving. For a clear request to create a new agent or migrate an external one, save once with draft_agent without asking again. For an existing Orbit Managed agent, keep its ID and use the managed agent tools.',
+  'For requested setup, use the managed agent tools and projectFolder for the intended project. Show the proposed settings for composer approval. Never run the agent during this interview.',
+  'Reserve draft_pr_reviewer for standalone private read-only reviews of newly opened GitHub pull requests. Use draft_agent for new scheduled reviewers. Use no other tools during this interview.',
   'Omit credentials, private examples, identifiers and chat history. If the save tool is unavailable, give me the draft here. Nothing is deployed.',
   '</orbit_context>',
 ].join('\n')

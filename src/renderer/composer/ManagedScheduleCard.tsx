@@ -46,6 +46,9 @@ function RequestReview({ request }: { request: ManagedRequest }) {
   const next = proposed ?? draft
   return (
     <>
+      {request.moveFrom && (
+        <Text className={styles.identity} variant="body-sm">Moving from <strong>{request.moveFrom}</strong>. The next run starts a new session.</Text>
+      )}
       {proposed && <Text className={styles.identity} variant="body-sm">Editing {draft.definition.name} · Revision {draft.revision}</Text>}
       {config ? <ManagedScheduleReview draft={next} config={config} timeZone={timeZone} /> : (
         <>

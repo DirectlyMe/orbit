@@ -49,9 +49,11 @@ describe('the orbit MCP server', () => {
     expect(res.result.tools.map((t) => t.name)).toEqual([START_TOOL, SEND_TOOL, WAIT_TOOL, READ_TOOL, LIST_TOOL, COST_TOOL, NOTIFY_TOOL, 'draft_pr_reviewer', 'draft_agent',
       'list_managed_agents', 'read_managed_agent', 'verify_managed_agent', 'request_managed_agent_action', UPDATE_STATUS_TOOL, UPDATE_CHECK_TOOL, UPDATE_RESTART_TOOL])
     const [start, send, wait, read, list, cost, notify] = res.result.tools
+    for (const tool of res.result.tools.filter(t => t.name.includes('managed_agent')))
+      expect(tool.inputSchema['properties']).toMatchObject({ projectFolder: { type: 'string' } })
     const managed = res.result.tools.find((t) => t.name === 'request_managed_agent_action')
     expect(managed?.inputSchema['properties']).toMatchObject({
-      effort: { type: ['string', 'null'] }, enable: { type: 'boolean' }, replace: { required: ['id', 'revision', 'bindingVersion'] },
+      destinationFolder: { type: 'string' }, effort: { type: ['string', 'null'] }, enable: { type: 'boolean' }, replace: { required: ['id', 'revision', 'bindingVersion'] },
       action: { enum: expect.arrayContaining(['revise', 'rename', 'archive', 'detach']) },
       name: { type: 'string' }, instructions: { type: 'string' },
     })
