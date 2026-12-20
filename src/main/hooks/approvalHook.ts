@@ -1,4 +1,3 @@
-import { rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -11,8 +10,8 @@ import { approvalHookStatus, claudeSettingsPath, ensureApprovalHook, forwarderCo
 import { codexConfigPath, codexHookStatus, codexHooksPath, ensureCodexHook, removeCodexHook } from './codexHooks'
 
 /**
- * Where Orbit keeps its notes on the hooks (and where older builds wrote their scripts), where the signal markers go,
- * the socket the forwarder reaches Orbit on, and the provider files they are installed in.
+ * Where Orbit keeps its notes on the hooks (and where older builds wrote their scripts, leftoverScripts.ts), where the
+ * signal markers go, the socket the forwarder reaches Orbit on, and the provider files they are installed in.
  */
 export interface ApprovalHookPaths {
   hooksDir: string
@@ -45,20 +44,20 @@ export function approvalHookPaths(env: NodeJS.ProcessEnv = process.env): Approva
   }
 }
 
+/**
+ * Every hooks file an older build may have installed its file-based entries in (leftoverScripts.ts): the ones this
+ * launch's environment names, and each provider's default, which an environment that set CLAUDE_CONFIG_DIR or
+ * CODEX_HOME since then leaves as it was.
+ */
+export const everyHooksFile = (paths: ApprovalHookPaths): string[] => [
+  ...new Set([paths.settingsPath, paths.codexHooksPath, claudeSettingsPath({}), codexHooksPath({})]),
+]
+
 /** The forwarder's PermissionRequest command for a provider, and its hook timeout (a little past its own wait). */
 export const answerHook = (paths: ApprovalHookPaths, provider: HookProvider) => {
   const wait = provider === 'claude' ? CLAUDE_APPROVAL_WAIT_S : CODEX_APPROVAL_WAIT_S
   return { command: forwarderCommand(paths.socketPath, provider, { approve: wait }), timeout: wait + HOOK_TIMEOUT_MARGIN_S }
 }
-
-/**
- * Where Orbit's older signal script was written; removed on apply, since the forwarder now covers its event.
- *
- * The forwarder file older builds wrote beside it (orbit-approval-forwarder.pl) is left where it is, never written
- * again: a Codex session started before this build may keep the hooks it loaded and still run that file, and Codex
- * takes perl's exit for a missing script (2, with a message) as a deny of every approval it asks for.
- */
-const legacyScript = (paths: ApprovalHookPaths): string => join(paths.hooksDir, 'claude-approval-signal.sh')
 
 /** One provider's hook: the file it lives in, and how Orbit installs, removes and reads its entries there. */
 interface ProviderHook {
@@ -108,10 +107,7 @@ let applying: Promise<unknown> = Promise.resolve()
  */
 export function applyApprovalHook(provider: HookProvider, on: boolean, paths: ApprovalHookPaths): Promise<ApprovalHookInfo> {
   const hook = HOOKS[provider]
-  const run = applying.then(async () => {
-    await rm(legacyScript(paths), { force: true })
-    return info(hook.file(paths), await (on ? hook.install(paths) : hook.remove(paths)))
-  })
+  const run = applying.then(async () => info(hook.file(paths), await (on ? hook.install(paths) : hook.remove(paths))))
   applying = run.catch(() => undefined)
   return run
 }

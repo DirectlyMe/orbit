@@ -69,7 +69,7 @@ export function forYouHome(): string {
 
 /**
  * Where Orbit keeps its notes on the hooks it installs into other tools' settings (the hooks carry their scripts in
- * their commands; older builds wrote the scripts here).
+ * their commands; the scripts older builds wrote here go once nothing can run them, hooks/leftoverScripts.ts).
  */
 export function hooksDir(): string {
   return join(orbitHome(), 'hooks')

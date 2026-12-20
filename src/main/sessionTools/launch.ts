@@ -58,8 +58,7 @@ export interface McpStdioServer {
 
 /**
  * The `orbit` MCP server of run `runId` on `provider`: macOS's perl runs the relay as this build bundles it, passed as
- * one argument (`-e`, no shell in between). The relay file older builds wrote in the hooks folder is left there, never
- * written again: a run they started may start its relay again from it. Throws on a run id the relay would refuse.
+ * one argument (`-e`, no shell in between). Throws on a run id the relay would refuse.
  */
 export function sessionToolsServer(runId: string, provider: CliProvider, chrome?: boolean): McpStdioServer {
   if (!isRunId(runId)) throw new Error(`Run id ${JSON.stringify(runId)} is not one the session tools take`)

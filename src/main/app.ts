@@ -39,8 +39,10 @@ import { TurnWaits } from './sessionTools/waits'
 import { writeApprovalSignal } from './approvals/signal'
 import { approvalEvents, shownInThread } from './approvals/wiring'
 import { RenamePush } from './rename/push'
-import { applyApprovalHook, approvalHookPaths, managesUserHooks, type ApprovalHookPaths } from './hooks/approvalHook'
+import { applyApprovalHook, approvalHookPaths, everyHooksFile, managesUserHooks, type ApprovalHookPaths } from './hooks/approvalHook'
 import { claudeSettingsPath } from './hooks/claudeSettings'
+import { userProcesses } from './detached'
+import { removeLeftoverScripts } from './hooks/leftoverScripts'
 import { applyTicketStates, openTickets } from './store/tickets'
 import { TicketRefresher } from './tickets/refresh'
 import { GitProgressPoller } from './git/progress'
@@ -1244,11 +1246,16 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     if (approvals) {
       const paths = approvalHookPaths()
       hookPaths = paths
-      for (const provider of HOOK_PROVIDERS) {
-        void applyApprovalHook(provider, approvalHookOn(getSetting(db, APPROVAL_HOOK_KEYS[provider])), paths).catch((err: unknown) =>
+      const applied = HOOK_PROVIDERS.map((provider) =>
+        applyApprovalHook(provider, approvalHookOn(getSetting(db, APPROVAL_HOOK_KEYS[provider])), paths).catch((err: unknown) =>
           console.error(`[orbit] could not set up the ${provider} approval hook: ${errorMessage(err)}`),
-        )
-      }
+        ),
+      )
+      // Then the scripts older builds wrote for those hooks and for runs' session tools go, once nothing can run them
+      // (leftoverScripts.ts): a launch with none left only looks for them.
+      void Promise.all(applied)
+        .then(() => removeLeftoverScripts(paths.hooksDir, everyHooksFile(paths), userProcesses))
+        .catch((err: unknown) => console.warn(`[orbit] could not remove the scripts older builds left: ${errorMessage(err)}`))
     }
     // A quit lets turns still running go on (Claude's under their keepers, Codex's in Orbit's app-server), so each run
     // active at the quit is first taken back by its adapter, and only one that cannot be is settled from its provider's

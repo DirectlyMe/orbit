@@ -1,14 +1,14 @@
 // @vitest-environment node
 import { spawn } from 'node:child_process'
 import { connect, createServer, type Socket } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import RELAY from '../../../resources/hooks/orbit-session-tools.pl?raw'
 import { readLines } from '../../../src/main/lines'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CALL_LIMIT_S, relayWaitS, sessionToolsServer, waitBudgetMs } from '../../../src/main/sessionTools/launch'
-import { hooksDir, sessionToolsSocketPath } from '../../../src/main/paths'
+import { sessionToolsSocketPath } from '../../../src/main/paths'
 import { type SessionToolHandlers, TOOL_NAMES } from '../../../src/main/sessionTools/mcp'
 import { SessionToolsServer } from '../../../src/main/sessionTools/server'
 import { readFirstLine } from '../../../src/main/unixSocket'
@@ -342,13 +342,9 @@ describe('the session tools relay and socket', () => {
     expect((errors as unknown as { id: number }[]).map((e) => e.id)).toEqual([1, 2])
   })
 
-  it('open listens on the socket every run\'s server names, which carries the relay itself; the file older builds wrote is left as it was', async () => {
-    const older = join(hooksDir(), 'orbit-session-tools.pl')
-    mkdirSync(hooksDir(), { recursive: true })
-    writeFileSync(older, '#!/usr/bin/perl\n')
+  it('open listens on the socket every run\'s server names, which carries the relay itself', async () => {
     await server.open()
     server.bind(handlers)
-    expect(readFileSync(older, 'utf8')).toBe('#!/usr/bin/perl\n')
     expect(statSync(sessionToolsSocketPath()).mode & 0o777).toBe(0o600)
     const { command, args } = sessionToolsServer('run-3', 'gemini')
     expect(command).toBe('/usr/bin/perl')

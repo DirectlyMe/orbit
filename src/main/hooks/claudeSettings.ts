@@ -23,7 +23,7 @@ export function claudeSettingsPath(env: NodeJS.ProcessEnv = process.env): string
   return join(claudeConfigDir(env), 'settings.json')
 }
 
-const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
+export const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
 /**
  * The one-line program a hook command gives perl: it runs the forwarder, the argument after it, and exits 0 should the

@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
-import { applyApprovalHook, approvalHookInfo, type ApprovalHookPaths, managesUserHooks, setApprovalHook } from '../../../src/main/hooks/approvalHook'
+import { applyApprovalHook, approvalHookInfo, type ApprovalHookPaths, everyHooksFile, managesUserHooks, setApprovalHook } from '../../../src/main/hooks/approvalHook'
 import { forwarderCommand, LEGACY_SIGNAL_TAG, ORBIT_HOOK_TAG } from '../../../src/main/hooks/claudeSettings'
 import { openDb } from '../../../src/main/store/db'
 import { getSetting } from '../../../src/main/store/settings'
@@ -46,8 +46,6 @@ const fileEntry = (provider: 'claude' | 'codex', mode: string, matcher = '*') =>
 const MINE = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-permission-audit' }] }
 /** The user's settings with Orbit's file-based entries beside their own, as an older build left them. */
 function installOld(): void {
-  mkdirSync(paths.hooksDir, { recursive: true })
-  writeFileSync(oldForwarder(), '#!/usr/bin/perl\n')
   mkdirSync(join(root, 'claude'), { recursive: true })
   mkdirSync(join(root, 'codex'), { recursive: true })
   writeFileSync(
@@ -70,6 +68,14 @@ describe('managesUserHooks', () => {
   })
 })
 
+describe('everyHooksFile', () => {
+  it('names the hooks files this launch uses and each provider\'s default, once each', () => {
+    const defaults = [join(homedir(), '.claude', 'settings.json'), join(homedir(), '.codex', 'hooks.json')]
+    expect(everyHooksFile(paths)).toEqual([paths.settingsPath, paths.codexHooksPath, ...defaults])
+    expect(everyHooksFile({ ...paths, settingsPath: defaults[0]!, codexHooksPath: defaults[1]! })).toEqual(defaults)
+  })
+})
+
 describe('applyApprovalHook for Claude', () => {
   it('on installs the forwarder inline for both events, writing no script, in a settings file it creates 0600', async () => {
     expect(await applyApprovalHook('claude', true, paths)).toEqual({ state: 'installed', path: paths.settingsPath })
@@ -85,18 +91,16 @@ describe('applyApprovalHook for Claude', () => {
     expect(await approvalHookInfo('claude', paths)).toEqual({ state: 'installed', path: paths.settingsPath })
   })
 
-  it('migrates an older install: the signal script goes and its entry is replaced by the forwarder', async () => {
+  it('migrates an older install: the signal script\'s entry is replaced by the forwarder', async () => {
     const legacyScript = join(root, 'orbit', 'hooks', 'claude-approval-signal.sh')
-    mkdirSync(join(root, 'orbit', 'hooks'), { recursive: true })
     mkdirSync(join(root, 'claude'), { recursive: true })
-    writeFileSync(legacyScript, '#!/bin/sh\n')
     writeFileSync(
       paths.settingsPath,
       JSON.stringify({ model: 'opus', hooks: { Notification: [{ matcher: 'permission_prompt', hooks: [{ type: 'command', command: `'${legacyScript}' ${LEGACY_SIGNAL_TAG}` }] }] } }),
     )
     await applyApprovalHook('claude', true, paths)
-    expect(existsSync(legacyScript)).toBe(false)
     expect(settingsText()).not.toContain(LEGACY_SIGNAL_TAG)
+    expect(settingsText()).not.toContain(JSON.stringify(legacyScript).slice(1, -1))
     expect(claudeHooks()['Notification']).toHaveLength(1)
     expect(JSON.parse(settingsText()).model).toBe('opus')
   })
@@ -135,7 +139,7 @@ describe('applyApprovalHook for Codex', () => {
 })
 
 describe('applyApprovalHook over an install whose commands ran the forwarder file', () => {
-  it('replaces each provider\'s entries with one inline entry, keeps the user\'s, and leaves the old file as it was', async () => {
+  it('replaces each provider\'s entries with one inline entry, and keeps the user\'s', async () => {
     installOld()
     await applyApprovalHook('claude', true, paths)
     expect(orbitOf(claudeHooks()['Notification'])).toHaveLength(1)
@@ -147,8 +151,6 @@ describe('applyApprovalHook over an install whose commands ran the forwarder fil
     expect(codexHooks()['PermissionRequest']![0]).toEqual(MINE)
     expect(orbitOf(codexHooks()['PermissionRequest'])).toHaveLength(1)
     expect(codexText()).not.toContain(oldForwarder())
-    // A Codex session started before may still run it (approvalHook.ts legacyScript): neither removed nor rewritten.
-    expect(readFileSync(oldForwarder(), 'utf8')).toBe('#!/usr/bin/perl\n')
     // The next launch changes nothing.
     const [claudeNow, codexNow] = [settingsText(), codexText()]
     await applyApprovalHook('claude', true, paths)
