@@ -157,6 +157,38 @@ function watcher(over: Partial<Omit<WatcherDeps, 'sources'>> & ProviderDeps = {}
   return { w, changes }
 }
 
+it('manual refresh waits for a new full scan even when a narrower one is underway', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const listClaude = vi.fn(async () => { await gate; return [] })
+  const listCodex = vi.fn(async () => [codex()])
+  const { w } = watcher({ listClaude, listCodex })
+  const partial = w.scan(new Set(['claude']))
+  const refreshed = w.refreshAll()
+  release()
+  await Promise.all([partial, refreshed])
+  expect(listClaude).toHaveBeenCalledTimes(2)
+  expect(listCodex).toHaveBeenCalledTimes(1)
+  expect(listExternalSessions(db)).toHaveLength(1)
+  listCodex.mockRejectedValueOnce(new Error('offline'))
+  await expect(w.refreshAll()).rejects.toThrow(/codex/)
+})
+
+it('reports missing desktop metadata even if the preceding scan read it', async () => {
+  let broken = false
+  const { w } = watcher({
+    desktopMeta: async () => {
+      if (broken) throw new Error('offline')
+      return new Map()
+    },
+  })
+  await w.refreshAll()
+  broken = true
+  await expect(w.refreshAll()).rejects.toThrow(/claude/)
+  broken = false
+  await w.refreshAll()
+})
+
 describe('discoverForHours', () => {
   it('reports later listing failures and recovery without initiating redundant scans', async () => {
     const listing = vi.fn(async () => [codex()])

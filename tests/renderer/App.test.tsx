@@ -5,6 +5,7 @@ import { fakeDeps } from './voiceFakes'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { OPEN_STARTED_KEY, STAY } from '../../src/renderer/composer/send'
+import { everyAgent } from '../../src/shared/agents'
 import { deferred } from '../deferred'
 import { attachedFiles } from './attached'
 import { sessionRow, sideRow } from './familyPanel'
@@ -279,7 +280,8 @@ describe('App', () => {
      * Sends a screenshot with ASK, then leaves for Tasks and comes back while the start is still out.
      */
     async function sendAndComeBack() {
-      const bridge = createFixtureBridge({ ...sampleSeed(), settings: { ...SETTLED, [OPEN_STARTED_KEY]: STAY } })
+      // Keep the real navigation and pending send, without rendering every sample card on both trips through Home.
+      const bridge = createFixtureBridge({ agents: everyAgent('installed'), settings: { ...SETTLED, [OPEN_STARTED_KEY]: STAY } })
       const starting = deferred()
       const start = bridge.sessions.start
       const starts = vi.fn(async (input: Parameters<typeof start>[0]) => {

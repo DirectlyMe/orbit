@@ -1,3 +1,4 @@
+import { latestRead } from './useBridgeRead'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BoardLayout, NewTodo, OrbitBridge, OutsideRow, SendRequest, TaskGroup, TaskPassRate, Todo, TodoKind, TodoPatch, TodoSuggestion, KeptWorktree, RowRef,
@@ -131,6 +132,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   const [outside, setOutside] = useState<OutsideRow[]>([])
   /** Runs Orbit drives as board rows (kind 'run'). */
   const [sessionRows, setSessionRows] = useState<OutsideRow[]>([])
+  const refreshRunningRows = useRef<() => Promise<string[]>>()
   const [followUps, setFollowUps] = useState<{ todos: Todo[]; suggestions: TodoSuggestion[] }>({ todos: [], suggestions: [] })
   /** The live task groups and this week's screen pass rate. */
   const [tasks, setTasks] = useState<{ groups: TaskGroup[]; passRate: TaskPassRate }>({ groups: [], passRate: { ready: 0, screened: 0 } })
@@ -194,18 +196,26 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
       let full = true
       let linkExpiry = Infinity
       const pending = new Set<string>()
-      return async (ids?: string[]) => {
+      let waiting: ((message: string | null) => void)[] | undefined
+      return async (ids?: string[], onRead?: (message: string | null) => void) => {
+        // The toolbar waits for the full read it requested, even if a broadcast already started a read.
+        if (onRead) (waiting ??= []).push(onRead)
         if (!ids) full = true
         else for (const id of ids) pending.add(id)
         if (reading) return
         reading = true
         while (live && (full || pending.size)) {
           const changed = full ? undefined : new Set(pending)
+          const readers = waiting
+          waiting = undefined
           pending.clear()
           full = false
           try {
             const rows = await list(changed && [...changed])
-            if (!live) break
+            if (!live) {
+              readers?.forEach((done) => done(null))
+              break
+            }
             // A finished shift may age off an untouched card even while this read is in flight.
             if (changed && Date.now() >= linkExpiry) {
               full = true
@@ -214,18 +224,38 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
             if (!changed) linkExpiry = Infinity
             for (const row of rows) if (row.shift?.expiresAt !== undefined) linkExpiry = Math.min(linkExpiry, row.shift.expiresAt)
             setRows((old) => changed ? patchRows(old, changed, rows) : shareRows(old, rows))
+            readers?.forEach((done) => done(null))
           } catch (err) {
-            if (live) setRefreshError(errorMessage(err))
+            const message = errorMessage(err)
+            if (live && !readers) setRefreshError(message)
+            readers?.forEach((done) => done(message))
             const again = full || pending.size > 0
             full = true
             if (!again) break
           }
         }
         reading = false
+        if (!live) waiting?.splice(0).forEach((done) => done(null))
       }
     }
     const loadOutside = rowLoader((ids) => bridge.outside.list(ids), setOutside)
     const loadSessions = rowLoader((ids) => bridge.sessions.list(ids), setSessionRows)
+    refreshRunningRows.current = async () => {
+      const errors: string[] = []
+      try {
+        await bridge.outside.scan()
+      } catch (err) {
+        errors.push(errorMessage(err))
+      }
+      if (!live) return errors
+      const [outsideError, sessionsError] = await Promise.all([
+        new Promise<string | null>((done) => void loadOutside(undefined, done)),
+        new Promise<string | null>((done) => void loadSessions(undefined, done)),
+      ])
+      if (outsideError !== null) errors.push("Couldn't read outside sessions: " + outsideError)
+      if (sessionsError !== null) errors.push("Couldn't read Orbit sessions: " + sessionsError)
+      return errors
+    }
     void loadOutside()
     void loadSessions()
     // Follow-ups: loaded now and again whenever main (or Tasks) changes one.
@@ -292,6 +322,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     })
     return () => {
       live = false
+      refreshRunningRows.current = undefined
       off()
     }
   }, [bridge])
@@ -303,45 +334,46 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   // reads too (a read that failed is tried again) and asks main to fetch the cloud sources when its last fetch is stale
   // (Codex Cloud is fetched when the tab opens, not polled); a fetch that changes the list broadcasts, which rereads it.
   // What was read stays held, so the tab never paints empty.
-  const readStanding = useCallback(
-    (held = false) =>
-      (held ? bridge.standing.held() : bridge.standing.list()).then(
-        (next) => {
-          setStanding((old) => keep(old ?? undefined, next))
-          setStandingReadError(null)
-        },
-        (err: unknown) => setStandingReadError(errorMessage(err)),
-      ),
-    [bridge],
-  )
+  const standingReads = useMemo(() => latestRead(
+    (held: boolean = false) => held ? bridge.standing.held() : bridge.standing.list(),
+    (next) => {
+      setStanding((old) => keep(old ?? undefined, next))
+      setStandingReadError(null)
+    },
+    (err) => setStandingReadError(errorMessage(err)),
+  ), [bridge])
   // A forced refresh while one runs replaces it (main stops the running fetch), so a hung fetch never holds the tab:
   // only the latest request's outcome counts, and one it replaced says nothing when it settles.
   const refreshStanding = useCallback(
-    (force: boolean) => {
+    (force: boolean, rows?: Promise<unknown>) => {
       const asked = ++standingRefreshes.current
       const latest = () => asked === standingRefreshes.current
       return bridge.standing.refresh(force).then(
         () => latest() && setStandingRefreshError(null),
         (err: unknown) => latest() && setStandingRefreshError(errorMessage(err)),
-      )
+      ).then(() => rows).then(() => force && latest() ? standingReads.refresh() : undefined)
     },
-    [bridge],
+    [bridge, standingReads],
   )
   useEffect(() => {
     const off = bridge.onChange((e) => {
-      if (e.kind === 'standing') void readStanding()
+      if (e.kind === 'standing') void standingReads.reread()
     })
     // What main already holds: a window opened after main's first reads (a reload, reopened from the Dock) hears no
     // broadcast for them.
-    void readStanding(true)
-    return off
-  }, [bridge, readStanding])
+    void standingReads.reread(true)
+    return () => {
+      standingReads.dispose()
+      standingRefreshes.current++
+      off()
+    }
+  }, [bridge, standingReads])
   const agentsShown = view.kind === 'agents'
   useEffect(() => {
     if (!agentsShown) return
-    void readStanding()
+    void standingReads.reread()
     void refreshStanding(false)
-  }, [agentsShown, readStanding, refreshStanding])
+  }, [agentsShown, standingReads, refreshStanding])
   const standingErrors = useMemo(
     () => [...new Set([standingRefreshError, standingReadError].filter((e): e is string => e !== null))],
     [standingRefreshError, standingReadError],
@@ -722,7 +754,9 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
      * main broadcasts only a change, so a read that failed would otherwise stay on screen. Never rejects: a failure
      * shows in standingErrors.
      */
-    refreshStanding: () => refreshStanding(true).then(() => readStanding()),
+    refreshStanding: (rows?: Promise<unknown>) => refreshStanding(true, rows),
+    /** Re-reads both row stores used by Running now, in order with their background reads. */
+    refreshRunningRows: () => refreshRunningRows.current?.(),
     /** Opens a standing agent (or one of its runs) in its app or on the web; rejects to the row, which shows why. */
     openStanding: (key: string, runId?: string) => bridge.standing.open(key, runId),
     /** Published sites for the Sites tab, read while it shows; null until the first read there. */

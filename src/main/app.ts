@@ -974,7 +974,13 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     env: envAdopted,
     ready,
     outside: {
-      scan: async () => (await watcher?.scan()) ?? 0,
+      scan: async () => {
+        if (!watcher) return
+        // The full pass includes Claude desktop metadata. Wait for its scheduled rows too, without
+        // walking the session directory a second time on the same click.
+        await watcher.refreshAll()
+        await hub.invalidate('claude-desktop')
+      },
       sources,
       replies,
       // The watcher is up once the launch's start is (the tools wait on it), unless a quit came first or the launch keeps

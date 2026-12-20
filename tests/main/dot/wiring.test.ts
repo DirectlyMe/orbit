@@ -448,6 +448,21 @@ describe('wireDot: failing and coming back', () => {
 })
 
 describe("wireDot: the dot's tasks and its Agents entry", () => {
+  it('manual refresh rechecks live tasks before the next poll', async () => {
+    let done = false
+    const { clock } = handClock()
+    const w = wire({
+      clock,
+      api: { ...api([message(0), taskMessage(1, 'task-1')]), task: async (id) => ({ id, title: 'Task', status: done ? 'done' : 'running', updatedAt: message(3).createdAt }) },
+    })
+    await w.service.refresh()
+    await waitUntil(() => expect(w.board()?.jobs).toHaveLength(1))
+    done = true
+    await w.standing.manualRefresh!(new AbortController().signal)
+    expect(w.board()?.jobs).toEqual([])
+    expect((await w.standing.read())[0]!.state).toBe('idle')
+  })
+
   it('follows the tasks the room names: running ones are jobs on the board, and the Agents entry runs', async () => {
     const run = dotRun()
     const statuses: Record<string, 'running' | 'done'> = { 'task-1': 'running', 'task-2': 'done' }

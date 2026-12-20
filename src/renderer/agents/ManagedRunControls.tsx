@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
 import { ArrowUpRight, CalendarClock, FolderOpen } from 'lucide-react'
 import { managedModelError, type ManagedBridge, type ManagedCadence } from '../../shared/managedRuns'
@@ -14,14 +14,17 @@ import { useManagedState } from './useManagedState'
 
 const modelKey = (provider: string, id: string) => provider + '/' + id
 export function ManagedRunControls({
-  api, id, revision, changed, onChange, openRun,
+  api, id, revision, changed, onChange, openRun, refreshRef, onDirty,
 }: Revision & {
   api: ManagedBridge
   changed: boolean
   onChange: OrbitBridge['onChange']
   openRun?: (id: string) => void
+  refreshRef?: Ref<() => Promise<void>>
+  onDirty?: (dirty: boolean) => void
 }) {
-  const { state, readError } = useManagedState(api, { id, revision }, onChange)
+  const { state, readError, refresh } = useManagedState(api, { id, revision }, onChange)
+  useImperativeHandle(refreshRef, () => refresh, [refresh])
   const [form, setForm] = useState<{ token: string | null; folder: string; model: string; effort: string | null; time: string; cadence: ManagedCadence; days: number[] }>()
   const [confirmReset, setConfirmReset] = useState(false)
   const settings = useAction()
@@ -45,6 +48,7 @@ export function ManagedRunControls({
   const newSession = folder !== (saved?.folder ?? '') || model !== savedModel || effort !== savedEffort
   const dirty = newSession || time !== (saved?.time ?? '') || cadence !== (saved?.cadence ?? 'daily') ||
     (custom && days.join() !== saved?.days?.join())
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty])
   const stale = !saved?.approved
   const formStale = !!form && form.token !== token
   const edit = (patch: Partial<Omit<NonNullable<typeof form>, 'token'>>) =>

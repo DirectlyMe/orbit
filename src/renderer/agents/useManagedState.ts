@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { latestRead } from '../state/useBridgeRead'
 import { errorMessage } from '../../shared/errors'
 import type { ManagedBridge, ManagedState } from '../../shared/managedRuns'
 import type { Revision } from '../../shared/portableAgents'
@@ -9,32 +10,32 @@ export function useManagedState(api: ManagedBridge, draft: Revision, onChange: O
   const key = id + ':' + revision + ':' + (runId ?? '')
   const [loaded, setLoaded] = useState<{ key: string; state: ManagedState }>()
   const [failure, setFailure] = useState<{ key: string; message: string }>()
+  const readCurrent = useRef<() => Promise<void>>()
+  const refresh = useCallback(async () => {
+    await readCurrent.current?.()
+  }, [])
   useEffect(() => {
-    let generation = 0
     let hasSession = false
-    const refresh = () => {
-      const n = ++generation
-      void api.state({ id, revision }, runId).then((next) => {
-        if (n !== generation) return
-        hasSession = next.runId !== null
-        setLoaded({ key, state: next })
-        setFailure(undefined)
-      }, (err) => {
-        if (n === generation) setFailure({ key, message: errorMessage(err) })
-      })
-    }
+    const { reread, refresh, dispose } = latestRead(() => api.state({ id, revision }, runId), (next) => {
+      hasSession = next.runId !== null
+      setLoaded({ key, state: next })
+      setFailure(undefined)
+    }, (err) => setFailure({ key, message: errorMessage(err) }))
     const off = onChange((event) => {
       if (event.kind === 'managed' || event.kind === 'portable' || event.kind === 'settings' || event.kind === 'models' ||
-          (hasSession && ((event.kind === 'outside' && !event.pairedWithSessions) || (event.kind === 'sessions' && event.runIds?.length !== 0)))) refresh()
+          (hasSession && ((event.kind === 'outside' && !event.pairedWithSessions) || (event.kind === 'sessions' && event.runIds?.length !== 0)))) void reread()
     })
-    refresh()
+    readCurrent.current = refresh
+    void reread()
     return () => {
-      ++generation
+      dispose()
+      readCurrent.current = undefined
       off()
     }
   }, [api, id, revision, key, onChange, runId])
   return {
     state: loaded?.key === key ? loaded.state : null,
     readError: failure?.key === key ? failure.message : null,
+    refresh,
   }
 }

@@ -2,6 +2,7 @@ import { Button, Tag, Text } from '@orbit/design-system'
 import { createPortal } from 'react-dom'
 import { Settings as SettingsIcon } from 'lucide-react'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
+import { errorMessage } from '../shared/errors'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
 import { useHostFilter } from './board/HostFilter'
 import { OpenExternal, OpenLink } from './openExternal'
@@ -287,7 +288,18 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   }, [boardRows, orbit.boardLayout, tick]) // eslint-disable-line react-hooks/exhaustive-deps
   const familyDone = useFamilyDone(families, orbit.setRowDone)
   // Shifts, read on every view: the Shifts tab shows them, and Running now lists their items at work.
-  const shifts = useShiftsState(bridge)
+  const refreshShifts = useRef<() => Promise<void>>(null)
+  const shifts = useShiftsState(bridge, refreshShifts)
+  const refreshAgents = async () => {
+    // Provider discovery also refreshes desktop schedules. Read the final standing snapshot after it.
+    const rows = orbit.refreshRunningRows()
+    const [, rowErrors, shiftError] = await Promise.all([
+      orbit.refreshStanding(rows),
+      rows,
+      refreshShifts.current?.().catch((err: unknown) => "Couldn't read shifts: " + errorMessage(err)),
+    ])
+    return shiftError ? [...(rowErrors ?? []), shiftError] : rowErrors
+  }
   // Running now on the Agents tab: every background job on the board's rows, as of the same minute tick the cards use,
   // and every shift item at work. Read on every view, for the tab's count: those and the standing agents running live.
   const running = useMemo(() => [...runningNow(boardRows, now), ...shiftWorkers(boardRows, shifts?.active ?? [])], [boardRows, now, shifts])
@@ -618,7 +630,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           errors={orbit.standingErrors}
                           running={running}
                           now={now}
-                          onRefresh={orbit.refreshStanding}
+                          onRefresh={refreshAgents}
                           onOpen={orbit.openStanding}
                           onGoTo={goToSession}
                           onViewShift={viewShift}

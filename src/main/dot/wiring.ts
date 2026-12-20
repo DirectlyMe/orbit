@@ -327,7 +327,21 @@ export function wireDot(deps: DotWiringDeps): DotWiring {
 
   return {
     service,
-    standing,
+    standing: {
+      ...standing,
+      async manualRefresh(signal) {
+        const status = await service.refresh()
+        if (signal.aborted || status.state !== 'ready' || !current) return
+        const connection = current
+        await connection.sync.poll()
+        if (signal.aborted || connection.ended) return
+        await connection.tasks.scan(true)
+      },
+      warning() {
+        const status = service.status()
+        return status.state === 'ready' ? status.warning : undefined
+      },
+    },
     board,
     taskIds: () => taskIds,
     onChange(e) {

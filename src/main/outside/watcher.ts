@@ -211,6 +211,7 @@ export class SessionWatcher {
   private disposed = false
   /** The last failure logged per provider's listing, per run or session read, and per provider's app titles read. */
   private lastError = new Map<Provider, string>()
+  private missingAppState = new Set<Provider>()
   private lastRunError = new Map<string, string>()
   private lastTitlesError = new Map<Provider, string>()
   /** The providers listed this launch, and how many scans in a row each other one's listing has failed (readAll). */
@@ -330,6 +331,19 @@ export class SessionWatcher {
     return this.inFlight
   }
 
+  /** The Agents button needs a complete pass started after the click, even mid-scan. The current
+   * pass starts its queued successor before its promise settles, so concurrent clicks join that successor. */
+  async refreshAll(): Promise<void> {
+    if (this.inFlight) {
+      for (const provider of this.allProviders) this.queued.add(provider)
+      await this.inFlight
+    }
+    if (this.disposed) return
+    await this.scan()
+    const failed = new Set([...this.lastError.keys(), ...this.missingAppState])
+    if (failed.size) throw new Error(`Could not refresh sessions for ${[...failed].join(', ')}.`)
+  }
+
   /** Join a pass covering every hours source before backfilling the two rolling periods. */
   async discoverForHours(providers: ReadonlySet<Provider>): Promise<boolean> {
     if (!providers.size) return true
@@ -399,7 +413,11 @@ export class SessionWatcher {
     // Each source's app state moves the board too (focused, waiting on Chad); its listing read titles and flags from it.
     const updated: SessionRef[] = []
     for (const { source, appState } of reads) {
-      if (!appState) continue
+      if (!appState) {
+        if (source.appState) this.missingAppState.add(source.provider)
+        continue
+      }
+      this.missingAppState.delete(source.provider)
       const refs: string[] = []
       setAppStates(this.db, source.provider, appState, refs)
       for (const nativeRef of refs) updated.push({ provider: source.provider, nativeRef })
