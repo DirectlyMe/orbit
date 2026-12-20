@@ -144,7 +144,7 @@ describe("Orbit's own git calls run no command the repository's config names", (
       status: 'removed',
       name: 'wt',
       branch: 'feat',
-      remoteLeft: "The branch feat was left on origin: this project's own git settings name a program for connecting to it (remote.origin.receivepack), and Orbit does not run those on its own.",
+      remoteLeft: "The merged branch feat is still on origin. Orbit left it there because this project's own git settings run a program to connect to origin (remote.origin.receivepack), and Orbit does not run those by itself. You can delete the branch on origin yourself.",
     })
     expect(existsSync(wt)).toBe(false)
     expect(remoteHasFeat()).toBe(true)
@@ -199,7 +199,7 @@ describe("Orbit's own git calls run no command the repository's config names", (
   it('leaves the remote branch, saying why, when its pushes go both to this Mac and to a server', async () => {
     configure('remote "origin"', { pushurl: remote })
     await git(repo, 'config', '--add', 'remote.origin.pushurl', 'https://example.invalid/team/app.git')
-    expect(await cleanMerged()).toMatchObject({ status: 'removed', remoteLeft: expect.stringContaining('both to a folder on this Mac and to a server') })
+    expect(await cleanMerged()).toMatchObject({ status: 'removed', remoteLeft: expect.stringContaining('to both a folder on this Mac and a server') })
     expect(remoteHasFeat()).toBe(true)
   })
 

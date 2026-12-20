@@ -602,10 +602,20 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // (with its Left nav row) does.
   const railError = layout === 'left' || settingsOpen ? (orbit.railLabelsError ?? orbit.railWidthError) : null
   const shellError = orbit.error ?? railError ?? signals.error
-  const errorLine = shellError && (
-    <Text variant="body-sm" tone="system-destructive" role="alert" className={styles.error}>
-      {shellError}
-    </Text>
+  // After it, the same way, why a worktree just removed left its merged branch on the remote: news, not an error.
+  const shellLines = (
+    <>
+      {shellError && (
+        <Text variant="body-sm" tone="system-destructive" role="alert" className={styles.error}>
+          {shellError}
+        </Text>
+      )}
+      {orbit.remoteLeft.map((why) => (
+        <Text key={why} variant="body-sm" tone="secondary" role="status" className={styles.notice}>
+          {why}
+        </Text>
+      ))}
+    </>
   )
 
   return (
@@ -684,7 +694,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               {/* The view stays laid out under Settings, only unseen: its scroll, drafts and voice are as they were on Back. */}
               <Covered.Provider value={covered}>
                 <div className={styles.content} {...coverProps(covered)}>
-                  {!covered && errorLine}
+                  {!covered && shellLines}
                   {!viewReady ? (
                     waitingFor && (
                       <Text variant="body-sm" tone="tertiary" className={styles.checking}>
@@ -839,7 +849,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               {settingsSection !== null && (!asking || agents.onboarded) && (
                 // Recovery keeps Settings mounted. First-run Settings waits for setup to finish writing its defaults.
                 <div className={styles.settingsLayer} {...coverProps(asking)}>
-                  {errorLine}
+                  {shellLines}
                   <SettingsPage
                     navigation={orbit}
                     settings={bridge.settings}
@@ -860,7 +870,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               {/* Setup covers the view (and Settings) the way Settings covers the view. */}
               {setupShown && (
                 <div className={styles.setupLayer}>
-                  {errorLine}
+                  {shellLines}
                   <SetupPage inApplications={bridge.inApplications} state={setupShown} settings={bridge.settings} navigation={orbit} />
                 </div>
               )}

@@ -118,6 +118,7 @@
 }
 
 .error,
+.notice,
 .checking {
   padding: var(--padding-sm) var(--padding-2xl);
 }

@@ -1968,13 +1968,14 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         pinned = rest
         emit({ kind: 'board' })
       },
-      // Like main: without force a cleanup that would lose work keeps everything; a removal happens once.
+      // Like main: without force a cleanup that would lose work keeps everything; a removal happens once, and a seeded
+      // removal answers as seeded (with why the branch stayed on its remote, when it says).
       cleanUpWorktree: async (row, force) => {
         const found = worktreeCleanup.get(row.id)
         if (!found || found.status === 'none') return { status: 'none' }
         if (found.status === 'kept' && !force) return clone(found)
         worktreeCleanup.delete(row.id)
-        return { status: 'removed', name: found.name, branch: found.branch }
+        return found.status === 'removed' ? clone(found) : { status: 'removed', name: found.name, branch: found.branch }
       },
       worktreeOf: async (row) => {
         const own = [...outside, ...runs.map(runRow)].find((r) => r.kind === row.kind && r.id === row.id)

@@ -57,13 +57,15 @@ export async function deleteRemoteBranch(cwd: string, remote: string, branch: st
     // The name comes from the repository's config: past --end-of-options, one starting with a dash is never an option.
     git(cwd, ['remote', 'get-url', '--push', '--all', '--end-of-options', remote]),
   ])
-  const left = `The branch ${branch} was left on ${remote}:`
+  // Said to someone who may never have met the setting: where the branch is, why Orbit left it, and that it is theirs to delete.
+  const left = (why: string) =>
+    `The merged branch ${branch} is still on ${remote}. Orbit left it there because ${why}. You can delete the branch on ${remote} yourself.`
   if (named.length > 0) {
-    return `${left} this project's own git settings name a program for connecting to it (${named.join(', ')}), and Orbit does not run those on its own.`
+    return left(`this project's own git settings run a program to connect to ${remote} (${named.join(', ')}), and Orbit does not run those by itself`)
   }
   const local = urls.split('\n').filter(Boolean).map(onThisMac)
   if (local.includes(true) && local.includes(false)) {
-    return `${left} this project's git settings send its pushes both to a folder on this Mac and to a server, and Orbit only deletes a branch it reaches one way.`
+    return left("this project's git settings send its pushes to both a folder on this Mac and a server, and Orbit only deletes a branch it reaches one way")
   }
   const receivePack = local.includes(true) ? [`--receive-pack=${[gitBinary(), ...OWN_CALL_CONFIG, 'receive-pack'].map(shellWord).join(' ')}`] : []
   const ref = `refs/heads/${branch}`

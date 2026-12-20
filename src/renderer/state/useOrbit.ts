@@ -1,7 +1,7 @@
 import { latestRead } from './useBridgeRead'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  BoardLayout, NewTodo, OrbitBridge, OutsideRow, SendRequest, TaskGroup, TaskPassRate, Todo, TodoKind, TodoPatch, TodoSuggestion, KeptWorktree, RowRef,
+  BoardLayout, NewTodo, OrbitBridge, OutsideRow, SendRequest, TaskGroup, TaskPassRate, Todo, TodoKind, TodoPatch, TodoSuggestion, KeptWorktree, RowRef, WorktreeCleanup,
 } from '../../shared/types'
 import { compareBoardRows, EMPTY_LAYOUT, pinnedOnBoard, oneRowPerCard } from '../../shared/board'
 import type { Attachment } from '../../shared/attachments'
@@ -128,6 +128,9 @@ export interface OrbitHooks {
  * reload the lists they touch.
  */
 
+/** No branch left on a remote: one list, so clearing an empty one changes nothing. */
+const NONE_LEFT: readonly string[] = []
+
 export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   const [ready, setReady] = useState(false)
   /** Main's launch has finished (bridge.launched): from then on a session's thread can be read. */
@@ -167,6 +170,16 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * The confirm asks about the first; a card marked done while it is open waits its turn.
    */
   const [keptWorktrees, setKeptWorktrees] = useState<{ row: OutsideRow; cleanup: KeptWorktree }[]>([])
+  /**
+   * Why each worktree removed since the last action began left its merged branch on its remote (WorktreeCleanup's
+   * remoteLeft), oldest first, each once: the shell's line says them until the next action on that line (act) or the
+   * next done mark starts.
+   */
+  const [remoteLeft, setRemoteLeft] = useState<readonly string[]>(NONE_LEFT)
+  const noteRemoteLeft = (cleanup: WorktreeCleanup) => {
+    const why = cleanup.status === 'removed' ? cleanup.remoteLeft : undefined
+    if (why) setRemoteLeft((q) => (q.includes(why) ? q : [...q, why]))
+  }
   /** Standing agents and the sources that could not be read, for the Agents tab; null until first read there. */
   const [standing, setStanding] = useState<StandingList | null>(null)
   /**
@@ -504,6 +517,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    */
   const act = useCallback(async (fn: () => Promise<unknown>) => {
     setActionError(null)
+    setRemoteLeft(NONE_LEFT)
     try {
       await fn()
     } catch (err) {
@@ -587,6 +601,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     cleaning.current.add(path)
     try {
       const cleanup = await bridge.board.cleanUpWorktree(rowRef(row), false)
+      noteRemoteLeft(cleanup)
       // Reopened while the cleanup ran (possible once the thread view has left for the board): nothing to confirm.
       if (cleanup.status === 'kept' && stillDone(row)) setKeptWorktrees((q) => [...q.filter((k) => k.row.id !== row.id), { row, cleanup }])
     } catch (err) {
@@ -637,6 +652,8 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** The view on screen still waits on main's launch, behind the checking line: a session until the launch has finished. */
     awaitsLaunch: view.kind === 'session' && !launched,
     error: actionError ?? launchError ?? refreshError,
+    /** Why a worktree removed since the last action or done mark began left its merged branch on its remote, one line each; empty when none did. */
+    remoteLeft,
     outside,
     sessionRows,
     todos: followUps.todos,
@@ -702,6 +719,8 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     setRowDone: async (target: { row: OutsideRow; done: boolean } | { rows: OutsideRow[] }, recorded?: () => void) => {
       // A conservative lower bound on the saved mark. Work that resumes while IPC returns must hold its tree.
       const at = new Date().toISOString()
+      // A done mark is not run through act, so it ends the last one's reasons itself.
+      setRemoteLeft(NONE_LEFT)
       if ('rows' in target) await bridge.board.markDone(target.rows.map(({ kind, id }) => ({ type: kind, id })))
       else {
         const { row, done } = target
@@ -745,8 +764,8 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
           throw new Error('The worktree changed since this asked. Check what it holds now before removing it.')
         }
         checkOpen()
-        await bridge.board.cleanUpWorktree(rowRef(head.row), true)
-      }
+        noteRemoteLeft(await bridge.board.cleanUpWorktree(rowRef(head.row), true))
+      } else noteRemoteLeft(now)
       setKeptWorktrees((q) => q.slice(1))
     },
     /** Renames a board session; resolves or rejects to its card. */
