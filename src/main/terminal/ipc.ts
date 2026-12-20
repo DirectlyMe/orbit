@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, clipboard, ipcMain, Menu, type WebContents } from 'electron'
+import { BrowserWindow, clipboard, Menu, type WebContents } from 'electron'
 import { isUuid } from '../../shared/guards'
 import {
   checkTerminalSize,
@@ -11,6 +11,7 @@ import {
   type TerminalMenuAction,
 } from '../../shared/terminal'
 import { claimMenuSlot, menuAnchor, terminalMenuTemplate } from '../contextMenu'
+import { handleFromOrbit, onFromOrbit } from '../ipcGate'
 import { parseSessionRef } from '../sessions'
 import { QUITTING } from '../supervisor'
 import type { TerminalManager } from './manager'
@@ -27,7 +28,7 @@ export function sendTerminalData(id: string, data: string): void {
  */
 export function registerTerminalIpc(ready: Promise<unknown>, sessions: SessionTerminals, terminals: TerminalManager, quitting = () => false): void {
   const handle = (channel: string, fn: (...args: unknown[]) => unknown) =>
-    ipcMain.handle(channel, async (_e, ...args: unknown[]) => {
+    handleFromOrbit(channel, async (_e, ...args: unknown[]) => {
       await ready
       return fn(...args)
     })
@@ -44,12 +45,12 @@ export function registerTerminalIpc(ready: Promise<unknown>, sessions: SessionTe
   handle('orbit:terminals:cancel', (ref) => sessions.cancel(parseSessionRef(ref)))
   handle('orbit:terminals:replay', (id) => terminals.replay(terminalId(id)))
   handle('orbit:terminals:close', (id) => terminals.close(terminalId(id)))
-  ipcMain.on('orbit:terminals:input', (_e, id: unknown, data: unknown) => {
+  onFromOrbit('orbit:terminals:input', (_e, id: unknown, data: unknown) => {
     if (!quitting() && isUuid(id) && typeof data === 'string' && data.length <= TERMINAL_INPUT_MAX) terminals.input(id, data)
   })
   // Each window's pauses, so one that goes away (closed, reloaded, crashed) before catching up lets its ptys read again.
   const pausedBy = new Map<WebContents, Set<string>>()
-  ipcMain.on('orbit:terminals:flow', (e, id: unknown, paused: unknown) => {
+  onFromOrbit('orbit:terminals:flow', (e, id: unknown, paused: unknown) => {
     if (!isUuid(id) || typeof paused !== 'boolean') return
     let mine = pausedBy.get(e.sender)
     if (paused && !mine) {
@@ -74,7 +75,7 @@ export function registerTerminalIpc(ready: Promise<unknown>, sessions: SessionTe
     else mine?.delete(id)
     terminals.flow(id, paused)
   })
-  ipcMain.on('orbit:terminals:resize', (_e, id: unknown, cols: unknown, rows: unknown) => {
+  onFromOrbit('orbit:terminals:resize', (_e, id: unknown, cols: unknown, rows: unknown) => {
     if (!isUuid(id)) return
     try {
       terminals.resize(id, checkTerminalSize(cols, rows))
@@ -83,7 +84,7 @@ export function registerTerminalIpc(ready: Promise<unknown>, sessions: SessionTe
     }
   })
   const copyTokens = new WeakMap<WebContents, { token: string; isCurrent: () => boolean }>()
-  ipcMain.on('orbit:terminals:copyText', (e, token: unknown, text: unknown) => {
+  onFromOrbit('orbit:terminals:copyText', (e, token: unknown, text: unknown) => {
     const pending = copyTokens.get(e.sender)
     if (!pending || typeof token !== 'string' || pending.token !== token) return
     copyTokens.delete(e.sender)
@@ -92,7 +93,7 @@ export function registerTerminalIpc(ready: Promise<unknown>, sessions: SessionTe
       void clipboard.writeText(text).catch(() => {})
     }
   })
-  ipcMain.on('orbit:terminals:menu', (e, id: unknown, hasSelection: unknown, anchor: unknown) => {
+  onFromOrbit('orbit:terminals:menu', (e, id: unknown, hasSelection: unknown, anchor: unknown) => {
     const initial = isUuid(id) ? terminals.get(id) : null
     if (!initial || typeof hasSelection !== 'boolean') return
     const sender = e.sender

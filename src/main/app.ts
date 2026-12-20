@@ -3,7 +3,7 @@ import { lstat, mkdir, readlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, shell, Tray } from 'electron'
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray } from 'electron'
 import { mobileMenu } from './mobile/menu'
 import { savedGround, startThemes, watchThemes } from './themes'
 import { DEFAULT_SIZE, keepPlace, savedPlace, savePlace } from './windowBounds'
@@ -86,7 +86,9 @@ import { Updater } from './updater'
 import { NAVIGATE_PENDING_CHANNEL, RELEASE_NOTES_PLACE } from '../shared/navigate'
 import { runOfTerminalKey } from '../shared/terminal'
 import { wireContextMenu } from './contextMenu'
-import { guardNavigation, onAppReload } from './navigation'
+import { handleFromOrbit } from './ipcGate'
+import { guardWebContents, onAppReload, setOrbitPage } from './navigation'
+import { guardPermissions } from './permissions'
 import type { ClaudeLiveness } from './outside/liveness'
 import { liveReplies } from './outside/liveReplies'
 import { claudeSource } from './outside/sources/claude'
@@ -318,6 +320,9 @@ function smokeDb(): boolean {
 const rendererFile = join(__dirname, '../renderer/index.html')
 const devUrl = rendererDevUrl(app.isPackaged, process.env)
 const appUrl = devUrl ?? pathToFileURL(rendererFile).href
+setOrbitPage(appUrl)
+// Every web contents, the window's and any made later, keeps to Orbit's page and opens no window or webview.
+app.on('web-contents-created', (_event, contents) => guardWebContents(contents))
 
 function createWindow(): void {
   // Where the window was last (size, position, maximized or full screen), unless that is on no display now.
@@ -365,21 +370,16 @@ function createWindow(): void {
   }
   keepPlace(db, win)
 
-  guardNavigation(win.webContents, appUrl)
-  onAppReload(win.webContents, appUrl, pageGone)
+  onAppReload(win.webContents, pageGone)
   wireContextMenu(win, {
     appUrl,
     clipboardHasContent: async () => (await clipboard.read()).some((item) => item.types.length > 0),
     writeText: (text) => void clipboard.writeText(text).catch(() => {}),
     popup: (template, options) => Menu.buildFromTemplate(template).popup(options),
   })
-  if (devUrl) {
-    console.log(`[orbit] loading ${devUrl}`)
-    void win.loadURL(devUrl)
-  } else {
-    console.log(`[orbit] loading ${rendererFile}`)
-    void win.loadFile(rendererFile)
-  }
+  // The exact URL isOrbitPage trusts: loadFile would build its own, which writes a '%' in the path unescaped.
+  console.log(`[orbit] loading ${appUrl}`)
+  void win.loadURL(appUrl)
 
   if (SMOKE) {
     win.webContents.once('did-finish-load', () => {
@@ -456,6 +456,7 @@ function createWindow(): void {
  * and the Dock handler. Returns the start launchInOrder runs once the environment is in: everything that reads it.
  */
 function openOrbit(ready: Promise<void>): () => Promise<void> {
+  guardPermissions(session.defaultSession)
   protocol.handle(ATTACHMENT_SCHEME, serveAttachment)
   db = openDb(dbPath())
   // No hook or relay survives its owner. An orphaned wait can still bound its original turn.
@@ -1008,7 +1009,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       }
       for (const provider of REMOTE_CONTROL_PROVIDERS) if (key === REMOTE_CONTROL_KEYS[provider]) applyRemote(provider)
     },
-    mobile: { url: appUrl, controller: () => mobile },
+    mobile: () => mobile,
     remoteControl: {
       status: (provider) => remotes[provider].status(),
       devices: () => codexRemoteControl.devices(),
@@ -1553,7 +1554,7 @@ app.on('second-instance', (_event, argv, _cwd, data) => {
   if (url) deepLinks.open(url)
   else deepLinks.show()
 })
-ipcMain.handle(NAVIGATE_PENDING_CHANNEL, () => deepLinks.take())
+handleFromOrbit(NAVIGATE_PENDING_CHANNEL, () => deepLinks.take())
 
 /** Links held since launch open now; run by launchInOrder right after openOrbit, once IPC and the window exist. */
 function linksReady(): undefined {

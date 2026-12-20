@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TERMINAL_ACTION_CHANNEL, TERMINAL_COPY_MAX, type TerminalInfo } from '../../../src/shared/terminal'
 import { deferred } from '../../deferred'
 import { clickMenuItem, menuShape } from '../helpers'
+import { orbitEvent, strangerEvents } from '../orbitEvent'
 
 const ipcListeners = new Map<string, (event: unknown, ...args: unknown[]) => void>()
+const ipcHandlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
 const popups: { items: MenuItemConstructorOptions[]; options: PopupOptions }[] = []
 let hasPlainText: () => Promise<boolean> = async () => true
 let readPlainText: () => Promise<string> = async () => 'pasted line'
@@ -25,7 +27,9 @@ vi.mock('electron', () => ({
     },
   },
   ipcMain: {
-    handle: () => {},
+    handle: (channel: string, cb: (event: unknown, ...args: unknown[]) => unknown) => {
+      ipcHandlers.set(channel, cb)
+    },
     on: (channel: string, cb: (event: unknown, ...args: unknown[]) => void) => {
       ipcListeners.set(channel, cb)
     },
@@ -113,40 +117,40 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
     const { sender, sent, navigate } = fakeSender()
 
     // Unsolicited clipboard writes without a native Copy click are dropped.
-    copyText({ sender }, 'forged-token', 'unsolicited')
-    copyText({ sender }, 42, 'unsolicited')
+    copyText(orbitEvent(sender), 'forged-token', 'unsolicited')
+    copyText(orbitEvent(sender), 42, 'unsolicited')
     expect(writtenTexts).toEqual([])
 
-    menu({ sender }, 'not-a-uuid', true, undefined)
-    menu({ sender }, '22222222-2222-4222-8222-222222222222', true, undefined)
-    menu({ sender }, TERM_ID, 'not-a-boolean', undefined)
+    menu(orbitEvent(sender), 'not-a-uuid', true, undefined)
+    menu(orbitEvent(sender), '22222222-2222-4222-8222-222222222222', true, undefined)
+    menu(orbitEvent(sender), TERM_ID, 'not-a-boolean', undefined)
     await new Promise((r) => setImmediate(r))
     expect(popups).toHaveLength(0)
 
     // Native Copy click mints a single-use token scoped to the sender, bounded by TERMINAL_COPY_MAX, and invalidated by navigation.
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     await new Promise((r) => setImmediate(r))
     clickMenuItem(popups[0]!.items, 'Copy')
     const copyAction = sent[0]?.[2] as { kind: 'copy'; token: string }
     expect(copyAction.kind).toBe('copy')
-    copyText({ sender: fakeSender().sender }, copyAction.token, 'wrong-sender')
-    copyText({ sender }, 'wrong-token', 'wrong-token')
+    copyText(orbitEvent(fakeSender().sender), copyAction.token, 'wrong-sender')
+    copyText(orbitEvent(sender), 'wrong-token', 'wrong-token')
     expect(writtenTexts).toEqual([])
-    copyText({ sender }, copyAction.token, 'copied terminal output')
-    copyText({ sender }, copyAction.token, 'replayed')
+    copyText(orbitEvent(sender), copyAction.token, 'copied terminal output')
+    copyText(orbitEvent(sender), copyAction.token, 'replayed')
     expect(writtenTexts).toEqual(['copied terminal output'])
 
     sent.length = 0
     clickMenuItem(popups[0]!.items, 'Copy')
     const oversizedToken = (sent[0]?.[2] as { kind: 'copy'; token: string }).token
-    copyText({ sender }, oversizedToken, 'x'.repeat(TERMINAL_COPY_MAX + 1))
+    copyText(orbitEvent(sender), oversizedToken, 'x'.repeat(TERMINAL_COPY_MAX + 1))
     expect(writtenTexts).toEqual(['copied terminal output'])
 
     sent.length = 0
     clickMenuItem(popups[0]!.items, 'Copy')
     const staleToken = (sent[0]?.[2] as { kind: 'copy'; token: string }).token
     navigate()
-    copyText({ sender }, staleToken, 'after-reload')
+    copyText(orbitEvent(sender), staleToken, 'after-reload')
     expect(writtenTexts).toEqual(['copied terminal output'])
   })
 
@@ -154,7 +158,7 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
     const menu = ipcListeners.get('orbit:terminals:menu')!
     const { sender, sent, navigate } = fakeSender(1.5)
 
-    menu({ sender }, TERM_ID, true, { x: -0, y: 24 })
+    menu(orbitEvent(sender), TERM_ID, true, { x: -0, y: 24 })
     await new Promise((r) => setImmediate(r))
     expect(popups).toHaveLength(1)
     expect(menuShape(popups[0]!.items)).toEqual(['Copy', 'Paste', '---', 'Select All'])
@@ -183,7 +187,7 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
 
     // Open a fresh menu and verify that if the terminal exits while open, Paste becomes a no-op while Copy still works.
     readPlainText = async () => 'pasted line'
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     await new Promise((r) => setImmediate(r))
     records.set(TERM_ID, { ...records.get(TERM_ID)!, running: false, exitCode: 0 })
     clickMenuItem(popups[1]!.items, 'Paste')
@@ -203,7 +207,7 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
 
     // Ended terminal skips clipboard.has completely and disables Paste.
     records.set(TERM_ID, { ...records.get(TERM_ID)!, running: false, exitCode: 1 })
-    menu({ sender }, TERM_ID, false, undefined)
+    menu(orbitEvent(sender), TERM_ID, false, undefined)
     await new Promise((r) => setImmediate(r))
     expect(hasCalls).toBe(0)
     expect(menuShape(popups[0]!.items)).toEqual(['!Copy', '!Paste', '---', 'Select All'])
@@ -212,7 +216,7 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
     let has = deferred<boolean>()
     records.set(TERM_ID, { ...records.get(TERM_ID)!, running: true, exitCode: null })
     hasPlainText = () => has.promise
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     records.set(TERM_ID, { ...records.get(TERM_ID)!, running: false, exitCode: 0 })
     has.resolve(true)
     await new Promise((r) => setImmediate(r))
@@ -222,9 +226,9 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
     records.set(TERM_ID, { ...records.get(TERM_ID)!, running: true, exitCode: null })
     const firstMenu = deferred<boolean>()
     hasPlainText = () => firstMenu.promise
-    menu({ sender }, TERM_ID, false, undefined)
+    menu(orbitEvent(sender), TERM_ID, false, undefined)
     hasPlainText = async () => true
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     await new Promise((r) => setImmediate(r))
     expect(popups).toHaveLength(3)
     expect(menuShape(popups[2]!.items)).toEqual(['Copy', 'Paste', '---', 'Select All'])
@@ -235,7 +239,7 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
     // Main-frame navigation and renderer crash both cancel an in-flight menu request.
     has = deferred<boolean>()
     hasPlainText = () => has.promise
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     navigate()
     has.resolve(true)
     await new Promise((r) => setImmediate(r))
@@ -243,7 +247,7 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
 
     has = deferred<boolean>()
     hasPlainText = () => has.promise
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     crash()
     has.resolve(true)
     await new Promise((r) => setImmediate(r))
@@ -252,11 +256,34 @@ describe('registerTerminalIpc context menu and copyText channels', () => {
     // Destroyed sender aborts popup and makes earlier item clicks safe no-ops.
     has = deferred<boolean>()
     hasPlainText = () => has.promise
-    menu({ sender }, TERM_ID, true, undefined)
+    menu(orbitEvent(sender), TERM_ID, true, undefined)
     destroy()
     has.resolve(true)
     await new Promise((r) => setImmediate(r))
     expect(popups).toHaveLength(3)
     expect(() => clickMenuItem(popups[1]!.items, 'Select All')).not.toThrow()
+  })
+})
+
+describe('registerTerminalIpc senders', () => {
+  it('answers and listens only to the main frame of Orbit’s page', async () => {
+    ipcHandlers.clear()
+    ipcListeners.clear()
+    const sessions = { list: vi.fn(async () => []) }
+    const terminals = { input: vi.fn() }
+    registerTerminalIpc(Promise.resolve(), sessions as never, terminals as never)
+    const list = ipcHandlers.get('orbit:terminals:list')!
+    const input = ipcListeners.get('orbit:terminals:input')!
+    const ref = { type: 'run', id: 'run-1' }
+    for (const e of strangerEvents()) {
+      expect(await list(e, ref)).toBeUndefined()
+      input(e, TERM_ID, 'ls\r')
+    }
+    expect(sessions.list).not.toHaveBeenCalled()
+    expect(terminals.input).not.toHaveBeenCalled()
+    await list(orbitEvent(), ref)
+    input(orbitEvent(), TERM_ID, 'ls\r')
+    expect(sessions.list).toHaveBeenCalledTimes(1)
+    expect(terminals.input).toHaveBeenCalledWith(TERM_ID, 'ls\r')
   })
 })

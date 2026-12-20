@@ -1,5 +1,6 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow } from 'electron'
 import type { VoiceEvent } from '../../shared/voice'
+import { handleFromOrbit, onFromOrbit } from '../ipcGate'
 import { parseSessionRef } from '../sessions'
 import { QUITTING } from '../supervisor'
 import type { CodexLiveVoice } from './live'
@@ -20,7 +21,7 @@ export function registerVoiceIpc(
   quitting = () => false,
 ): void {
   const handle = (channel: string, fn: (...args: unknown[]) => unknown) =>
-    ipcMain.handle(channel, async (_e, ...args) => {
+    handleFromOrbit(channel, async (_e, ...args) => {
       await ready
       return fn(...args)
     })
@@ -37,11 +38,11 @@ export function registerVoiceIpc(
     return speech.start()
   })
   handle('orbit:voice:sttFinish', (id) => speech.finish(utteranceId(id)))
-  ipcMain.on('orbit:voice:sttAudio', (_e, id: unknown, pcm: unknown) => {
+  onFromOrbit('orbit:voice:sttAudio', (_e, id: unknown, pcm: unknown) => {
     if (typeof id !== 'string' || !(pcm instanceof Uint8Array)) return
     speech.audio(id, Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength))
   })
-  ipcMain.on('orbit:voice:sttCancel', (_e, id: unknown) => {
+  onFromOrbit('orbit:voice:sttCancel', (_e, id: unknown) => {
     if (typeof id === 'string') speech.cancel(id)
   })
 }

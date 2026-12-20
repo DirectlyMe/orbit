@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { everyAgent } from '../../src/shared/agents'
 import type { SlashCommand } from '../../src/shared/commands'
+import { orbitEvent } from './orbitEvent'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 const handlers = new Map<string, Handler>()
@@ -52,7 +53,7 @@ function compose() {
   const supervisor = new RunSupervisor(db, adapters, () => {})
   const commands = commandCatalog(db, adapters, () => supervisor)
   registerIpc(db, supervisor, { housekeeper: () => null, limited: (fn) => fn() }, { agents: { detect: async () => ({ detected: everyAgent('unknown'), preferred: null, onboarded: true }) }, commands })
-  const call = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!({ sender: {} }, ...args))
+  const call = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!(orbitEvent(), ...args))
   return { claude, codex, supervisor, call }
 }
 
