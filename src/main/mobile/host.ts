@@ -68,6 +68,10 @@ export class MobileHost {
   }
 
   private grant?: Grant
+  // Lets turning controls off stop the current connection's status helper.
+  private endStatus?: () => void
+  // A cancelled pairing window left open on its notice.
+  private notice?: Pipe
   get interactive() {
     return this.connected && this.grant?.target === 'home' && this.grant.interactive === true
   }
@@ -83,18 +87,27 @@ export class MobileHost {
     const sealed = await this.vault.encryptStringAsync(JSON.stringify(updated))
     if (this.grant !== grant) return
     stmt(this.deps.db, 'UPDATE mobile_grant SET sealed=? WHERE id=1').run(sealed)
-    if (!enabled) dropWaitingFollowUps(this.deps.db)
     this.grant = updated
+    if (!enabled) {
+      dropWaitingFollowUps(this.deps.db)
+      this.endStatus?.()
+    }
     this.attempt++
     this.changed()
   }
 
   private disconnect() {
     this.grant = undefined
+    this.closeNotice()
     this.close?.()
     this.close = undefined
     this.connected = false
     this.target = undefined
+  }
+
+  private closeNotice() {
+    this.notice?.stop()
+    this.notice = undefined
   }
 
   stop() {
@@ -118,6 +131,7 @@ export class MobileHost {
   // Keychain read can bring back access after the user cancels or quits.
   start(target?: Scope) {
     if (this.close || (target ? this.state !== 'off' : this.state !== 'offline')) return
+    this.closeNotice()
     const pipes = new Set<Pipe>()
     let status: StatusHelper | undefined
     let statusTimer: NodeJS.Timeout | undefined
@@ -159,6 +173,7 @@ export class MobileHost {
     let timer: ReturnType<typeof setTimeout> | undefined
     this.attempt++
     this.close = close
+    this.endStatus = stopStatus
     this.target = target
     this.changed()
 
@@ -184,7 +199,7 @@ export class MobileHost {
           if (!active() || liveStatus() !== current || typeof address !== 'string' || !address) return
           current.address = address
           for await (const line of pipe.lines) {
-            if (!active() || liveStatus() !== current) return
+            if (!active() || liveStatus() !== current || !this.interactive) return
             const { peer: sender, request } = JSON.parse(line)
             const result = sender === peer && isRecord(request) && request.action === 'summary' &&
               Object.keys(request).length === 1 ? summary() : { status: 'denied' }
@@ -210,11 +225,15 @@ export class MobileHost {
         let result
         if (alerts && isRecord(request) &&
             (request.action === 'summary' || request.action === 'subscribe' || request.action === 'unsubscribe')) {
+          // Status updates are part of controls. Unsubscribing stays open so a phone can always stop asking.
           result = { status: 'denied' }
           if (peer === grant.peer) {
             if (request.action === 'unsubscribe') {
               stopStatus()
               result = { status: 'ok' }
+            } else if (request.action === 'summary' && !this.interactive) {
+              // The answer a paired phone gets for any control while controls are off.
+              result = { status: 'locked' }
             } else if (request.action === 'summary') {
               const key = request.text
               const address = typeof key === 'string' && key !== peer && /^nodekey:[0-9a-f]{64}$/.test(key)
@@ -306,6 +325,14 @@ export class MobileHost {
         const { peer, request } = JSON.parse(line)
         const result = await invite.receive(peer, request)
         bootstrap.send(JSON.stringify(result))
+        if (invite.contested) {
+          // End the attempt but leave the window on its notice, so pairing can start again at once.
+          pipes.delete(mac)
+          this.stop()
+          this.notice = mac
+          mac.send('cancelled')
+          return
+        }
         if (result.status === 'confirm') mac.send('code')
         if (result.status === 'paired' && saved) {
           const { grant, pipe, sealed } = saved
