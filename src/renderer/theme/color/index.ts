@@ -1,4 +1,5 @@
-import { applyVars, registerLevel, registerThemes, type ThemeDef } from '../core'
+import { GROUNDS } from '../../../shared/themes'
+import { applyVars, colorBytes, isBuiltIn, registerLevel, registerThemes, type ThemeDef } from '../core'
 import { defaultColor } from './default'
 import { EDITOR_DARK, EDITOR_LIGHT } from './editors'
 import { light } from './light'
@@ -26,9 +27,20 @@ export function register(): void {
     apply: (def) => {
       applyVars('color', def.data)
       const root = document.documentElement
-      root.style.colorScheme = def.kind ?? 'dark'
+      const kind = def.kind ?? 'dark'
+      root.style.colorScheme = kind
       // The ground other levels key off (the icon hues pick their steps by it).
-      root.dataset.themeKind = def.kind ?? 'dark'
+      root.dataset.themeKind = kind
+      root.style.removeProperty('--footer-base')
+      if (isBuiltIn(def)) return
+
+      // File themes can be translucent. The page paints its base four times over the window
+      // (html, body, #root and .shell), each leaving the same fraction of the ground visible.
+      const [r, g, b, alpha] = colorBytes(getComputedStyle(document.body).backgroundColor) ?? [0, 0, 0, 0]
+      if (alpha < 255) {
+        const visible = (100 * (1 - alpha / 255) ** 4).toFixed(2)
+        root.style.setProperty('--footer-base', `color-mix(in srgb, ${GROUNDS[kind].background} ${visible}%, rgb(${r}, ${g}, ${b}))`)
+      }
     },
   })
 }
