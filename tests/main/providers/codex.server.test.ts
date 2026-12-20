@@ -418,10 +418,16 @@ int main(int argc, char **argv) {
   })
 
   it('a server that exits before it answers fails with its output, and leaves no record', async () => {
-    const err = await failure(ensure({ FAKE_CODEX_FAIL: 'fatal: config.toml is broken' }))
-    expect(err).toBeInstanceOf(Error)
-    expect(err.message).toMatch(/config\.toml is broken/)
-    expect(existsSync(codexServerRecordPath())).toBe(false)
+    // No poll or handshake timer fires. The process exit itself must end the wait.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const err = await failure(ensure({ FAKE_CODEX_FAIL: 'fatal: config.toml is broken' }))
+      expect(err).toBeInstanceOf(Error)
+      expect(err.message).toMatch(/config\.toml is broken/)
+      expect(existsSync(codexServerRecordPath())).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   describe('waits for as long as codex runs, with no time limit', () => {
@@ -1468,6 +1474,7 @@ describe('CodexAdapter dispose and activeThreads', () => {
     server().emitLine({ id: resumeId, result: { thread: { id: 't-late', turns: [turn] } } })
     server().emitLine({ method: 'item/started', params: { threadId: 't-late', turnId: 'turn-1', item: { ...item, id: 'exec-2' } } })
     expect(await attempt).toBe('none')
+    expect(server().sent('thread/turns/list')).toHaveLength(0)
     await vi.waitFor(() => expect(server().sent('thread/unsubscribe').map((m) => m['params'])).toEqual([{ threadId: 't-late' }]))
     expect(events).toEqual([])
     expect(adapter.activeThreads()).toEqual([])

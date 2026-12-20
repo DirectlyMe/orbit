@@ -331,15 +331,17 @@ describe('Recovery: reconcile from the provider record after a restart', () => {
     vi.useFakeTimers()
     try {
       const { claude, sup } = relaunch()
-      let read = false
-      claude.readHistory = () => {
-        read = true
+      let read: AbortSignal | undefined
+      claude.readHistory = (_ref, signal) => {
+        read = signal
         return new Promise(() => {})
       }
       const done = sup.reconcileAfterRestart()
-      await untilListed(() => read)
+      await untilListed(() => read !== undefined)
+      expect(read?.aborted).toBe(false)
       await vi.advanceTimersByTimeAsync(10_000)
       await done
+      expect(read?.aborted).toBe(true)
     } finally {
       vi.useRealTimers()
     }

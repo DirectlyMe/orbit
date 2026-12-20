@@ -204,6 +204,7 @@ interface Connection {
   child: ChildLike
   rpc: JsonRpcClient
   ready: Promise<void>
+  initialized: boolean
   gone: boolean
   permissionDeliveries: Map<RequestId, string>
   /**
@@ -284,6 +285,7 @@ const configuredEffort = (cfg: RunConfig): RunConfig['effort'] => geminiModelId(
  */
 export class GeminiAdapter implements ProviderAdapter {
   readonly provider = 'gemini' as const
+  private readonly quitting = new AbortController()
   private conns: Partial<Record<Kind, Connection>> = {}
   private sessions = new Map<string, Session>()
   private sessionToRun = new Map<string, string>()
@@ -350,7 +352,7 @@ export class GeminiAdapter implements ProviderAdapter {
     if (cfg.forkFrom && !(await this.drained(this.sessions.get(this.sessionToRun.get(cfg.forkFrom) ?? '')))) {
       throw new Error('agy has not ended the stopped turn of the session being forked yet; fork again in a moment')
     }
-    const conn = await this.holdChild(kindOf(cfg))
+    const conn = await this.holdChild(kindOf(cfg), signal)
     try {
       const params = await this.sessionParams(cfg)
       firstMessage.beforeCreate?.()
@@ -382,15 +384,20 @@ export class GeminiAdapter implements ProviderAdapter {
    * resumes with the run's saved list before every send): see leaveStale. One waited on may have opened the session
    * with an older list than `cfg`'s, so once it is done this resume is judged again, and moves the session if so.
    */
-  async resume(cfg: RunConfig & { nativeRef: string }, _signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
+  async resume(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     this.leaveStale(cfg.runId, cfg.nativeRef, cfg)
     if (this.sessions.has(cfg.runId)) return
     const pending = this.resuming.get(cfg.runId)
     if (pending) {
-      await pending
-      return this.resume(cfg, _signal, beforeResume)
+      try {
+        await unlessAborted(pending, signal)
+      } catch (err) {
+        assertNotStopped(signal)
+        throw err
+      }
+      return this.resume(cfg, signal, beforeResume)
     }
-    const resumed = this.resumeSession(cfg, beforeResume).finally(() => this.resuming.delete(cfg.runId))
+    const resumed = this.resumeSession(cfg, signal, beforeResume).finally(() => this.resuming.delete(cfg.runId))
     this.resuming.set(cfg.runId, resumed)
     return resumed
   }
@@ -433,9 +440,9 @@ export class GeminiAdapter implements ProviderAdapter {
    * Opens the run's session in the current child. One retired while this was out (another run's folder change) would
    * end with the session as it is released, so the resume is made again in the child that serves now.
    */
-  private async resumeSession(cfg: RunConfig & { nativeRef: string }, beforeResume?: () => void): Promise<void> {
+  private async resumeSession(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal, beforeResume?: () => void): Promise<void> {
     for (;;) {
-      const conn = await this.holdChild(kindOf(cfg))
+      const conn = await this.holdChild(kindOf(cfg), signal)
       try {
         // Judged on this resume's own report: a fresh guard, before agy can report (a failure already recorded sticks).
         if (conn.kind === 'none') {
@@ -629,11 +636,20 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   /** The child for `kind` (connect), held until releaseChild: a retire meanwhile does not end it (endIfRetired). */
-  private async holdChild(kind: Kind): Promise<Connection> {
-    let conn = await this.connect(kind)
-    // Retired, or ended, while its handshake was awaited: the current child serves instead.
-    while (conn.gone || this.retiredConns.has(conn)) conn = await this.connect(kind)
-    return this.holdConn(conn)
+  private async holdChild(kind: Kind, signal?: AbortSignal): Promise<Connection> {
+    const stop = signal ? AbortSignal.any([signal, this.quitting.signal]) : this.quitting.signal
+    try {
+      for (;;) {
+        stop.throwIfAborted()
+        const conn = await this.connect(kind, stop)
+        // Retired, or ended, while its handshake was awaited: the current child serves instead.
+        stop.throwIfAborted()
+        if (!conn.gone && !this.retiredConns.has(conn)) return this.holdConn(conn)
+      }
+    } catch (err) {
+      assertNotStopped(signal)
+      throw err
+    }
   }
 
   /** Holds `conn` until releaseChild: a retire meanwhile does not end it (endIfRetired). */
@@ -674,6 +690,7 @@ export class GeminiAdapter implements ProviderAdapter {
 
   /** Kills the agy children on quit. Runs are not failed: the sessions live on for resume. */
   dispose(): void {
+    this.quitting.abort(new Error('agy acp stopped'))
     for (const conn of [...Object.values(this.conns), ...this.retiredConns]) this.disposeConnection(conn)
   }
 
@@ -1002,23 +1019,26 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   /** The child for `kind`, spawned when there is none; the tool-less one only once its agent definition is written. */
-  private async connect(kind: Kind): Promise<Connection> {
+  private async connect(kind: Kind, stop: AbortSignal): Promise<Connection> {
     if (!this.conns[kind] || this.conns[kind].gone) {
-      const bin = await this.bin.get()
+      const bin = await unlessAborted(this.bin.get(), stop)
+      stop.throwIfAborted()
       const home = kind === 'none' ? (this.opts.toollessHome ?? defaultToollessHome()) : undefined
       if (home) writeAgent(home, TOOLLESS_AGENT, toollessAgentMarkdown(TOOLLESS_AGENT))
       // Another call may have spawned the child while the lookup ran.
       if (!this.conns[kind] || this.conns[kind].gone) this.conns[kind] = this.spawnConnection(bin, kind, home)
     }
     const conn = this.conns[kind]
+    if (conn.initialized) return conn
+    this.holdConn(conn)
     try {
-      await conn.ready
-    } catch (err) {
-      // A failed handshake (a bad binary, a crash) is retried on the next call with a fresh child.
-      if (this.conns[kind] === conn) this.disposeConnection(conn)
-      throw err
+      await unlessAborted(conn.ready, stop)
+      return conn
+    } finally {
+      this.releaseChild(conn)
+      // Stop ends a pending start only once no other run is waiting for this child.
+      if (!conn.initialized && !conn.holders && this.conns[kind] === conn) this.disposeConnection(conn)
     }
-    return conn
   }
 
   private spawnConnection(bin: string, kind: Kind, cwd: string | undefined): Connection {
@@ -1027,13 +1047,13 @@ export class GeminiAdapter implements ProviderAdapter {
     const rpc = new JsonRpcClient(child.stdout, child.stdin, 'agy acp')
     let end!: (err: Error) => void
     const ended = new Promise<never>((_, reject) => (end = reject))
-    ended.catch(() => {}) // read only by a start confirming its agent
     const conn: Connection = {
       kind,
       tag: `${this.instanceId}.${++this.connGen}`,
       child,
       rpc,
       ready: Promise.resolve(),
+      initialized: false,
       gone: false,
       permissionDeliveries: new Map(),
       loaded: new Map(),
@@ -1049,7 +1069,12 @@ export class GeminiAdapter implements ProviderAdapter {
     child.on('close', (code, signal) => this.onChildGone(conn, `agy acp exited (${signal ? `signal ${signal}` : `code ${code}`})`))
     rpc.onNotification = (method, params) => this.onNotification(conn, method, params)
     rpc.onServerRequest = (id, method, params) => this.onServerRequest(conn, id, method, params)
-    conn.ready = this.call(conn, 'initialize', GEMINI_INITIALIZE).then(() => {})
+    // The stdio pipes exist before the OS confirms the child started. Only then time its reply.
+    const spawned = new Promise<void>((resolve) => child.on('spawn', resolve))
+    conn.ready = Promise.race([spawned, ended]).then(async () => {
+      await this.call(conn, 'initialize', GEMINI_INITIALIZE)
+      conn.initialized = true
+    })
     return conn
   }
 

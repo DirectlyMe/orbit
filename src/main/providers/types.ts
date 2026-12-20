@@ -337,9 +337,9 @@ export interface ProviderAdapter {
   onEvent(cb: (runId: string, e: NormalizedEvent) => void): () => void
   /**
    * Read-only: the provider's own record of the session nativeRef, for recovery after a restart. Null when no
-   * record exists; throws when a record may exist but cannot be read.
+   * record exists; throws when a record may exist but cannot be read. Cancellation stops further pages.
    */
-  readHistory(nativeRef: string): Promise<ProviderHistory | null>
+  readHistory(nativeRef: string, signal?: AbortSignal): Promise<ProviderHistory | null>
   /**
    * Whether the provider ever created the session nativeRef (its record exists), for a provider whose session id Orbit
    * picks before the CLI has it: a start that failed first leaves an id nothing can resume. Absent: the provider made the

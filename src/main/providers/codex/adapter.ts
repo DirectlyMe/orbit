@@ -811,6 +811,10 @@ export class CodexAdapter implements ProviderAdapter {
   async call<T = unknown>(method: string, params: unknown, beforeRequest?: () => void): Promise<T> {
     const rpc = await this.connect()
     beforeRequest?.()
+    return this.callOn<T>(rpc, method, params)
+  }
+
+  private async callOn<T>(rpc: JsonRpcClient, method: string, params: unknown): Promise<T> {
     try {
       return (await this.request(rpc, method, params)) as T
     } catch (err) {
@@ -1133,13 +1137,14 @@ export class CodexAdapter implements ProviderAdapter {
    * thread. Each call has its own deadline (so its pending entry is dropped); the recovery cap (readHistoryCapped)
    * bounds the whole read once connected (connected).
    */
-  async readHistory(nativeRef: string): Promise<ProviderHistory | null> {
+  async readHistory(nativeRef: string, signal?: AbortSignal): Promise<ProviderHistory | null> {
     const params: ThreadReadParams = { threadId: nativeRef, includeTurns: false }
     try {
-      const rpc = await this.connect()
+      signal?.throwIfAborted()
+      const rpc = await unlessAborted(this.connect(), signal)
       const ms = this.opts.historyTimeoutMs ?? HISTORY_READ_TIMEOUT_MS
-      const res = (await this.request(rpc, 'thread/read', params, ms)) as ThreadReadResponse
-      const thread = { ...res.thread, turns: await this.threadTurns(rpc, nativeRef, ms) }
+      const res = (await this.request(rpc, 'thread/read', params, ms, signal)) as ThreadReadResponse
+      const thread = { ...res.thread, turns: await this.threadTurns(rpc, nativeRef, ms, signal) }
       const turns = thread.turns.map(historyTurn)
       // A thread another process runs (the Codex app, a terminal) is not loaded here, so its unfinished turn reads as
       // interrupted; its rollout says whether that turn really ended, and its latest step as the thread view shows it.
@@ -1170,18 +1175,18 @@ export class CodexAdapter implements ProviderAdapter {
    * turn alone can too. The turns are listed again after the items; when a turn started or ended meanwhile, the read
    * is done again (up to SNAPSHOT_ATTEMPTS times), so a turn's status always matches its items.
    */
-  private async threadTurns(rpc: JsonRpcClient, threadId: string, ms: number): Promise<Turn[]> {
+  private async threadTurns(rpc: JsonRpcClient, threadId: string, ms: number, signal?: AbortSignal): Promise<Turn[]> {
     const listTurns = () =>
       allPages('thread/turns/list', (cursor) => {
         const params: ThreadTurnsListParams = { threadId, cursor, limit: TURNS_PAGE, sortDirection: 'asc', itemsView: 'notLoaded' }
-        return this.request(rpc, 'thread/turns/list', params, ms) as Promise<ThreadTurnsListResponse>
-      })
+        return this.request(rpc, 'thread/turns/list', params, ms, signal) as Promise<ThreadTurnsListResponse>
+      }, signal)
     for (let attempt = 1; ; attempt++) {
       const turns = await listTurns()
       const entries = await allPages('thread/items/list', (cursor) => {
         const params: ThreadItemsListParams = { threadId, cursor, limit: ITEMS_PAGE, sortDirection: 'asc' }
-        return this.request(rpc, 'thread/items/list', params, ms) as Promise<ThreadItemsListResponse>
-      })
+        return this.request(rpc, 'thread/items/list', params, ms, signal) as Promise<ThreadItemsListResponse>
+      }, signal)
       if (sameTurns(turns, await listTurns())) {
         const items = new Map<string, ThreadItem[]>(turns.map((t) => [t.id, []]))
         for (const { turnId, item, startedAtMs, completedAtMs } of entries) {
@@ -1262,9 +1267,10 @@ export class CodexAdapter implements ProviderAdapter {
    * A tool-less run (cfg.tools 'none') starts or resumes under the housekeeping lockdown, with the user's MCP servers
    * off (listed through the timed path, cached until config.toml changes); any other run gets its permission profile.
    */
-  private async permissions(cfg: RunConfig): Promise<Pick<ThreadStartParams, 'sandbox' | 'permissions' | 'approvalPolicy' | 'approvalsReviewer' | 'config'>> {
+  private async permissions(cfg: RunConfig, signal?: AbortSignal): Promise<Pick<ThreadStartParams, 'sandbox' | 'permissions' | 'approvalPolicy' | 'approvalsReviewer' | 'config'>> {
     if (cfg.tools !== 'none') return codexPermissions(cfg.permissionProfile, this.env)
     const rpc = await this.connect()
+    signal?.throwIfAborted()
     const userServers = await this.userServers((m, p) => this.request(rpc, m, p), codexConfigPath(this.env))
     return codexLockdown(userServers)
   }
@@ -1339,7 +1345,7 @@ export class CodexAdapter implements ProviderAdapter {
    * level the catalog names for it (replacementEffort), or, on a model that takes none, the level as is, logged. Best
    * effort, logged: Orbit's own turn/start names the run's effort anyway, and a resume must not fail over it.
    */
-  private async alignEffort(cfg: RunConfig & { nativeRef: string }, thread: string | null): Promise<void> {
+  private async alignEffort(cfg: RunConfig & { nativeRef: string }, thread: string | null, signal?: AbortSignal): Promise<void> {
     let effort = cfg.effort
     if (!effort && thread !== null && findModel(cfg.model) && !effortsFor(cfg.model).includes(thread)) {
       effort = replacementEffort(cfg.model) ?? undefined
@@ -1348,15 +1354,16 @@ export class CodexAdapter implements ProviderAdapter {
     }
     try {
       if (!effort || thread === effort) return
-      await this.updateThread(cfg.nativeRef, { effort })
+      await this.updateThread(cfg.nativeRef, { effort }, signal)
     } catch (err) {
+      if (signal?.aborted) return
       console.warn(`[orbit] could not set the effort of codex thread ${cfg.nativeRef} to ${effort ?? 'its model default'}: ${errorMessage(err)}`)
     }
   }
 
   /** Sets the live thread's defaults for its turns from the next, however they start (thread/settings/update). */
-  private async updateThread(threadId: string, change: Pick<ThreadSettingsUpdateParams, 'effort' | 'model' | 'approvalsReviewer'>): Promise<void> {
-    await this.call('thread/settings/update', { threadId, ...change } satisfies ThreadSettingsUpdateParams)
+  private async updateThread(threadId: string, change: Pick<ThreadSettingsUpdateParams, 'effort' | 'model' | 'approvalsReviewer'>, signal?: AbortSignal): Promise<void> {
+    await this.call('thread/settings/update', { threadId, ...change } satisfies ThreadSettingsUpdateParams, () => signal?.throwIfAborted())
   }
 
   /** A run that asked for fast mode on a thread Codex does not run on the priority tier hears it runs at standard speed. */
@@ -1848,9 +1855,9 @@ export class CodexAdapter implements ProviderAdapter {
    * on the same model id under a provider of its own (OpenRouter set up in the user's Codex config, a session Orbit
    * takes over) keeps that provider and its key, never Orbit's.
    */
-  private async resumeRoute(cfg: RunConfig & { nativeRef: string }): Promise<CodexRoute | undefined> {
+  private async resumeRoute(cfg: RunConfig & { nativeRef: string }, signal?: AbortSignal): Promise<CodexRoute | undefined> {
     if (!modelRoute(cfg.model, 'codex')) return undefined
-    const thread = await this.readThread(cfg.nativeRef)
+    const thread = await this.readThread(cfg.nativeRef, signal)
     return thread.modelProvider === OPENROUTER_PROVIDER_ID ? this.modelRoute(cfg.model) : undefined
   }
 
@@ -1861,11 +1868,12 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   /** `newWork`: a resume to send on (keyCurrent), not a reattach to turns already running. */
-  private async resumeParams(cfg: RunConfig & { nativeRef: string }, excludeTurns: boolean, newWork: boolean): Promise<ThreadResumeParams> {
+  private async resumeParams(cfg: RunConfig & { nativeRef: string }, excludeTurns: boolean, newWork: boolean, signal?: AbortSignal): Promise<ThreadResumeParams> {
     const tier = resumedTier(cfg)
     // A routed thread names its provider on every resume: Codex holds no provider config for it otherwise.
     // A reattach takes back turns already running on the server, which holds their provider: no key is asked for then.
-    const found = newWork ? await this.resumeRoute(cfg) : await this.resumeRoute(cfg).catch(noKeyIsNoRoute)
+    const found = newWork ? await this.resumeRoute(cfg) : await this.resumeRoute(cfg, signal).catch(noKeyIsNoRoute)
+    signal?.throwIfAborted()
     const route = newWork ? await this.keyCurrent(found) : found
     return routed({
       threadId: cfg.nativeRef,
@@ -1875,8 +1883,8 @@ export class CodexAdapter implements ProviderAdapter {
       excludeTurns,
       // A run that names its speed (cfg.fast) names its tier on resume. An omitted speed leaves the thread's tier alone.
       ...(tier !== null ? { serviceTier: tier } : {}),
-      ...(await this.permissions(cfg)),
-      ...(await this.threadServers(cfg)),
+      ...(await this.permissions(cfg, signal)),
+      ...(await this.threadServers(cfg, signal)),
     }, route)
   }
 
@@ -1891,12 +1899,13 @@ export class CodexAdapter implements ProviderAdapter {
    *   setting reaches a thread when Orbit next starts or takes it up, as the session tools do. A failed read fails the
    *   start rather than give a thread Chrome it was set not to have.
    */
-  private async threadServers(cfg: RunConfig): Promise<Pick<ThreadStartParams, 'config'>> {
+  private async threadServers(cfg: RunConfig, signal?: AbortSignal): Promise<Pick<ThreadStartParams, 'config'>> {
     const tools = sessionToolsFor(cfg, 'codex')
     const servers: Record<string, JsonValue> = {}
     if (tools) servers[SESSION_TOOLS_SERVER] = { ...tools, tool_timeout_sec: CALL_LIMIT_S.codex }
     if (cfg.tools !== 'none' && cfg.chrome === false) {
-      const read = await this.call<ConfigReadResponse>('config/read', { cwd: cfg.folder } satisfies ConfigReadParams)
+      signal?.throwIfAborted()
+      const read = await this.call<ConfigReadResponse>('config/read', { cwd: cfg.folder } satisfies ConfigReadParams, () => signal?.throwIfAborted())
       Object.assign(servers, chromeOffServers(read.config))
     }
     return Object.keys(servers).length > 0 ? { config: { mcp_servers: servers } } : {}
@@ -1919,7 +1928,9 @@ export class CodexAdapter implements ProviderAdapter {
         "Codex reattach needs the run's stored item ids and last user message (the storedItemIds and lastUserTurn options) to emit each item once, for the send it answers",
       )
     }
+    if (signal?.aborted) return 'none'
     if (this.resuming.has(cfg.runId)) await this.resuming.get(cfg.runId)
+    if (signal?.aborted) return 'none'
     if (this.sessions.has(cfg.runId)) return 'attached'
     const stored = new Set(readStored(cfg.runId))
     const sent = readLastUser(cfg.runId)
@@ -1932,45 +1943,48 @@ export class CodexAdapter implements ProviderAdapter {
       if (this.dropSession(session)) this.abandoned.add(session.threadId)
     }
     signal?.addEventListener('abort', abandon, { once: true })
-    let res: ThreadResumeResponse
-    let turns: Turn[]
+    let subscribed: JsonRpcClient | undefined
+    let attached = false
     try {
-      // Resumed without turns, then read a page at a time: a long thread's whole history in one message can pass the
-      // WebSocket's limit. What the thread sends meanwhile is held, and the replay leaves out what it already shows.
-      res = await this.call<ThreadResumeResponse>('thread/resume', await this.resumeParams(cfg, true, false))
-      turns = await this.threadTurns(await this.connect(), cfg.nativeRef, this.opts.callTimeoutMs ?? CALL_TIMEOUT_MS)
+      const params = await this.resumeParams(cfg, true, false, signal)
+      signal?.throwIfAborted()
+      const rpc = await unlessAborted(this.connect(), signal)
+      signal?.throwIfAborted()
+      // A resume already sent may subscribe even after cancellation. Keep its reply for cleanup,
+      // but read no history once abandoned. Only this connection owns that subscription.
+      subscribed = rpc
+      const res = await this.callOn<ThreadResumeResponse>(rpc, 'thread/resume', params).catch((err: unknown) => {
+        // A timeout drops the reply, but the server may still have subscribed us.
+        if (!(err instanceof CallTimeoutError)) subscribed = undefined
+        throw err
+      })
+      const turns = await this.threadTurns(rpc, cfg.nativeRef, this.opts.callTimeoutMs ?? CALL_TIMEOUT_MS, signal)
+      signal?.throwIfAborted()
+      if (cfg.fast === undefined) session.tier = res.serviceTier ?? null
+      this.resumedRoots(session, cfg, res)
+      await unlessAborted(this.alignEffort(cfg, res.reasoningEffort, signal), signal)
+      signal?.throwIfAborted()
+      if (this.sessions.get(cfg.runId) !== session) return 'none'
+      const result = this.replay(session, turns, stored, sent)
+      if (result === 'none') return 'none'
+      this.releaseHeld(session)
+      this.applyRoots(session)
+      this.readGoal(session)
+      // A stalled optional settings call must not time out the reattach and drop its pending requests.
+      void this.alignThreadReviewer(session, res.approvalsReviewer)
+      void this.alignActiveReviewer(session)
+      attached = true
+      return result
     } catch (err) {
-      this.dropSession(session)
-      if (err instanceof JsonRpcError && NO_THREAD_RE.test(err.message)) return 'none'
+      if (signal?.aborted || (err instanceof JsonRpcError && NO_THREAD_RE.test(err.message))) return 'none'
       throw err
     } finally {
       signal?.removeEventListener('abort', abandon)
-    }
-    if (signal?.aborted) {
-      // The resume subscribed this connection to the thread, which no run here takes now.
-      if (this.abandoned.has(cfg.nativeRef)) this.unsubscribe(cfg.nativeRef)
-      return 'none'
-    }
-    if (cfg.fast === undefined) session.tier = res.serviceTier ?? null
-    this.resumedRoots(session, cfg, res)
-    await this.alignEffort(cfg, res.reasoningEffort)
-    const result = this.replay(session, turns, stored, sent)
-    if (result === 'none') {
-      // Reconciled instead: the thread is let go as at the deadline, what it sent meanwhile dropped.
-      if (this.dropSession(session)) {
-        this.abandoned.add(session.threadId)
-        this.unsubscribe(session.threadId)
+      if (!attached) {
+        abandon()
+        if (subscribed && this.abandoned.has(cfg.nativeRef)) this.unsubscribe(cfg.nativeRef, subscribed)
       }
-      return 'none'
     }
-    this.releaseHeld(session)
-    // A thread still holding folders since removed, with no turn running, is narrowed now (one running: as it ends).
-    this.applyRoots(session)
-    this.readGoal(session)
-    // A stalled optional settings call must not time out the reattach and drop its pending requests.
-    void this.alignThreadReviewer(session, res.approvalsReviewer)
-    void this.alignActiveReviewer(session)
-    return result
   }
 
   private releaseHeld(session: Session): void {
@@ -2007,9 +2021,11 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   /** Ends Orbit's subscription to a thread no run here takes, best effort. */
-  private unsubscribe(threadId: string): void {
+  private unsubscribe(threadId: string, rpc?: JsonRpcClient): void {
     const params: ThreadUnsubscribeParams = { threadId }
-    this.call('thread/unsubscribe', params).catch((err: unknown) =>
+    const client = rpc ?? this.conn?.rpc
+    if (!client || client.closed) return
+    this.request(client, 'thread/unsubscribe', params, this.opts.callTimeoutMs ?? CALL_TIMEOUT_MS).catch((err: unknown) =>
       console.warn(`[orbit] could not unsubscribe from codex thread ${threadId}: ${errorMessage(err)}`),
     )
   }
@@ -2819,6 +2835,7 @@ export class CodexAdapter implements ProviderAdapter {
     rpc.onNotification = (method, params) => this.dispatch(params, () => this.onNotification(conn, { method, params } as ServerNotification))
     rpc.onServerRequest = (id, method, params) => this.dispatch(params, () => this.onServerRequest(conn, { id, method, params } as ServerRequest))
     conn.ready = (async () => {
+      await link.connecting
       await this.request(rpc, 'initialize', CODEX_INITIALIZE)
       rpc.notify('initialized')
       const account = (await this.request(rpc, 'account/read', {})) as GetAccountResponse
@@ -3357,8 +3374,8 @@ function childLink(child: ChildLike, bin: string, gone: (message: string) => voi
 }
 
 /**
- * Orbit's app-server socket as a link: ensures the server, then connects. Its streams exist at once, so the handshake
- * can be written before the socket is up. A server that cannot start or answer ends the link with that error; the
+ * Orbit's app-server socket as a link: ensures the server, then connects. The handshake waits for the socket.
+ * A server that cannot start or answer rejects the connection and ends the link with that error; the
  * socket closing ends it with what the server logged since this connection opened. Nothing starts before the link is
  * returned, so `gone` never runs before its caller holds the link, even for a step that fails at once.
  */
@@ -3367,13 +3384,14 @@ function serverLink(bin: string, args: string[], env: NodeJS.ProcessEnv, gone: (
   const stdin = new PassThrough()
   const stdout = new PassThrough()
   let lines: WsLines | null = null
-  let closing = false
   // Closed while the server is still being started: the start's wait ends (it has no time limit of its own).
   const stopping = new AbortController()
   let markClosed = () => {}
   const closed = new Promise<void>((r) => (markClosed = r))
-  let markConnected = () => {}
-  const connecting = new Promise<void>((r) => (markConnected = r))
+  let finishConnect!: (error?: Error) => void
+  const connecting = new Promise<void>((resolve, reject) => {
+    finishConnect = (error) => error ? reject(error) : resolve()
+  })
   const end = (message: string) => {
     // The message first, so calls still waiting reject with it rather than with the output having closed.
     gone(message)
@@ -3386,6 +3404,7 @@ function serverLink(bin: string, args: string[], env: NodeJS.ProcessEnv, gone: (
     try {
       // Recorded before the server is ensured, so a watcher deciding to stop it meanwhile sees Orbit is back.
       await writeOrbitPresence()
+      stopping.signal.throwIfAborted()
       const server = await ensureCodexServer({ bin, args, env, signal: stopping.signal })
       // An older record's key is unknown, read as none (ensureCodexServer does the same).
       link.serverEnvKey = server.envKey ?? ''
@@ -3396,15 +3415,15 @@ function serverLink(bin: string, args: string[], env: NodeJS.ProcessEnv, gone: (
       logFrom = codexServerLogSize()
       lines = await connectCodexServer(server.sock)
     } catch (err) {
+      finishConnect(err as Error)
       return end((err as Error).message)
-    } finally {
-      markConnected()
     }
-    if (closing) lines.close()
+    if (stopping.signal.aborted) lines.close()
     // A write after the socket closed fails here; the close itself ends the link below.
     lines.stdin.on('error', () => {})
     stdin.pipe(lines.stdin)
     lines.stdout.pipe(stdout, { end: false })
+    finishConnect()
     const [{ error }] = await Promise.all([lines.closed, once(lines.stdout, 'end')])
     const reason = error ? `codex app-server connection failed: ${error.message}` : 'codex app-server closed the connection'
     end(withStderr(reason, codexServerLogSince(logFrom)))
@@ -3416,8 +3435,8 @@ function serverLink(bin: string, args: string[], env: NodeJS.ProcessEnv, gone: (
     stderrTail: [],
     closed,
     close: () => {
-      closing = true
       stopping.abort(new Error('codex app-server connection closed'))
+      finishConnect(stopping.signal.reason)
       lines?.close()
     },
   }

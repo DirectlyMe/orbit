@@ -140,7 +140,7 @@ export class FakeAdapter implements ProviderAdapter {
     if (this.live.has(runId)) this.releasing.add(runId)
   }
 
-  async readHistory(nativeRef: string): Promise<ProviderHistory | null> {
+  async readHistory(nativeRef: string, _signal?: AbortSignal): Promise<ProviderHistory | null> {
     this.calls.push({ method: 'readHistory', nativeRef })
     if (this.historyError) throw this.historyError
     const recorded = this.history.get(nativeRef)

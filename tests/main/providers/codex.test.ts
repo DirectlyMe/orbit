@@ -1955,6 +1955,73 @@ describe('CodexAdapter final review', () => {
     expect(timeoutMessage('initialize', 30_000)).toBe('codex app-server did not respond to initialize within 30s')
   })
 
+  describe('cancelling recovery', () => {
+    const recovery = { storedItemIds: () => [], lastUserTurn: () => ({ lastUserText: null, lastUserAt: null }) }
+    const run = { ...cfg(), nativeRef: 'thread-a' }
+
+    it.each(['read', 'reattach'])('stops a %s on the first page and releases any subscription', async (action) => {
+      const cancel = new AbortController()
+      const { adapter, server } = setup('simple', {}, (s) => {
+        s.handlers.set('thread/read', () => ({ thread: { id: run.nativeRef } }))
+        s.handlers.set('thread/turns/list', () => {
+          cancel.abort(new Error('cancelled'))
+          return { data: [], nextCursor: 'more' }
+        })
+        s.handlers.set('thread/unsubscribe', () => ({}))
+      }, recovery)
+      if (action === 'read') await expect(adapter.readHistory(run.nativeRef, cancel.signal)).rejects.toThrow('cancelled')
+      else expect(await adapter.reattach(run, cancel.signal)).toBe('none')
+      expect(server().sent('thread/turns/list')).toHaveLength(1)
+      expect(server().sent('thread/items/list')).toHaveLength(0)
+      expect(server().sent('thread/unsubscribe')).toHaveLength(action === 'read' ? 0 : 1)
+      expect(adapter.activeThreads()).toEqual([])
+      await adapter.dispose()
+    })
+
+    it('sends no routed thread read when cancelled during connection', async () => {
+      const { adapter, server } = setup('simple', {}, undefined, recovery)
+      const cancel = new AbortController()
+      const taking = adapter.reattach({ ...run, model: 'openrouter/auto-code' }, cancel.signal)
+      cancel.abort()
+      expect(await taking).toBe('none')
+      await adapter.connected()
+      expect(server().sent('thread/read')).toHaveLength(0)
+      expect(server().sent('thread/resume')).toHaveLength(0)
+      await adapter.dispose()
+    })
+
+    it('unsubscribes when a sent resume never answers', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { adapter, server } = setup('simple', {}, (s) => {
+        s.handlers.set('initialize', () => ({}))
+        s.handlers.set('account/read', () => ({}))
+        s.handlers.set('thread/resume', () => HOLD)
+        s.handlers.set('thread/unsubscribe', () => ({}))
+      }, { ...recovery, callTimeoutMs: 30_000 })
+      try {
+        const failed = expect(adapter.reattach(run)).rejects.toThrow(timeoutMessage('thread/resume', 30_000))
+        await vi.advanceTimersByTimeAsync(30_000)
+        await failed
+        expect(server().sent('thread/unsubscribe').map((m) => m['params'])).toEqual([{ threadId: run.nativeRef }])
+        expect(server().sent('thread/turns/list')).toHaveLength(0)
+      } finally {
+        await adapter.dispose()
+        vi.useRealTimers()
+      }
+    })
+
+    it('unsubscribes and drops the session if a page fails after resume', async () => {
+      const { adapter, server } = setup('simple', {}, (s) => {
+        s.handlers.set('thread/items/list', () => new Reject('page failed'))
+        s.handlers.set('thread/unsubscribe', () => ({}))
+      }, recovery)
+      await expect(adapter.reattach(run)).rejects.toThrow('page failed')
+      expect(server().sent('thread/unsubscribe').map((m) => m['params'])).toEqual([{ threadId: run.nativeRef }])
+      await expect(adapter.send(run.runId, msg('hi'))).rejects.toThrow(/No live Codex session/)
+      await adapter.dispose()
+    })
+  })
+
   it('connected() starts the app-server and resolves once its handshake is done, sending nothing to any thread', async () => {
     let answer!: () => void
     const { adapter, server } = setup('simple', {}, (s) =>

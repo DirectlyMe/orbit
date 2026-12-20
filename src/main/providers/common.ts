@@ -12,6 +12,7 @@ export interface ChildLike {
   stdin: Writable
   stdout: Readable
   stderr: Readable
+  on(event: 'spawn', cb: () => void): this
   /** 'close' fires after the process exited and its stdio streams closed. */
   on(event: 'close', cb: (code: number | null, signal: NodeJS.Signals | null) => void): this
   /** 'exit' fires when the process ended, before 'close'; a grandchild holding its stdio can hold 'close' back. */

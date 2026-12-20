@@ -13,12 +13,14 @@ export interface Page<T> {
  * Throws, naming `what`, when the server hands back a cursor already followed: the list would loop forever, and what
  * was read so far is not the whole list.
  */
-export async function allPages<T>(what: string, page: (cursor: string | null) => Promise<Page<T>>): Promise<T[]> {
+export async function allPages<T>(what: string, page: (cursor: string | null) => Promise<Page<T>>, signal?: AbortSignal): Promise<T[]> {
   const items: T[] = []
   const followed = new Set<string>()
   let cursor: string | null = null
   do {
+    signal?.throwIfAborted()
     const next: Page<T> = await page(cursor)
+    signal?.throwIfAborted()
     for (const item of next.data) items.push(item)
     cursor = next.nextCursor || null
     if (cursor !== null && followed.has(cursor)) throw new Error(`the codex app-server repeated a page of ${what}`)

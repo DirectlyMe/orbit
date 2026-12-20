@@ -434,6 +434,7 @@ export class RunSupervisor {
   private readonly remoteSends = new Map<string, { was: Run; fromSeq: number; count: number }>()
   /** continueRun's extra folder checks, one at a time per run in send order, so a later send's check never ends first. */
   private readonly folderChecks = serialByKey<string>()
+  private readonly recoveryStop = new AbortController()
   /** Runs whose session Orbit is taking back from a process that outlived the last Orbit (reattach), until it is done. */
   private readonly reattaching = new Set<string>()
 
@@ -776,6 +777,7 @@ export class RunSupervisor {
     if (!adapter.reattach || !run.nativeRef || isObserved(run)) return { back: false }
     const message = `Reattach timed out after ${HISTORY_READ_TIMEOUT_MS} ms`
     const abort = new AbortController()
+    const signal = AbortSignal.any([abort.signal, this.recoveryStop.signal])
     this.reattaching.add(run.id)
     try {
       // A provider is only given the extra folders that pass the check now (usableExtraFolders): all of them, as saved,
@@ -787,7 +789,10 @@ export class RunSupervisor {
       if (!(await this.providerUp(run.provider))) return { back: false, starting: true }
       const deadline = Date.now() + HISTORY_READ_TIMEOUT_MS
       const result = await withDeadline(
-        Promise.resolve().then(() => adapter.reattach!(cfg, abort.signal, deadline)),
+        Promise.resolve().then(() => {
+          signal.throwIfAborted()
+          return adapter.reattach!(cfg, signal, deadline)
+        }),
         HISTORY_READ_TIMEOUT_MS,
         message,
         () => abort.abort(new Error(message)),
@@ -811,6 +816,7 @@ export class RunSupervisor {
    * once false for every later check, and its held runs are taken back as soon as it answers.
    */
   private async providerUp(provider: Provider): Promise<boolean> {
+    this.recoveryStop.signal.throwIfAborted()
     if (this.starting.has(provider)) return false
     const adapter = this.adapters[provider]
     if (await connectedWithin(adapter, HISTORY_READ_TIMEOUT_MS)) return true
@@ -846,6 +852,7 @@ export class RunSupervisor {
   /** A quit is under way: from now on a start, send or continue is refused with QUITTING. */
   closeForQuit(): void {
     this.quitting = true
+    this.recoveryStop.abort(new Error(QUITTING))
     if (this.awayTimer) clearInterval(this.awayTimer)
     this.awayTimer = null
     if (this.unreadTimer) clearInterval(this.unreadTimer)
@@ -873,7 +880,7 @@ export class RunSupervisor {
       try {
         // A provider still starting (providerUp, shared with the reattach) leaves it unreadable now, read next launch.
         if (!(await this.providerUp(run.provider))) throw new Error(providerStartingMessage(SOURCE_LABEL[run.provider]))
-        history = await readHistoryCapped(this.adapters[run.provider], run.nativeRef)
+        history = await this.readHistory(run.provider, run.nativeRef)
       } catch (err) {
         console.warn(`[orbit] history read failed for run ${run.id}: ${errorMessage(err)}`)
         return { outcome: { kind: 'interrupted' }, record: 'unreadable', stored: lastUserTurn(this.db, run.id) }
@@ -1102,7 +1109,7 @@ export class RunSupervisor {
         // turn another client just started.
         let history: ProviderHistory | null
         try {
-          history = await unlessAborted(this.readHistory(run.provider, run.nativeRef), signal)
+          history = await this.readHistory(run.provider, run.nativeRef, signal)
         } catch (err) {
           if (signal?.aborted) throw signal.reason
           throw new Error(`Orbit could not read this session's record: ${errorMessage(err)}`)
@@ -1187,8 +1194,9 @@ export class RunSupervisor {
   /**
    * The provider's own record of a session, read only and bounded like a restart check. Sends nothing.
    */
-  readHistory(provider: Provider, nativeRef: string): Promise<ProviderHistory | null> {
-    return readHistoryCapped(this.adapters[provider], nativeRef)
+  readHistory(provider: Provider, nativeRef: string, signal?: AbortSignal): Promise<ProviderHistory | null> {
+    const stop = signal ? AbortSignal.any([signal, this.recoveryStop.signal]) : this.recoveryStop.signal
+    return readHistoryCapped(this.adapters[provider], nativeRef, stop)
   }
 
   /**
