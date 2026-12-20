@@ -955,6 +955,16 @@ export class RunSupervisor {
     return this.sharedTerminalStarts > 0 || this.reattaching.has(runId) || this.outbox.sending(runId, caller)
   }
 
+  /**
+   * Whether the run's agent runs under Orbit now: a process of its adapter's runs it (ProviderAdapter.runsAgent), idle
+   * or mid-turn, Orbit's terminal holds its session (the TUI there is the run's agent), or the launch holds it as still
+   * running out of this Orbit's reach until it can take it back (away). Orbit's session tools answer only such a run:
+   * its relay is a child of that process, so a run that ended has no caller of its own left.
+   */
+  agentLive(runId: string): boolean {
+    return this.terminalHeld.has(runId) || this.away.has(runId) || Object.values(this.adapters).some((a) => a.runsAgent?.(runId) === true)
+  }
+
   /** Whether Orbit's terminal holds the run's session (openTerminal): nothing of Orbit's is sent there until it ends. */
   terminalHolds(runId: string): boolean {
     return this.terminalHeld.has(runId)

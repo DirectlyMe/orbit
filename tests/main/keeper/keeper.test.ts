@@ -7,12 +7,13 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { attachKept, discardKeeper, keeperAlive, KeptChild as KeptChildClass, listKeepers, readDeadKeeper, sourceKeeperLaunch, spawnConfirmed, spawnKept, type KeptChild } from '../../../src/main/keeper/client'
-import { keptClaudeArgs, parseClientMessage, startClaudeKeeper, type KeeperDeps } from '../../../src/main/keeper/keeper'
+import { keptClaudeArgs, parseClientMessage, rawInputRefusal, startClaudeKeeper, type KeeperDeps } from '../../../src/main/keeper/keeper'
 import type { KeptClaudeChild } from '../../../src/main/providers/claude/args'
 import { KEEPER_FILES, KEEPER_PROTOCOL, keeperDir, keeperSocket, newKeeperGen, parseKeeperBuffer, type KeeperMeta } from '../../../src/main/keeper/protocol'
 import { fakeJobs } from '../../fakeJobs'
 import { alive, killAll, shortOrbitHome, waitUntil } from '../../processes'
 import { fakeClaudeBin } from '../../fixtures/nodeLauncher'
+import { parseJsonObject } from '../../../src/main/jsonl'
 
 const ROOT = resolve(__dirname, '../../..')
 /** The fake claude as the executable a keeper runs as its claude CLI. */
@@ -235,7 +236,8 @@ describe('claude keeper', () => {
     expect(b.child.hello?.open).toEqual(['req-1'])
     await waitUntil(() => expect(b.lines).toHaveLength(1), k.exited)
     expect(b.lines[0]).toMatchObject({ n: 3, m: { type: 'control_request', request_id: 'req-1' } })
-    b.child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow', updatedInput: {} } } })}\n`)
+    const allow = JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow', updatedInput: {} } } })
+    expect(await b.child.answerIfOpen(3, allow)).toBe(true)
     await waitUntil(() => expect(types(b)).toEqual(['control_request', 'result']), k.exited)
     b.child.ack(4)
     await b.child.detach()
@@ -247,6 +249,30 @@ describe('claude keeper', () => {
     c.child.stdin.write(userLine('next'))
     await waitUntil(() => expect(types(c)).toEqual(['system', 'assistant', 'result']), k.exited)
     expect(c.lines.map((l) => l.n)).toEqual([5, 6, 7])
+  })
+
+  it('takes an answer to a permission request only through answer, while raw input still carries messages and control requests', async () => {
+    const logs: string[] = []
+    const k = await startKeeper({ log: (m) => logs.push(m) })
+    const a = await attach(k)
+    a.child.stdin.write(userLine('ask'))
+    await waitUntil(() => expect(types(a)).toEqual(['system', 'assistant', 'control_request']), k.exited)
+    const allow = JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow', updatedInput: {} } } })
+    const failed = JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'req-1', error: 'no' } })
+    // Both answers on the raw path are dropped; the interrupt behind them reaches the child, which answers it. Had
+    // either answer reached it, its turn's result would have come first.
+    a.child.stdin.write(`${allow}\n${failed}\n`)
+    a.child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: 'orbit-interrupt-1', request: { subtype: 'interrupt' } })}\n`)
+    await waitUntil(() => expect(types(a)).toEqual(['system', 'assistant', 'control_request', 'control_response']), k.exited)
+    expect(a.lines[3]?.m).toMatchObject({ response: { subtype: 'success', request_id: 'orbit-interrupt-1' } })
+    expect(logs.filter((l) => l.startsWith('dropped a client input line'))).toHaveLength(2)
+    // Still open, so the same answer through answer goes on, once, and ends the turn.
+    expect(await a.child.answerIfOpen(3, allow)).toBe(true)
+    await waitUntil(() => expect(types(a)).toEqual(['system', 'assistant', 'control_request', 'control_response', 'result']), k.exited)
+    expect(a.lines[4]?.m).toMatchObject({ result: 'answered' })
+    // A user message on the raw path starts the next turn.
+    a.child.stdin.write(userLine('next'))
+    await waitUntil(() => expect(types(a).slice(5)).toEqual(['system', 'assistant', 'result']), k.exited)
   })
 
   it('refuses a decision when the turn ended without an explicit cancellation', async () => {
@@ -477,6 +503,27 @@ describe('a keeper never dies while its child lives', () => {
     a.child.stdin.write(fakeLine({ do: 'exit', code: 0 }))
     expect(await closed).toBe(0)
     expect(await k.exited).toBe(0)
+  })
+
+  it('passes on raw input only as Orbit writes it: no answer to a permission request, no line break, nothing but one JSON object', () => {
+    const open = (id: string) => id === 'req-1'
+    const line = (m: unknown) => JSON.stringify(m)
+    const refusal = (raw: string) => rawInputRefusal(raw, parseJsonObject(raw), open)
+    // What Orbit writes: a user message, its own control requests, an error answer to a request it does not handle.
+    expect(refusal(line({ type: 'user', message: { role: 'user', content: 'Ship it' } }))).toBeNull()
+    expect(refusal(line({ type: 'control_request', request_id: 'orbit-interrupt-2', request: { subtype: 'interrupt' } }))).toBeNull()
+    expect(refusal(line({ type: 'control_response', response: { subtype: 'error', request_id: 'hook-9', error: 'Orbit does not handle hook_callback' } }))).toBeNull()
+    // Any success answer, and an error answer to an open permission request.
+    expect(refusal(line({ type: 'control_response', response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow' } } }))).toMatch(/answers a request/)
+    expect(refusal(line({ type: 'control_response', response: { subtype: 'success', request_id: 'req-7', response: { behavior: 'allow' } } }))).toMatch(/answers a request/)
+    expect(refusal(line({ type: 'control_response', response: { subtype: 'error', request_id: 'req-1', error: 'no' } }))).toMatch(/permission request/)
+    expect(refusal(line({ type: 'control_response', response: { subtype: 'error' } }))).toMatch(/answers a request/)
+    // An answer hidden on a line of its own inside a message that parses whole.
+    const answer = line({ type: 'control_response', response: { subtype: 'success', request_id: 'req-1', response: { behavior: 'allow' } } })
+    expect(refusal(`{"type":"user","message":\n${answer}\n}`)).toMatch(/line break/)
+    expect(refusal(`{"type":"user","message":\r${answer}\r}`)).toMatch(/line break/)
+    expect(refusal(`[${answer}]`)).toMatch(/not one JSON object/)
+    expect(refusal('not json')).toMatch(/not one JSON object/)
   })
 
   it('parses only well-formed client envelopes', () => {

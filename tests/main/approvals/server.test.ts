@@ -211,6 +211,31 @@ describe('ApprovalServer', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
+  it('caps open requests per session and in all: one over a cap goes to its app prompt, never allowed, and the open ones stand', async () => {
+    // Orbit would allow a `git status` unseen; over a cap, not even that.
+    const autoAllow = vi.fn((r: { input: Record<string, unknown> }) => r.input['command'] === 'git status')
+    const { server } = await start({ autoAllow, maxOpen: { perSession: 2, total: 3 } })
+    const asked = () => autoAllow.mock.calls.map(([r]) => r.input['command'])
+    const ask = (session: string, command: string) => fakeClient(envelope('claude', request({ session_id: session, tool_input: { command } }), 1800))
+    const first = ask('sess-1', 'npm test')
+    ask('sess-1', 'npm run lint')
+    await until(() => server.forSession('claude', 'sess-1').length === 2)
+    // A third for the same session: closed with nothing written, so the app's own prompt decides.
+    await expect(ask('sess-1', 'git status').done).resolves.toBe('')
+    await expect(ask('sess-1', 'npm run build').done).resolves.toBe('')
+    expect(asked()).toEqual(['npm test', 'npm run lint'])
+    // Another session has room until the total is reached.
+    ask('sess-2', 'npm test')
+    await until(() => server.list().length === 3)
+    await expect(ask('sess-3', 'git status').done).resolves.toBe('')
+    expect(asked()).toEqual(['npm test', 'npm run lint', 'npm test'])
+    expect(server.forSession('claude', 'sess-1').map((v) => v.details)).toEqual([['npm test'], ['npm run lint']])
+    // The open ones are answered as ever, and an answer makes room again.
+    expect(server.answer(server.forSession('claude', 'sess-1')[0]!.id, 'deny')).toEqual({ ok: true })
+    expect(JSON.parse(await first.done)).toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } })
+    await expect(ask('sess-1', 'git status').done).resolves.toContain('"behavior":"allow"')
+  })
+
   it('never asks autoAllow about a session Orbit drives, a question, or a Codex thread it may not hold', async () => {
     const autoAllow = vi.fn(() => true)
     await start({ autoAllow, drivenByOrbit: (_p, sid) => sid === 'mine', holdsCodex: () => false })

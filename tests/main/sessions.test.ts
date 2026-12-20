@@ -292,6 +292,10 @@ it('frames the first answer as an interview and keeps the session title free of 
 })
 
 describe('extra folders', () => {
+  // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+  beforeEach(() => {
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
+  })
   /** A real folder beside the session's own, as the validator resolves it. */
   const extraDir = (name: string): string => {
     const dir = join(root, name)

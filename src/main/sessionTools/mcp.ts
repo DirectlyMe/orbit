@@ -15,6 +15,8 @@ import { FENCED_PROVIDERS } from './fence'
 /** The longest title and body a notify call may pass (longer is refused): a notification shows a line or two. */
 export const NOTICE_TITLE_CHARS = 100
 export const NOTICE_BODY_CHARS = 500
+/** Why a call from a run whose agent no longer runs under Orbit is refused (SessionToolHandlers.live). */
+export const NOT_LIVE = 'This session is not running under Orbit now, so it cannot use Orbit\'s session tools'
 
 /** What the tools do for run `runId` (tools.ts): each resolves to the text the agent reads, or rejects with why. */
 export interface SessionToolHandlers {
@@ -29,6 +31,11 @@ export interface SessionToolHandlers {
   managed?(runId: string, tool: keyof typeof MANAGED_TOOLS, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>
   notify(runId: string, args: Record<string, unknown>): Promise<string>
   update?(runId: string, tool: OrbitUpdateTool, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>
+  /**
+   * Whether run `runId`'s agent runs under Orbit now. Checked before every tool call: a run whose agent does not is
+   * refused (NOT_LIVE), since its id alone is no caller. Absent: every run may call.
+   */
+  live?(runId: string): Promise<boolean>
 }
 
 /** The tool calls under way for one run, so its CLI cancelling one (MCP notifications/cancelled) ends a wait in it. */
@@ -392,6 +399,8 @@ interface McpServerSpec {
   tools: readonly object[]
   /** Runs tool `name`: its text, or a rejection with why it refused; null for a tool the server does not have. */
   call(name: unknown, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> | null
+  /** Whether a tool may be called now (SessionToolHandlers.live); absent, always. */
+  live?(): Promise<boolean>
 }
 
 // The extension needs a turn-scoped host supplied by ChatGPT Desktop. The same Computer Use tool can
@@ -412,6 +421,7 @@ const sessionToolsSpec = (runId: string, tools: SessionToolHandlers, codexChrome
   name: SESSION_TOOLS_SERVER,
   instructions: (codexChrome ? CHROME_FALLBACK : '') + (codexChrome !== undefined ? CODEX_GUI_LAUNCH : '') + INSTRUCTIONS,
   tools: TOOLS,
+  live: tools.live?.bind(tools, runId),
   call(name, args, signal) {
     if (name === START_TOOL) return tools.start(runId, args, signal)
     if (name === SEND_TOOL) return tools.send(runId, args, signal)
@@ -485,6 +495,7 @@ async function answerMcpWith(spec: McpServerSpec, message: unknown, version: str
 async function callTool(spec: McpServerSpec, id: RequestId, params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<object> {
   const args = isRecord(params['arguments']) ? params['arguments'] : {}
   try {
+    if (spec.live && !(await spec.live())) return text(id, NOT_LIVE, true)
     const running = spec.call(params['name'], args, signal)
     if (running) return text(id, await running)
   } catch (err) {

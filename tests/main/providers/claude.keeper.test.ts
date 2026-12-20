@@ -600,16 +600,31 @@ describe('claude adapter through a keeper', () => {
     await waitUntil(() => expect(kinds(r.events[1]!)).toEqual(['turn.started', 'request.opened']))
     expect(r.events[1]![1]!.e).toMatchObject({ providerRequestId: 'req-2' })
 
-    // Answered in B, but the answer never reaches the child: after B dies, C shows the request again.
+    // Answered in B, but the answer never reaches the child (B's connection goes before the keeper takes it): after B
+    // dies, C shows the request again.
     const kept = keptOf(b, run.runId)
-    const write = kept.stdin.write.bind(kept.stdin)
-    kept.stdin.write = ((chunk: string, ...rest: never[]) => (String(chunk).includes('control_response') ? true : write(chunk, ...rest))) as typeof kept.stdin.write
-    await b.answer(run.runId, 'req-2', { kind: 'approval', decision: 'accept' })
+    kept.answerIfOpen = () => Promise.reject(new Error('Lost connection before the keeper confirmed the answer'))
+    await expect(b.answer(run.runId, 'req-2', { kind: 'approval', decision: 'accept' })).rejects.toThrow(/Lost connection/)
     await kept.detach()
     const c = r.make()
     expect(await c.reattach({ ...run, nativeRef })).toBe('attached')
     await waitUntil(() => expect(kinds(r.events[2]!)).toEqual(['request.opened']))
     expect(r.events[2]![0]!.e).toMatchObject({ providerRequestId: 'req-2' })
+  })
+
+  it("Orbit's own answer to a kept child's request goes through its keeper's guarded answer, never raw input", async () => {
+    const r = rig()
+    const run = newRun()
+    const a = r.make({ pendingJobs: async () => [], jobsCheckMs: 20 })
+    await a.start(run, msg('ask'))
+    await waitUntil(() => expect(kinds(r.events[0]!)).toContain('request.opened'))
+    const written = recordWrites(keptOf(a, run.runId))
+    // Released to another process, the session's open request is declined by Orbit itself, so its turn can end.
+    a.releaseWhenIdle(run.runId)
+    await waitUntil(() => expect(kinds(r.events[0]!)).toContain('turn.completed'))
+    expect(r.events[0]!.filter((x) => x.e.type === 'request.closed')).toHaveLength(1)
+    // The keeper drops an answer to a permission request on raw input: none went that way.
+    expect(written.filter((l) => l.includes('control_response'))).toEqual([])
   })
 
   it('a request cancelled while detached closes after reattach', async () => {

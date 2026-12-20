@@ -148,7 +148,11 @@ export class FakeAdapter implements ProviderAdapter {
   }
 
   hold(runId: string): AdapterHold {
-    return { live: this.live.has(runId), goneAt: this.goneAt.get(runId) ?? null }
+    return { live: this.runsAgent(runId), goneAt: this.goneAt.get(runId) ?? null }
+  }
+
+  runsAgent(runId: string): boolean {
+    return this.live.has(runId)
   }
 
   /** Set true for a provider whose TUI shares the session (ProviderAdapter.terminalShares). */

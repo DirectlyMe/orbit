@@ -301,16 +301,20 @@ class ClaudeKeeper {
 
   private onClientMessage(msg: ClientMessage): void {
     switch (msg.t) {
-      case 'in':
-        return this.toChild(msg.line)
+      case 'in': {
+        const m = parseJsonObject<unknown>(msg.line)
+        const refused = rawInputRefusal(msg.line, m, (id) => this.open.has(id))
+        if (refused) return this.deps.log(`dropped a client input line (${msg.line.length} bytes): ${refused}`)
+        return this.toChild(msg.line, m)
+      }
       case 'answer': {
         // A cancellation and replacement can reach the keeper while Orbit is
         // answering an earlier occurrence with the very same provider id.
-        const m = parseJsonObject<Record<string, unknown>>(msg.line)
-        const id = m?.type === 'control_response' && isRecord(m.response) && m.response.request_id
+        const m = parseJsonObject<unknown>(msg.line)
+        const id = answerOf(m)?.id
         const stdin = this.child?.stdin
-        const sent = typeof id === 'string' && this.open.get(id)?.n === msg.n && !!stdin && !stdin.destroyed && !stdin.writableEnded
-        if (sent) this.toChild(msg.line)
+        const sent = !!id && this.open.get(id)?.n === msg.n && !!stdin && !stdin.destroyed && !stdin.writableEnded
+        if (sent) this.toChild(msg.line, m)
         if (this.client) sendEnvelope(this.client, { t: 'answered', n: msg.n, sent })
         return
       }
@@ -325,14 +329,15 @@ class ClaudeKeeper {
     }
   }
 
-  private toChild(line: string): void {
+  /** Writes `line` to the child and notes what it does to the keeper's state; `m` is the line parsed, when it was. */
+  private toChild(line: string, m: unknown = TRACKED_IN.some((s) => line.includes(s)) ? parseJsonObject<unknown>(line) : null): void {
     const stdin = this.child?.stdin
     if (!stdin || stdin.destroyed || stdin.writableEnded) return
     stdin.write(`${line}\n`)
-    const m = TRACKED_IN.some((s) => line.includes(s)) ? parseJsonObject<Record<string, unknown>>(line) : null
-    if (m?.['type'] === 'user') this.busy = true
-    else if (m?.['type'] === 'control_response' && isRecord(m['response']) && typeof m['response']['request_id'] === 'string') {
-      this.open.delete(m['response']['request_id'])
+    if (isRecord(m) && m['type'] === 'user') this.busy = true
+    else {
+      const answered = answerOf(m)
+      if (answered) this.open.delete(answered.id)
     }
   }
 
@@ -458,6 +463,32 @@ class ClaudeKeeper {
 }
 
 const SIGNALS = new Set(Object.keys(constants.signals))
+
+/** The control request a line (parsed) answers: its id and the answer's subtype, or null when it answers none. */
+function answerOf(m: unknown): { id: string; subtype: unknown } | null {
+  if (!isRecord(m) || m['type'] !== 'control_response' || !isRecord(m['response'])) return null
+  const id = m['response']['request_id']
+  return typeof id === 'string' ? { id, subtype: m['response']['subtype'] } : null
+}
+
+/**
+ * Why a client's raw input line ('in') is not passed to the child, or null when it is. Orbit writes the child's stdin
+ * one JSON object per line: a user message, a control request of its own (initialize, interrupt, a model or permission
+ * mode change, an MCP call), or an error answer to a control request it does not handle, which is never a permission
+ * request. An answer to a permission request (can_use_tool) goes only through 'answer', which passes it on only while
+ * that request is the one still open; so 'in' drops every control_response except an error answer to a request that
+ * is not an open permission request (`permissionOpen`). A line holding a line break (the child would read it as two
+ * lines, one of them able to be such an answer) or that is not one JSON object is dropped too: Orbit never sends one.
+ * `m` is `line` parsed.
+ */
+export function rawInputRefusal(line: string, m: unknown, permissionOpen: (requestId: string) => boolean): string | null {
+  if (/[\r\n]/.test(line)) return 'it holds a line break'
+  if (!isRecord(m)) return 'it is not one JSON object'
+  if (m['type'] !== 'control_response') return null
+  const answered = answerOf(m)
+  if (answered?.subtype !== 'error') return 'it answers a request, which only an answer may'
+  return permissionOpen(answered.id) ? 'it answers a permission request, which only an answer may' : null
+}
 
 /** A client line as an envelope the keeper can act on, or null: every field checked, so a bad one is ignored, not thrown. */
 export function parseClientMessage(line: string): ClientMessage | null {

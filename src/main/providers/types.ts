@@ -408,6 +408,13 @@ export interface ProviderAdapter {
    */
   holdsLive?(runId: string): boolean
   /**
+   * Whether a process of the adapter's runs the run's agent now (Claude: its child, or a keeper out of reach; Codex: the
+   * thread loaded in Orbit's app-server; Gemini: the session in Orbit's agy child), idle or mid-turn. The run's
+   * session tools relay is a child of that process, so Orbit's session tools take calls only from a run for which this
+   * holds (RunSupervisor.agentLive). Absent: none does.
+   */
+  runsAgent?(runId: string): boolean
+  /**
    * Chad changed the run's speed mid-session: the session's next messages run at it as soon as the CLI can (Codex: the
    * next turn; Claude: once its child can be relaunched without cutting a turn or job short). A no-op when no session
    * is live: the next launch reads the run's speed. Absent: speed is fixed for the session.

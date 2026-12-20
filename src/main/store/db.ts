@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { StatementSync } from 'node:sqlite'
@@ -6,6 +6,8 @@ import { sessionCardKey } from '../../shared/board'
 import { errorMessage } from '../../shared/errors'
 import { NIGHT_GROUP_ID } from '../../shared/shifts'
 import type { Provider } from '../../shared/types'
+import { ensurePrivateDir } from '../fsAtomic'
+import { dbPath, orbitHome } from '../paths'
 // board.ts imports this module too; dropCoworkEra only calls into it once both have loaded.
 import { dropCard } from './board'
 import { HOURS_WAITS_SINCE } from './settings'
@@ -363,11 +365,29 @@ export function migrate(db: DatabaseSync): void {
 }
 
 /**
+ * Makes the database and its write-ahead and shared-memory files 0600 before SQLite opens it: a new database is created
+ * 0600 here (its folder, when missing, 0700), and those SQLite adds later take its mode. A file an earlier launch left
+ * wider is tightened.
+ */
+function privateFiles(file: string): void {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  closeSync(openSync(file, 'a', 0o600))
+  for (const f of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(f)) chmodSync(f, 0o600)
+}
+
+/** Opens Orbit's database at launch (dbPath), its data root made the owner's only (0700) first, as it was left or not. */
+export function openOrbitDb(): DatabaseSync {
+  ensurePrivateDir(orbitHome())
+  return openDb(dbPath())
+}
+
+/**
  * Opens (creating the parent folder if needed) the Orbit database, with WAL and foreign keys on. Under WAL,
- * synchronous NORMAL stays consistent and only risks the last commits on power loss, not corruption.
+ * synchronous NORMAL stays consistent and only risks the last commits on power loss, not corruption. The database is
+ * the owner's only (privateFiles).
  */
 export function openDb(file: string): DatabaseSync {
-  mkdirSync(dirname(file), { recursive: true })
+  if (file !== ':memory:') privateFiles(file)
   const db = new DatabaseSync(file)
   db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA synchronous = NORMAL')

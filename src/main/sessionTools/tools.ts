@@ -23,7 +23,7 @@ import { errorMessage } from '../../shared/errors'
 import { hasManagedReview } from '../managedRequests'
 import { isInside } from '../paths'
 import { tooBroad } from '../approvals/protocol'
-import { belowWorktree, isProtectedFolder } from '../protectedPaths'
+import { belowWorktree, inDataRoot, isProtectedAt, isProtectedFolder } from '../protectedPaths'
 import { FENCED_PROVIDERS, FOLDER_FENCE } from './fence'
 import { serialByKey } from '../serial'
 import { HeldElsewhereError, heldElsewhere, sendInOrbit, type SessionsDeps, startSession } from '../sessions'
@@ -261,20 +261,20 @@ async function childFolder(
       throw refuse(`${named} is the home folder or above it, and ${FOLDER_FENCE[childProvider]}.`)
     }
     const parts = relative(root, target).split(sep)
-    if (isProtectedFolder(parts) && !(await isChildWorktree(root, parts))) throw refuse(protectedWhy(named))
+    if (inDataRoot(target) || (isProtectedFolder(parts) && !(await isChildWorktree(root, parts)))) throw refuse(protectedWhy(named))
     return { folder: target }
   }
   if (shift) throw new Error('Shift workers must use the shift workspace.')
   const outsideFence = fenced && refuse(`A side session started by, or running on, ${FENCED_PROVIDERS} works only in this session's folder (${parent.folder}) or inside it, since ${fenced}.`)
   if (outsideFence && !deferFence) throw outsideFence
   if (broad) throw refuse(`${named} is the home folder or above it, too wide a reach for a side session an agent starts.`)
-  if (isProtectedFolder(belowWorktree(target.split(sep).filter(Boolean)))) throw refuse(protectedWhy(named))
+  if (isProtectedAt(target, belowWorktree(target.split(sep).filter(Boolean)))) throw refuse(protectedWhy(named))
   // The folder as checked, so a link swapped in after the check cannot move the side session elsewhere.
   return { folder: target, ...(outsideFence && { outsideFence }) }
 }
 
 const protectedWhy = (folder: string) =>
-  `${folder} is, or leads into, a protected location (git, agent settings, CI, shell or launch config; edits there ask the user), so a side session cannot work from it.`
+  `${folder} is, or leads into, a protected location (git, agent settings, CI, shell or launch config; edits there ask the user) or Orbit's own data, so a side session cannot work from it.`
 
 /**
  * The provider, model, effort and speed a side session starts on: the parent's own when the agent names none (a model

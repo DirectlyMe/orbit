@@ -597,6 +597,11 @@ export class GeminiAdapter implements ProviderAdapter {
     this.emit(runId, { type: 'request.closed', providerRequestId })
   }
 
+  /** The run's session is open in Orbit's agy child. ProviderAdapter.runsAgent. */
+  runsAgent(runId: string): boolean {
+    return this.sessions.has(runId)
+  }
+
   async stop(runId: string): Promise<void> {
     // A start still opening the session never sends its first message, and a resume still out is waited on, so the
     // session it opens is the one forgotten.

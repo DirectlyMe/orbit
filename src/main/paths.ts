@@ -52,6 +52,16 @@ export function scratchRoot(): string {
   return join(orbitHome(), 'scratch')
 }
 
+/** Shifts' own folder: their items' workspaces and check logs (shifts/workspace.ts). */
+export function shiftsDir(): string {
+  return join(orbitHome(), 'shifts')
+}
+
+/** Where shift items' sessions work, one linked worktree each (shifts/workspace.ts workspaceRoot). */
+export function shiftWorkspacesDir(): string {
+  return join(shiftsDir(), 'work')
+}
+
 /** Where the Tasks session runs: one folder for every session, never a project's. */
 export function forYouHome(): string {
   return join(orbitHome(), 'for-you')

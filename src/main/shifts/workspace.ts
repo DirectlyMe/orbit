@@ -10,7 +10,7 @@ import { ceilingAbove, configEnv, git, ORBIT_IDENTITY_ENV } from '../git/cli'
 import { readGitPointerAsync } from '../git/pointer'
 import { commitLanded } from '../git/probe'
 import { inWorktreeTurn } from '../git/worktreeTurn'
-import { isInside, orbitHome, realOrResolved } from '../paths'
+import { isInside, realOrResolved, shiftsDir, shiftWorkspacesDir } from '../paths'
 
 /**
  * A shift item's working copy: a linked Git worktree of its folder's repository at the HEAD it had when the item
@@ -36,8 +36,7 @@ const NO_HOOKS: readonly (readonly [string, string])[] = [
  */
 const noLimit = (config: readonly (readonly [string, string])[] = []) => ({ timeout: 0, env: { ...configEnv([...NO_HOOKS, ...config]), LC_ALL: 'C' } })
 
-const shiftsDir = (): string => join(orbitHome(), 'shifts')
-export const workspacesDir = (): string => join(shiftsDir(), 'work')
+export const workspacesDir = shiftWorkspacesDir
 /** Where items' check logs are kept. */
 export const evidenceDir = (): string => join(shiftsDir(), 'evidence')
 /** Where the check an item ran at `at` (epoch ms) writes its log. */

@@ -124,6 +124,81 @@ describe('registerIpc before the launch check finishes', () => {
     expect(load).toHaveBeenCalledOnce()
   })
 
+  describe('session tools answer only a run whose agent runs under Orbit now', () => {
+    const OPTIONS = { provider: 'claude', model: 'claude-opus-5-5', effort: null, fast: false, permissionProfile: 'auto', text: 'Tidy the changelog.' }
+    /** One list_side_sessions call from `runId`, through the MCP layer the relay reaches. */
+    const listFrom = async (bound: import('../../src/main/sessionTools/mcp').SessionToolHandlers, runId: string) => {
+      const { answerMcp, LIST_TOOL } = await import('../../src/main/sessionTools/mcp')
+      return answerMcp(runId, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: LIST_TOOL, arguments: {} } }, bound, '9.9.9')
+    }
+    const refused = async () => {
+      const { NOT_LIVE } = await import('../../src/main/sessionTools/mcp')
+      return { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: NOT_LIVE }], isError: true } }
+    }
+    const answered = { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: 'This session has no side sessions.' }] } }
+    /** Orbit's IPC on `sup` with its session tools bound: a list call from a run through them, and a close for their waits. */
+    const bindTools = async (sup: ReturnType<typeof supervisor>, ready?: Promise<void>) => {
+      const { TurnWaits } = await import('../../src/main/sessionTools/waits')
+      const waits = new TurnWaits(db, () => false)
+      let bound!: import('../../src/main/sessionTools/mcp').SessionToolHandlers
+      registerIpc(db, sup, NO_JOBS, { agents: AGENTS, ...(ready && { ready }), sessionTools: { waits, server: { bind: (tools) => { bound = tools } } } })
+      return { list: (runId: string) => listFrom(bound, runId), close: () => waits.close() }
+    }
+
+    it('refuses a finished run, and an unknown one, while a live run, idle or held by its terminal, is answered', async () => {
+      const claude = new FakeAdapter('claude')
+      const sup = supervisor(claude)
+      const tools = await bindTools(sup)
+      try {
+        const folder = join(root, 'work')
+        mkdirSync(folder)
+        const run = await call('orbit:sessions:start', { ...OPTIONS, folder }) as { id: string }
+        await expect(tools.list(run.id)).resolves.toEqual(answered)
+        // Its turn over, its process idles on: a call made as the turn ended is still its own.
+        claude.emit(run.id, { type: 'turn.completed' })
+        await expect(tools.list(run.id)).resolves.toEqual(answered)
+        // Orbit's terminal takes the session: the adapter's process steps aside, the TUI is the run's agent.
+        await sup.openTerminal(run.id)
+        expect(claude.live.has(run.id)).toBe(false)
+        await expect(tools.list(run.id)).resolves.toEqual(answered)
+        await sup.releaseTerminal(run.id)
+        // Its process gone, the run's id alone calls nothing.
+        await claude.stop(run.id)
+        await expect(tools.list(run.id)).resolves.toEqual(await refused())
+        await expect(tools.list('no-such-run')).resolves.toEqual(await refused())
+      } finally {
+        tools.close()
+      }
+    })
+
+    it('answers a run the launch takes back once it has, and only then', async () => {
+      const folder = join(root, 'work')
+      mkdirSync(folder)
+      // A run whose turn was running when the last Orbit quit: its process went on under its keeper.
+      const run = await supervisor().startRun('claude', { text: 'Tidy the changelog.', images: [] }, { folder })
+      const claude = new FakeAdapter('claude')
+      claude.reattach = async (cfg) => {
+        claude.live.add(cfg.runId)
+        return 'attached'
+      }
+      const sup = supervisor(claude)
+      const ready = deferred()
+      const tools = await bindTools(sup, ready.promise)
+      try {
+        const early = watched(tools.list(run.id))
+        await wait(20)
+        expect(early.state).toBe('pending')
+        await sup.reconcileAfterRestart()
+        ready.resolve()
+        await expect(tools.list(run.id)).resolves.toEqual(answered)
+        await waitUntil(() => early.state !== 'pending')
+        expect(early).toEqual({ state: 'answered', value: answered })
+      } finally {
+        tools.close()
+      }
+    })
+  })
+
   it('lets a Mac composer reply naming a model and project approve a cross-provider child there, with housekeeping off', async () => {
     const { TurnWaits } = await import('../../src/main/sessionTools/waits')
     process.env['ORBIT_HOME'] = join(root, 'orbit-data')
@@ -1439,6 +1514,8 @@ describe('Tasks channels', () => {
   })
 
   it('extraFolders starts empty; setExtraFolders validates, saves the cleaned list as tasks.extraFolders and answers it', async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     const call = setup()
     const extra = join(root, 'docs')
     mkdirSync(extra)
@@ -1506,6 +1583,8 @@ describe('Tasks channels', () => {
   })
 
   it('setExtraFolders and setGroupExtraFolders take out one of two gone folders, keeping the other unread', async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     const call = setup()
     const a = join(root, 'docs')
     const b = join(root, 'notes')
@@ -1526,6 +1605,8 @@ describe('Tasks channels', () => {
   })
 
   it('setGroupExtraFolders validates and saves a live group\'s extras; an unknown group rejects', async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     const call = setup()
     const extra = join(root, 'docs')
     mkdirSync(extra)
@@ -1946,6 +2027,8 @@ describe('session channels', () => {
   })
 
   it('setExtraFolders validates its arguments, saves the cleaned list and answers it; an unknown run rejects', async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     const { call } = setup()
     const work = join(root, 'work')
     mkdirSync(work)
@@ -1963,6 +2046,8 @@ describe('session channels', () => {
   })
 
   it('a session starts with the extra folders it carries; a non-array is refused', async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     const { call, claude } = setup()
     const work = join(root, 'work')
     const extra = join(root, 'notes')
@@ -2985,6 +3070,8 @@ describe('file channel', () => {
   })
 
   it('orbit:files:list adds the extra folders of a run and of a new session, as absolute paths', async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     const claude = new FakeAdapter('claude')
     const sup = new RunSupervisor(db, { claude, codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {})
     registerIpc(db, sup, NO_JOBS, { agents: AGENTS })
@@ -3010,6 +3097,8 @@ describe('file channel', () => {
   })
 
   it("orbit:files:list never reads a new session's extras Start would refuse, nor more than a session takes", async () => {
+    // Extra folders sit beside the data root, as in a real install: one inside it is Orbit's own.
+    process.env['ORBIT_HOME'] = join(root, 'orbit-data')
     registerIpc(db, new RunSupervisor(db, { claude: new FakeAdapter('claude'), codex: new FakeAdapter('codex'), gemini: new FakeAdapter('gemini'), dot: new FakeAdapter('dot') }, () => {}), NO_JOBS, { agents: AGENTS })
     const call = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!(orbitEvent(), ...args))
     const work = join(root, 'work')

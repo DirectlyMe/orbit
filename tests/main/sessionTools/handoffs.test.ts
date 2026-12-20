@@ -975,7 +975,7 @@ describe('user-directed cross-provider projects', () => {
     const parent = await composerSession(`Start astra in ${root}, then in ${link}, then in ${data}.`)
     await expect(tools.start(parent.id, { ...task, folder: root })).rejects.toThrow('home folder or above')
     await expect(tools.start(parent.id, { ...task, folder: link })).rejects.toThrow('protected location')
-    await expect(tools.start(parent.id, { ...task, folder: data })).rejects.toThrow("works only in this session's folder")
+    await expect(tools.start(parent.id, { ...task, folder: data })).rejects.toThrow(/protected location \(.*\) or Orbit's own data/)
     expect(adapters.codex.sessionsCreated).toBe(0)
   })
 

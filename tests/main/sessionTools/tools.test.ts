@@ -51,7 +51,8 @@ const NOTHING_ON_ITS_WAY = () => false
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'orbit-tools-'))
-  process.env['ORBIT_HOME'] = root
+  // Orbit's data root beside the projects the sessions work in, as in a real install: never around them.
+  process.env['ORBIT_HOME'] = join(root, 'orbit-data')
   folder = join(root, 'work')
   mkdirSync(folder)
   db = openDb(dbPath())

@@ -1084,6 +1084,8 @@ export function registerIpc(
       managed: (runId, tool, args, signal) => ready.then(() => managedConversation.call(runId, tool, args, signal)),
       notify: (runId, args) => ready.then(() => tools.notify(runId, args)),
       update: update && ((runId, tool, args, signal) => ready.then(() => update(runId, tool, args, signal))),
+      // Judged once the launch has taken back the runs it can (reconcileAfterRestart), so a reattached run's calls work.
+      live: (runId) => ready.then(() => supervisor.agentLive(runId)),
     })
   }
   early('orbit:sessions:list', (_e, ids?: unknown) => boardRows(db, outside.sources, {

@@ -1276,17 +1276,32 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (!proc || !req) throw new RequestGoneError(`No open Claude request ${providerRequestId} for run ${runId}`)
     const result = permissionResult(providerRequestId, req, answer)
     const response = controlResponse(providerRequestId, result)
-    if (generation !== undefined) {
-      if (this.currentRequest(runId, providerRequestId)?.generation !== generation) throw new RequestGoneError('Approval changed')
-      if (proc.child instanceof KeptChild) {
-        const sent = await proc.child.answerIfOpen(this.occurrences.get(req)!.line!, JSON.stringify(response))
-        if (!sent) throw new RequestGoneError('Approval changed before it reached Claude')
-        if (proc.requests.get(providerRequestId) !== req) return
-      } else writeMessage(proc.child.stdin, response)
-    } else writeMessage(proc.child.stdin, response)
+    if (generation !== undefined && this.currentRequest(runId, providerRequestId)?.generation !== generation) throw new RequestGoneError('Approval changed')
+    if (!(await this.respond(proc, this.occurrences.get(req)?.line, response))) throw new RequestGoneError('Approval changed before it reached Claude')
+    if (proc.requests.get(providerRequestId) !== req) return
     proc.requests.delete(providerRequestId)
     proc.answered.add(providerRequestId)
     this.emit(runId, { type: 'request.closed', providerRequestId })
+  }
+
+  /**
+   * Writes `response` to the child's permission request that came on its keeper's line `line`, resolving whether it
+   * went on. A kept child's keeper takes an answer to a permission request only through its guarded answer, never on
+   * raw input (keeper.ts rawInputRefusal); any other child's goes on its stdin.
+   */
+  private async respond(proc: Proc, line: number | undefined, response: object): Promise<boolean> {
+    const child = proc.child
+    if (!(child instanceof KeptChild && child.hello?.guardedAnswers)) {
+      writeMessage(child.stdin, response)
+      return true
+    }
+    return !!line && child.answerIfOpen(line, JSON.stringify(response))
+  }
+
+  /** respond, for an answer Orbit gives on its own (nobody waits on it): one that did not go on is logged. */
+  private respondNow(runId: string, proc: Proc, line: number | undefined, response: object): void {
+    const lost = (why: string) => console.warn(`[orbit] claude run ${runId}: Orbit's own answer to a request did not reach it (${why})`)
+    this.respond(proc, line, response).then((sent) => sent || lost('it was no longer open'), (err: unknown) => lost(errorMessage(err)))
   }
 
   /**
@@ -1294,8 +1309,12 @@ export class ClaudeAdapter implements ProviderAdapter {
    * and when the last one ended (epoch ms; null: none ended).
    */
   hold(runId: string): AdapterHold {
-    const live = !!this.sessions.get(runId)?.proc || this.unreachableRuns.has(runId) || this.stopChildren.has(runId)
-    return { live, goneAt: this.released.get(runId) ?? null }
+    return { live: this.runsAgent(runId), goneAt: this.released.get(runId) ?? null }
+  }
+
+  /** A child of the run's runs: the session's, a keeper's out of reach, or one cancelling its loops. ProviderAdapter.runsAgent. */
+  runsAgent(runId: string): boolean {
+    return !!this.sessions.get(runId)?.proc || this.unreachableRuns.has(runId) || this.stopChildren.has(runId)
   }
 
   /**
@@ -1785,10 +1804,10 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   /** Declines every request the child has open, once each, as Orbit declines a tool call. */
   private declineOpen(session: Session, proc: Proc): void {
-    for (const id of [...proc.requests.keys()]) {
+    for (const [id, req] of [...proc.requests]) {
       proc.requests.delete(id)
       proc.answered.add(id)
-      writeMessage(proc.child.stdin, controlResponse(id, { behavior: 'deny', message: DECLINED }))
+      this.respondNow(session.cfg.runId, proc, this.occurrences.get(req)?.line, controlResponse(id, { behavior: 'deny', message: DECLINED }))
       this.emit(session.cfg.runId, { type: 'request.closed', providerRequestId: id })
     }
   }
@@ -2190,11 +2209,11 @@ export class ClaudeAdapter implements ProviderAdapter {
         }
         const req = request as CanUseToolRequest
         if (session.dropping) {
-          writeMessage(proc.child.stdin, controlResponse(id, { behavior: 'deny', message: 'Interrupted in Orbit' }))
+          this.respondNow(runId, proc, line, controlResponse(id, { behavior: 'deny', message: 'Interrupted in Orbit' }))
           return
         }
         if (readsSentFile(session, req)) {
-          writeMessage(proc.child.stdin, controlResponse(id, { behavior: 'allow', updatedInput: req.input } satisfies PermissionResult))
+          this.respondNow(runId, proc, line, controlResponse(id, { behavior: 'allow', updatedInput: req.input } satisfies PermissionResult))
           return
         }
         this.occurrences.set(req, { generation: randomUUID(), line })

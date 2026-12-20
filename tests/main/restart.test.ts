@@ -870,6 +870,19 @@ describe('Reattach at launch: runs whose process outlived the last Orbit', () =>
     return { claude, sup, held, asked, hooks }
   }
 
+  it('a run held as still running out of reach is live for its session tools until nothing of it runs', async () => {
+    const run = await supervise({}).startRun('claude', msg('Fix the login bug'), { folder: root })
+    const { claude, sup, held } = heldRelaunch(run, async () => 'none', 60_000)
+    await sup.reconcileAfterRestart()
+    // No process of this Orbit's runs it, but its turn goes on where the launch could not reach: its calls are its own.
+    expect(claude.runsAgent(run.id)).toBe(false)
+    expect(sup.agentLive(run.id)).toBe(true)
+    held.now = false
+    await sup.recheckAway()
+    expect(sup.agentLive(run.id)).toBe(false)
+    sup.closeForQuit()
+  })
+
   it('a send, interrupt or answer on a run another Orbit holds is refused with a clear error, changing nothing', async () => {
     const run = await supervise({}).startRun('claude', msg('Fix the login bug'), { folder: root })
     const pending = openPending(db, run.id, { providerRequestId: 'req-1', kind: 'approval', prompt: { tool_name: 'Bash' } })

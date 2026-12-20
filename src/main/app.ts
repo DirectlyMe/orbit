@@ -99,7 +99,7 @@ import { geminiSource } from './outside/sources/gemini'
 import type { AppState } from './outside/sources/types'
 import { SessionWatcher } from './outside/watcher'
 import { setBackgroundAccess } from './backgroundAccess'
-import { approvalSocketPath, claudeSignalsDir, dbPath, orbitHome, themesDir } from './paths'
+import { approvalSocketPath, claudeSignalsDir, orbitHome, themesDir } from './paths'
 import { HeldReplies, recordPathOf, SessionWatches } from './sessions'
 import { commandCatalog, endsWithOrbitCount } from './wiring'
 import { skillInjector } from './skills/catalog'
@@ -124,7 +124,7 @@ import { dotSource } from './providers/dot/source'
 import { looksForDot, wireDot } from './dot/wiring'
 import { GeminiAdapter } from './providers/gemini/adapter'
 import { resolveGeminiBin } from './providers/gemini/binary'
-import { openDb } from './store/db'
+import { openOrbitDb } from './store/db'
 import { ensureSessionIndex } from './store/sessionIndex'
 import { rewatchCodexTurns, stopCodexWatcher } from './providers/codex/watcher'
 import { setKeeperLaunch } from './keeper/client'
@@ -460,7 +460,7 @@ function createWindow(): void {
 function openOrbit(ready: Promise<void>): () => Promise<void> {
   guardPermissions(session.defaultSession)
   protocol.handle(ATTACHMENT_SCHEME, serveAttachment)
-  db = openDb(dbPath())
+  db = openOrbitDb()
   // No hook or relay survives its owner. An orphaned wait can still bound its original turn.
   db.exec("UPDATE agent_waits SET source='ended:' || source WHERE ended_at IS NULL AND source IN ('approval','side')")
   // A first run starts on the Mac's light or dark; native scrollbars, menus and controls follow the color theme's.

@@ -2376,6 +2376,11 @@ export class CodexAdapter implements ProviderAdapter {
     this.answered.set(key, req.generation)
   }
 
+  /** The run's thread is loaded on Orbit's connection to its app-server. ProviderAdapter.runsAgent. */
+  runsAgent(runId: string): boolean {
+    return this.sessions.has(runId)
+  }
+
   async stop(runId: string): Promise<void> {
     const session = this.sessions.get(runId)
     if (!session) return
