@@ -22,10 +22,10 @@ interface NavigationInputs {
 }
 
 export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trackpadEnabled }: NavigationInputs): void {
-  const lastSwipe = useRef<{ direction: HistorySwipe; time: number } | null>(null)
+  const lastSwipe = useRef<{ direction: HistorySwipe; time: number; native: boolean } | null>(null)
 
   // Keep the gesture latched when navigating changes the available commands.
-  const gesture = useRef({ last: -Infinity, x: 0, y: 0, done: false })
+  const gesture = useRef({ last: -Infinity, started: 0, momentumEndedContact: false, x: 0, y: 0, done: false })
 
   useLayoutEffect(() => {
     const isBlocked = () => blocked || !!document.querySelector('[role="dialog"], dialog[open]')
@@ -48,8 +48,13 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
       // Ignore a burst of identical native notifications even across a history update.
       const time = performance.now()
       const previous = lastSwipe.current
-      if (native && previous?.direction === direction && time - previous.time < SWIPE_REPEAT_MS) return
-      lastSwipe.current = { direction, time }
+      const sameDirection = previous?.direction === direction
+      if (native && sameDirection && time - previous.time < SWIPE_REPEAT_MS) return
+      const g = gesture.current
+      // Pair a native-first notification with its wheel burst. A fresh contact after
+      // momentum can still begin immediately and take another step in the same direction.
+      if (!native && sameDirection && previous.native && previous.time >= g.started) return
+      lastSwipe.current = { direction, time, native }
       action()
     }
 
@@ -60,6 +65,7 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
       const momentum = (event as WheelEvent & { momentum?: boolean }).momentum
       if (momentum) {
         g.last = -Infinity
+        g.momentumEndedContact = true
         return
       }
       if (!event.deltaX && !event.deltaY) return
@@ -67,12 +73,14 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
       const first = event.timeStamp - g.last >= gap
       g.last = event.timeStamp
       if (first) {
+        g.started = performance.now() - (g.momentumEndedContact ? 0 : GESTURE_GAP_MS)
+        g.momentumEndedContact = false
         g.x = g.y = 0
         g.done = !trackpadEnabled || !event.deltaX || isBlocked() || scrollsHorizontally(event)
       }
       if (g.done) return
       if (event.defaultPrevented || event.deltaMode !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
-          !trackpadEnabled || blocked || g.x * event.deltaX < 0) {
+          !trackpadEnabled || isBlocked() || g.x * event.deltaX < 0) {
         g.done = true
         return
       }
@@ -82,7 +90,7 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
       // A single wheel tick is not a swipe. Never turn momentum into a second visit.
       if (first || g.done || Math.abs(g.x) < SWIPE_DISTANCE) return
       g.done = true
-      swipe(g.x < 0 ? 'right' : 'left', false)
+      if (!scrollsHorizontally(event)) swipe(g.x < 0 ? 'right' : 'left', false)
     }
 
     const unsubscribe = window.orbit?.onHistorySwipe?.(swipe)

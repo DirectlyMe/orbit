@@ -180,3 +180,28 @@ it('accepts repeated and reversed swipes during momentum without any clicks or f
   tick(60)
   expect(forward).toHaveBeenCalledTimes(1)
 })
+
+it.each([true, false])('does not step twice when the native notification arrives before the wheel threshold (before first tick: %s)', beforeFirstTick => {
+  const { back, swipe } = setup()
+  if (beforeFirstTick) swipe('right')
+  scroll(-60)
+  if (!beforeFirstTick) swipe('right')
+  scroll(-60)
+  expect(back).toHaveBeenCalledOnce()
+})
+
+it('leaves a burst alone when the wheel target becomes horizontally scrollable', () => {
+  const { forward } = setup()
+  const target = document.createElement('div')
+  target.style.overflowX = 'auto'
+  Object.defineProperty(target, 'scrollWidth', { value: 400 })
+  document.body.append(target)
+  try {
+    scroll(60)
+    scroll(60, 0, target)
+    scroll(100)
+    expect(forward).not.toHaveBeenCalled()
+  } finally {
+    target.remove()
+  }
+})

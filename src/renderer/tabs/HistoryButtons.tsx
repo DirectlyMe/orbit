@@ -77,8 +77,15 @@ export function HistoryButtons({ back, forward, toggle, unread, blocked, prefere
   const { mouseEnabled, trackpadEnabled } = preferences
   useNavigationInputs({ back: commands.back, forward: commands.forward, blocked: inactive, mouseEnabled, trackpadEnabled })
 
-  useLayoutEffect(() => menu?.update(canBack, canForward), [menu, canBack, canForward])
-  useLayoutEffect(() => () => menu?.update(false, false), [menu])
+  const backShortcut = preferences.back[0]
+  const forwardShortcut = preferences.forward[0]
+  useLayoutEffect(() => {
+    menu?.update({
+      back: { enabled: canBack, shortcut: backShortcut },
+      forward: { enabled: canForward, shortcut: forwardShortcut },
+    })
+  }, [menu, canBack, canForward, backShortcut, forwardShortcut])
+  useLayoutEffect(() => () => menu?.update(null), [menu])
   useLayoutEffect(() => {
     const unsubscribe = menu?.subscribe(direction => commands[direction]?.())
     const key = (e: KeyboardEvent) => {
