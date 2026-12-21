@@ -45,6 +45,18 @@ describe('Claude subagent records', () => {
     expect(await readClaudeSubagents(parent, NOW)).toMatchObject([{ id: 'worker', status: 'stopped' }])
   })
 
+  it('finishes a forked skill when its result returns, even without a finished flag or call id', async () => {
+    agent('reviewer', [message('user', 'Review the example', 'start')], { meta: { requestShape: 'foreground' } })
+    const skill = { status: 'forked', commandName: 'review', agentId: 'reviewer', success: true }
+    writeFileSync(parent, jsonl([{ type: 'user', toolUseResult: skill }]))
+    expect((await readClaudeSubagents(parent, NOW))[0]?.status).toBe('working')
+    const returned = jsonl([{ type: 'user', toolUseResult: { ...skill, result: 'No issues' } }])
+    appendFileSync(parent, returned.replace('"status":', '"status": '))
+    expect(await readClaudeSubagents(parent, NOW)).toMatchObject([{ id: 'reviewer', status: 'finished', step: null }])
+    appendFileSync(parent, jsonl([{ type: 'user', toolUseResult: { resumedAgentId: 'reviewer' } }]))
+    expect((await readClaudeSubagents(parent, NOW))[0]?.status).toBe('working')
+  })
+
   it('distinguishes a pasted notification from a system report', async () => {
     agent('worker', [message('user', 'Review', 'start')])
     const content = '<task-notification><task-id>worker</task-id><status>completed</status></task-notification>'

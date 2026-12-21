@@ -33,7 +33,7 @@ const TASK_ID_RE = /<task-id>([\w-]+)<\/task-id>/
 const STATUS_RE = /<status>([\w-]+)<\/status>/
 /** Only lines holding one of these are parsed when the session's transcript is scanned for how its subagents ended. */
 const NOTE_MARK = '<task-notification>'
-const MARKS = [NOTE_MARK, '"runId"', '"TaskStop"', '"KillShell"', '"status":"completed"', '"resumedAgentId"', '"revivedAgentId"']
+const MARKS = [NOTE_MARK, '"runId"', '"TaskStop"', '"KillShell"', '"status":"completed"', '"forked"', '"resumedAgentId"', '"revivedAgentId"']
 /** How a subagent the session resumed (SendMessage) stands until it ends again: at work, whatever ended it before. */
 const RESUMED = 'resumed'
 
@@ -247,7 +247,9 @@ function noteEnding(line: RecordLine, scan: EndScan): void {
   }
   const resumed = [r['resumedAgentId'], r['revivedAgentId']].find((v): v is string => typeof v === 'string')
   if (resumed) scan.byTask.set(resumed, RESUMED)
-  if (r['status'] !== 'completed') return
+  // A foreground skill returns its answer with status "forked" and may never write a finished flag.
+  const skillReturned = r['status'] === 'forked' && r['success'] === true && typeof r['result'] === 'string'
+  if (r['status'] !== 'completed' && !skillReturned) return
   if (typeof r['agentId'] === 'string') scan.byTask.set(r['agentId'], 'completed')
   for (const b of blocks(e.message?.content)) if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') scan.byCall.set(b.tool_use_id, 'completed')
 }
