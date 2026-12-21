@@ -206,6 +206,7 @@ const settings = async (page: Page) => {
 const tab = (page: Page, label: string) => page.getByRole('tablist', { name: 'Navigation', exact: true }).getByRole('tab', { name: label, exact: true })
 const button = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true })
 async function review(page: Page, url: string, field = 'GitHub release URL') {
+  if (!await page.getByRole('textbox', { name: field, exact: true }).isVisible()) await button(page, 'Add from GitHub').click()
   await page.getByRole('textbox', { name: field, exact: true }).fill(url)
   await button(page, privateRun ? 'Review with GitHub CLI' : 'Review release').click()
   if (privateRun && (url === v1 || url === v2)) {
@@ -295,10 +296,19 @@ async function run() {
       await page.getByRole('alert').filter({ hasText: /zip|archive|central directory/i }).waitFor()
       await page.getByText(/1\.0\.0 · Enabled/).waitFor()
       checks['invalid archive preserves working installation'] = 'pass'
+      await button(page, 'Check for updates').click()
+      await button(page, 'Update available · 1.1.0').click()
+      await button(page, 'Confirm update').waitFor()
+      assert.equal(await page.evaluate(async () => (await window.orbit.plugins.list())[0]?.manifest.version), '1.0.0')
+      await button(page, 'Cancel review').click()
+      checks['release discovery requires review'] = 'pass'
     }
-    await button(page, 'Update').click()
+    if (fixture) await button(page, 'Update available · 1.1.0').waitFor()
+    if (!await button(page, fixture ? 'Update from URL' : 'Update').isVisible()) await page.getByRole('button', { name: /^Session shortcut/ }).click()
+    await button(page, fixture ? 'Update from URL' : 'Update').click()
     await review(page, v2!, 'GitHub release URL for Session shortcut')
     await button(page, 'Confirm update').click()
+    if (fixture) await button(page, 'Update available · 1.1.0').waitFor({ state: 'hidden' })
     await page.getByText(/1\.1\.0 · Enabled/).waitFor()
     assert.equal(digestOf(readFileSync(binary)), before)
     await button(page, 'Back').click()
@@ -330,7 +340,8 @@ async function run() {
     page = await start()
     await settings(page)
     await page.getByText(/1\.0\.0 · Enabled/).waitFor()
-    await button(page, 'Update').click()
+    if (!await button(page, fixture ? 'Update from URL' : 'Update').isVisible()) await page.getByRole('button', { name: /^Session shortcut/ }).click()
+    await button(page, fixture ? 'Update from URL' : 'Update').click()
     await review(page, v2!, 'GitHub release URL for Session shortcut')
     await button(page, 'Confirm update').click()
     await page.getByText(/1\.1\.0 · Enabled/).waitFor()
@@ -351,6 +362,7 @@ async function run() {
       assert(!existsSync(offlineAttempt))
       checks['rollback and launch without GitHub CLI'] = 'pass'
     }
+    if (!await button(page, 'Remove').isVisible()) await page.getByRole('button', { name: /^Session shortcut/ }).click()
     await button(page, 'Remove').click()
     await page.getByText('No plugins installed.').waitFor()
     assert.deepEqual(readdirSync(join(paths.data, 'plugins')), [])

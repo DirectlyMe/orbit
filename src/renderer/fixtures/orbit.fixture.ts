@@ -1053,6 +1053,8 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       returnToConversation: async () => null,
     },
     plugins: {
+      catalog: async () => ({ releases: {}, failed: [] }),
+      preview: async () => undefined,
       reviewInstalled: async () => { throw new Error('Unavailable') },
       revokeTrust: async () => [],
       retryTrust: async () => [],

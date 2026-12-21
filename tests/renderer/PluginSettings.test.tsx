@@ -2,6 +2,7 @@ import { connector as profile } from '../main/plugins/sampleConnector'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import sample from '../../examples/session-shortcut/manifest.json'
+import { officialPlugins, type PluginCatalog } from '../../src/shared/plugins/catalog'
 import { pluginKey, type InstalledPlugin, type PluginPreview } from '../../src/shared/plugins/install'
 import type { PluginSettingsBridge } from '../../src/shared/plugins/install'
 import { PluginSettings } from '../../src/renderer/plugins/PluginSettings'
@@ -21,10 +22,12 @@ const version2 = {
 }
 const installed: InstalledPlugin = { ...initial, enabled: true, rollbackVersion: null, hasSavedConnectorData: false }
 
-function setup(list: InstalledPlugin[] = []) {
+function setup(list: InstalledPlugin[] = [], catalog: PluginCatalog = { releases: {}, failed: [] }) {
   const plugins: PluginSettingsBridge = {
     list: vi.fn(async () => list),
     inspectRelease: vi.fn(async () => ({ ...initial, token: 'review-one', action: 'install' as const })),
+    catalog: vi.fn(async () => catalog),
+    preview: async () => undefined,
     reviewInstalled: vi.fn(async () => ({ ...initial, token: 'installed-review', action: 'review' as const })),
     cancel: vi.fn(async () => {}),
     confirm: vi.fn(async () => [installed]),
@@ -44,6 +47,7 @@ describe('Settings → Plugins', () => {
     await screen.findByText('No plugins installed.')
     expect(screen.getByText(/Plugin API 0\.0\.1 is experimental/)).toBeVisible()
     expect(plugins.inspectRelease).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add from GitHub' }))
     const field = screen.getByRole('textbox', { name: 'GitHub release URL' })
     fireEvent.change(field, { target: { value: initial.url } })
     expect(plugins.inspectRelease).not.toHaveBeenCalled()
@@ -61,6 +65,7 @@ describe('Settings → Plugins', () => {
   it('uses GitHub CLI only on request and shows the account before confirmation', async () => {
     const { plugins } = setup()
     vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({ ...initial, account: 'reviewer', action: 'install', token: 'private' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add from GitHub' }))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: initial.url } })
     fireEvent.click(screen.getByRole('button', { name: 'Review with GitHub CLI' }))
     const review = await screen.findByRole('region', { name: 'Release review' })
@@ -74,6 +79,7 @@ describe('Settings → Plugins', () => {
     const { plugins } = setup([installed])
     vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({ ...version2, token: 'update-token', action: 'update' })
     vi.mocked(plugins.confirm).mockResolvedValueOnce([{ ...installed, ...version2, rollbackVersion: '1.0.0' }])
+    fireEvent.click(await screen.findByRole('button', { name: /^Session shortcut/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Update' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'GitHub release URL for Session shortcut' }), { target: { value: version2.url } })
     fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
@@ -105,6 +111,7 @@ describe('Settings → Plugins', () => {
     vi.mocked(plugins.confirm).mockResolvedValueOnce([{
       ...installed, ...version2, rollbackVersion: '1.0.0', hasSavedConnectorData: true,
     }])
+    fireEvent.click(await screen.findByRole('button', { name: /^Session shortcut/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Update' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'GitHub release URL for Session shortcut' }), { target: { value: version2.url } })
     fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
@@ -130,6 +137,7 @@ describe('connector repository approval', () => {
   it('shows the approved scope and offers local trust and a separate signed choice on install', async () => {
     const { plugins } = setup()
     vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({ ...connector, action: 'install', token: 'connector-install' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add from GitHub' }))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: connector.url } })
     fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
     const review = await screen.findByRole('region', { name: 'Release review' })
@@ -148,6 +156,7 @@ describe('connector repository approval', () => {
     const { plugins } = setup([entry])
     vi.mocked(plugins.reviewInstalled).mockResolvedValueOnce({ ...entry, action: 'review', token: 'installed-review' })
     vi.mocked(plugins.confirm).mockResolvedValueOnce([{ ...entry, trust: { status: 'signed', changes: [] } }])
+    fireEvent.click(await screen.findByRole('button', { name: /^Sample for Orbit/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Trust on this Mac' }))
     const review = await screen.findByRole('region', { name: 'Release review' })
     expect(within(review).getByText('Orbit connector policy changed.')).toBeVisible()
@@ -162,8 +171,49 @@ describe('connector repository approval', () => {
     const entry = { ...installed, ...connector,
       trust: { status: 'required' as const, changes: ['Unlock Keychain and try again.'] } }
     const { plugins } = setup([entry])
+    fireEvent.click(await screen.findByRole('button', { name: /^Sample for Orbit/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(plugins.retryTrust).toHaveBeenCalledExactlyOnceWith(pluginKey(entry.source)))
     expect(plugins.confirm).not.toHaveBeenCalled()
   })
+})
+
+it('keeps lookalikes custom, fetches previews only on expansion and opens a full-size preview', async () => {
+  const entry = officialPlugins[0]
+  const custom = { ...installed, source: { ...entry.source, ownerId: '100' },
+    manifest: { ...installed.manifest, id: entry.source.pluginId, name: entry.name },
+    details: { summary: 'A personal view', description: 'Display a saved view.', preview: 'preview.png' } }
+  const { plugins } = setup([custom])
+  plugins.preview = vi.fn(async () => 'data:image/png;base64,AAAA')
+  const row = await screen.findByRole('button', { name: /Custom/ })
+  expect(screen.getByRole('button', { name: /Official/ })).toBeVisible()
+  expect(plugins.preview).not.toHaveBeenCalled()
+  fireEvent.click(row)
+  expect(screen.getByText(custom.details.description)).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: 'View full size' }))
+  expect(screen.getByRole('dialog', { name: entry.name + ' preview' })).toBeVisible()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(row)
+  expect(screen.queryByText(custom.details.description)).toBeNull()
+  expect(plugins.preview).toHaveBeenCalledExactlyOnceWith(pluginKey(custom.source), custom.manifest.version)
+})
+
+it('shows a newer release while collapsed and binds review to the exact installation', async () => {
+  const key = pluginKey(initial.source)
+  const { plugins } = setup([installed], { releases: { [key]: { version: '1.1.0', url: version2.url } }, failed: [] })
+  vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({ ...version2, token: 't', action: 'update' })
+  fireEvent.click(await screen.findByRole('button', { name: /Update available · 1.1.0/ }))
+  expect(await screen.findByRole('button', { name: 'Confirm update' })).toBeVisible()
+  expect(plugins.inspectRelease).toHaveBeenCalledExactlyOnceWith(version2.url, key, false)
+  expect(plugins.confirm).not.toHaveBeenCalled()
+})
+
+it('requires the reviewed release to match the official catalog identity', async () => {
+  const key = pluginKey(officialPlugins[0].source)
+  const { plugins } = setup([], { releases: { [key]: { version: '1.1.0', url: version2.url } }, failed: [] })
+  fireEvent.click(await screen.findByRole('button', { name: /Review install/ }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/does not match/)
+  expect(plugins.cancel).toHaveBeenCalledTimes(1)
+  expect(plugins.confirm).not.toHaveBeenCalled()
 })

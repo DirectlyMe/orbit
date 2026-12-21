@@ -2,6 +2,7 @@ import { promisify } from 'node:util'
 import { fromBuffer, type Entry, type ZipFile } from 'yauzl'
 import { ORBIT_PLUGIN_API_VERSION, parseManifest, parsePluginTag } from '../../shared/plugins/manifest'
 import { MAX_ARCHIVE_BYTES } from './github'
+import { readPluginPresentation } from './presentation'
 
 export const MAX_ARCHIVE_ENTRIES = 64
 export const MAX_EXPANDED_BYTES = 8 * 1024 * 1024
@@ -79,5 +80,5 @@ export async function readPluginArchive(bytes: Buffer, expectedTag: string) {
   const code = files.get(manifest.view)
   if (!code?.length || code.length > MAX_VIEW_BYTES) throw new Error('Plugin archive is missing its bounded view entry')
   UTF8.decode(code)
-  return { manifest, code }
+  return { manifest, code, ...readPluginPresentation(files) }
 }

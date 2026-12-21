@@ -104,6 +104,7 @@ export type ChangeEvent =
   | { kind: 'terminals'; key: string; terminals: TerminalInfo[] }
   /** A theme file was added, edited or removed. */
   | { kind: 'themes' }
+  | { kind: 'pluginCatalog' }
   | { kind: 'plugins'; source?: string }
   /** Chad's board arrangement changed: a group made, joined, left, renamed or dissolved, or a card pinned. */
   | { kind: 'board' }

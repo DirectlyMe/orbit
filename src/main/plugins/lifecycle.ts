@@ -4,8 +4,8 @@ import { pluginKey, samePluginSource } from '../../shared/plugins/install'
 import { pluginApprovalRevision, type PluginInstallation, type PluginStore, type VerifiedBundle } from '../store/plugins'
 import { readPluginArchive } from './archive'
 
-export function releaseInfo({ source, repository, publisher, url, manifest }: VerifiedBundle): PluginReleaseInfo {
-  return { source, repository, publisher, url, manifest }
+export function releaseInfo({ source, repository, publisher, url, manifest, details, privateRelease }: VerifiedBundle): PluginReleaseInfo {
+  return { source, repository, publisher, url, manifest, details, privateRelease }
 }
 
 export function listInstallations(store: PluginStore, trust: (row: PluginInstallation) => PluginTrustStatus): InstalledPlugin[] {
@@ -20,11 +20,11 @@ export function listInstallations(store: PluginStore, trust: (row: PluginInstall
 }
 
 export async function verifyStored(store: PluginStore, bundle: VerifiedBundle) {
-  const { manifest, code } = await readPluginArchive(store.read(bundle), bundle.tag)
+  const { manifest, code, preview } = await readPluginArchive(store.read(bundle), bundle.tag)
   if (!isDeepStrictEqual(manifest, bundle.manifest) || manifest.id !== bundle.source.pluginId) {
     throw new Error('Stored plugin manifest changed')
   }
-  return { source: bundle.source, name: manifest.name, code, ...(manifest.grants && { projects: true, connector: manifest.connector }) }
+  return { source: bundle.source, name: manifest.name, code, preview, ...(manifest.grants && { projects: true, connector: manifest.connector }) }
 }
 
 export async function recoverInstallations(store: PluginStore): Promise<void> {

@@ -19,6 +19,13 @@ A new integration that fits the contract ships independently, without a host bui
    repository ID, owner ID and manifest ID. Display names, account logins and URL prefixes confer no trust.
    Keep installation identity separate from [connector approval](../src/main/plugins/repositoryTrust.ts)
    and from the active workspace and user. An update can change any requested access.
+   [Official listings](../src/shared/plugins/catalog.ts) match this same three-part identity. Verify those IDs
+   against GitHub before adding a listing. The catalog grants no access. [Update checks](../src/main/plugins/updates.ts)
+   read up to 90 recent releases per repository, skip drafts and prereleases, and verify candidate archives
+   without running them. Use scoped tags. Discovery tries newer versions in descending order and limits new ZIP
+   reads per check to three per scoped plugin and three plain tags per repository. The exact URL path remains available.
+   The trusted renderer gets [plain text and validated raster media](../src/main/plugins/presentation.ts)
+   separately from executable code. Keep the normal release review and confirmation checks for all sources.
 2. **Open.** [Surface management](../src/main/plugins/surface.ts) binds the trusted renderer to an activation.
    [Runtime](../src/main/plugins/runtime.ts) uses a fresh sandboxed partition and serves only the generated
    document and verified script. Expose the minimum through [guest preload](../src/preload/plugin.ts).

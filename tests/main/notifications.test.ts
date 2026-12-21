@@ -16,7 +16,7 @@ import {
 } from '../../src/main/notifications'
 import { openDb } from '../../src/main/store/db'
 import { getSetting } from '../../src/main/store/settings'
-import type { OrbitNotification, Release, ReleaseNotification, ReleaseNotes } from '../../src/shared/notifications'
+import { type OrbitNotification, type Release, type ReleaseNotification, type ReleaseNotes, shownThrough } from '../../src/shared/notifications'
 
 let dir: string
 let db: DatabaseSync
@@ -358,6 +358,66 @@ describe('Notifications from sessions', () => {
     expect(listed[0]).toBe(`n${MAX_NOTIFICATIONS + 3}`)
     expect(listed.at(-1)).toBe('n4')
     expect(db.prepare('SELECT COUNT(*) AS n FROM session_notices').get()).toEqual({ n: MAX_NOTIFICATIONS })
+  })
+})
+
+describe('plugin update notices', () => {
+  const key = '321:54:sample'
+  const name = 'Sample'
+
+  it('keeps a plugin update, preserves its read state across launches, and emits nothing for the same version', () => {
+    const onChange = vi.fn()
+    const store = launch('0.1.0', NONE, onChange)
+    expect(store.pluginUpdate(key, name, '1.2.0')).toBe(true)
+    expect(store.list()).toEqual([{
+      id: 'plugin-update:1',
+      kind: 'plugin-update',
+      title: 'Sample 1.2.0 is available',
+      version: '1.2.0',
+      section: 'plugins',
+      at: expect.any(String),
+      read: false,
+    }])
+    expect(store.pluginUpdate(key, name, '1.2.0')).toBe(false)
+    expect(onChange).toHaveBeenCalledTimes(1)
+
+    const shown = shownThrough(store.list())
+    expect(shown).toEqual({ sessions: 1, update: null })
+    store.markAllRead(shown)
+    expect(onChange).toHaveBeenCalledTimes(2)
+
+    const next = launch('0.1.0', NONE, onChange)
+    expect(next.pluginUpdate(key, name, '1.2.0')).toBe(false)
+    expect(next.list().map(({ id, read }) => [id, read])).toEqual([['plugin-update:1', true]])
+    expect(onChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('replaces an update with a newer version and leaves it unread when an older list is marked read', () => {
+    const onChange = vi.fn()
+    const store = launch('0.1.0', NONE, onChange)
+    expect(store.pluginUpdate(key, name, '1.2.0')).toBe(true)
+    const shown = shownThrough(store.list())
+    expect(store.pluginUpdate(key, name, '1.10.0')).toBe(true)
+    expect(store.pluginUpdate(key, name, '1.9.0')).toBe(false)
+    expect(onChange).toHaveBeenCalledTimes(2)
+
+    store.markAllRead(shown)
+    expect(store.list()).toEqual([
+      expect.objectContaining({ id: 'plugin-update:2', version: '1.10.0', read: false }),
+    ])
+  })
+
+  it('clears only the named plugin and emits one change if it existed', () => {
+    const onChange = vi.fn()
+    const store = launch('0.1.0', NONE, onChange)
+    store.pluginUpdate(key, name, '1.2.0')
+    store.pluginUpdate('987:54:sample', name, '1.2.0')
+    onChange.mockClear()
+
+    expect(store.pluginUpdate(key, name, null)).toBe(false)
+    expect(store.pluginUpdate(key, name, null)).toBe(false)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(store.list().map(({ id, read }) => [id, read])).toEqual([['plugin-update:2', false]])
   })
 })
 

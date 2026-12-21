@@ -4,7 +4,7 @@ import { App } from '../../src/renderer/App'
 import { NotificationBell } from '../../src/renderer/NotificationBell'
 import { createFixtureBridge, sampleReleases, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { todayLocal } from '../../src/shared/dates'
-import { type OrbitNotification, updateNotification, type SendingNotification } from '../../src/shared/notifications'
+import { type OrbitNotification, type PluginUpdateNotification, updateNotification, type SendingNotification } from '../../src/shared/notifications'
 import type { ChangeEvent } from '../../src/shared/types'
 import { deferred } from '../deferred'
 
@@ -516,5 +516,25 @@ describe('NotificationBell in the navigation', () => {
     fireEvent.click(bell())
     fireEvent.click(within(panel()!).getByRole('button', { name: 'All release notes' }))
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Release notes' })).toHaveAttribute('aria-selected', 'true'))
+  })
+
+  it('marks a plugin update read when the bell opens and opens Settings at Plugins on click', async () => {
+    const update: PluginUpdateNotification = {
+      id: 'plugin-update:7',
+      kind: 'plugin-update',
+      title: 'Sample 1.2.0 is available',
+      version: '1.2.0',
+      section: 'plugins',
+      at: new Date().toISOString(),
+      read: false,
+    }
+    const bridge = createFixtureBridge({ ...sampleSeed(), notifications: [update], update: undefined })
+    render(<App bridge={bridge} />)
+    await waitFor(() => expect(bell()).toHaveAccessibleName('Notifications, 1 unread'))
+    fireEvent.click(bell())
+    await waitFor(() => expect(dot()).toBeNull())
+    fireEvent.click(within(panel()!).getByRole('button', { name: /Sample 1.2.0 is available/ }))
+    expect(await screen.findByRole('tab', { name: 'Plugins' })).toHaveAttribute('aria-selected', 'true')
+    expect(panel()).toBeNull()
   })
 })

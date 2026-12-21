@@ -1,3 +1,4 @@
+import type { PluginCatalog, PluginDetails } from './catalog'
 import type { PluginManifest, PluginSource } from './manifest'
 
 export type PluginReleaseInfo = {
@@ -6,6 +7,8 @@ export type PluginReleaseInfo = {
   publisher: string
   url: string
   manifest: PluginManifest
+  details?: PluginDetails
+  privateRelease?: boolean
 }
 
 export type PluginAccess = { source: string; approvalRevision: string }
@@ -30,12 +33,15 @@ export type InstalledPlugin = PluginReleaseInfo & {
 export type PluginPreview = PluginReleaseInfo & {
   account?: string
   token: string
+  preview?: string
   action: 'install' | 'update' | 'installed' | 'review'
   trust?: PluginTrustStatus
 }
 
 export interface PluginSettingsBridge {
   list(): Promise<InstalledPlugin[]>
+  catalog(check?: boolean, privateKey?: string): Promise<PluginCatalog>
+  preview(key: string, version: string): Promise<string | undefined>
   inspectRelease(url: string, installationKey?: string, useCli?: boolean): Promise<PluginPreview>
   reviewInstalled(id: string): Promise<PluginPreview>
   cancel(): Promise<void>

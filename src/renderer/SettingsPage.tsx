@@ -76,7 +76,7 @@ const SECTIONS = [
   },
   {
     value: 'plugins', label: 'Plugins', icon: Blocks, onlyShown: true,
-    description: 'Install plugins from GitHub releases and manage their access on this Mac.',
+    description: 'Choose which plugins run on this Mac.',
   },
   {
     value: 'experimental', label: 'Experimental', icon: FlaskConical,

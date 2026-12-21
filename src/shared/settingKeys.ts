@@ -25,6 +25,7 @@ const main = (shape: SettingShape = 'text'): SettingSpec => ({ window: false, sh
 const win = <S extends SettingShape>(shape: S) => ({ window: true, shape }) as const
 
 const KEYS = {
+  'plugins.releases': main('json'),
   // Agents and models.
   'agent.default': win('text'),
   'agent.preferred': win('text'),

@@ -19,6 +19,8 @@ const orbit: OrbitBridge = {
     returnToConversation: (id) => ipcRenderer.invoke('orbit:pluginSurface:return', id),
   },
   plugins: {
+    catalog: (check, privateKey) => ipcRenderer.invoke('orbit:plugins:catalog', check, privateKey),
+    preview: (key, version) => ipcRenderer.invoke('orbit:plugins:preview', key, version),
     list: () => ipcRenderer.invoke('orbit:plugins:list'),
     inspectRelease: (url, id, useCli) => ipcRenderer.invoke('orbit:plugins:inspect', url, id, useCli),
     cancel: () => ipcRenderer.invoke('orbit:plugins:cancel'),

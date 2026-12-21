@@ -642,6 +642,7 @@ it.each(['Disable', 'Remove'])('preserves both history directions when Settings 
   expect(forward()).toBeEnabled()
 
   const panel = within(await openSettingsSection('Plugins'))
+  if (action === 'Remove') fireEvent.click(await panel.findByRole('button', { name: /^Session shortcut/ }))
   fireEvent.click(await panel.findByRole('button', { name: action }))
   await waitFor(() => expect(screen.queryByRole('tab', { name: 'Shortcut' })).not.toBeInTheDocument())
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }))

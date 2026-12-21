@@ -68,7 +68,9 @@ An Orbit plugin is separate from a provider plugin, MCP server or scheduled mana
 Orbit owns installation, trust, identity, isolated views, navigation, session lifecycle and Send. If an integration
 needs something the bridge cannot do, describe the missing capability and the data it exposes. Review any new
 authority with Chad before extending the shared API. Keep provider-specific branches out of the plugin host.
-Never grant a bundled or familiar publisher a shortcut around review. Keep the core usable with zero plugins.
+List official plugins by verified repository ID, owner ID and manifest ID in `src/shared/plugins/catalog.ts`.
+Keep descriptions and raster previews in the release ZIP. Check update discovery, review, rollback and removal
+with fixture releases. Never grant a bundled or familiar publisher a shortcut around review. Keep the core usable with zero plugins.
 
 For host changes follow [the boundary and testing checklist](docs/plugin-architecture.md). Keep the parser,
 preload, portable declarations, examples and docs in sync. Check actual archives with `node --run plugin:check -- <zip> <tag>`.
@@ -145,7 +147,8 @@ back; never weaken or delete one to land a branch. Fix the branch, or take the r
   Workday and hour edits update the ratio without scanning sessions. A time zone change can move the week boundary
   (`tests/main/hours.test.ts`, `tests/renderer/useBridgeRead.test.tsx`,
   `tests/renderer/RatioChip.test.tsx`).
-  `tests/renderer/quietUpdates.test.tsx`, `tests/main/tickets/refresh.test.ts`, `tests/main/usage/service.test.ts`,
+  Plugin update checks pause while hidden and share one release listing per repository and access mode.
+  `tests/main/plugins/updates.test.ts`, `tests/renderer/quietUpdates.test.tsx`, `tests/main/tickets/refresh.test.ts`, `tests/main/usage/service.test.ts`,
   `tests/main/terminal/ptyHost.test.ts`, `tests/renderer/Previews.test.tsx`.
 - **Scans and history reads stop at what changed.** A file event refreshes that file, a history read stops at the
   stored mark, git reads are shared by every folder of one worktree, and the Codex watcher reads only threads that

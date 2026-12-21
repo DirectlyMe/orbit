@@ -119,6 +119,11 @@ export class PluginStore {
     }
   }
 
+  get(key: string): PluginInstallation | undefined {
+    const row = this.db.prepare('SELECT state FROM plugin_installations WHERE plugin_id = ?').get(key)
+    return row && JSON.parse(String(row.state)) as PluginInstallation
+  }
+
   list(): PluginInstallation[] {
     const rows = this.db.prepare('SELECT state FROM plugin_installations ORDER BY plugin_id').all() as { state: string }[]
     return rows.map(({ state }) => JSON.parse(state) as PluginInstallation)

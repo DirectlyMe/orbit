@@ -30,7 +30,29 @@ The offline check runs the installer's ZIP, manifest, API, connector schema and 
 the script. It also enforces 64 entries and 8 MiB expanded. GitHub identity, digest, approval, tool availability
 and runtime behavior need separate checks. See [packaged acceptance](plugin-acceptance.md).
 
-In **Settings → Plugins**, paste the exact release URL, for example `https://github.com/example/shortcut/releases/tag/v1.0.0`. Review the publisher, repository, contributions and any permissions before installing. Private releases can use the signed-in GitHub CLI. Orbit verifies the release identity and digest again at confirmation. Orbit tracks each plugin by GitHub repository, owner and manifest ID. Each has its own approval, saved data and rollback version. To update one, supply a release with the same identity and a newer version.
+In **Settings → Plugins**, choose **Add from GitHub** and paste the exact release URL, for example `https://github.com/example/shortcut/releases/tag/v1.0.0`. Review the publisher, repository, contributions and any permissions before installing. Private releases can use the signed-in GitHub CLI. Orbit verifies the release identity and digest again at confirmation. Orbit tracks each plugin by GitHub repository, owner and manifest ID. Each has its own approval, saved data and rollback version. For updates, use **Update available** or supply a newer release URL for the same identity. Prefer scoped tags so Orbit can identify each plugin from the release list before checking the ZIP.
+
+### Describe your plugin in Settings
+
+Include an optional root `orbit-details.json` alongside the manifest. For example, a shortcut plugin could ship this file.
+
+```json
+{
+  "summary": "Keep a shortcut to a conversation beside your work.",
+  "description": "Open a shortcut on Home. Return to the same conversation from the Shortcut tab.",
+  "preview": "preview.png"
+}
+```
+
+Use UTF-8 JSON up to 32 KiB. Include both text fields. Keep the summary on one line within 140 characters
+and the description within 2,000. Use plain text and paragraph breaks. Avoid angle brackets and control
+characters. Omit `preview` for a text-only listing. Older archives use the tab and Home action as a summary.
+
+When present, the preview must be a root `preview.png` (static) or `preview.gif` up to 2 MiB, 2,048 pixels per
+side and 2,097,152 pixels overall. GIFs can have up to 60 frames and 16,777,216 total canvas pixels.
+Use synthetic data, strip extra metadata and run the ZIP check above. Invalid details or a missing or
+invalid named preview fail verification. Orbit displays the local image on demand. GIFs play when opened.
+The listing cannot request privileges, supply remote media or mark a plugin official.
 
 ## View boundary
 

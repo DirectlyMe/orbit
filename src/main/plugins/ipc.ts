@@ -1,3 +1,4 @@
+import type { PluginUpdates } from './updates'
 import { isPluginKey } from '../../shared/plugins/install'
 import { captureTrustedRenderer, trustedHandle } from '../trustedIpc'
 import type { PluginInstaller } from './install'
@@ -9,7 +10,10 @@ function installationKey(value: unknown): string {
   return value
 }
 
-export function registerPluginIpc(installer: PluginInstaller): void {
+export function registerPluginIpc(installer: PluginInstaller, updates: PluginUpdates): void {
+  trustedHandle('orbit:plugins:catalog', (_event, check, privateKey) => check === true
+    ? updates.check(true, privateKey === undefined ? undefined : installationKey(privateKey)) : updates.catalog())
+  trustedHandle('orbit:plugins:preview', (_event, id, version) => installer.preview(installationKey(id), version))
   trustedHandle('orbit:plugins:list', () => installer.list())
   trustedHandle('orbit:plugins:inspect', (event, url: unknown, id: unknown, useCli: unknown) =>
     installer.inspect(event.sender, url, id === undefined ? undefined : installationKey(id), captureTrustedRenderer(event), useCli === true),

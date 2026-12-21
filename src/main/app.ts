@@ -145,6 +145,8 @@ import { analyzedOnly, combineHooks, letRunsGo, markQuit, RunSupervisor } from '
 import { throttle, throttleChanges } from './throttle'
 import { acceptancePaths, pluginAcceptanceTransport } from './plugins/acceptanceMode'
 import { GitHubPlugins } from './plugins/github'
+import { PluginUpdates } from './plugins/updates'
+import { pluginUpdateTitle } from '../shared/notifications'
 import { PluginInstaller } from './plugins/install'
 import { registerPluginIpc } from './plugins/ipc'
 import { PLUGIN_SCHEME } from './plugins/protocol'
@@ -358,7 +360,10 @@ setOrbitPage(appUrl)
 // Every web contents, the window's and any made later, keeps to Orbit's page and opens no window or webview.
 app.on('web-contents-created', (_event, contents) => guardWebContents(contents))
 
+let pluginUpdates: PluginUpdates | undefined
+
 function resumeReads(): void {
+  if (!SMOKE && !pluginAcceptance) pluginUpdates?.resume()
   usage?.resume()
   ticketRefresher?.resume()
 }
@@ -588,12 +593,14 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     ? pluginAcceptanceTransport(pluginAcceptance.root)
     : undefined
   let invalidateReferences: ((key: string) => void) | undefined
-  const plugins = new PluginInstaller(new PluginStore(db, join(orbitHome(), 'plugins')), new GitHubPlugins(transport), (source) => {
+  const pluginStore = new PluginStore(db, join(orbitHome(), 'plugins'))
+  const github = new GitHubPlugins(transport)
+  const plugins = new PluginInstaller(pluginStore, github, (source) => {
+    pluginUpdates?.installationChanged(pluginKey(source))
     invalidatePluginViews(source)
     invalidateReferences?.(pluginKey(source))
     broadcast({ kind: 'plugins', source: pluginKey(source) })
   })
-  registerPluginIpc(plugins)
 
   // A first run starts on the Mac's light or dark; native scrollbars, menus and controls follow the color theme's.
   startThemes(db)
@@ -1109,6 +1116,20 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   // desktop, at the change or, for one kept before this listener (a write at startup, or one the last run quit before
   // showing), here at launch. A click opens the Settings page that turns it off.
   const sendingDesktop = desktop((place) => deepLinks.showPlace(place))
+  pluginUpdates = new PluginUpdates(db, github, {
+    ready: () => plugins.ready(),
+    installed: () => pluginStore.list().map(row => row.active),
+    current: key => pluginStore.get(key)?.active,
+    visible: inView,
+    changed: () => broadcast({ kind: 'pluginCatalog' }),
+    notice: (key, name, version) => {
+      if (!notifications.pluginUpdate(key, name, version) || !version || pluginAcceptance || SMOKE) return
+      sendingDesktop?.({ title: pluginUpdateTitle(name, version), body: 'Review the update in Plugins.',
+        session: '', link: settingsPlace('plugins') }).catch((error: unknown) =>
+        console.warn(`[orbit] Plugin notification failed: ${errorMessage(error)}`))
+    },
+  })
+  registerPluginIpc(plugins, pluginUpdates)
   const showSending = () => {
     for (const n of notifications.takeUnshownSending()) {
       sendingDesktop?.({ title: n.title, body: n.body, session: '', link: settingsPlace(n.section) }).catch((err: unknown) =>
@@ -1634,6 +1655,7 @@ app.on('before-quit', (event) => {
  * stopped, then each adapter's runs let go, bounded. A system shutdown does not wait for the letting go.
  */
 async function prepareQuit(): Promise<void> {
+  pluginUpdates?.dispose()
   updater?.dispose()
   // The next launch reads a session written after now, with no keeper to account for it, as written elsewhere.
   if (db) {

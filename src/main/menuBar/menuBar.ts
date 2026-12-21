@@ -38,7 +38,7 @@ export interface MenuBarActions {
   session(key: string): void
   /** Shows the session an orbit:// link names (a notification's). */
   link(href: string): void
-  /** Shows Settings at a page: Release notes (`releases`), or the page that turns a sending setting off. */
+  /** Shows the Settings page for release notes, plugin updates or a sending notice. */
   settings(section: string): void
   /** Restarts Orbit into the downloaded update. */
   installUpdate(): void
@@ -140,10 +140,8 @@ const footer = (actions: MenuBarActions): MenuItemConstructorOptions[] => [
 ]
 
 /**
- * The menu: Needs you (each card opens its session), Notifications (each opens its session, Settings > Release notes
- * for a release, or restarts into a downloaded update; how many were new when it opened), then Open Orbit and Quit Orbit. A section with nothing in it
- * says so rather than disappearing, so the menu keeps its shape. With no state (the read failed) it says so above the
- * footer.
+ * The menu lists Needs you, Notifications (with an unread count), Open Orbit and Quit Orbit. A section with nothing in
+ * it says so, and a failed read shows its own message above the footer.
  */
 export function menuBarTemplate(state: MenuBarState | null, actions: MenuBarActions, dots: MenuDots = {}): MenuItemConstructorOptions[] {
   if (!state) return aligned([heading('Orbit could not read what waits on you'), ...footer(actions)], dots)
@@ -177,6 +175,7 @@ function noticeItem(n: OrbitNotification, actions: MenuBarActions): MenuItemCons
   const label = oneLine(n.title, LABEL_MAX)
   if (n.kind === 'update') return { label, sublabel: 'Restart to update', click: () => actions.installUpdate() }
   if (n.kind === 'release') return { label, click: () => actions.settings('releases') }
+  if (n.kind === 'plugin-update') return { label, click: () => actions.settings(n.section) }
   if (n.kind === 'sending') return { label, sublabel: oneLine(n.body, LABEL_MAX), click: () => actions.settings(n.section) }
   // What it said and the session it is about, so two alike (Needs you, Approval) tell their sessions apart.
   return { label, sublabel: oneLine([n.body, n.session].filter(Boolean).join(' · '), LABEL_MAX), click: () => actions.link(n.link) }

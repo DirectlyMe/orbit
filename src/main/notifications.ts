@@ -1,17 +1,19 @@
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { gt } from 'semver'
 import { errorMessage } from '../shared/errors'
 import { isRecord, isStrings } from '../shared/guards'
 import { versionOrder } from '../shared/models'
 import {
+  type KeptNotification,
   keptNoticeId,
   type OrbitNotification,
+  pluginUpdateTitle,
   type Release,
   type ReleaseNotification,
   type ReleaseNotes,
   releaseTitle,
   type SendingNotification,
-  type SessionNotification,
   type ShownThrough,
   type UpdateNotification,
   updateNotification,
@@ -21,7 +23,7 @@ import { isSendingId, SENDING } from '../shared/sending'
 import type { SettingKey } from '../shared/settingKeys'
 import { readTextSync } from './jsonl'
 import type { SessionNotice } from './notices'
-import { stmt, transaction } from './store/db'
+import { afterCommit, stmt, transaction } from './store/db'
 import { keepNotice, MAX_NOTIFICATIONS } from './store/sessionNotices'
 import { getSetting, setSetting } from './store/settings'
 
@@ -32,6 +34,7 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+$/
 /** A version in the bundled history: X.Y.Z, or a dry run's X.Y.Z-prerelease (0.0.0-dryrun). */
 const HISTORY_VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+const PLUGIN_UPDATE_LINK = 'plugin-update:'
 
 /** The first released version that launched on this Mac: releases after it are news. */
 export const FIRST_SEEN_VERSION_KEY = 'notifications.firstSeenVersion'
@@ -114,7 +117,7 @@ interface NoticeRow {
 }
 
 /**
- * Orbit's notifications, newest first, at most MAX_NOTIFICATIONS, of four kinds.
+ * Orbit's notifications, newest first, at most MAX_NOTIFICATIONS.
  *
  * Releases are derived when read: one per release in the bundled history after the first version seen here, up to the
  * running one. A release is unread until its version passes the last read. Only those two versions are kept (in the
@@ -125,12 +128,12 @@ interface NoticeRow {
  * table, the newest MAX_NOTIFICATIONS of them, each unread until marked read. A session's Needs you notices are one: each
  * new one replaces its older ones, so the bell says what waits on Chad rather than every approval a session ever asked
  * for. Orbit's notices of a setting starting to send session content (setSetting keeps them) share that table and its
- * numbering, with no session.
+ * numbering, with no session. Plugin updates share it too, one per installed plugin.
  *
  * A downloaded update waiting for a restart (`ready`) is listed from when it became ready, unread until marked read (the
  * version read is kept in the settings table), and goes once the restart installs it.
  *
- * `onChange` hears a notification kept and marking read, so the bell can follow them.
+ * `onChange` hears when notifications are kept, removed, or marked read.
  */
 export class Notifications {
   constructor(
@@ -139,7 +142,7 @@ export class Notifications {
     private readonly version: string,
     private readonly history: () => ReleaseNotes,
     private readonly hooks: {
-      /** Hears a notification kept, and marking read. */
+      /** Hears when notifications are kept, removed, or marked read. */
       onChange?: () => void
     } = {},
   ) {}
@@ -211,6 +214,24 @@ export class Notifications {
     this.onChange()
   }
 
+  /** Keeps the latest available plugin version. Returns true when a new unread notice was added. */
+  pluginUpdate(key: string, name: string, version: string | null): boolean {
+    const link = PLUGIN_UPDATE_LINK + key
+    if (version === null) {
+      if (clearSessionNotices(this.db, link)) afterCommit(this.db, () => this.onChange())
+      return false
+    }
+    const added = transaction(this.db, () => {
+      const existing = stmt(this.db, 'SELECT body FROM session_notices WHERE link = ?').get(link)
+      if (typeof existing?.body === 'string' && !gt(version, existing.body)) return false
+      clearSessionNotices(this.db, link)
+      keepNotice(this.db, { title: pluginUpdateTitle(name, version), body: version, session: '', link, at: Date.now() })
+      return true
+    })
+    if (added) afterCommit(this.db, () => this.onChange())
+    return added
+  }
+
   /**
    * The sending notices (store/settings.ts setSetting keeps them, in the bell from then on) not yet shown on the desktop,
    * oldest first, each marked shown as it is taken, so each is shown once: at the turn-on, or at the next launch when
@@ -226,7 +247,7 @@ export class Notifications {
     return taken
   }
 
-  /** Apply the limit after merging all four kinds by time. */
+  /** Apply the limit after merging all kinds by time. */
   list(): OrbitNotification[] {
     const update = this.update()
     const list = [...(update ? [update] : []), ...this.releases(), ...this.keptNotices()]
@@ -236,7 +257,7 @@ export class Notifications {
   /**
    * Marks the notifications a list showed (`shown`; everything when not given) read: the newest release listed (or the
    * running version) becomes the last read, never an older one; the waiting update, when it is the one shown; and the
-   * sessions' up to the newest shown. One that arrived since stays unread.
+   * kept notices up to the newest shown. One that arrived since stays unread.
    */
   markAllRead(shown?: ShownThrough): void {
     const sessionsThrough = shown?.sessions
@@ -282,18 +303,21 @@ export class Notifications {
       }))
   }
 
-  private keptNotices(): (SessionNotification | SendingNotification)[] {
+  private keptNotices(): KeptNotification[] {
     const rows = stmt(this.db, 'SELECT * FROM session_notices ORDER BY id DESC').all() as unknown as NoticeRow[]
     return rows.map(keptNotice)
   }
 }
 
-/** A session_notices row as the bell lists it: a sending notice when it names a sending setting, else a session's. */
-function keptNotice(r: NoticeRow): SessionNotification | SendingNotification {
+/** A session_notices row as the bell lists it. */
+function keptNotice(r: NoticeRow): KeptNotification {
   const at = new Date(r.created_at).toISOString()
   const read = r.read === 1
   if (isSendingId(r.sending)) {
     return { id: keptNoticeId('sending', r.id), kind: 'sending', title: r.title, body: r.body, section: SENDING[r.sending].section, at, read }
+  }
+  if (r.session === '' && r.link.startsWith(PLUGIN_UPDATE_LINK)) {
+    return { id: keptNoticeId('plugin-update', r.id), kind: 'plugin-update', title: r.title, version: r.body, section: 'plugins', at, read }
   }
   return { id: keptNoticeId('session', r.id), kind: 'session', title: r.title, body: r.body, session: r.session, link: r.link, at, read, needsYou: r.needs_you === 1 }
 }

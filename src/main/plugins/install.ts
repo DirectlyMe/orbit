@@ -37,7 +37,7 @@ export class PluginInstaller {
     private readonly trust = repositoryTrust,
   ) {}
 
-  private ready() {
+  ready() {
     return this.recovered ??= recoverInstallations(this.store).then(async () => {
       for (const row of this.store.list()) await this.trust.restoreApproval(this.store.db, row)
     })
@@ -61,7 +61,7 @@ export class PluginInstaller {
   }
 
   private get(id: string): PluginInstallation | undefined {
-    return this.store.list().find(({ active }) => pluginKey(active.source) === id)
+    return this.store.get(id)
   }
 
   private require(id: string): PluginInstallation {
@@ -133,13 +133,14 @@ export class PluginInstaller {
       signal.throwIfAborted()
       const release = await this.github.inspect(url, signal, useCli ? 'private' : 'public')
       const archive = await this.github.download(release, signal)
-      const { manifest } = await readPluginArchive(archive, release.tag)
+      const { manifest, details, preview } = await readPluginArchive(archive, release.tag)
       signal.throwIfAborted()
       if (!review.current()) throw new Error('The plugin settings window changed')
       const bundle: VerifiedBundle = {
         source: { repositoryId: release.repositoryId, ownerId: release.ownerId, pluginId: manifest.id },
         publisher: release.publisher, repository: release.repository, url: release.url,
         manifest, tag: release.tag, digest: release.digest,
+        ...(details && { details }), privateRelease: !!release.account,
       }
       const key = pluginKey(bundle.source)
       if (updateId !== undefined && updateId !== key) {
@@ -147,7 +148,7 @@ export class PluginInstaller {
         throw new Error('Plugin ID or publisher conflicts with an existing installation')
       }
       const prior = this.snapshot(key, updateId === undefined ? this.get(key) : this.require(key))
-      return this.issueReview(review, bundle, prior, this.action(bundle, prior.row), { gitHub: release, archive })
+      return { ...this.issueReview(review, bundle, prior, this.action(bundle, prior.row), { gitHub: release, archive }), preview }
     } catch (error) {
       if (this.reviews.get(context) === review) this.cancel(context)
       throw error
@@ -309,6 +310,14 @@ export class PluginInstaller {
       this.trust.forgetApproval(this.store.db, row)
       return this.afterChange(row.active.source)
     })
+  }
+
+  async preview(id: string, version: string) {
+    await this.ready()
+    const row = this.require(id)
+    if (row.active.manifest.version !== version || !row.active.details?.preview) return
+    const { preview } = await verifyStored(this.store, row.active)
+    if (this.get(id)?.active.digest === row.active.digest) return preview
   }
 
   async view(id: string) {

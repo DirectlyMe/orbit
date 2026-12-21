@@ -64,7 +64,10 @@ Orbit can add one API list-price estimate when the same session completes an iss
 
 ## Manage plugins
 
-Orbit starts with no plugins. In **Settings → Plugins**, paste the URL of one stable GitHub release with an
+Orbit starts with no plugins. In **Settings → Plugins**, expand a row to see its description, source,
+access and any preview. **Official** identifies a source in Orbit’s catalog. **Custom** identifies other
+sources. Both require review. Under **Available from Orbit**, choose **Check for release** and review an
+available version. To add a plugin directly, choose **Add from GitHub** and paste the URL of one stable GitHub release with an
 `orbit-plugin.zip` asset. Choose **Review release** for public downloads or **Review with GitHub CLI** for a
 private release you can access. Check the publisher, repository, plugin ID, version, tab and Home action.
 
@@ -73,7 +76,16 @@ including titles derived from prompts, commands, folders, costs and ticket infor
 before granting access. **Trust on this Mac** can carry over to updates with unchanged access and policy.
 A plugin can propose reference text. Review it and add your instructions before choosing **Send with context**.
 
-Use **Update** with a newer release from the same source. **Roll back** returns to a retained version when
+Orbit checks installed plugins, including disabled ones, when the window opens and every six hours while
+visible. A check due while hidden runs when Orbit returns. **Check for updates** also checks the official
+catalog. Public checks use GitHub anonymously. Private installations use the signed-in GitHub CLI.
+For an older private install, expand the row after a failed public check and choose **Check with GitHub CLI**
+to enable authenticated checks. Orbit can download a candidate ZIP to verify its contents without running it.
+
+A new version appears in the bell, the menu bar and macOS notifications when allowed. Click the notice to
+open Plugins, then **Update available** to review it. You decide when to confirm. If a check fails, Orbit
+keeps the last known release. To provide a URL yourself, expand the row and use **Update** or
+**Update from URL** with a newer release from the same source. **Roll back** returns to a retained version when
 available. **Disable** closes the view and keeps data. When removing a plugin with saved links and preferences,
 choose whether to retain or erase them across accounts. Conversations stay in Orbit.
 See [the plugin guide](plugins.md) for packaging and approval details.

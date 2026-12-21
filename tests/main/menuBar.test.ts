@@ -17,7 +17,7 @@ import {
   TICK_MS,
 } from '../../src/main/menuBar/menuBar'
 import { EMPTY_LAYOUT } from '../../src/shared/board'
-import { type ReleaseNotification, type SessionNotification, type ShownThrough, updateNotification, type SendingNotification } from '../../src/shared/notifications'
+import { type PluginUpdateNotification, type ReleaseNotification, type SessionNotification, type ShownThrough, updateNotification, type SendingNotification } from '../../src/shared/notifications'
 import { RECENT_MS } from '../../src/shared/outside'
 import type { BoardLayout, OutsideRow } from '../../src/shared/types'
 import { outsideRow } from '../renderer/helpers'
@@ -409,6 +409,26 @@ describe('MenuBar', () => {
     const { fire, actions } = setup({ needsYou: [], notifications: [update, session(3)] })
     fire()
     expect(actions.markRead).toHaveBeenCalledWith({ sessions: 3, update: '0.2.0' })
+  })
+
+  it('lists an unread plugin update as news, marks it read by its id, and opens Settings at Plugins', () => {
+    const update: PluginUpdateNotification = {
+      id: 'plugin-update:8',
+      kind: 'plugin-update',
+      title: 'Sample 1.2.0 is available',
+      version: '1.2.0',
+      section: 'plugins',
+      at: ago(0),
+      read: false,
+    }
+    const { fire, actions, tray } = setup({ needsYou: [], notifications: [update] })
+    expect(tray.setAttention).toHaveBeenLastCalledWith('news')
+    fire()
+    const menu = tray.popUp.mock.calls[0]![0]
+    expect(labels(menu)).toContain('Notifications (1 new)')
+    expect(actions.markRead).toHaveBeenCalledExactlyOnceWith({ sessions: 8, update: null })
+    click(item(menu, update.title))
+    expect(actions.settings).toHaveBeenCalledExactlyOnceWith('plugins')
   })
 
   it('marks releases read with no session notification listed (none through), so a session one sent since stays unread', () => {

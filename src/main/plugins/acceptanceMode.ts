@@ -43,10 +43,12 @@ export function pluginAcceptanceTransport(root: string): GitHubTransport {
   return async (input, options) => {
     options?.signal?.throwIfAborted()
     const url = String(input)
-    if (url === API) return Response.json({
+    const repository = 'https://api.github.com/repositories/101'
+    const listing = url.startsWith(repository + '/releases?')
+    if (url === API || url === repository) return Response.json({
       id: 101, full_name: REPOSITORY, private: false, owner: { id: 202, login: 'orbit-fixture' },
     })
-    const index = TAGS.findIndex((tag, i) => url === `${API}/releases/tags/${tag}` || url === `${API}/releases/assets/${301 + i}`)
+    const index = listing ? 1 : TAGS.findIndex((tag, i) => url === `${API}/releases/tags/${tag}` || url === `${API}/releases/assets/${301 + i}`)
     if (index < 0) return new Response(null, { status: 404 })
     const tag = TAGS[index]!
     const archive = join(root, `${tag}.zip`)
@@ -54,10 +56,11 @@ export function pluginAcceptanceTransport(root: string): GitHubTransport {
     if (!stat.isFile() || stat.size > MAX_ARCHIVE_BYTES) return new Response(null, { status: 400 })
     const bytes = readFileSync(archive)
     if (url.includes('/releases/assets/')) return new Response(new Uint8Array(bytes))
-    return Response.json({
+    const release = {
       id: 401 + index, tag_name: tag, html_url: FIXTURE_RELEASE_URLS[index], draft: false, prerelease: false,
       published_at: '2026-12-16T00:00:00Z',
       assets: [{ id: 301 + index, name: 'orbit-plugin.zip', state: 'uploaded', size: bytes.length, digest: `sha256:${digestOf(bytes)}` }],
-    })
+    }
+    return Response.json(listing ? [release] : release)
   }
 }
