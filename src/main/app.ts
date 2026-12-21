@@ -1187,7 +1187,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   createWindow()
   // After the window is on its way, so reading the history never holds it up.
   const release = notifications.noteLaunch()
-  if (release && process.platform === 'darwin' && app.isPackaged && !SMOKE) refreshVortexIcon(db, release)
+  if (release && process.platform === 'darwin' && app.isPackaged && !SMOKE) void refreshVortexIcon(db, release)
   // The menu bar icon: what waits on Chad, reachable without the window. Not in smoke, which checks a headless launch.
   // It reads the board once the launch is ready, after the window's first reads.
   if (!SMOKE) {
