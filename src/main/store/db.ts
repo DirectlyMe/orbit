@@ -10,6 +10,7 @@ import { ensurePrivateDir } from '../fsAtomic'
 import { dbPath, orbitHome } from '../paths'
 // board.ts imports this module too; dropCoworkEra only calls into it once both have loaded.
 import { dropCard } from './board'
+import { indexPluginReferences } from './pluginReferences'
 import { HOURS_WAITS_SINCE } from './settings'
 import schema from './schema.sql?raw'
 
@@ -304,6 +305,7 @@ export function migrate(db: DatabaseSync): void {
   // The built-in Night shift group, always there (it is never removed or renamed).
   db.prepare("INSERT OR IGNORE INTO shift_groups (id, name, kind, created_at) VALUES (?, 'Night shift', 'night', 0)").run(NIGHT_GROUP_ID)
   transaction(db, () => {
+    indexPluginReferences(db)
     const backfillRuns = !columnNames(db, 'runs').has('agent_started')
     const backfillSessions = !columnNames(db, 'external_sessions').has('agent_started')
     addMissingColumns(db, 'runs', ADDED_RUN_COLUMNS)

@@ -130,6 +130,7 @@ back; never weaken or delete one to land a branch. Fix the branch, or take the r
   stored mark, git reads are shared by every folder of one worktree, and the Codex watcher reads only threads that
   are active. `tests/main/outside/watcher.test.ts`, `tests/main/providers/history.test.ts`,
   `tests/main/git/progress.test.ts`, `tests/main/store/agentTurns.test.ts`, `tests/main/keeper/codexWatchIdle.test.ts`.
+  A session ID change reads only matching plugin records. `tests/main/plugins/records.test.ts`.
 - **A process start is counted.** Each one costs most of a second on Chad's Mac (see Commands), so work on a timer
   or on every change event shares a start already made or skips it. Scheduled Slack checks share one reader per slot
   and start no model on quiet checks. `tests/main/git/progress.test.ts`, `tests/main/usage/service.test.ts`,

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { pluginKey, type PluginReleaseInfo } from '../../shared/plugins/install'
 import type { PluginSource } from '../../shared/plugins/manifest'
+import { markRefsCurrent } from './pluginReferences'
 import { digestOf, MAX_ARCHIVE_BYTES } from '../plugins/github'
 
 export type VerifiedBundle = PluginReleaseInfo & { tag: string; digest: string }
@@ -164,12 +165,14 @@ export class PluginStore {
         this.db.prepare(`INSERT INTO plugin_${table} SELECT * FROM plugin_retained_${table} WHERE source=?`).run(pluginKey(source))
         this.db.prepare(`DELETE FROM plugin_retained_${table} WHERE source=?`).run(pluginKey(source))
       }
+      markRefsCurrent(this.db, pluginKey(source))
     })
     invalidate(this.db, pluginKey(source))
   }
 
   remove(id: string, retain = false): void {
     this.transaction(() => {
+      if (!retain) this.db.prepare('DELETE FROM plugin_record_refs WHERE source=?').run(id)
       if (!retain && this.hasDataForKey(id)) {
         this.db.prepare('INSERT OR IGNORE INTO plugin_erased(source) VALUES(?)').run(id)
       }
@@ -182,6 +185,7 @@ export class PluginStore {
       }
       // Active records and launches cascade from the installation. Conversations belong to Orbit.
       this.db.prepare('DELETE FROM plugin_installations WHERE plugin_id = ?').run(id)
+      markRefsCurrent(this.db, id)
     })
     invalidate(this.db, id)
   }
