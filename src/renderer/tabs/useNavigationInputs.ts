@@ -3,7 +3,7 @@ import type { HistorySwipe } from '../../shared/navigate'
 
 const SWIPE_REPEAT_MS = 250
 // Chromium reports two-finger swipes as pixel scrolling, including the momentum tail.
-const GESTURE_GAP_MS = 180
+const GESTURE_GAP_MS = 65
 const SWIPE_DISTANCE = 100
 
 function scrollsHorizontally(event: WheelEvent): boolean {
@@ -42,20 +42,29 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
     }
 
     for (const name of mouseEvents) window.addEventListener(name, mouse, true)
-    function swipe(direction: HistorySwipe): void {
+    function swipe(direction: HistorySwipe, native = true): void {
       const action = direction === 'right' ? back : forward
       if (!trackpadEnabled || !action || isBlocked()) return
       // Ignore a burst of identical native notifications even across a history update.
       const time = performance.now()
       const previous = lastSwipe.current
-      if (previous?.direction === direction && time - previous.time < SWIPE_REPEAT_MS) return
+      if (native && previous?.direction === direction && time - previous.time < SWIPE_REPEAT_MS) return
       lastSwipe.current = { direction, time }
       action()
     }
 
     function wheel(event: WheelEvent): void {
       const g = gesture.current
-      const first = event.timeStamp - g.last > GESTURE_GAP_MS
+      // Electron exposes inertial scrolling separately. The next contact can start
+      // immediately, even if the previous swipe was still coasting.
+      const momentum = (event as WheelEvent & { momentum?: boolean }).momentum
+      if (momentum) {
+        g.last = -Infinity
+        return
+      }
+      if (!event.deltaX && !event.deltaY) return
+      const gap = momentum === undefined ? 180 : GESTURE_GAP_MS
+      const first = event.timeStamp - g.last >= gap
       g.last = event.timeStamp
       if (first) {
         g.x = g.y = 0
@@ -73,7 +82,7 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
       // A single wheel tick is not a swipe. Never turn momentum into a second visit.
       if (first || g.done || Math.abs(g.x) < SWIPE_DISTANCE) return
       g.done = true
-      swipe(g.x < 0 ? 'right' : 'left')
+      swipe(g.x < 0 ? 'right' : 'left', false)
     }
 
     const unsubscribe = window.orbit?.onHistorySwipe?.(swipe)
