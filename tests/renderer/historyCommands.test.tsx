@@ -13,7 +13,6 @@ it('dispatches each bracket and alias once with text focus, including mapped key
   const box = screen.getByRole('textbox')
   box.focus()
   for (const key of ['[', ']']) {
-    const action = key === '[' ? back : forward
     const code = key === '[' ? 'BracketLeft' : 'BracketRight'
     expect(fireEvent.keyDown(box, { metaKey: true, key, code })).toBe(false)
     expect(fireEvent.keyDown(box, { metaKey: true, key, code: 'Unidentified' })).toBe(false)
@@ -69,6 +68,8 @@ it('records, validates, persists and resets shortcuts and toggles in General', a
   fireEvent.click(add)
   fireEvent.keyDown(add, { metaKey: true, key: 'k' })
   expect(panel.getByRole('alert')).toHaveTextContent('reserved')
+  fireEvent.keyDown(add, { metaKey: true, altKey: true, code: 'KeyU', key: 'Dead' })
+  expect(panel.getByRole('alert')).toHaveTextContent('reserved')
   fireEvent.keyDown(add, { metaKey: true, key: ']' })
   expect(panel.getByRole('alert')).toHaveTextContent('Forward')
   fireEvent.keyDown(add, { metaKey: true, key: 'j' })
@@ -99,4 +100,22 @@ it('uses saved bindings after launch and falls back for conflicting stored comma
   await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Settings sections' })).toBeNull())
   await bridge.settings.set(historyKey, JSON.stringify({ ...saved, forward: saved.back }))
   expect(await readHistory(bridge.settings)).toEqual(defaults)
+})
+
+it('keeps the unread alias and sends a side press to the current visit after the destination changes', () => {
+  const toggle = vi.fn()
+  const old = vi.fn()
+  const next = vi.fn()
+  const buttons = (back: () => void) => (
+    <HistoryButtons unread={false} toggle={toggle} back={back} forward={null} menu={undefined} preferences={defaults} blocked={false} />
+  )
+  const view = render(buttons(old))
+  const unread = { metaKey: true, altKey: true, code: 'KeyU', key: 'Dead' }
+  fireEvent.keyDown(window, unread)
+  fireEvent.keyDown(window, { ...unread, repeat: true })
+  expect(toggle).toHaveBeenCalledOnce()
+  view.rerender(buttons(next))
+  fireEvent.mouseDown(document.body, { button: 3 })
+  expect(old).not.toHaveBeenCalled()
+  expect(next).toHaveBeenCalledOnce()
 })

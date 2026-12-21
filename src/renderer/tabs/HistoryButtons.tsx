@@ -1,6 +1,6 @@
 import { Button } from '@orbit/design-system'
 import { ArrowLeft, ArrowRight, Mail, MailOpen } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { OrbitBridge } from '../../shared/types'
 import { unreadShortcut, directions, shortcut, type HistoryPreferences } from './historyShortcuts'
 import { useNavigationInputs } from './useNavigationInputs'
@@ -54,39 +54,45 @@ function useHistoryBlocked() {
 
 export function HistoryButtons({ back, forward, toggle, unread, blocked, preferences, menu }: Props) {
   const inactive = useHistoryBlocked() || blocked
-  const guard = (action: Props['back']) => inactive || !action ? null : () => {
-    if (!covered()) action()
-  }
-  const commands = { back: guard(back), forward: guard(forward), toggle: guard(toggle) }
+  // A visit changes the destination even when availability stays the same. Keep the listeners
+  // stable across those changes and dispatch to the latest committed destination.
+  const latest = useRef({ back, forward, toggle })
+  useLayoutEffect(() => { latest.current = { back, forward, toggle } })
+  const canBack = !inactive && !!back
+  const canForward = !inactive && !!forward
+  const canToggle = !inactive && !!toggle
+  const commands = useMemo(() => {
+    const run = (name: keyof typeof latest.current) => () => {
+      if (!covered()) latest.current[name]?.()
+    }
+    return {
+      back: canBack ? run('back') : null,
+      forward: canForward ? run('forward') : null,
+      toggle: canToggle ? run('toggle') : null,
+    }
+  }, [canBack, canForward, canToggle])
   const { mouseEnabled, trackpadEnabled } = preferences
   useNavigationInputs({ back: commands.back, forward: commands.forward, blocked: inactive, mouseEnabled, trackpadEnabled })
 
-  // Visit callbacks change on every render. Keep a single subscription across the preload bridge.
-  const latest = useRef(commands)
-  useLayoutEffect(() => { latest.current = commands })
-  const canBack = !!commands.back
-  const canForward = !!commands.forward
   useLayoutEffect(() => menu?.update(canBack, canForward), [menu, canBack, canForward])
+  useLayoutEffect(() => () => menu?.update(false, false), [menu])
   useLayoutEffect(() => {
-    const unsubscribe = menu?.subscribe(direction => latest.current[direction]?.())
-    return () => {
-      unsubscribe?.()
-      menu?.update(false, false)
-    }
-  }, [menu])
-  useLayoutEffect(() => {
+    const unsubscribe = menu?.subscribe(direction => commands[direction]?.())
     const key = (e: KeyboardEvent) => {
       if (!e.metaKey || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return
       const binding = shortcut(e)
       const direction = binding === unreadShortcut ? 'toggle' : directions.find(dir => preferences[dir].includes(binding))
-      const action = direction && latest.current[direction]
+      const action = direction && commands[direction]
       if (!action || covered()) return
       e.preventDefault()
       action()
     }
     window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [preferences])
+    return () => {
+      unsubscribe?.()
+      window.removeEventListener('keydown', key)
+    }
+  }, [commands, menu, preferences])
   const label = unread ? 'Mark as read' : 'Mark as unread'
   return (
     <div role="group" aria-label="Visit history" className={styles.history}>

@@ -11,11 +11,11 @@ export const defaults = {
 }
 export type HistoryPreferences = typeof defaults
 
-// Keep Orbit search and pins, macOS editing, window and Electron menu commands available.
+// Preserve the session unread shortcut, Orbit search, editing and native menu commands.
 export const unreadShortcut = '⌥⌘U'
 const reserved = new Set([
   unreadShortcut,
-  ...Array.from('ABCFHIKMNPQRSTUVWXYZ,./-=0', key => '⌘' + key),
+  ...Array.from('ABCFGHIKMNPQRSTUVWXYZ,./-=0', key => '⌘' + key),
   '⇧⌘3', '⇧⌘4', '⇧⌘5', '⇧⌘Z', '⇧⌘V', '⇧⌘W', '⇧⌘Q', '⇧⌘R', '⇧⌘P', '⇧⌘/', '⇧⌘=', '⌥⌘H', '⌥⌘I', '⌥⌘M', '⌥⌘V', '⌃⌘F', '⌃⌘Q',
 ])
 
@@ -33,6 +33,8 @@ const physicalKeys: Record<string, string> = {
 export function shortcut(e: KeyboardEvent) {
   if (!e.metaKey) return ''
   const physical = physicalKeys[e.code] ?? (/^(Key[A-Z]|Digit\d)$/.test(e.code) ? e.code.slice(-1) : '')
+  // Keep the original physical Option aliases when a keyboard layout produces a different letter.
+  if (e.altKey && !e.ctrlKey && !e.shiftKey && ['[', ']', 'U'].includes(physical)) return '⌥⌘' + physical
   const logical = e.key?.toUpperCase()
   const key = logical && /^[A-Z0-9\[\],.\/=\-]$/.test(logical) ? logical : physical
   return (e.ctrlKey ? '⌃' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + '⌘' + key

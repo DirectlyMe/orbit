@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, Menu, MenuItem, type WebContents } from 'electron'
+import { HISTORY_AVAILABILITY_CHANNEL, HISTORY_COMMAND_CHANNEL, type HistoryDirection } from '../shared/navigate'
 
 export function attachHistoryMenu() {
   if (process.platform !== 'darwin') return
@@ -6,11 +7,11 @@ export function attachHistoryMenu() {
   if (!menu) return
   // Only the renderer handles accelerators. Native accelerators would intercept composition
   // and shortcut recording before keydown reaches the focused control.
-  const item = (label: string, direction: 'back' | 'forward') => new MenuItem({
+  const item = (label: string, direction: HistoryDirection) => new MenuItem({
     label, enabled: false,
     click: () => {
       const contents = BrowserWindow.getFocusedWindow()?.webContents
-      if (contents?.isFocused()) contents.send('orbit:history', direction)
+      if (contents?.isFocused()) contents.send(HISTORY_COMMAND_CHANNEL, direction)
     },
   })
   const back = item('Back', 'back')
@@ -27,7 +28,7 @@ export function attachHistoryMenu() {
     back.enabled = !!state?.back
     forward.enabled = !!state?.forward
   }
-  ipcMain.on('orbit:historyAvailability', ({ sender, senderFrame }, previous: boolean, next: boolean) => {
+  ipcMain.on(HISTORY_AVAILABILITY_CHANNEL, ({ sender, senderFrame }, previous: boolean, next: boolean) => {
     if (senderFrame !== sender.mainFrame || !BrowserWindow.fromWebContents(sender)) return
     availability.set(sender, { back: previous === true, forward: next === true })
     refresh()

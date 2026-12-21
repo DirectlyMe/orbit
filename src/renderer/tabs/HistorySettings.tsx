@@ -1,8 +1,7 @@
 import { Button, Text, ToggleGroup } from '@orbit/design-system'
-import { useState, type KeyboardEvent } from 'react'
+import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { composing } from '../composer/keys'
 import { SettingsError } from '../HousekeepingPicker'
-import type { ReactNode } from 'react'
 import settings from '../Settings.module.css'
 import { conflict, defaults, directions, shortcut, type Direction, type HistoryPreferences } from './historyShortcuts'
 import styles from './HistoryButtons.module.css'
@@ -31,7 +30,10 @@ function ShortcutRow({ direction, value, save }: {
   const [error, setError] = useState('')
   const bindings = value[direction]
   const label = labels[direction]
-  const change = (next: string[]) => save({ ...value, [direction]: next })
+  const change = (next: string[]) => {
+    save({ ...value, [direction]: next })
+    cancel()
+  }
   const cancel = () => { record(null); setError('') }
   const capture = (event: KeyboardEvent) => {
     if (recording === null || event.key === 'Tab' || composing(event)) return
@@ -47,7 +49,6 @@ function ShortcutRow({ direction, value, save }: {
     const next = [...bindings]
     next[recording] = binding
     change(next)
-    cancel()
   }
   return (
     <>
