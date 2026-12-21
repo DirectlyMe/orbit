@@ -1,6 +1,6 @@
 import { Text } from '@orbit/design-system'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { arrangeBoard, EMPTY_LAYOUT, steadyOrder } from '../../shared/board'
+import { arrangeBoard, EMPTY_LAYOUT, groupCardKey, steadyOrder } from '../../shared/board'
 import type { BoardCard } from '../../shared/board'
 import type { SessionFamily } from '../../shared/outside'
 import type { BoardGroup, BoardLayout, OrbitBridge, OutsideRow, Provider } from '../../shared/types'
@@ -18,6 +18,7 @@ import { ColumnHead, ColumnIcon, FoldButton, FoldedColumn, type ApproveAction } 
 import { useCardDrag } from './useCardDrag'
 import type { OnMarked } from './useFamilyDone'
 import { cardSelector, partitionCards } from './boardCards'
+import type { VictoryLap } from '../views'
 import { useVictoryLap } from './useVictoryLap'
 
 export interface BoardProps {
@@ -30,6 +31,8 @@ export interface BoardProps {
   onOpenOutside?(id: string): Promise<unknown>
   /** Marks a session done (to Previous work, or Recent while pinned), or not done. */
   onSetRowDone?(row: OutsideRow, done: boolean, onMarked?: OnMarked): Promise<unknown>
+  /** A successful Done action that brought the user back from a thread. */
+  victoryLap?: VictoryLap
   /** Renames a session; without it a session card offers no Rename. */
   onRenameRow?(row: OutsideRow, title: string): Promise<unknown>
   /** Opens a session's thread inside Orbit (an outside session or a run Orbit drives). */
@@ -123,6 +126,7 @@ export function Board({
   families = NO_FAMILIES,
   onOpenOutside = ignore,
   onSetRowDone = ignore,
+  victoryLap,
   onRenameRow,
   onViewSession = noop,
   onApprove,
@@ -162,16 +166,22 @@ export function Board({
   // lists (and is placed by) its matching members only.
   const ownOrder = useBoardOrder()
   const shown = order ?? ownOrder
-  const cards = useMemo(
-    () =>
-      steadyOrder(
-        shown.get(host) ?? [],
-        arrangeBoard(host === null ? families : families.filter((f) => matchesHost(host, f.row.provider)), layout),
-      ),
-    [families, layout, host, shown],
-  )
+  const { cards, arriving } = useMemo(() => {
+    // Search and pins can open a session outside the filter. Pick up its
+    // family and group during the existing filter pass for a possible fallback.
+    const arriving: SessionFamily[] = []
+    const group = host && victoryLap && victoryLap.target !== victoryLap.key
+      ? layout.groups.find((g) => groupCardKey(g.id) === victoryLap.target)?.id
+      : undefined
+    const visible = host === null ? families : families.filter((f) => {
+      if (victoryLap && (f.row.id === victoryLap.id || f.row.cardKey === victoryLap.key ||
+        (group !== undefined && layout.groupOf[f.row.cardKey] === group))) arriving.push(f)
+      return matchesHost(host, f.row.provider)
+    })
+    return { cards: steadyOrder(shown.get(host) ?? [], arrangeBoard(visible, layout)), arriving }
+  }, [families, layout, host, shown, victoryLap])
   const index = useMemo(() => partitionCards(cards), [cards])
-  const prepareLap = useVictoryLap(pageRef, families, index, layout)
+  const prepareLap = useVictoryLap(pageRef, families, index, layout, victoryLap, arriving)
   // Session rows survive incremental refreshes. Their callbacks can change even then
   // (marking done, for example, consults the current families). Share one set of dispatchers.
   const actions = {

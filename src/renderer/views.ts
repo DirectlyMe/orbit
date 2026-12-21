@@ -60,9 +60,18 @@ export interface VoiceStart {
   said: string
 }
 
-/** Something to do on arriving at a view, once: a session started by voice, whose voice carries on in its thread. */
+/** A saved Done action. Keep only the identities and prior marks needed to match the refreshed card. */
+export interface VictoryLap {
+  key: string
+  id: string
+  target: string
+  marked: ReadonlyMap<string, string | null>
+}
+
+/** Something to do once on arriving at a view. */
 export interface ViewIntent {
   voice?: VoiceStart
+  victoryLap?: VictoryLap
 }
 
 /**

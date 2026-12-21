@@ -466,7 +466,7 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  animation: victoryLapFade 850ms linear both;
+  animation: victoryLapFade 1060ms linear both;
 }
 
 .victoryLap.departed {
@@ -477,6 +477,14 @@
   box-shadow: inset 0 0 0 1px #50eab255, inset 0 0 16px #50eab21a;
   display: grid;
   align-items: center;
+}
+
+/* Returning from a thread has no original card rectangle when Previous work is folded. */
+.victoryLap.returned {
+  inset: auto;
+  transform: translate(-50%, calc(-100% - var(--padding-2xl)));
+  width: 320px;
+  height: 64px;
 }
 
 .departed::before {
@@ -499,7 +507,7 @@
   opacity: calc(1 - var(--particle) * 0.063);
   offset-path: inset(0 round var(--border-radius-sm));
   offset-rotate: auto;
-  animation: victoryLapTravel 720ms linear calc(var(--particle) * 9ms) both;
+  animation: victoryLapTravel 900ms linear calc(var(--particle) * 11.25ms) both;
 }
 
 .victoryLap > i:first-child {

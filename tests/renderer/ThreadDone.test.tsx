@@ -7,6 +7,7 @@ import type { OutsideRow, WorktreeCleanup } from '../../src/shared/types'
 import { findFamilyPanel, sessionRow } from './familyPanel'
 import { outsideRow } from './helpers'
 
+const lap = '[data-victory-lap]'
 const top = outsideRow({ id: 't', firstMessage: 'Tree ask' })
 
 /** The open thread's heading, while that session's thread shows. */
@@ -30,8 +31,67 @@ describe('Mark done from a session thread', () => {
     const card = await within(previous).findByRole('listitem', { name: 'Tree ask' })
     expect(within(card).getByRole('button', { name: 'Mark Tree ask done' })).toHaveAttribute('aria-pressed', 'true')
     expect(setDone).toHaveBeenCalledWith('t', true)
+    expect(card.querySelector(lap)).toBeInTheDocument()
+    expect(document.querySelectorAll(lap)).toHaveLength(1)
+    fireEvent.animationEnd(card.querySelector(lap)!)
+    await act(async () => bridge.addOutside(outsideRow({ id: 'new' })))
+    const settings = screen.getByRole('button', { name: 'Settings' })
+    fireEvent.click(settings)
+    fireEvent.click(settings)
+    expect(document.querySelector(lap)).toBeNull()
     expect(onThread()).not.toBeInTheDocument()
     expect(await bridge.settings.get('ui.selected')).not.toMatch(/^session:/)
+  })
+
+  it('waits on Home for a late board refresh, then celebrates just the saved card', async () => {
+    const { bridge } = await openOn('t')
+    const list = bridge.outside.list
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => { release = resolve })
+    vi.spyOn(bridge.outside, 'list').mockImplementationOnce(async (...args) => {
+      await ready
+      return list(...args)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }))
+    const previous = await screen.findByRole('region', { name: 'Previous work' })
+    expect(document.querySelector(lap)).toBeNull()
+    await act(async () => release())
+    const card = await within(previous).findByRole('listitem', { name: 'Tree ask' })
+    expect(card.querySelector(lap)).toBeInTheDocument()
+  })
+
+  it('shows the completed title when returning to folded Previous work without unfolding it', async () => {
+    const bridge = createFixtureBridge({
+      settings: { 'ui.selected': 'session:outside:t', 'ui.board.previousCollapsed': '1' }, outside: [top],
+    })
+    render(<App bridge={bridge} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }))
+    await screen.findByRole('button', { name: 'Expand Previous work' })
+    await waitFor(() => expect(document.querySelector(lap)).toHaveAttribute('data-title', 'Tree ask'))
+  })
+
+  it('celebrates a session outside the host filter without clearing the filter', async () => {
+    localStorage.setItem('orbit.board.host', 'codex')
+    await openOn('t')
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }))
+    await waitFor(() => expect(document.querySelector(lap)).toHaveAttribute('data-title', 'Tree ask'))
+    expect(screen.getByRole('button', { name: 'OpenAI only' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('listitem', { name: 'Tree ask' })).toBeNull()
+  })
+
+  it('celebrates the displayed group when its last visible member finishes in a thread', async () => {
+    localStorage.setItem('orbit.board.host', 'claude')
+    const other = outsideRow({ id: 'other', provider: 'codex' })
+    const bridge = createFixtureBridge({
+      settings: { 'ui.selected': 'session:outside:t' },
+      outside: [top, other],
+      board: { groups: [{ id: 'tree', label: 'Tree' }], groupOf: { [top.cardKey]: 'tree', [other.cardKey]: 'tree' }, pinned: [] },
+    })
+    render(<App bridge={bridge} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }))
+    const previous = await screen.findByRole('region', { name: 'Previous work' })
+    const group = await within(previous).findByRole('listitem', { name: 'Tree' })
+    expect(group.querySelector(lap)).toBeInTheDocument()
   })
 
   it('the bar actions are icons that name themselves: no visible words, the check pressed only once done', async () => {
@@ -168,6 +228,7 @@ describe('Marking a parent and its side sessions done', () => {
     const recent = await screen.findByRole('region', { name: 'Recent · Idle' })
     const parent = await within(recent).findByRole('button', { name: 'Mark Tree ask done' })
     expect(parent).toHaveAttribute('aria-pressed', 'true')
+    expect(document.querySelector(lap)).toBeNull()
     expect(setDone.mock.calls).toEqual([['t', true]])
     fireEvent.click(parent)
     expect(screen.getByRole('dialog')).toHaveTextContent('1 side session still open')
@@ -209,7 +270,9 @@ describe('Marking a parent and its side sessions done', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     click('Mark all done')
     const previous = await screen.findByRole('region', { name: 'Previous work' })
-    await within(previous).findByRole('listitem', { name: 'Tree ask' })
+    const card = await within(previous).findByRole('listitem', { name: 'Tree ask' })
+    expect(card.querySelector(lap)).toBeInTheDocument()
+    expect(document.querySelectorAll(lap)).toHaveLength(1)
     click('Mark Tree ask done')
     await within(screen.getByRole('region', { name: 'Recent · Idle' })).findByRole('listitem', { name: 'Tree ask' })
     click('Mark Tree ask done')

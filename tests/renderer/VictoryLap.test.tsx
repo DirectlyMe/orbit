@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { partitionCards } from '../../src/renderer/board/boardCards'
-import { useVictoryLap } from '../../src/renderer/board/useVictoryLap'
+import { savedLap, useVictoryLap } from '../../src/renderer/board/useVictoryLap'
 import { arrangeBoard, boardFamilies, EMPTY_LAYOUT } from '../../src/shared/board'
 import { outsideRow } from './helpers'
 
@@ -49,6 +49,36 @@ describe('Home Victory lap', () => {
     fireEvent.click(await doneButton())
     await waitFor(async () => expect(await doneButton()).toHaveAttribute('aria-pressed', 'false'))
     expect(findLap()).toBeNull()
+  })
+
+  it('checks just the arriving family on a filtered return and skips UI-only renders', () => {
+    const page = { current: document.body.appendChild(document.createElement('div')) }
+    render(<div />, { container: page.current })
+    const cards = partitionCards([])
+    const lookup = vi.spyOn(cards.byId, 'get')
+    const arrival = savedLap(top, EMPTY_LAYOUT, [top])
+    const snapshot = (row: typeof top) => {
+      const families = boardFamilies([row, outsideRow({ id: 'unrelated' })], EMPTY_LAYOUT, Date.now())
+      const arriving = families.filter((f) => f.row.id === row.id)
+      const scans = vi.spyOn(families, 'filter')
+      return { families, arriving, scans }
+    }
+    const initial = snapshot(top)
+    const { rerender } = renderHook(
+      ({ families, arriving }) => useVictoryLap(page, families, cards, EMPTY_LAYOUT, arrival, arriving),
+      { initialProps: initial },
+    )
+    expect(lookup).toHaveBeenCalledTimes(1)
+    rerender(initial)
+    expect(lookup).toHaveBeenCalledTimes(1)
+    const otherChange = snapshot(top)
+    rerender(otherChange)
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(initial.scans).not.toHaveBeenCalled()
+    expect(otherChange.scans).not.toHaveBeenCalled()
+    expect(findLap()).toBeNull()
+    rerender(snapshot({ ...top, markedDoneAt: new Date().toISOString() }))
+    expect(findLap()).toHaveAttribute('data-title', 'Harbor outline')
   })
 
   it('looks up just the pending card on an unrelated update and follows a late native key', () => {

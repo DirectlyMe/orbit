@@ -21,6 +21,7 @@ import { ScreenshotProvider } from './composer/Screenshots'
 import { GoneFolders } from './composer/FolderSet'
 import { CommandList, FileList } from './composer/useSlashMenu'
 import type { BoardFocus } from './board/Board'
+import { savedLap } from './board/useVictoryLap'
 import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -614,7 +615,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         // The dot is never done (sessionPlacement), so it shows no check.
                         onSetDone:
                           !PROVIDER_TRAITS[viewedMember.row.provider].oneConversation
-                            ? (done) => markDone.current(viewedMember.row, done, viewedId === family.row.id ? () => void select(BOARD) : undefined)
+                            ? (done) => markDone.current(viewedMember.row, done, viewedId === family.row.id
+                                ? (rows) => void select(BOARD, { victoryLap: savedLap(family.row, orbit.boardLayout, rows) })
+                                : undefined)
                             : undefined,
                         pinTitle: pinGroup?.label,
                         // Pinned as the board keeps it: by its card's key, or by its own from before it was
@@ -942,6 +945,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         now={now}
                         onOpenOutside={orbit.openOutside}
                         onSetRowDone={familyDone.setDone}
+                        victoryLap={orbit.intent?.victoryLap}
                         onRenameRow={orbit.renameRow}
                         onViewSession={viewRow}
                         onApprove={(approval) => approval.source === 'outside'
