@@ -827,7 +827,7 @@ describe('Board focus', () => {
     // Unpinned: a pinned card never sits in Previous work.
     const unpinned: BoardLayout = { ...board, pinned: [] }
     const original = Element.prototype.scrollIntoView
-    let scroll: ReturnType<typeof vi.fn>
+    let scroll: ReturnType<typeof vi.fn<Element['scrollIntoView']>>
     beforeEach(() => {
       scroll = vi.fn()
       Element.prototype.scrollIntoView = scroll

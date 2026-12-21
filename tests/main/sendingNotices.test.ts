@@ -15,7 +15,7 @@ import { writeStaleSetting } from './helpers'
 let dir: string
 let file: string
 let db: DatabaseSync
-let heard: ReturnType<typeof vi.fn>
+let heard: ReturnType<typeof vi.fn<() => void>>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'orbit-sending-'))

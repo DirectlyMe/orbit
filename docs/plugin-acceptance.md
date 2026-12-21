@@ -1,6 +1,6 @@
 # Session Shortcut packaged acceptance
 
-Use a clean local revision with Node 24 and pnpm 9.15.4. Install dependencies in the Orbit checkout and in `examples/session-shortcut`. On macOS, build an ad hoc candidate with `pnpm package:local`. Record the candidate's source revision from this checkout.
+Use a clean local revision with Node 24 (24.15.0 or later) and pnpm 9.15.4. Install dependencies in the Orbit checkout and in `examples/session-shortcut`. On macOS, build an ad hoc candidate with `pnpm package:local`. Record the candidate's source revision from this checkout.
 
 ```sh
 node --experimental-transform-types --import ./scripts/ts-resolve.mjs \

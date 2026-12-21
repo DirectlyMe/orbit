@@ -11,7 +11,7 @@ async function exerciseWorker(mode: 'signal' | 'hold' | 'disconnect' | 'pass' | 
   const runner = spawn(process.execPath, [
     'node_modules/vitest/vitest.mjs', 'run',
     '--config', 'tests/fixtures/vitestWorker/vitest.config.ts',
-    '--maxWorkers=1', '--minWorkers=1',
+    '--maxWorkers=1',
   ], {
     env: { ...process.env, ORBIT_VITEST_WORKER_MARKER: marker, ORBIT_VITEST_WORKER_MODE: mode },
     stdio: ['ignore', 'ignore', 'pipe'],

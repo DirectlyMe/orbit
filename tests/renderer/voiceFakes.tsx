@@ -53,7 +53,7 @@ export class FakePeer extends EventTarget {
   onconnectionstatechange: (() => void) | null = null
   closed = false
   transceivers: { track: unknown; init: RTCRtpTransceiverInit | undefined }[] = []
-  channels: { label: string; close: ReturnType<typeof vi.fn> }[] = []
+  channels: { label: string; close: ReturnType<typeof vi.fn<() => void>> }[] = []
   /** False keeps ICE gathering going forever (the offer waits out the cap). */
   completesIce = true
 

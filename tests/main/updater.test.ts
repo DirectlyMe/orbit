@@ -76,7 +76,7 @@ let ready: (string | null)[]
 let quits: number
 let failed: string[]
 let abandoned: number
-let log: ReturnType<typeof vi.fn>
+let log: ReturnType<typeof vi.fn<(message: string) => void>>
 let updater: Updater
 
 beforeEach(() => {

@@ -119,7 +119,7 @@ A development-signed [iPhone companion](tests/main/mobile/README.md) can browse 
 
 ## Build from source
 
-You need Node 24, pnpm 9, and the Xcode Command Line Tools (`xcode-select --install`), which compile the speech helper. Packaging and the optional mobile helpers also need Go 1.27.5. Packaging compiles the shared Mac and iPhone icon with Xcode 26 or later. If the command line tools are selected, set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` for the packaging command.
+You need Node 24 (24.15.0 or later), pnpm 9, and the Xcode Command Line Tools (`xcode-select --install`), which compile the speech helper. Packaging and the optional mobile helpers also need Go 1.27.5. Packaging compiles the shared Mac and iPhone icon with Xcode 26 or later. If the command line tools are selected, set `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` for the packaging command.
 
 ```sh
 pnpm install

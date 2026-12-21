@@ -12,6 +12,7 @@ import { COLOR_THEMES } from '../../src/renderer/theme/color'
 import { HUES, ICONS } from '../../src/renderer/theme/icons/glyphs'
 import type { ToolKind } from '../../src/renderer/thread/toolViews'
 import { DOT_RETRY_MAX_MS, DOT_RETRY_MS } from '../../src/main/dot/service'
+import { minVersion } from 'semver'
 import { engines } from '../../package.json'
 
 /**
@@ -258,9 +259,10 @@ describe('website', () => {
   })
 
   it("the README and features.html name the Node version package.json's engines supports", () => {
-    const major = engines.node.split('.')[0]
-    expect(readFileSync(join(__dirname, '../../README.md'), 'utf8')).toContain(`You need Node ${major},`)
-    expect(page('features.html')).toContain(`<p>You need Node ${major},`)
+    const minimum = minVersion(engines.node)!
+    const required = `Node ${minimum.major} (${minimum.version} or later)`
+    expect(readFileSync(join(__dirname, '../../README.md'), 'utf8')).toContain(`You need ${required},`)
+    expect(page('features.html')).toContain(`<p>You need ${required},`)
   })
 
   it("the README's links into the site name pages and anchors that exist", () => {

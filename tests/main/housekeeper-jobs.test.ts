@@ -46,7 +46,7 @@ let db: DatabaseSync
 let claude: FakeAdapter
 /** Who broadcast, in order: the jobs (a job wrote to a run) or the supervisor. */
 let broadcasts: ('jobs' | 'supervisor')[]
-let log: ReturnType<typeof vi.fn>
+let log: ReturnType<typeof vi.fn<(message: string) => void>>
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'orbit-jobs-')))

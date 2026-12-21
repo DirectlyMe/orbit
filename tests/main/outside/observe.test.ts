@@ -1061,7 +1061,7 @@ describe('tracked sessions (not filed)', () => {
     expect(getExternalSession(db, tracked)!.jobs[0]!.activity!.tool!.summary).toBe('a.ts.next')
     expect(JSON.parse(observedRecord(db, filed.id)!.jobsText!)[0].activity.tool.summary).toBe('f.ts.next')
     // Nothing moved: nothing reported.
-    const still = vi.fn(async (_p: string, _r: string, jobs: readonly BackgroundJob[]) => [...jobs])
+    const still = async (_p: string, _r: string, jobs: readonly BackgroundJob[]) => [...jobs]
     const quiet = changes()
     await refreshJobs(db, { refreshJobs: still, log: vi.fn() }, quiet)
     expect(quiet).toEqual(changes())

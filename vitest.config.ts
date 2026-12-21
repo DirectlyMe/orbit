@@ -87,7 +87,7 @@ export default defineConfig({
     // Each project names its own files: a project that extends the root adds to its include rather than replacing it.
     exclude: EXCLUDE,
     pool: 'forks',
-    poolOptions: { forks: { execArgv: [workerPreload] } },
+    execArgv: [workerPreload],
     reporters: ['default', {
       onInit(vitest) {
         const children = channel('child_process')
@@ -100,11 +100,18 @@ export default defineConfig({
     // (the keeper races since fixed), and four took no longer in all (198 s against 195 s).
     maxWorkers: '25%',
     projects: [
-      { extends: true, test: { name: 'folder-watches', include: FOLDER_WATCHES, poolOptions: { forks: { singleFork: true } } } },
-      { extends: true, test: { name: 'unit', include: ['tests/**/*.test.{ts,tsx}'], sequence: { groupOrder: 1 }, exclude: [...EXCLUDE, ...REAL_PROCESSES, ...NATIVE_SERVER, ...REGISTRY_WATCH, ...FOLDER_WATCHES] } },
-      { extends: true, test: { name: 'processes', include: REAL_PROCESSES, sequence: { groupOrder: 2 }, ...PROCESS_TIMEOUTS } },
-      { extends: true, test: { name: 'native-server', include: NATIVE_SERVER, sequence: { groupOrder: 3 }, ...PROCESS_TIMEOUTS } },
-      { extends: true, test: { name: 'registry-watch', include: REGISTRY_WATCH, sequence: { groupOrder: 4 }, ...PROCESS_TIMEOUTS } },
+      {
+        extends: true,
+        test: {
+          // Vitest schedules a single worker in group zero last when --isolate is set.
+          name: 'folder-watches', include: FOLDER_WATCHES, sequence: { groupOrder: 1 },
+          maxWorkers: 1, isolate: false, env: { ORBIT_SHARED_TEST_FORK: '1' },
+        },
+      },
+      { extends: true, test: { name: 'unit', include: ['tests/**/*.test.{ts,tsx}'], sequence: { groupOrder: 2 }, exclude: [...EXCLUDE, ...REAL_PROCESSES, ...NATIVE_SERVER, ...REGISTRY_WATCH, ...FOLDER_WATCHES] } },
+      { extends: true, test: { name: 'processes', include: REAL_PROCESSES, sequence: { groupOrder: 3 }, ...PROCESS_TIMEOUTS } },
+      { extends: true, test: { name: 'native-server', include: NATIVE_SERVER, sequence: { groupOrder: 4 }, ...PROCESS_TIMEOUTS } },
+      { extends: true, test: { name: 'registry-watch', include: REGISTRY_WATCH, sequence: { groupOrder: 5 }, ...PROCESS_TIMEOUTS } },
     ],
   },
 })

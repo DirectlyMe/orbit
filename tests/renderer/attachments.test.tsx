@@ -52,7 +52,8 @@ async function attach(files: File[]) {
   await waitFor(() => expect(thumbs()).toHaveLength(before + files.length))
 }
 
-function replyMode(onReply = vi.fn(async () => {})): Extract<ComposerMode, { kind: 'reply' }> & { onReply: typeof onReply } {
+type ReplyMode = Extract<ComposerMode, { kind: 'reply' }>
+function replyMode(onReply: ReplyMode['onReply'] = vi.fn(async () => {})): ReplyMode {
   return { kind: 'reply', model: 'claude-opus-5-5', provider: 'claude', folder: '~/work', onReply }
 }
 

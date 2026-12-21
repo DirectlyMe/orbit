@@ -67,7 +67,9 @@ describe('useModels', () => {
         <Grab />
       </ModelsProvider>,
     )
-    await waitFor(() => expect(held).toBe(true))
+    // Discovery supplies the defaults for Sol and Astra independently of the held checklist read.
+    await waitFor(() => expect(models.version).toBeGreaterThan(0))
+    expect(held).toBe(true)
     // Both before the read: Astra (older) checked, then Sol (older) unchecked back to its default.
     await act(() => Promise.all([models.setShown('gpt-6-astra', true), models.setShown('gpt-6-sol', false)]))
     expect(JSON.parse((await get(MODELS_SHOWN_KEY))!)).toEqual({ 'gpt-6-luna': false, 'gpt-6-astra': true })

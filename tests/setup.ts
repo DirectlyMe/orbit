@@ -1,9 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
-import { afterEach } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { setBackgroundAccess } from '../src/main/backgroundAccess'
 import { setDiscovered } from '../src/shared/models'
 import { registerLevels } from '../src/renderer/theme/levels'
+
+// The folder watchers reuse one fork. Clear the previous file's fs mocks before setup imports app modules.
+vi.hoisted(() => {
+  if (process.env['ORBIT_SHARED_TEST_FORK'] === '1') vi.resetModules()
+})
 
 // The theme levels, registered as main.tsx does at startup.
 registerLevels()
