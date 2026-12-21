@@ -28,7 +28,7 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
   const gesture = useRef({ last: -Infinity, x: 0, y: 0, done: false })
 
   useLayoutEffect(() => {
-    const isBlocked = () => blocked || document.querySelector('[role="dialog"], dialog[open]')
+    const isBlocked = () => blocked || !!document.querySelector('[role="dialog"], dialog[open]')
 
     // macOS delivers side buttons through Chromium. Consume the whole sequence, including when
     // history is empty or a dialog owns input, so the browser can't navigate the document.
