@@ -70,7 +70,7 @@ import { offUnlessOn } from '../../shared/onOff'
 import { REMOTE_CONTROL_KEYS, REMOTE_CONTROL_PROVIDERS } from '../../shared/remoteControl'
 import type { RemoteControlDevices, RemoteControlProvider, RemoteControlStatus } from '../../shared/remoteControl'
 import type { UsageSnapshot } from '../../shared/usage'
-import type { WeekHours } from '../../shared/schedule'
+import { parseSchedule, SCHEDULE_KEY, type WeekHours } from '../../shared/schedule'
 import type { StorageKind } from '../../shared/storage'
 import { CLOSED_LIST_MS, checkDate, checkKind, checkText, foldText, GROUP_NEEDS_HOUSEKEEPING, isUnsent, NOT_SCREENED_OFF, stateForClose, undoKind, unsentInGroup } from '../../shared/todos'
 import { trimmedText } from '../../shared/guards'
@@ -306,7 +306,7 @@ export interface FixtureSeed {
   /** Chad's groups of sites, as sites.layout returns them; absent: none. */
   siteLayout?: SiteLayout
   /** Rolling agent hours as main counts them; absent: no agent time yet. */
-  hours?: WeekHours
+  hours?: Omit<WeekHours, 'asOf' | 'timeZone'> & { asOf?: number }
   /** Folders macOS kept a run's tools from, by run id, as main reads them from its record. */
   blockedFolders?: Record<string, string[]>
   /**
@@ -1938,7 +1938,10 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       emit({ kind: 'models' })
     },
     hours: {
-      get: async () => clone(seed.hours ?? { agentMs: 0, previousAgentMs: 0 }),
+      get: async () => ({
+        asOf: Date.now(), ...clone(seed.hours ?? { agentMs: 0, previousAgentMs: 0 }),
+        timeZone: parseSchedule(settings.get(SCHEDULE_KEY) ?? null).timeZone,
+      }),
     },
     board: {
       markDone: async (refs) => {

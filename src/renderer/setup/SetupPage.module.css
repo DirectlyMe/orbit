@@ -100,6 +100,7 @@
 
 .list,
 .defaults > div,
+.schedule,
 .themes {
   border-radius: 16px;
   border: 1px solid var(--border-primary);
@@ -161,6 +162,17 @@
 }
 .defaults > div { padding: 6px 18px; }
 .sectionTitle { margin: 8px 0; }
+
+.schedule {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 6px 18px;
+}
+
+/* Let the whole row of days or times move below its label before wrapping the controls. */
+.schedule > [role='group'] {
+  flex-wrap: wrap;
+}
 
 @media (min-width: 880px) {
   .panel:has(.defaults) { max-width: 864px; }

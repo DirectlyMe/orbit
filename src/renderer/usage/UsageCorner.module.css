@@ -87,3 +87,18 @@
 .value {
   font-variant-numeric: tabular-nums;
 }
+
+.unset {
+  display: inline-flex;
+  padding: var(--gap-sm);
+  border: 0;
+  border-radius: var(--border-radius-sm);
+  color: var(--fg-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.unset:hover {
+  color: var(--fg-primary);
+  background: var(--bg-elevation-1);
+}

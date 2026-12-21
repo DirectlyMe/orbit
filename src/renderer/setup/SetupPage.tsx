@@ -13,6 +13,7 @@ import { AppearanceSettings } from '../AppearanceSettings'
 import { SettingsError } from '../HousekeepingPicker'
 import type { NavigationPreferences } from '../NavigationSettings'
 import { DefaultsStep } from './DefaultsStep'
+import { ScheduleStep } from './ScheduleStep'
 import { SetupActions } from './SetupActions'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import { SetupAgents, useAgents } from '../state/useAgents'
@@ -30,12 +31,14 @@ const AGENT_WHAT: Record<CliProvider, string> = {
 const STEP_TITLE = {
   agent: 'Welcome to Orbit',
   defaults: 'Review your defaults',
+  schedule: 'Set your work schedule',
   theme: 'Choose a color theme',
 }
-const STEPS = ['agent', 'defaults', 'theme'] as const
-const STEP_LABEL = { agent: 'Agents', defaults: 'Defaults', theme: 'Appearance' }
+const STEPS = ['agent', 'defaults', 'schedule', 'theme'] as const
+const STEP_LABEL = { agent: 'Agents', defaults: 'Defaults', schedule: 'Schedule', theme: 'Appearance' }
+type SetupStep = (typeof STEPS)[number]
 
-function StepTitle({ step, installed = false }: { step: keyof typeof STEP_TITLE; installed?: boolean }) {
+function StepTitle({ step, installed = false }: { step: SetupStep; installed?: boolean }) {
   const { onboarded } = useAgents()
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => title.current?.focus(), [step])
@@ -108,7 +111,7 @@ function Choose({ state, settings, navigation, inApplications }: SetupProps & { 
     }
     setExcluded(selected.includes(p) ? [...hidden, p] : hidden.filter((other) => other !== p))
   }
-  const [progress, setProgress] = useState<{ agent: CliProvider; step: 'defaults' | 'theme' } | null>(null)
+  const [progress, setProgress] = useState<{ agent: CliProvider; step: Exclude<SetupStep, 'agent'> } | null>(null)
   const step = progress?.agent === choice ? progress.step : 'agent'
   useEffect(() => {
     if (progress && progress.agent !== choice) setProgress(null)
@@ -157,10 +160,25 @@ function Choose({ state, settings, navigation, inApplications }: SetupProps & { 
           <DefaultsStep
             settings={settings}
             navigation={navigation}
-            onContinue={() => setProgress({ agent: choice, step: 'theme' })}
+            onContinue={() => setProgress({ agent: choice, step: 'schedule' })}
             onBack={() => setProgress(null)}
           />
         </SetupAgents>
+      </>
+    )
+  }
+  if (step === 'schedule') {
+    // A background recheck can send setup back to Agents while the schedule is saving.
+    return (
+      <>
+        <StepTitle step={step} />
+        <ScheduleStep
+          settings={settings}
+          saving={saving}
+          onSaving={setSaving}
+          onContinue={() => setProgress((current) => current === progress ? { agent: choice, step: 'theme' } : current)}
+          onBack={() => setProgress({ agent: choice, step: 'defaults' })}
+        />
       </>
     )
   }
@@ -173,7 +191,7 @@ function Choose({ state, settings, navigation, inApplications }: SetupProps & { 
           saving={saving}
           error={error}
           onContinue={() => void save()}
-          onBack={() => setProgress({ agent: choice, step: 'defaults' })}
+          onBack={() => setProgress({ agent: choice, step: 'schedule' })}
         />
       </>
     )
@@ -227,7 +245,7 @@ function Choose({ state, settings, navigation, inApplications }: SetupProps & { 
 /**
  * A first run's color theme: Settings > Appearance's color list and preview, starting on the theme main started a first
  * run on (Orbit's own of the Mac's light or dark). A pick is saved and drawn at once, as in Settings; Continue finishes
- * setup, Back returns to defaults with picks kept. Both wait while a pick is still being written, and the list
+ * setup, Back returns to the schedule with picks kept. Both wait while a pick is still being written, and the list
  * is locked while Continue finishes setup: leaving would unmount the list before a failed write could say it was not
  * saved.
  */

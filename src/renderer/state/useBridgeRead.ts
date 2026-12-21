@@ -47,7 +47,9 @@ export function useBridgeRead<T>(
   onChange: OrbitBridge['onChange'],
   read: () => Promise<T>,
   rereads: (e: ChangeEvent) => boolean,
-  { intervalMs, same, refreshRef }: {
+  { intervalMs, same, refreshRef, retryFallback }: {
+    /** Replace stale data on failure and retry when the window next shows. */
+    retryFallback?: T
     intervalMs?: number
     same?: (a: T, b: T) => boolean
     refreshRef?: Ref<() => Promise<void>>
@@ -57,16 +59,20 @@ export function useBridgeRead<T>(
   const manualRead = useRef<() => Promise<void>>()
   useImperativeHandle(refreshRef, () => async () => { await manualRead.current?.() }, [])
   useEffect(() => {
+    let dirty = false
+    const failed = retryFallback === undefined ? undefined : () => {
+      dirty = true
+      setValue(() => retryFallback)
+    }
     const { reread, refresh, dispose } = latestRead(() => read(), (next) => {
       setValue((prev) => (prev !== null && same?.(prev, next) ? prev : next))
-    })
+    }, failed)
     manualRead.current = refresh
     // Subscribed first, so a change while the first read is on its way is read too.
-    let dirty = false
     const off = onChange((e) => {
       if (!rereads(e)) return
-      if (document.hidden) dirty = true
-      else void reread()
+      dirty = document.hidden
+      if (!dirty) void reread()
     })
     let timer: ReturnType<typeof setInterval> | undefined
     const tick = () => {
@@ -90,6 +96,6 @@ export function useBridgeRead<T>(
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [onChange, read, rereads, intervalMs, same])
+  }, [onChange, read, rereads, intervalMs, same, retryFallback])
   return value
 }

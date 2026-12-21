@@ -72,7 +72,7 @@ const SECTIONS = [
   },
   {
     value: 'shifts', label: 'Shifts & schedule', icon: CalendarClock,
-    description: 'Schedule Night shift and set the model and power preferences for all shifts.',
+    description: 'Set your work hours, schedule Night shift and choose shift preferences.',
   },
   {
     value: 'plugins', label: 'Plugins', icon: Blocks, onlyShown: true,
@@ -116,6 +116,7 @@ export function SettingsPage({
   plugins,
   onInstallUpdate,
   section,
+  focusSchedule,
   onSection,
   onBack,
 }: {
@@ -136,6 +137,7 @@ export function SettingsPage({
   onInstallUpdate(): Promise<void>
   /** The section showing. */
   section: SettingsSection
+  focusSchedule?: boolean
   onSection(section: SettingsSection): void
   onBack(): void
 }) {
@@ -154,10 +156,11 @@ export function SettingsPage({
     return () => observer.disconnect()
   }, [])
 
-  // Every section shares one scroller: each shows from its top.
-  useEffect(() => {
+  const scheduleRef = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0
-  }, [section])
+    if (focusSchedule) scheduleRef.current?.focus()
+  }, [section, focusSchedule])
 
   // Escape anywhere goes back, unless something over the page has it: an open select stops it before the window, a
   // dialog keeps it for itself, and setup over Settings leaves it be.
@@ -211,14 +214,18 @@ export function SettingsPage({
         return tracker && chooseTrackerFolder ? <TrackerSettings bridge={tracker} chooseFolder={chooseTrackerFolder} /> : null
       case 'delegation':
         return <DelegationPanel settings={settings} />
-      case 'shifts':
+      case 'shifts': {
+        // Put the linked controls first so loading Night shift above them cannot push them off screen.
+        const shifts = <ShiftSettings key="shifts" settings={settings} />
         return (
           <>
-            <ShiftSettings settings={settings} />
-            <Text variant="body-title-md" as="h3">Work schedule</Text>
+            {!focusSchedule && shifts}
+            <Text ref={scheduleRef} tabIndex={-1} variant="body-title-md" as="h3">Work schedule</Text>
             <ScheduleSettings settings={settings} />
+            {focusSchedule && shifts}
           </>
         )
+      }
       case 'approvals':
         return (
           <div className={styles.group}>

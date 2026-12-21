@@ -1,29 +1,46 @@
-import { createContext, createElement, useCallback, useContext } from 'react'
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
-import type { WeekHours } from '../../shared/schedule'
-import type { OrbitBridge } from '../../shared/types'
+import { configuredSchedule, scheduledHours, SCHEDULE_KEY, type WeekHours, type WorkSchedule } from '../../shared/schedule'
+import type { ChangeEvent, OrbitBridge } from '../../shared/types'
 import { useBridgeRead } from '../state/useBridgeRead'
 
-// Both windows move even when no sessions are running.
 const REREAD_MS = 60_000
+const scheduleChanged = (e: ChangeEvent) => e.kind === 'settings' && e.key === SCHEDULE_KEY
 const noEvents = () => false
 
-/** Whether two reads say the same, so a minute's read that changed nothing re-renders nothing. */
-const sameHours = (a: WeekHours, b: WeekHours): boolean =>
-  a.agentMs === b.agentMs && a.previousAgentMs === b.previousAgentMs &&
-  a.partial === b.partial && a.previousPartial === b.previousPartial
+export type ScheduledHours = Omit<WeekHours, 'timeZone' | 'asOf'> & ReturnType<typeof scheduledHours>
+type Schedule = WorkSchedule | 'unset' | 'unavailable'
+const WeekHoursContext = createContext<ScheduledHours | 'unset' | { retry(): void } | null | undefined>(undefined)
 
-/** Undefined outside a WeekHoursProvider; null inside one until its first read answers. */
-const WeekHoursContext = createContext<WeekHours | null | undefined>(undefined)
-
-/** Refresh every visible minute and when the window becomes visible. */
-export function WeekHoursProvider({ bridge, children }: { bridge: Pick<OrbitBridge, 'hours' | 'onChange'>; children: ReactNode }) {
+/** Count both sides up to the same instant. A time zone edit can move the Monday boundary. */
+export function WeekHoursProvider({ bridge, children }: { bridge: Pick<OrbitBridge, 'hours' | 'settings' | 'onChange'>; children: ReactNode }) {
   const read = useCallback(() => bridge.hours.get(), [bridge])
-  const hours = useBridgeRead(bridge.onChange, read, noEvents, { intervalMs: REREAD_MS, same: sameHours })
-  return createElement(WeekHoursContext.Provider, { value: hours }, children)
+  const refreshHours = useRef<() => Promise<void>>(null)
+  const hours = useBridgeRead(bridge.onChange, read, noEvents, { intervalMs: REREAD_MS, refreshRef: refreshHours })
+  const readSchedule = useCallback(async (): Promise<Schedule> => configuredSchedule(await bridge.settings.get(SCHEDULE_KEY)) ?? 'unset', [bridge])
+  const refreshSchedule = useRef<() => Promise<void>>(null)
+  const schedule = useBridgeRead<Schedule>(bridge.onChange, readSchedule, scheduleChanged, {
+    retryFallback: 'unavailable', refreshRef: refreshSchedule,
+  })
+  const zone = typeof schedule === 'object' ? schedule?.timeZone : undefined
+  const measuredZone = hours?.timeZone
+  useEffect(() => {
+    if (zone && measuredZone && measuredZone !== zone && !document.hidden) void refreshHours.current?.().catch(() => {})
+  }, [zone, measuredZone])
+
+  const { agentMs, previousAgentMs, partial, previousPartial } = hours ?? {}
+  const { humanMs, previousHumanMs } = hours && schedule && typeof schedule === 'object' && hours.timeZone === zone
+    ? scheduledHours(schedule, hours.asOf) : {}
+  // Outside working hours, a new timestamp alone need not render the corner.
+  const value = useMemo(() => {
+    if (schedule === 'unavailable') return { retry: () => void refreshSchedule.current?.() }
+    if (schedule === 'unset') return 'unset'
+    if (humanMs === undefined || previousHumanMs === undefined || agentMs === undefined || previousAgentMs === undefined) return null
+    return { agentMs, previousAgentMs, partial, previousPartial, humanMs, previousHumanMs }
+  }, [schedule, agentMs, previousAgentMs, partial, previousPartial, humanMs, previousHumanMs])
+  return createElement(WeekHoursContext.Provider, { value }, children)
 }
 
-/** Rolling hours from the nearest WeekHoursProvider: null before its first read answers, undefined outside one. */
-export function useWeekHours(): WeekHours | null | undefined {
+export function useWeekHours() {
   return useContext(WeekHoursContext)
 }

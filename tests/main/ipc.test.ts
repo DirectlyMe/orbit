@@ -608,7 +608,8 @@ describe('hours channel', () => {
   it("holds a call until the launch's start is done, so the scan reads records with the shell's environment in", async () => {
     let release!: () => void
     const ready = new Promise<void>((r) => (release = r))
-    const hours = { get: vi.fn(async () => ({ agentMs: 0, previousAgentMs: 0 })) }
+    const weekHours = { agentMs: 0, previousAgentMs: 0, asOf: Date.UTC(2026, 10, 30), timeZone: 'UTC' }
+    const hours = { get: vi.fn(async () => weekHours) }
     // Only the hours channel is exercised here: the usage side is a stand-in.
     registerUsageIpc({ snapshot: () => ({}) } as never, hours, ready)
 
@@ -617,7 +618,7 @@ describe('hours channel', () => {
     expect(hours.get).not.toHaveBeenCalled()
 
     release()
-    await expect(answer).resolves.toMatchObject({ agentMs: 0 })
+    await expect(answer).resolves.toEqual(weekHours)
     expect(hours.get).toHaveBeenCalledTimes(1)
   })
 })

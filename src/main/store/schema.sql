@@ -196,7 +196,7 @@ CREATE TABLE IF NOT EXISTS external_sessions (
 CREATE INDEX IF NOT EXISTS idx_external_sessions_state ON external_sessions(state, last_activity_at);
 CREATE INDEX IF NOT EXISTS idx_external_sessions_run ON external_sessions(run_id);
 
--- Turns of outside sessions (Claude and Codex) as their own records show them, for rolling agent hours: one row per
+-- Turns of outside sessions (Claude and Codex) as their own records show them, for weekly agent hours: one row per
 -- turn, keyed by its start (epoch ms) and its provider identity. ended_at is null while the turn runs; a later read of
 -- the record moves it. Orbit's events can describe the same turn, with more precise wait times.
 CREATE TABLE IF NOT EXISTS agent_turns (
@@ -243,7 +243,7 @@ CREATE TABLE IF NOT EXISTS agent_turn_reads (
   native_ref TEXT NOT NULL,
   activity INTEGER NOT NULL,
   partial INTEGER NOT NULL DEFAULT 0,
-  read_since INTEGER, -- Earliest requested time. A null legacy mark needs the longer rolling history.
+  read_since INTEGER, -- Earliest requested time. A null legacy mark needs the longer history.
   PRIMARY KEY (provider, native_ref)
 );
 

@@ -8,6 +8,7 @@ import { setTerminalHeight } from '../../src/renderer/usage/terminalHeight'
 import { UsageCorner } from '../../src/renderer/usage/UsageCorner'
 import { UsageProvider } from '../../src/renderer/usage/useUsage'
 import { everyAgent, HIDDEN_KEY } from '../../src/shared/agents'
+import { defaultSchedule, SCHEDULE_KEY } from '../../src/shared/schedule'
 import type { ProviderUsage, UsageSnapshot } from '../../src/shared/usage'
 import { pollUntil, tooltipOf } from './tooltip'
 
@@ -221,15 +222,30 @@ describe('UsageCorner', () => {
 })
 
 describe('UsageCorner in the shell', () => {
+  it('opens Work schedule directly from the unset icon and accepts the suggested week', async () => {
+    const bridge = createFixtureBridge({ ...sampleSeed(), settings: { 'agent.preferred': 'claude' } })
+    render(<App bridge={bridge} />)
+    const button = await screen.findByRole('button', { name: /Set your work schedule/ })
+    expect(corner()).toContainElement(button)
+    fireEvent.click(button)
+    expect(await screen.findByRole('heading', { name: 'Work schedule' })).toHaveFocus()
+    expect(await bridge.settings.get(SCHEDULE_KEY)).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this schedule' }))
+    await screen.findByText(/Last week · .*40h scheduled/)
+    expect(JSON.parse((await bridge.settings.get(SCHEDULE_KEY))!)).toEqual(defaultSchedule())
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(within(corner()).getByRole('group', { name: /Last week · .*40h scheduled/ })).toBeInTheDocument()
+  })
+
   it('leads with the hours ratio before Claude and keeps it when Claude is hidden', async () => {
-    const bridge = createFixtureBridge({ ...sampleSeed(), usage: THREE, settings: { 'agent.preferred': 'codex' } })
+    const bridge = createFixtureBridge({ ...sampleSeed(), usage: THREE, settings: { 'agent.preferred': 'codex', [SCHEDULE_KEY]: JSON.stringify(defaultSchedule()) } })
     render(<App bridge={bridge} />)
     await pollUntil(() => expect(items()).toHaveLength(4))
-    expect(items()[0]).toHaveAccessibleName(/^Last 7 days .*Previous 7 days/)
+    expect(items()[0]).toHaveAccessibleName(/^This week .*Last week/)
     expect(items()[1]).toHaveAccessibleName(/^Claude:/)
     await act(() => bridge.settings.set(HIDDEN_KEY, '["claude"]'))
     await pollUntil(() => expect(items()).toHaveLength(3))
-    expect(items()[0]).toHaveAccessibleName(/^Last 7 days .*Previous 7 days/)
+    expect(items()[0]).toHaveAccessibleName(/^This week .*Last week/)
     expect(items()[1]).toHaveAccessibleName(/^ChatGPT:/)
   })
 

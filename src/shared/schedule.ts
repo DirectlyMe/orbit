@@ -45,6 +45,23 @@ export function isDays(v: unknown): v is number[] {
   return Array.isArray(v) && v.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
 }
 
+function scheduleFields(raw: string | null) {
+  try {
+    const value: unknown = raw === null ? null : JSON.parse(raw)
+    return isRecord(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+/** Only explicit, valid hours count toward the ratio, never Night shift's fallback. */
+export function configuredSchedule(raw: string | null): WorkSchedule | null {
+  const v = scheduleFields(raw)
+  if (!v || !isDays(v.days) || !v.days.length || !isTime(v.start) || !isTime(v.end) || !isTimeZone(v.timeZone)) return null
+  if (minutesOf(v.end) <= minutesOf(v.start)) return null
+  return { days: [...new Set(v.days)], start: v.start, end: v.end, timeZone: v.timeZone }
+}
+
 /**
  * The stored schedule, read field by field: a missing or unparseable value gives the default in `systemTz` (the
  * system's timezone unless given), and each invalid field (days outside 0 to 6, a time that is not "HH:MM", an unknown
@@ -53,13 +70,8 @@ export function isDays(v: unknown): v is number[] {
  */
 export function parseSchedule(raw: string | null, systemTz?: string): WorkSchedule {
   const fallback = defaultSchedule(systemTz)
-  let v: unknown
-  try {
-    v = raw === null ? null : JSON.parse(raw)
-  } catch {
-    return fallback
-  }
-  if (!isRecord(v)) return fallback
+  const v = scheduleFields(raw)
+  if (!v) return fallback
   const days = isDays(v.days) ? [...new Set(v.days)].sort((a, b) => a - b) : fallback.days
   let start = isTime(v.start) ? v.start : fallback.start
   let end = isTime(v.end) ? v.end : fallback.end
@@ -104,10 +116,12 @@ const localDay = (ms: number, timeZone: string) => Math.floor(wallAsUtc(ms, time
  * (it falls in a spring-forward gap, such as 02:30 when 02:00 jumps to 03:00) resolves forward to the first instant
  * after the gap, the change itself (03:00 under the new offset).
  */
-function zonedInstant(day: number, minutes: number, timeZone: string): number {
+function zonedInstant(day: number, minutes: number, timeZone: string, repeated?: 'earlier'): number {
   const wall = day * DAY_MS + minutes * MINUTE_MS
   const offsetAt = (ms: number) => wallAsUtc(ms, timeZone) - ms
-  const first = offsetAt(wall)
+  // For reporting, seed with the pre-transition offset so a repeated clock reading resolves
+  // to its first occurrence on either side of UTC. Keep existing shift placement unchanged.
+  const first = offsetAt(repeated === 'earlier' ? wall - DAY_MS : wall)
   const second = offsetAt(wall - first)
   const instant = wall - second
   if (wallAsUtc(instant, timeZone) === wall || first === second) return instant
@@ -157,8 +171,40 @@ export function previousWorkdayStart(schedule: WorkSchedule, at: number): number
   return null
 }
 
-/** Active execution in adjacent seven-day windows ending at the same reading. */
+function localMonday(now: number, timeZone: string): number {
+  const today = localDay(now, timeZone)
+  return today - (new Date(today * DAY_MS).getUTCDay() + 6) % 7
+}
+
+/** Monday midnights in the work timezone can be 167 or 169 hours apart across a clock change. */
+export function weekBounds(now: number, timeZone: string) {
+  const monday = localMonday(now, timeZone)
+  return { start: zonedInstant(monday, 0, timeZone, 'earlier'), previousStart: zonedInstant(monday - 7, 0, timeZone, 'earlier') }
+}
+
+/** Scheduled time elapsed so far this week and across the full prior week, using the same schedule. */
+export function scheduledHours(schedule: WorkSchedule, now: number) {
+  const { days, start, end, timeZone } = schedule
+  const monday = localMonday(now, timeZone)
+  const elapsed = (day: number) => {
+    const from = zonedInstant(day, minutesOf(start), timeZone, 'earlier')
+    const to = zonedInstant(day, minutesOf(end), timeZone, 'earlier')
+    return Math.max(0, Math.min(now, to) - from)
+  }
+  let humanMs = 0
+  let previousHumanMs = 0
+  for (const weekday of days) {
+    const day = monday + (weekday + 6) % 7
+    humanMs += elapsed(day)
+    previousHumanMs += elapsed(day - 7)
+  }
+  return { humanMs, previousHumanMs }
+}
+
+/** Execution from Monday to asOf and for the entire preceding week in the work time zone. */
 export interface WeekHours {
+  asOf: number
+  timeZone: string
   agentMs: number
   previousAgentMs: number
   partial?: boolean

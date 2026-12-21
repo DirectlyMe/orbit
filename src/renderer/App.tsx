@@ -209,7 +209,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // The Settings section showing; null while Settings is closed. The gear opens General, the bell's All release notes
   // and the menu bar's release notifications Release notes, and a sending notice (the bell's, the menu bar's or the
   // desktop's) the page that turns it off.
-  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | 'schedule' | null>(null)
   const orbit = useOrbit(bridge, {
     onSession: () => setSettingsSection(null),
     onSettings: (section) => {
@@ -641,7 +641,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     family, pending, viewedRow, sessionTitle, backToSource, sideCosts, sideReviews, pinKey, pinGroup,
   ])
   const footer = !hasComposer(view) && !(view.kind === 'agents' && interview)
-  const usageCorner = useMemo(() => <UsageCorner hidden={covered} footer={footer} />, [covered, footer])
+  const usageCorner = useMemo(() => <UsageCorner hidden={covered} footer={footer} onSchedule={() => setSettingsSection('schedule')} />, [covered, footer])
 
   // Command K (Control K off the Mac) opens search from anywhere in the window.
   useEffect(() => {
@@ -982,7 +982,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     releaseNotes={bridge.releaseNotes}
                     plugins={bridge}
                     onInstallUpdate={orbit.installUpdate}
-                    section={settingsSection}
+                    section={settingsSection === 'schedule' ? 'shifts' : settingsSection}
+                    focusSchedule={settingsSection === 'schedule'}
                     onSection={setSettingsSection}
                     onBack={closeSettings}
                   />

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   SCHEDULE_KEY,
+  configuredSchedule,
+  scheduledHours,
+  weekBounds,
   defaultSchedule,
   formatHours,
   nextWorkdayStart,
@@ -32,6 +35,42 @@ describe('defaultSchedule', () => {
 
   it('is stored under the schedule setting key', () => {
     expect(SCHEDULE_KEY).toBe('schedule')
+  })
+})
+
+describe('work weeks', () => {
+  it('accrues only elapsed scheduled time including a partial day and stops on days off', () => {
+    const read = (date: string) => scheduledHours(la, at(date))
+    expect(read('2026-12-07T16:30Z')).toEqual({ humanMs: 0, previousHumanMs: 40 * HOUR })
+    expect(read('2026-12-08T19:30Z')).toEqual({ humanMs: 10.5 * HOUR, previousHumanMs: 40 * HOUR })
+    expect(read('2026-12-09T04:00Z').humanMs).toBe(16 * HOUR)
+    expect(read('2026-12-14T07:59Z').humanMs).toBe(40 * HOUR)
+    expect(read('2026-12-14T08:00Z').humanMs).toBe(0)
+  })
+
+  it('counts selected weekend days once and includes fractional hours in the scheduled zone', () => {
+    const schedule = configuredSchedule(JSON.stringify({ ...tokyo, days: [0, 6, 0], start: '09:15', end: '15:45' }))!
+    expect(scheduledHours(schedule, at('2026-12-13T01:45Z'))).toEqual({ humanMs: 8 * HOUR, previousHumanMs: 13 * HOUR })
+  })
+
+  it('uses local Monday boundaries and actual elapsed hours through daylight changes', () => {
+    const sunday = { ...la, days: [0], start: '01:00', end: '04:00' }
+    const now = at('2026-03-09T07:00Z')
+    expect(weekBounds(now, la.timeZone)).toEqual({ start: now, previousStart: at('2026-03-02T08:00Z') })
+    expect(scheduledHours(sunday, now)).toEqual({ humanMs: 0, previousHumanMs: 2 * HOUR })
+    expect(scheduledHours(sunday, at('2026-11-02T08:00Z')).previousHumanMs).toBe(4 * HOUR)
+  })
+
+  it('starts at the first repeated hour east of UTC and credits both passes', () => {
+    const sunday = { timeZone: 'Europe/Berlin', days: [0], start: '02:00', end: '04:00' }
+    expect(scheduledHours(sunday, at('2026-10-25T01:30Z')).humanMs).toBe(1.5 * HOUR)
+    expect(scheduledHours(sunday, at('2026-10-25T23:00Z')).previousHumanMs).toBe(3 * HOUR)
+  })
+
+  it('never counts defaults for an absent, invalid or empty schedule', () => {
+    for (const raw of [null, 'bad', '{}', JSON.stringify({ days: [1] }), ...[
+      { days: [] }, { days: [7] }, { timeZone: 'unknown' }, { start: '9am' }, { end: '09:00' }, { end: '08:00' },
+    ].map((changes) => JSON.stringify({ ...la, ...changes }))]) expect(configuredSchedule(raw)).toBeNull()
   })
 })
 

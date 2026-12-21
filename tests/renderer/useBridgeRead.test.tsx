@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useBridgeRead } from '../../src/renderer/state/useBridgeRead'
 import { WeekHoursProvider, useWeekHours } from '../../src/renderer/usage/useWeekHours'
-import { SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
+import { defaultSchedule, SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
 import { AGENT_PREFERRED_KEY, HIDDEN_KEY } from '../../src/shared/agents'
 import type { ChangeEvent, OrbitBridge } from '../../src/shared/types'
 
@@ -96,34 +96,80 @@ describe('useBridgeRead', () => {
 })
 
 describe('WeekHoursProvider', () => {
-  const HOURS: WeekHours = { agentMs: 1, previousAgentMs: 0 }
+  const HOURS: WeekHours = { asOf: new Date(2026, 11, 12, 12).getTime(), timeZone: defaultSchedule().timeZone, agentMs: 1, previousAgentMs: 0 }
 
-  it('keeps rolling hours independent of usage, old capacity overrides and shifts', async () => {
+  it('keeps weekly hours independent of usage, old capacity overrides and shifts', async () => {
     const { onChange, emit } = channel()
     const get = vi.fn(async () => HOURS)
+    const settings = { get: vi.fn(async () => JSON.stringify(defaultSchedule())), set: vi.fn() }
     render(
-      <WeekHoursProvider bridge={{ hours: { get }, onChange }}>
+      <WeekHoursProvider bridge={{ hours: { get }, settings, onChange }}>
         <Probe hook={useWeekHours} />
       </WeekHoursProvider>,
     )
     await flush()
-    expect(shown()).toBe(JSON.stringify(HOURS))
+    expect(JSON.parse(shown()!)).toEqual({ agentMs: 1, previousAgentMs: 0, humanMs: 40 * 3_600_000, previousHumanMs: 40 * 3_600_000 })
     expect(get).toHaveBeenCalledTimes(1)
     emit({ kind: 'sessions' })
     emit({ kind: 'settings', key: 'ui.layout' })
     expect(get).toHaveBeenCalledTimes(1)
     emit({ kind: 'usage' })
+    expect(settings.get).toHaveBeenCalledTimes(1)
     emit({ kind: 'settings', key: SCHEDULE_KEY })
+    expect(settings.get).toHaveBeenCalledTimes(2)
+    act(() => setHidden(true))
+    emit({ kind: 'settings', key: SCHEDULE_KEY })
+    emit({ kind: 'settings', key: SCHEDULE_KEY })
+    expect(settings.get).toHaveBeenCalledTimes(2)
     expect(get).toHaveBeenCalledTimes(1)
     emit({ kind: 'settings', key: 'hours.capacity.0' })
     expect(get).toHaveBeenCalledTimes(1)
+    act(() => setHidden(false))
+    await flush()
+    expect(settings.get).toHaveBeenCalledTimes(3)
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears stale ratios on schedule read failures and retries once on return', async () => {
+    const { onChange, emit } = channel()
+    const get = vi.fn(async () => HOURS)
+    const settings = { get: vi.fn(async () => JSON.stringify(defaultSchedule())), set: vi.fn() }
+    settings.get.mockRejectedValueOnce(new Error('unavailable'))
+    function useReading() {
+      const week = useWeekHours()
+      return week && week !== 'unset' && 'retry' in week ? 'unavailable' : week
+    }
+    render(
+      <WeekHoursProvider bridge={{ hours: { get }, settings, onChange }}>
+        <Probe hook={useReading} />
+      </WeekHoursProvider>,
+    )
+    await flush()
+    const showAgain = async () => {
+      act(() => setHidden(true))
+      act(() => setHidden(false))
+      await flush()
+    }
+    expect(shown()).toBe('"unavailable"')
+    await showAgain()
+    expect(JSON.parse(shown()!)).toHaveProperty('humanMs', 40 * 3_600_000)
+    settings.get.mockRejectedValueOnce(new Error('unavailable'))
+    emit({ kind: 'settings', key: SCHEDULE_KEY })
+    await flush()
+    expect(shown()).toBe('"unavailable"')
+    expect(get).toHaveBeenCalledTimes(2)
+    await showAgain()
+    expect(JSON.parse(shown()!)).toHaveProperty('humanMs', 40 * 3_600_000)
+    await showAgain()
+    expect(settings.get).toHaveBeenCalledTimes(4)
   })
 
   it('keeps the reporting week independent of provider preferences', async () => {
     const { onChange, emit } = channel()
     const get = vi.fn(async () => HOURS)
+    const settings = { get: vi.fn(async () => JSON.stringify(defaultSchedule())), set: vi.fn() }
     render(
-      <WeekHoursProvider bridge={{ hours: { get }, onChange }}>
+      <WeekHoursProvider bridge={{ hours: { get }, settings, onChange }}>
         <Probe hook={useWeekHours} />
       </WeekHoursProvider>,
     )

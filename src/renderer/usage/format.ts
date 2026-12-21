@@ -1,5 +1,6 @@
+import type { ScheduledHours } from './useWeekHours'
 import type { TextTone } from '@orbit/design-system'
-import { formatHours, type WeekHours } from '../../shared/schedule'
+import { formatHours } from '../../shared/schedule'
 import { formatAgo, formatTime } from '../../shared/status'
 import type { UsageSeverity, UsageWindow } from '../../shared/usage'
 
@@ -53,28 +54,30 @@ export function checkedLine(checkedAt: string, now: number): string {
   return `Checked ${ago === 'Just now' || ago === 'Yesterday' ? ago.toLowerCase() : ago}`
 }
 
-const BASELINE_MS = 40 * 3_600_000
-
-function formatRatio(agentMs: number, partial?: boolean) {
+function formatRatio(agentMs: number, humanMs: number, partial?: boolean) {
+  if (!humanMs) return partial ? '—*' : '—'
   if (partial && !agentMs) return 'n/a*'
-  return `${(agentMs / BASELINE_MS).toFixed(2)}×${partial ? '*' : ''}`
+  return `${(agentMs / humanMs).toFixed(2)}×${partial ? '*' : ''}`
 }
 
-function comparison({ agentMs, previousAgentMs, partial, previousPartial }: WeekHours) {
+function comparison({ agentMs, previousAgentMs, humanMs, previousHumanMs, partial, previousPartial }: ScheduledHours) {
   if (partial || previousPartial) return '* Some execution records are incomplete.'
-  if (!previousAgentMs) return null
-  const percent = Math.round((agentMs - previousAgentMs) * 1000 / previousAgentMs) / 10
-  return `${percent > 0 ? '+' : ''}${percent.toFixed(1)}% vs previous 7 days`
+  if (!humanMs) return 'The ratio starts when scheduled hours begin.'
+  if (!previousAgentMs || !previousHumanMs) return null
+  const change = (agentMs / humanMs) / (previousAgentMs / previousHumanMs) - 1
+  const percent = Math.round(change * 1000) / 10
+  return `${percent > 0 ? '+' : ''}${percent.toFixed(1)}% vs last week`
 }
 
 /** The same comparison in the usage tooltip, its accessible name and Schedule. */
-export function hoursSummary(h: WeekHours) {
-  const current = formatRatio(h.agentMs, h.partial)
-  const previous = formatRatio(h.previousAgentMs, h.previousPartial)
+export function hoursSummary(h: ScheduledHours) {
+  const current = formatRatio(h.agentMs, h.humanMs, h.partial)
+  const previous = formatRatio(h.previousAgentMs, h.previousHumanMs, h.previousPartial)
   return {
     current,
-    periods: `Last 7 days ${current} · Previous 7 days ${previous}`,
-    totals: `Agents ${formatHours(h.agentMs)} · Human baseline ${formatHours(BASELINE_MS)}`,
+    periods: `This week ${current} · Last week ${previous}`,
+    totals: `This week · ${formatHours(h.agentMs)} agent / ${formatHours(h.humanMs)} scheduled`,
+    previousTotals: `Last week · ${formatHours(h.previousAgentMs)} agent / ${formatHours(h.previousHumanMs)} scheduled`,
     detail: comparison(h),
   }
 }

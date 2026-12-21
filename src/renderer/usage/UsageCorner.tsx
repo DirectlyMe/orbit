@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
-import { HoverTooltip, Text } from '@orbit/design-system'
+import { CalendarPlus, RefreshCw } from 'lucide-react'
+import { HoverTooltip, Text, TooltipButton } from '@orbit/design-system'
 import { PROVIDERS } from '../../shared/types'
 import { severityOf, type ProviderUsage, type UsageKind } from '../../shared/usage'
 import { HOST_COLOR, HostMark } from '../board/brands'
@@ -24,7 +25,7 @@ const OF: Record<UsageKind, string> = {
 const CHECKED_TICK_MS = 60_000
 
 /**
- * The rolling seven-day ratio followed by every shown provider's usage in the content area's bottom-right corner: each
+ * The weekly ratio followed by every shown provider's usage in the content area's bottom-right corner: each
  * provider's mark and the percent of its headline window used, tinted from 75% (warning) and 90% (critical), or ∞ for a
  * sign-in that reports no limits (pay as you go), or "!" when the read failed. Hovering or focusing one lists every
  * window with its reset, or why there is no figure, and why the last check failed when the figure is kept from an
@@ -34,7 +35,7 @@ const CHECKED_TICK_MS = 60_000
  * `footer` on a view with no composer (Agents, Sites): there is no empty corner beside a composer to sit in, so
  * the items take a row of their own under the view, and the view's last rows scroll clear of them, not under them.
  */
-export function UsageCorner({ hidden = false, footer = false }: { hidden?: boolean; footer?: boolean }) {
+export function UsageCorner({ hidden = false, footer = false, onSchedule }: { hidden?: boolean; footer?: boolean; onSchedule?(): void }) {
   const usage = useUsage()
   const hours = useWeekHours()
   const now = useNow(CHECKED_TICK_MS)
@@ -63,12 +64,24 @@ export function UsageCorner({ hidden = false, footer = false }: { hidden?: boole
   return (
     <div className={footer ? styles.footer : styles.frame} hidden={hidden}>
       <div ref={row} role="group" aria-label="Usage" className={footer ? styles.row : styles.corner}>
-        {hours && <RatioChip hours={hours} />}
+        {hours && (hours === 'unset' || 'retry' in hours
+          ? <ScheduleButton retry={hours !== 'unset'} onClick={hours === 'unset' ? onSchedule : hours.retry} />
+          : <RatioChip hours={hours} />)}
         {shown.map((u) => (
           <UsageItem key={u.provider} usage={u} now={now} />
         ))}
       </div>
     </div>
+  )
+}
+
+function ScheduleButton({ retry, onClick }: { retry: boolean; onClick?: () => void }) {
+  const label = retry ? 'Work schedule unavailable. Try again' : 'Set your work schedule to see the agent hours ratio'
+  const Icon = retry ? RefreshCw : CalendarPlus
+  return (
+    <TooltipButton className={styles.unset} aria-label={label} tooltip={label} onClick={onClick}>
+      <Icon size={16} aria-hidden />
+    </TooltipButton>
   )
 }
 

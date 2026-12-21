@@ -6,16 +6,16 @@ import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { UsageCorner } from '../../src/renderer/usage/UsageCorner'
 import { UsageProvider } from '../../src/renderer/usage/useUsage'
 import { WeekHoursProvider } from '../../src/renderer/usage/useWeekHours'
-import type { WeekHours } from '../../src/shared/schedule'
+import { defaultSchedule, SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
 import type { FixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { pollUntil, tooltipOf } from './tooltip'
 
 const HOUR = 3_600_000
-const HOURS: WeekHours = { agentMs: 136.8 * HOUR, previousAgentMs: 112.4 * HOUR }
+const HOURS: WeekHours = { asOf: new Date(2026, 11, 12, 12).getTime(), timeZone: defaultSchedule().timeZone, agentMs: 136.8 * HOUR, previousAgentMs: 112.4 * HOUR }
 const REPLY = { kind: 'reply', model: null, provider: 'claude', folder: '/w', onReply: async () => {} } as const
 
 function renderChip(hours: WeekHours, composers?: ReactNode) {
-  const bridge = createFixtureBridge({ hours })
+  const bridge = createFixtureBridge({ hours, settings: { [SCHEDULE_KEY]: JSON.stringify(defaultSchedule()) } })
   render(
     <WeekHoursProvider bridge={bridge}>
       <UsageProvider bridge={bridge}>
@@ -27,17 +27,68 @@ function renderChip(hours: WeekHours, composers?: ReactNode) {
   return bridge
 }
 
-const chip = () => screen.getByRole('group', { name: /Last 7 days/ })
+const chip = () => screen.getByRole('group', { name: /This week/ })
 
 describe('RatioChip', () => {
-  it('shows both rolling ratios and their change on hover', async () => {
+  it('shows both weekly ratios and their change on hover', async () => {
     renderChip(HOURS)
     await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
-    expect(chip()).toHaveAccessibleName('Last 7 days 3.42× · Previous 7 days 2.81×. Agents 136h 48m · Human baseline 40h. +21.7% vs previous 7 days')
+    expect(chip()).toHaveAccessibleName('This week 3.42× · Last week 2.81×. This week · 136h 48m agent / 40h scheduled. Last week · 112h 24m agent / 40h scheduled. +21.7% vs last week')
     const tip = tooltipOf(chip())!
-    expect(tip).toContain('Last 7 days 3.42× · Previous 7 days 2.81×')
-    expect(tip).toContain('Agents 136h 48m · Human baseline 40h')
-    expect(tip).toContain('+21.7% vs previous 7 days')
+    expect(tip).toContain('This week 3.42× · Last week 2.81×')
+    expect(tip).toContain('This week · 136h 48m agent / 40h scheduled')
+    expect(tip).toContain('+21.7% vs last week')
+  })
+
+  it('compares elapsed scheduled time with the full prior week and updates on a new reading alone', async () => {
+    const bridge = renderChip({ ...HOURS, asOf: new Date(2026, 11, 8, 13).getTime(), agentMs: 24 * HOUR, previousAgentMs: 40 * HOUR })
+    await pollUntil(() => expect(chip()).toHaveTextContent('2.00×'))
+    expect(tooltipOf(chip())).toContain('+100.0% vs last week')
+    bridge.hours.get = async () => ({ ...HOURS, asOf: new Date(2026, 11, 8, 17).getTime(), agentMs: 24 * HOUR, previousAgentMs: 40 * HOUR })
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    await pollUntil(() => expect(chip()).toHaveTextContent('1.50×'))
+  })
+
+  it('shows early agent work before the first scheduled hour without a fictitious ratio', async () => {
+    renderChip({ ...HOURS, asOf: new Date(2026, 11, 7, 7).getTime(), agentMs: 3 * HOUR })
+    await pollUntil(() => expect(chip()).toHaveTextContent('—'))
+    expect(tooltipOf(chip())).toContain('3h agent / 0m scheduled')
+    expect(tooltipOf(chip())).not.toContain('%')
+    expect(screen.queryByRole('button', { name: /Set your work schedule/ })).toBeNull()
+  })
+
+  it('updates both ratios on schedule changes without rescanning and clears them when all days are off', async () => {
+    const bridge = renderChip(HOURS)
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
+    const get = vi.spyOn(bridge.hours, 'get')
+    const changeDays = (days: number[]) => act(() => bridge.settings.set(SCHEDULE_KEY, JSON.stringify({ ...defaultSchedule(), days })))
+    await changeDays([1, 2, 3, 4])
+    expect(chip()).toHaveAccessibleName('This week 4.28× · Last week 3.51×. This week · 136h 48m agent / 32h scheduled. Last week · 112h 24m agent / 32h scheduled. +21.7% vs last week')
+    await changeDays([])
+    expect(screen.getByRole('button', { name: /Set your work schedule/ })).toBeInTheDocument()
+    expect(screen.queryByText(/×/)).toBeNull()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the week boundary once when the time zone changes', async () => {
+    const bridge = renderChip(HOURS)
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
+    const get = vi.spyOn(bridge.hours, 'get')
+    const zone = HOURS.timeZone === 'Asia/Tokyo' ? 'UTC' : 'Asia/Tokyo'
+    await act(() => bridge.settings.set(SCHEDULE_KEY, JSON.stringify(defaultSchedule(zone))))
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
+    expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers a retry instead of asking to set a saved schedule again when a read fails', async () => {
+    const bridge = renderChip(HOURS)
+    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×'))
+    const get = vi.spyOn(bridge.hours, 'get')
+    vi.spyOn(bridge.settings, 'get').mockRejectedValueOnce(new Error('unavailable'))
+    await act(() => bridge.settings.set(SCHEDULE_KEY, JSON.stringify({ ...defaultSchedule(), days: [1, 2, 3, 4] })))
+    fireEvent.click(screen.getByRole('button', { name: /Work schedule unavailable/ }))
+    await pollUntil(() => expect(chip()).toHaveTextContent('4.28×'))
+    expect(get).not.toHaveBeenCalled()
   })
 
   it('marks incomplete current coverage without claiming a percentage change', async () => {
@@ -49,7 +100,7 @@ describe('RatioChip', () => {
 
   it('marks an incomplete previous period separately', async () => {
     renderChip({ ...HOURS, previousPartial: true })
-    await pollUntil(() => expect(tooltipOf(chip())).toContain('Last 7 days 3.42× · Previous 7 days 2.81×*'))
+    await pollUntil(() => expect(tooltipOf(chip())).toContain('This week 3.42× · Last week 2.81×*'))
     expect(tooltipOf(chip())).not.toContain('%')
   })
 
@@ -80,7 +131,7 @@ describe('RatioChip', () => {
         <SessionComposer mode={REPLY} />
       </>,
     )
-    const ratio = await screen.findByRole('group', { name: /Last 7 days/ })
+    const ratio = await screen.findByRole('group', { name: /This week/ })
     expect(screen.getByRole('group', { name: 'Usage' })).toContainElement(ratio)
     expect(ratio.querySelector('svg')).toBeInTheDocument()
   })

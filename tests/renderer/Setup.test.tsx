@@ -8,6 +8,7 @@ import { DOT_QUESTION } from '../../src/renderer/setup/SetupPage'
 import { activeTheme, applyAppearance } from '../../src/renderer/theme/core'
 import { type DetectedAgents, everyAgent, HIDDEN_KEY } from '../../src/shared/agents'
 import { DOT_ENABLED_KEY } from '../../src/shared/dot'
+import { defaultSchedule, SCHEDULE_KEY } from '../../src/shared/schedule'
 import { deferred } from '../deferred'
 import { holdDetection } from './renderWithAgents'
 import { openSettingsSection } from './settingsPage'
@@ -27,15 +28,28 @@ const board = () => screen.findByRole('region', { name: 'Needs you' })
 const colorList = () => screen.findByRole('radiogroup', { name: 'Color' })
 const colorChosen = async () => within(await colorList()).getByRole('radio', { checked: true }).textContent
 
-const next = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+const continueButton = () => screen.getByRole('button', { name: 'Continue' })
+const next = () => fireEvent.click(continueButton())
 const back = () => fireEvent.click(screen.getByRole('button', { name: 'Back' }))
 const defaults = () => screen.findByRole('group', { name: 'Navigation and sessions' })
+const workSchedule = () => screen.findByRole('heading', { name: 'Set your work schedule' })
 
-async function goToTheme() {
+async function goToSchedule() {
   next()
   await defaults()
   next()
+  await workSchedule()
+}
+
+async function continueFromSchedule() {
+  await waitFor(() => expect(continueButton()).toBeEnabled())
+  next()
   await colorList()
+}
+
+async function goToTheme() {
+  await goToSchedule()
+  await continueFromSchedule()
 }
 
 async function continueFirstRun() {
@@ -142,6 +156,8 @@ describe('First-run setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'ChatGPT' }))
     await continueFirstRun()
     expect(await screen.findByRole('alert')).toHaveTextContent('Not saved: disk full')
+    back()
+    await workSchedule()
     back()
     await defaults()
     back()
@@ -274,14 +290,18 @@ describe('First-run setup', () => {
     fireEvent.click(within(screen.getByRole('listbox', { name: 'Mode' })).getByRole('option', { name: 'Suggests only' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled())
     next()
-    await colorList()
+    await workSchedule()
+    await continueFromSchedule()
+    back()
+    await workSchedule()
     back()
     await defaults()
     expect(screen.getByRole('button', { name: /^New sessions:/ })).toHaveTextContent('Run in background')
     expect(screen.getByRole('button', { name: /^Housekeeping:/ })).toHaveTextContent('Off')
     expect(screen.getByRole('button', { name: /^Mode:/ })).toHaveTextContent('Suggests only')
     next()
-    await colorList()
+    await workSchedule()
+    await continueFromSchedule()
     next()
     await board()
     expect(await bridge.settings.get('ui.layout')).toBe('left')
@@ -311,6 +331,137 @@ describe('First-run setup', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   })
 
+  it('waits for the schedule read and saves unchanged suggested hours before Appearance', async () => {
+    const bridge = bridgeWith(TWO)
+    const read = deferred<string | null>()
+    const get = bridge.settings.get
+    bridge.settings.get = (key) => key === SCHEDULE_KEY ? read.promise : get(key)
+    const set = vi.spyOn(bridge.settings, 'set')
+    render(<App bridge={bridge} />)
+    await welcome()
+    await goToSchedule()
+    const progress = within(screen.getByRole('list', { name: 'Setup progress' })).getAllByRole('listitem')
+    expect(progress.map((step) => step.textContent?.replace(/^\d/, ''))).toEqual(['Agents', 'Defaults', 'Schedule', 'Appearance'])
+    expect(progress[2]).toHaveAttribute('aria-current', 'step')
+    expect(continueButton()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled()
+    expect(set).not.toHaveBeenCalledWith(SCHEDULE_KEY, expect.anything())
+    await act(async () => read.resolve(null))
+    await continueFromSchedule()
+    expect(await get(SCHEDULE_KEY)).toBe(JSON.stringify(defaultSchedule()))
+    expect(await bridge.settings.get('onboarding.done')).toBeNull()
+  })
+
+  it('loads the stored schedule and blocks empty days and invalid hours while allowing Back', async () => {
+    const saved = { days: [6], start: '07:30', end: '12:00', timeZone: 'Asia/Tokyo' }
+    const bridge = bridgeWith(TWO, { [SCHEDULE_KEY]: JSON.stringify(saved) })
+    const set = vi.spyOn(bridge.settings, 'set')
+    render(<App bridge={bridge} />)
+    await welcome()
+    await goToSchedule()
+    const end = await screen.findByLabelText('End')
+    const saturday = screen.getByRole('button', { name: 'Sat', pressed: true })
+    expect(screen.getByLabelText('Start')).toHaveValue(saved.start)
+    expect(end).toHaveValue(saved.end)
+    expect(screen.getByRole('button', { name: 'Time zone: Asia/Tokyo' })).toBeInTheDocument()
+    fireEvent.click(saturday)
+    expect(screen.getByRole('alert')).toHaveTextContent(/at least one work day/i)
+    expect(continueButton()).toBeDisabled()
+    fireEvent.click(saturday)
+    fireEvent.change(end, { target: { value: '07:00' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('End must be after start')
+    expect(end).toHaveValue('07:00')
+    expect(continueButton()).toBeDisabled()
+    expect(set).not.toHaveBeenCalledWith(SCHEDULE_KEY, expect.anything())
+    back()
+    await defaults()
+    next()
+    expect(await screen.findByLabelText('End')).toHaveValue(saved.end)
+  })
+
+  it('blocks Continue after a schedule read fails and reloads when revisiting the step', async () => {
+    const bridge = bridgeWith(TWO)
+    const get = bridge.settings.get
+    const read = deferred<string | null>()
+    bridge.settings.get = (key) => key === SCHEDULE_KEY ? read.promise : get(key)
+    render(<App bridge={bridge} />)
+    await welcome()
+    await goToSchedule()
+    await act(async () => read.reject(new Error('read failed')))
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not read: read failed')
+    expect(continueButton()).toBeDisabled()
+    back()
+    await defaults()
+    bridge.settings.get = get
+    next()
+    await workSchedule()
+    await continueFromSchedule()
+    expect(await get(SCHEDULE_KEY)).toBe(JSON.stringify(defaultSchedule()))
+  })
+
+  it('locks the schedule while saving and keeps edits for retry if the write fails', async () => {
+    const bridge = bridgeWith(TWO)
+    const write = deferred()
+    const set = bridge.settings.set
+    let shouldFail = true
+    const save = vi.spyOn(bridge.settings, 'set').mockImplementation((key, value) =>
+      key === SCHEDULE_KEY && shouldFail ? write.promise : set(key, value))
+    render(<App bridge={bridge} />)
+    await welcome()
+    await goToSchedule()
+    const end = await screen.findByLabelText('End')
+    fireEvent.change(end, { target: { value: '18:00' } })
+    expect(await bridge.settings.get(SCHEDULE_KEY)).toBeNull()
+    next()
+    expect(continueButton()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
+    expect(end).toBeDisabled()
+    next()
+    back()
+    expect(save.mock.calls.filter(([key]) => key === SCHEDULE_KEY)).toHaveLength(1)
+    expect(screen.queryByRole('radiogroup', { name: 'Color' })).not.toBeInTheDocument()
+    await act(async () => write.reject(new Error('disk full')))
+    expect(screen.getByRole('alert')).toHaveTextContent('Not saved: disk full')
+    expect(end).toHaveValue('18:00')
+    expect(end).toBeEnabled()
+    expect(await bridge.settings.get(SCHEDULE_KEY)).toBeNull()
+    shouldFail = false
+    await continueFromSchedule()
+    expect(await bridge.settings.get(SCHEDULE_KEY)).toBe(JSON.stringify({ ...defaultSchedule(), end: '18:00' }))
+    back()
+    await workSchedule()
+    expect(await screen.findByLabelText('End')).toHaveValue('18:00')
+  })
+
+  it('stays on Agents if a recheck replaces the provider while the schedule is saving', async () => {
+    const bridge = bridgeWith(TWO)
+    const detection = deferred<Awaited<ReturnType<typeof bridge.agents.detect>>>()
+    const write = deferred()
+    const detect = bridge.agents.detect
+    const set = bridge.settings.set
+    bridge.agents.detect = (fresh) => fresh ? detection.promise : detect()
+    bridge.settings.set = (key, value) => key === SCHEDULE_KEY ? write.promise.then(() => set(key, value)) : set(key, value)
+    render(<App bridge={bridge} />)
+    await welcome()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    await goToSchedule()
+    await waitFor(() => expect(continueButton()).toBeEnabled())
+    next()
+    await act(async () => detection.resolve({
+      detected: { claude: 'missing', codex: 'installed', gemini: 'missing' },
+      preferred: 'codex',
+      onboarded: false,
+    }))
+    await welcome()
+    fireEvent.click(screen.getByRole('radio', { name: 'No' }))
+    expect(continueButton()).toBeDisabled()
+    await act(async () => write.resolve())
+    expect(screen.getByRole('heading', { name: 'Welcome to Orbit' })).toBeInTheDocument()
+    expect(continueButton()).toBeEnabled()
+    next()
+    await defaults()
+  })
+
   it('a failed completion still shows setup on the next launch with the chosen provider', async () => {
     const bridge = bridgeWith(TWO)
     const set = bridge.settings.set
@@ -332,7 +483,7 @@ describe('First-run setup', () => {
     expect(screen.getByRole('radio', { name: 'ChatGPT', checked: true })).toBeInTheDocument()
   })
 
-  it("a first run asks for a color theme after the agent, starting on the one main started it on (the Mac's light)", async () => {
+  it("asks for a color theme after the schedule, starting on the one main started it on (the Mac's light)", async () => {
     // What main's startThemes stores on a first run on a light Mac.
     const bridge = bridgeWith(TWO, { appearance: '{"color":"light"}' })
     render(<App bridge={bridge} />)
@@ -363,6 +514,8 @@ describe('First-run setup', () => {
     fireEvent.click(within(await colorList()).getByRole('radio', { name: 'Slate' }))
     await waitFor(() => expect(activeTheme('color')?.id).toBe('slate'))
     expect(JSON.parse((await bridge.settings.get('appearance'))!)).toEqual({ color: 'slate' })
+    back()
+    await workSchedule()
     back()
     await defaults()
     back()
@@ -444,13 +597,15 @@ describe('First-run setup', () => {
     await waitFor(() => expect(screen.queryAllByRole('alert').map((a) => a.textContent)).toEqual(['Theme file dusk.json: bad color theme']))
   })
 
-  it('setup asking again after the first run (its agent gone) finishes on Continue, without the theme step', async () => {
+  it('agent recovery finishes on Continue without asking for a schedule or theme', async () => {
     const bridge = bridgeWith(TWO, { 'agent.preferred': 'gemini', 'onboarding.done': '1' })
     render(<App bridge={bridge} />)
     await welcome()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await board()
+    expect(screen.queryByRole('heading', { name: 'Set your work schedule' })).not.toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Color' })).not.toBeInTheDocument()
+    expect(await bridge.settings.get(SCHEDULE_KEY)).toBeNull()
     expect(await bridge.settings.get('appearance')).toBeNull()
   })
 

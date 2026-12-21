@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { msFromIso } from '../shared/dates'
-import type { WeekHours } from '../shared/schedule'
+import { parseSchedule, SCHEDULE_KEY, weekBounds, type WeekHours } from '../shared/schedule'
 import { OUTSIDE_STALE_AFTER_MS } from '../shared/status'
 import type { Provider } from '../shared/types'
 import { inBatches, watchedLastTurn } from './outside/observe'
@@ -19,8 +19,8 @@ import {
 import { stmt, transaction } from './store/db'
 import { getSetting, HOURS_WAITS_SINCE } from './store/settings'
 
-const PERIOD_MS = 7 * 24 * 60 * 60_000
-export const HOURS_HORIZON_MS = 2 * PERIOD_MS
+// Two calendar weeks can outlast fourteen 24-hour days when the clocks go back.
+export const HOURS_HORIZON_MS = 15 * 24 * 60 * 60_000
 
 /** A second view can share a recent scan between the renderer's minute ticks. */
 export const HOURS_REUSE_MS = 30_000
@@ -79,7 +79,7 @@ function backgroundBlocks(record: TurnsRecord): BackgroundBlock[] {
   return blocks
 }
 
-/** Keep unreadable sessions due. A missing record can affect both periods. */
+/** Keep unreadable sessions due and report their coverage gaps to the caller. */
 export async function scanOutsideTurns(deps: {
   db: DatabaseSync
   readHistory: ReadTurns
@@ -138,11 +138,10 @@ export function createHours(deps: {
   const clock = deps.now ?? Date.now
   const log = deps.log ?? console.warn
   let pending: Promise<WeekHours> | null = null
-  let last: { at: number; hours: WeekHours } | null = null
+  let last: { start: number; hours: WeekHours } | null = null
   const waitsSince = Number(getSetting(db, HOURS_WAITS_SINCE))
 
-  async function read(now: number): Promise<WeekHours> {
-    const split = now - PERIOD_MS
+  async function read(now: number, timeZone: string, { start, previousStart }: ReturnType<typeof weekBounds>): Promise<WeekHours> {
     let partial = false
     let previousPartial = false
     try {
@@ -150,32 +149,36 @@ export function createHours(deps: {
       await scanOutsideTurns({
         db, readHistory: deps.readHistory, now, log,
         onGap: (session) => {
-          if (session.mark >= split) partial = true
           const row = stmt(db, 'SELECT session_started_at FROM external_sessions WHERE provider = ? AND native_ref = ?')
             .get(session.provider, session.nativeRef)
-          if (!row?.session_started_at || Number(row.session_started_at) < split) previousPartial = true
+          const startedAt = Number(row?.session_started_at ?? -Infinity)
+          if (session.mark >= start && startedAt < now) partial = true
+          if (session.mark >= previousStart && startedAt < start) previousPartial = true
         },
       })
       if (!discovered) partial = previousPartial = true
     } catch {
       partial = previousPartial = true
-      log('[orbit] agent hours: incomplete rolling refresh')
+      log('[orbit] agent hours: incomplete refresh')
     }
-    const current = execution(db, split, now, now, waitsSince)
-    const previous = execution(db, now - HOURS_HORIZON_MS, split, now, waitsSince)
-    const hours: WeekHours = { agentMs: current.agentMs, previousAgentMs: previous.agentMs }
-    if (partial || current.partial) hours.partial = true
+    const current = now > start ? execution(db, start, now, now, waitsSince) : null
+    const previous = execution(db, previousStart, start, now, waitsSince)
+    const hours: WeekHours = { agentMs: current?.agentMs ?? 0, previousAgentMs: previous.agentMs, asOf: now, timeZone }
+    if (current && (partial || current.partial)) hours.partial = true
     if (previousPartial || previous.partial) hours.previousPartial = true
-    last = { at: now, hours }
+    last = { start, hours }
     return hours
   }
 
   return {
     async get() {
       const now = clock()
+      const { timeZone } = parseSchedule(getSetting(db, SCHEDULE_KEY))
+      const bounds = weekBounds(now, timeZone)
       while (pending) await pending
-      if (last && now >= last.at && now - last.at < HOURS_REUSE_MS) return last.hours
-      pending = read(now).finally(() => (pending = null))
+      if (last && last.start === bounds.start && last.hours.timeZone === timeZone &&
+        now >= last.hours.asOf && now - last.hours.asOf < HOURS_REUSE_MS) return last.hours
+      pending = read(now, timeZone, bounds).finally(() => (pending = null))
       return pending
     },
   }

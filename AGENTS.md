@@ -124,6 +124,9 @@ back; never weaken or delete one to land a branch. Fix the branch, or take the r
 - **Nothing runs for a window no one is looking at.** While the window is hidden the board's lists and the open
   thread read nothing, then catch up once when it shows. Ticket and usage refreshes pause the same way, a hidden
   idle terminal is polled slowly, and the preview port check stops behind another page.
+  Workday and hour edits update the ratio without scanning sessions. A time zone change can move the week boundary
+  (`tests/main/hours.test.ts`, `tests/renderer/useBridgeRead.test.tsx`,
+  `tests/renderer/RatioChip.test.tsx`).
   `tests/renderer/quietUpdates.test.tsx`, `tests/main/tickets/refresh.test.ts`, `tests/main/usage/service.test.ts`,
   `tests/main/terminal/ptyHost.test.ts`, `tests/renderer/Previews.test.tsx`.
 - **Scans and history reads stop at what changed.** A file event refreshes that file, a history read stops at the

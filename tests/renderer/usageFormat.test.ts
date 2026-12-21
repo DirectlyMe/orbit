@@ -28,18 +28,18 @@ describe('usage format', () => {
     expect(windowLine(window('soon'), NOW)).toBe('Weekly · 64% used')
   })
 
-  it('uses a fixed 40-hour baseline and raw hours to calculate change', () => {
-    expect(hoursSummary({ agentMs: 40 * HOUR, previousAgentMs: 0 }).current).toBe('1.00×')
-    expect(hoursSummary({ agentMs: HOUR, previousAgentMs: HOUR / 2 }).detail).toBe('+100.0% vs previous 7 days')
-    expect(hoursSummary({ agentMs: 0, previousAgentMs: HOUR }).detail).toBe('-100.0% vs previous 7 days')
+  it('uses scheduled hours for ratios and compares ratios across unequal periods', () => {
+    expect(hoursSummary({ agentMs: 40 * HOUR, previousAgentMs: 0, humanMs: 20 * HOUR, previousHumanMs: 40 * HOUR }).current).toBe('2.00×')
+    expect(hoursSummary({ agentMs: HOUR, previousAgentMs: HOUR / 2, humanMs: 20 * HOUR, previousHumanMs: 40 * HOUR }).detail).toBe('+300.0% vs last week')
+    expect(hoursSummary({ agentMs: 0, previousAgentMs: HOUR, humanMs: 20 * HOUR, previousHumanMs: 40 * HOUR }).detail).toBe('-100.0% vs last week')
   })
 
   it('shows a recorded zero for the previous period without dividing by zero', () => {
-    const summary = hoursSummary({ agentMs: HOUR, previousAgentMs: 0 })
-    expect(summary.periods).toContain('Previous 7 days 0.00×')
+    const summary = hoursSummary({ agentMs: HOUR, previousAgentMs: 0, humanMs: 20 * HOUR, previousHumanMs: 40 * HOUR })
+    expect(summary.periods).toContain('Last week 0.00×')
     expect(summary.detail).toBeNull()
-    const missing = hoursSummary({ agentMs: HOUR, previousAgentMs: 0, previousPartial: true })
-    expect(missing.periods).toContain('Previous 7 days n/a*')
+    const missing = hoursSummary({ agentMs: HOUR, previousAgentMs: 0, previousPartial: true, humanMs: 20 * HOUR, previousHumanMs: 40 * HOUR })
+    expect(missing.periods).toContain('Last week n/a*')
     expect(missing.detail).not.toContain('%')
   })
 })

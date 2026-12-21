@@ -1049,7 +1049,7 @@ export interface OrbitBridge {
     get(): Promise<DiscoveredModels>
   }
   hours: {
-    /** Active agent time in the last seven days and the preceding seven. */
+    /** Active agent time this week so far and last week in the work time zone. */
     get(): Promise<WeekHours>
   }
   /** A session's terminal panel (shared/terminal.ts). */

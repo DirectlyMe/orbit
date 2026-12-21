@@ -4,7 +4,7 @@ See the [README](../README.md#install) for installation and the [feature table](
 
 ## Start and find work
 
-- First-run setup can install Claude Code, Codex via the ChatGPT app, and Google's Antigravity CLI for Gemini. Choose which installed agents to use and the default for new sessions. Review navigation, sessions, housekeeping and Tasks, then pick a theme. You can change these later in Settings.
+- First-run setup can install Claude Code, Codex via the ChatGPT app, and Google's Antigravity CLI for Gemini. Choose which installed agents to use and the default for new sessions. Review navigation, sessions, housekeeping and Tasks, confirm your work schedule, then pick a theme. You can change these later in Settings.
 - Start from Home with the model and project folder you want. Choose **Scratch** for work without a project folder. To change the starting model and effort, open **Settings › Providers › Default model**.
 - To give a session access to more than one project folder, use **+ › Add folder** or type `@` followed by the folder path. Use `@` to find files across the session's folders. Added folders appear as chips in the prompt box and can be removed from there.
 - To attach a copied image, click **Paste image** when the clipboard contains one. Use **+ › Paste last screenshot** to attach the latest macOS screenshot saved to your Desktop.
@@ -116,11 +116,15 @@ Open the shift's morning brief to see requests that need you, failed checks and 
 
 ## Read the agent hours ratio
 
-The ratio next to provider usage divides active agent hours over the last seven days by a fixed 40-hour workweek. For example, 80 active hours gives you 2.00×. The window moves throughout the day and includes nights and weekends. Your shift schedule has no effect on it.
+The ratio next to provider usage divides recorded agent hours this week by your scheduled work hours so far. Weeks start Monday at midnight in your schedule’s time zone. If you work Monday through Friday from 9 to 5, Tuesday at 1 p.m. counts 12 scheduled hours. After Friday at 5 p.m., the total stays at 40. If your agents work another eight hours over the weekend, those hours still count toward this week.
 
-Hover over the ratio or open **Settings › Shifts & schedule** to compare the last 168 hours with the 168 hours immediately before them. An asterisk marks incomplete records. Orbit shows the percentage change when both periods have complete records and the previous period has activity.
+Before your first scheduled hour, Orbit shows a dash and keeps counting agent work. Hover to see the totals. As soon as scheduled time starts accruing, the ratio includes that earlier work.
 
-After an upgrade from eight-day history, the previous period may be marked incomplete for six days, or longer if a session spans the old cutoff. Orbit rereads available session records, but older waits may be missing.
+Confirm your schedule during setup or in **Settings › Shifts & schedule › Work schedule**. If you haven't saved a schedule or have no work days selected, click the calendar icon beside provider usage to set one. Choose **Use this schedule** to accept the suggested hours.
+
+Hover over the ratio or open **Settings › Shifts & schedule** to compare this week so far with the full previous week. Both use your current schedule. The percentage compares the two ratios when both are available, records are complete and last week’s ratio is above zero.
+
+An asterisk marks incomplete records. After an upgrade from shorter history, Orbit rereads available session records, but older waits may be missing.
 
 Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours.
 

@@ -1,22 +1,23 @@
 import { HoverTooltip, Text } from '@orbit/design-system'
 import { Timer } from 'lucide-react'
 import { memo } from 'react'
-import type { WeekHours } from '../../shared/schedule'
+import type { ScheduledHours } from './useWeekHours'
 import { coverage, hoursSummary } from './format'
 import styles from './UsageCorner.module.css'
 
-/** Active agent time as a share of a 40-hour workweek. */
-export const RatioChip = memo(function RatioChip({ hours }: { hours: WeekHours }) {
-  const { current, periods, totals, detail } = hoursSummary(hours)
+/** Active agent time as a share of the scheduled workweek. */
+export const RatioChip = memo(function RatioChip({ hours }: { hours: ScheduledHours }) {
+  const { current, periods, totals, previousTotals, detail } = hoursSummary(hours)
   return (
     <HoverTooltip
       inline
       className={styles.item}
-      aria-label={[periods, totals, detail].filter(Boolean).join('. ')}
+      aria-label={[periods, totals, previousTotals, detail].filter(Boolean).join('. ')}
       content={
         <>
           <div>{periods}</div>
           <div>{totals}</div>
+          <div>{previousTotals}</div>
           {detail && <div>{detail}</div>}
           <div>{coverage}</div>
         </>
