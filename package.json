@@ -34,7 +34,9 @@
   "dependencies": {
     "electron-updater": "6.8.11",
     "node-pty": "1.2.0-beta.19",
-    "ws": "^8.23.1"
+    "semver": "7.8.6",
+    "ws": "^8.23.1",
+    "yauzl": "3.3.0"
   },
   "devDependencies": {
     "@electron/fuses": "^1.8.0",
@@ -44,7 +46,9 @@
     "@types/node": "^24.19.5",
     "@types/react": "18.3.28",
     "@types/react-dom": "^18.3.0",
+    "@types/semver": "7.7.1",
     "@types/ws": "^8.18.2",
+    "@types/yauzl": "2.10.3",
     "@vitejs/plugin-react": "^5.0.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",

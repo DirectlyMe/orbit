@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { orbitEvent, strangerEvents } from '../orbitEvent'
+import { strangerEvents } from '../orbitEvent'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 const handlers = new Map<string, Handler>()
@@ -15,6 +15,9 @@ vi.mock('electron', () => ({
 }))
 
 const { registerVoiceIpc } = await import('../../../src/main/voice/ipc')
+
+const { rendererFixture } = await import('../trustedRendererFixture')
+let renderer: ReturnType<typeof rendererFixture>
 
 function setup(ready: Promise<unknown> = Promise.resolve()) {
   const live = {
@@ -33,10 +36,12 @@ function setup(ready: Promise<unknown> = Promise.resolve()) {
   return { live, speech }
 }
 
-const invoke = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!(orbitEvent(), ...args))
-const send = (channel: string, ...args: unknown[]) => listeners.get(channel)!(orbitEvent(), ...args)
+const invoke = (channel: string, ...args: unknown[]) => Promise.resolve(handlers.get(channel)!(renderer.event, ...args))
+const send = (channel: string, ...args: unknown[]) => listeners.get(channel)!(renderer.event, ...args)
 
 beforeEach(() => {
+  renderer?.destroy()
+  renderer = rendererFixture()
   handlers.clear()
   listeners.clear()
 })
@@ -117,8 +122,8 @@ describe('registerVoiceIpc senders', () => {
     }
     expect(speech.start).not.toHaveBeenCalled()
     expect(speech.audio).not.toHaveBeenCalled()
-    expect(await start(orbitEvent())).toBe('utt-1')
-    audio(orbitEvent(), 'utt-1', new Uint8Array([1, 2]))
+    expect(await start(renderer.event)).toBe('utt-1')
+    audio(renderer.event, 'utt-1', new Uint8Array([1, 2]))
     expect(speech.audio).toHaveBeenCalledTimes(1)
   })
 })

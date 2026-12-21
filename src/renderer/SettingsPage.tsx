@@ -25,6 +25,7 @@ import { SupportedFeatures } from './SupportedFeatures'
 import { UpdateSettings } from './UpdateSettings'
 import { TrackerSettings } from './TrackerSettings'
 import { VoiceSettings } from './VoiceSettings'
+import { PluginSettings } from './plugins/PluginSettings'
 import { NavigationSettings, type NavigationPreferences } from './NavigationSettings'
 import styles from './Settings.module.css'
 
@@ -74,6 +75,10 @@ const SECTIONS = [
     description: 'Schedule Night shift and set the model and power preferences for all shifts.',
   },
   {
+    value: 'plugins', label: 'Plugins', icon: Blocks, onlyShown: true,
+    description: 'Install plugins from GitHub releases and manage their access on this Mac.',
+  },
+  {
     value: 'experimental', label: 'Experimental', icon: FlaskConical,
     description: 'Connect your ChatGPT dot to keep one ongoing conversation in Orbit and answer its requests here.',
   },
@@ -108,6 +113,7 @@ export function SettingsPage({
   storage,
   updates,
   releaseNotes,
+  plugins,
   onInstallUpdate,
   section,
   onSection,
@@ -125,6 +131,7 @@ export function SettingsPage({
   /** The update's state and its changes, for the Updates row. */
   updates: Pick<OrbitBridge, 'updates' | 'onChange'>
   releaseNotes: OrbitBridge['releaseNotes']
+  plugins: Pick<OrbitBridge, 'plugins' | 'onChange'>
   /** Restarts into the downloaded update; a failure shows on the shell's error line. */
   onInstallUpdate(): Promise<void>
   /** The section showing. */
@@ -229,6 +236,8 @@ export function SettingsPage({
         return <VoiceSettings settings={settings} voice={voice} />
       case 'export':
         return <ExportSettings storage={storage} />
+      case 'plugins':
+        return <PluginSettings bridge={plugins} />
       case 'experimental':
         return <ExperimentalSettings settings={settings} />
       case 'releases':

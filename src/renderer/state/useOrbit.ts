@@ -14,7 +14,7 @@ import { opensStarted } from '../composer/send'
 import type { NewSession, SessionRef } from '../../shared/thread'
 import { sessionFromKey } from '../../shared/thread'
 import { settingsSectionOf } from '../../shared/navigate'
-import { initialHistory, visit, destination, moveVisits } from './history'
+import { initialHistory, visit, destination, moveVisits, replaceVisit } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
 import type { Layout, NavLabels, ThreadWidth, View, ViewIntent, VoiceStart } from '../views'
 import { visibleReads } from './visibleReads'
@@ -489,14 +489,17 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * board must not look dead meanwhile.
    */
   const select = useCallback(
-    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | SessionRef | number = 'visit') => {
+    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'replace' | SessionRef | number = 'visit') => {
       const key = viewKey(next)
       if (typeof source === 'object') {
         const from = viewKey(sessionView(source))
         setHistory((old) => moveVisits(old, from, key))
         if (selected.current !== from) return
       } else {
-        setHistory((old) => typeof source === 'number' ? { ...old, at: source } : visit(old, key))
+        setHistory((old) => {
+          if (typeof source === 'number') return { ...old, at: source }
+          return source === 'replace' ? replaceVisit(old, key) : visit(old, key)
+        })
       }
       selected.current = key
       setOpenedVisit({ key })
@@ -689,9 +692,11 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     openedVisit,
     opened: openedVisit?.key === viewKey(view),
     currentVisit,
-    navigate(delta: 1 | -1) {
-      const target = destination(history, delta, (v) => v.kind !== 'session' ||
-        (v.ref.type === 'run' ? sessionRows : outside).some((row) => row.id === v.ref.id))
+    navigate(delta: 1 | -1, pluginAvailable: (key: string) => boolean) {
+      const target = destination(history, delta, (v) => {
+        if (v.kind === 'plugin') return pluginAvailable(v.plugin)
+        return v.kind !== 'session' || (v.ref.type === 'run' ? sessionRows : outside).some((row) => row.id === v.ref.id)
+      })
       return target ? () => void act(() => select(target.view, null, target.index)) : null
     },
     select,

@@ -125,6 +125,7 @@ export interface SessionCardProps {
   onApprove?: ApproveAction
   /** Shows its shift (row.shift) on the Shifts tab; without it the card shows no shift line. */
   onViewShift?(shiftRunId: string): void
+  sessionExtensions?(row: OutsideRow): ReactNode
   /** Opens it in the app it lives in (when it has one). */
   onOpen(id: string): Promise<unknown>
   /** Marks it done, or not done. */
@@ -226,6 +227,7 @@ const CardView = memo(function CardView({
   onView,
   onApprove,
   onViewShift,
+  sessionExtensions,
   onOpen,
   onSetDone,
   onRename,
@@ -325,6 +327,7 @@ const CardView = memo(function CardView({
           )}
         </div>
       </div>
+      {sessionExtensions?.(row)}
       <CardSignals rows={[row, ...sideSessions.map((c) => c.row)]} onView={onView} />
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>
@@ -369,6 +372,7 @@ const CardView = memo(function CardView({
             now={family.now}
             busy={busy}
             onView={onView}
+            sessionExtensions={sessionExtensions}
             onOpen={(id) => void run(() => onOpen(id))}
             onSetDone={(side, sideDone) => void run(() => onSetDone(side, sideDone))}
           />
@@ -473,6 +477,7 @@ export function SideRows({
   onView,
   onOpen,
   onSetDone,
+  sessionExtensions,
 }: {
   rows: SessionFamily['children']
   now: number
@@ -480,6 +485,7 @@ export function SideRows({
   onView(row: OutsideRow): void
   onOpen(id: string): void
   onSetDone?(row: OutsideRow, done: boolean): void
+  sessionExtensions?(row: OutsideRow): ReactNode
 }) {
   return rows.map(({ row, placement }) => (
     <SessionRow
@@ -491,6 +497,7 @@ export function SideRows({
       busy={busy}
       onView={onView}
       onOpen={onOpen}
+      below={sessionExtensions?.(row)}
       // The dot is never done (sessionPlacement): a dot row shows no check, as its own card does not.
       actions={
         onSetDone &&

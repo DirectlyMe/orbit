@@ -1,5 +1,5 @@
 import { Text, TooltipButton, VerticalTabs, VisuallyHidden } from '@orbit/design-system'
-import { Bot, Globe, House, ListTodo, MoonStar, type LucideIcon } from 'lucide-react'
+import { Bot, Globe, House, ListTodo, MoonStar, Puzzle, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import styles from './NavTabs.module.css'
@@ -25,6 +25,7 @@ export interface NavTabsProps {
   /** Folds the rail to its icons, or unfolds it; without it the rail has no fold button. */
   onRailLabels?(labels: NavLabels): void
   onSelect(view: View): void
+  plugins?: readonly { key: string; label: string }[]
   /** Open todos due today or earlier; shown on the Tasks tab only when above zero. */
   forYouCount?: number
   /** What runs now and is known live (runningNow's jobs and liveRunningAgents); shown on the Agents tab only when above zero. */
@@ -65,6 +66,7 @@ export function NavTabs({
   onRailWidth,
   onRailLabels,
   onSelect,
+  plugins = [],
   forYouCount = 0,
   agentsCount = 0,
   controls,
@@ -73,6 +75,9 @@ export function NavTabs({
 }: NavTabsProps) {
   // A picked run's brief is still the Shifts tab.
   const current = view ? viewKey(view.kind === 'shifts' ? SHIFTS : view) : ''
+  const tabs: FixedTab[] = [...FIXED, ...plugins.map(({ key, label }) => ({
+    view: { kind: 'plugin', plugin: key } as View, name: label, Icon: Puzzle,
+  }))]
   const counts: TabCounts = { [viewKey(FOR_YOU)]: forYouCount, [viewKey(AGENTS)]: agentsCount }
   // While the rail's edge is dragged, the rail shows whether the drag has it folded before anything is saved.
   const [dragFolded, setDragFolded] = useState<boolean | null>(null)
@@ -83,7 +88,7 @@ export function NavTabs({
   const tip = (name: string) => (iconOnly ? name : undefined)
   return layout === 'top' ? (
     <div className={styles.strip} data-labels={labels}>
-      <TopTabs tabs={FIXED} current={current} counts={counts} iconOnly={iconOnly} onSelect={(key) => onSelect(viewFromKey(key))} />
+      <TopTabs tabs={tabs} current={current} counts={counts} iconOnly={iconOnly} onSelect={(key) => onSelect(viewFromKey(key))} />
       <div className={styles.stripRight}>
         <div className={styles.end}>
           {search && <div className={styles.search}>{search}</div>}
@@ -108,7 +113,7 @@ export function NavTabs({
         className={styles.vertical}
         value={current}
         onValueChange={(v) => onSelect(viewFromKey(v))}
-        items={FIXED.map((t) => ({
+        items={tabs.map((t) => ({
           value: viewKey(t.view),
           label: <FixedLabel tab={t} iconOnly={iconOnly} count={fixedCount(t, counts)} />,
           tooltip: tip(t.name),
@@ -217,7 +222,7 @@ function FixedLabel({
           <VisuallyHidden>{name}</VisuallyHidden>
         </>
       ) : emphasis ? (
-        <Text variant="body-emphasis-sm" tone="inherit" as="span">
+        <Text variant="body-emphasis-sm" tone="inherit" as="span" className={styles.title}>
           {name}
         </Text>
       ) : (

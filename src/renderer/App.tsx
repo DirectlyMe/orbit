@@ -1,6 +1,12 @@
 import { Button, Tag, Text } from '@orbit/design-system'
 import { createPortal } from 'react-dom'
 import { Settings as SettingsIcon } from 'lucide-react'
+import { pluginKey, type InstalledPlugin } from '../shared/plugins/install'
+import type { SessionRef } from '../shared/thread'
+import type { ProjectNotice } from '../shared/plugins/projects'
+import { matchesPluginAccess, useHomeReferences } from './plugins/homeReferences'
+import { PluginSurface } from './plugins/PluginSurface'
+import { SessionExtensions } from './plugins/SessionExtensions'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
@@ -53,7 +59,7 @@ import { pinnedTabs } from './tabs/pinnedTabs'
 import { readHomeFolder, readPermission, SessionComposer } from './composer/SessionComposer'
 import type { ComposerMode, ShiftTarget } from './composer/SessionComposer'
 import { sessionKey } from '../shared/thread'
-import { moveDraft, newDraft, updateDraft, useDrafts, useDraftValue } from './composer/drafts'
+import { draftFor, moveDraft, newDraft, updateDraft, useDrafts, useDraftValue } from './composer/drafts'
 import { useStartingChoice } from './composer/send'
 import type { Draft } from './composer/drafts'
 import { SessionSubagents } from './thread/SubagentsPanel'
@@ -64,7 +70,7 @@ import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
 import { WeekHoursProvider } from './usage/useWeekHours'
 import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
-import { BOARD, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
+import { type View, BOARD, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
 import composerStyles from './composer/SessionComposer.module.css'
@@ -332,11 +338,16 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewRow = (row: Pick<OutsideRow, 'kind' | 'id'>) => void orbit.viewSession({ type: row.kind, id: row.id })
   // A session just started from a card's thread view, until the board lists it: the card's panel show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
+  const [openedFrom, setOpenedFrom] = useState<{ destination: View; name: string; sessionId: string; retained?: string[] } | null>(null)
+  const retained = openedFrom?.retained
   const { family, pending } = useSharedData(useMemo(() => {
-    const own = viewedId ? familyOf(families, viewedId) : null
+    const available = retained?.length
+      ? boardFamilies(boardRows, { ...orbit.boardLayout, pinned: [...orbit.boardLayout.pinned, ...retained] }, now)
+      : families
+    const own = viewedId ? familyOf(available, viewedId) : null
     if (own || !joining || joining.id !== viewedId) return { family: own, pending: null }
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
-  }, [families, viewedId, joining]))
+  }, [families, viewedId, joining, retained, boardRows, orbit.boardLayout, now]))
   // The open session's title for the breadcrumb: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
@@ -373,6 +384,79 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Settings or setup over the content area: the view under it stays laid out, only unseen.
   const covered = settingsOpen || asking
   const signals = useSignals(bridge, viewedRow, orbit.currentVisit)
+  const { references, receiveReferences, clearReferences } = useHomeReferences()
+  const [proposal, setProposal] = useState<Extract<ProjectNotice, {kind:'compose'}> | null>(null)
+  const pluginDrafts = useDrafts()
+  const [plugins, setPlugins] = useState<InstalledPlugin[] | null>(null)
+  const [shortcut, setShortcut] = useState<{ plugin: string; version: string; session: SessionRef } | null>(null)
+  useEffect(() => {
+    let active = true
+    let revision = 0
+    const read = () => {
+      const current = ++revision
+      void bridge.plugins.list().then((list) => {
+        if (active && current === revision) setPlugins(list.filter(plugin => plugin.enabled && (!plugin.manifest.grants ||
+          plugin.trust?.status === 'local' || plugin.trust?.status === 'signed')))
+      }).catch(() => {
+        if (active && current === revision) setPlugins([])
+      })
+    }
+    const unsubscribe = bridge.onChange(event => {
+      if (event.kind !== 'plugins') return
+      if (event.source) {
+        setShortcut(old => old?.plugin === event.source ? null : old)
+        clearReferences(event.source)
+        setProposal(old => old?.source === event.source ? null : old)
+      }
+      read()
+    })
+    read()
+    return () => { active = false; unsubscribe() }
+  }, [bridge, clearReferences])
+  const findPlugin = (key: string) => plugins?.find(plugin => pluginKey(plugin.source) === key)
+  const selectedPlugin = view.kind === 'plugin' ? findPlugin(view.plugin) : undefined
+  const pluginAvailable = (key: string) => !!findPlugin(key)
+  const returnHome = useCallback((source: 'visit' | 'replace' = 'visit') => {
+    void orbit.select(BOARD, null, source).then(() => requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('[aria-label="Navigation"] [role="tab"][aria-selected="true"]')?.focus()
+    }))
+  }, [orbit.select])
+  useEffect(() => {
+    if (view.kind === 'plugin' && plugins && !selectedPlugin && !covered) returnHome('replace')
+  }, [view.kind, plugins, selectedPlugin, covered, returnHome])
+  useEffect(() => {
+    if (view.kind !== 'plugin') setShortcut(null)
+  }, [view.kind])
+  useEffect(() => bridge.pluginSurface?.onProjects?.(notice => {
+    if (notice.kind === 'revoked') {
+      clearReferences(notice.source)
+      setProposal(old => old?.source === notice.source ? null : old)
+      return
+    }
+    if (covered || !selectedPlugin || !matchesPluginAccess(selectedPlugin, notice)) return
+    if (notice.kind === 'labels') receiveReferences(notice)
+    if (notice.kind === 'open') {
+      setOpenedFrom({ destination: view, name: selectedPlugin.manifest.contributes.tabs[0].label,
+        sessionId: notice.session.id, retained: notice.retained })
+      void orbit.viewSession(notice.session)
+    }
+    if (notice.kind === 'close') returnHome()
+    if (notice.kind === 'compose') setProposal(notice)
+  }), [bridge, selectedPlugin, covered, view, clearReferences, receiveReferences, orbit.viewSession, returnHome])
+  useEffect(() => {
+    if (!matchesPluginAccess(selectedPlugin, proposal)) setProposal(null)
+  }, [selectedPlugin, proposal])
+  const openShortcut = useCallback((plugin: InstalledPlugin, row: OutsideRow) => {
+    const key = pluginKey(plugin.source)
+    setShortcut({ plugin: key, version: plugin.manifest.version, session: { type: row.kind, id: row.id } })
+    void select({ kind: 'plugin', plugin: key })
+  }, [select])
+  const sessionExtensions = useMemo(() => plugins?.length ? (row: OutsideRow) =>
+    <SessionExtensions references={references} openReference={reference => {
+      void bridge.pluginSurface.openReference(reference).catch(() => clearReferences(reference.source))
+    }} plugins={plugins} row={row} onOpen={openShortcut} /> : undefined,
+  [bridge, clearReferences, openShortcut, plugins, references])
+
   // Back and Escape hand focus back to the gear, which the page's controls held.
   const gearRef = useRef<HTMLButtonElement>(null)
   const closeSettings = useCallback(() => {
@@ -427,21 +511,18 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     setSettingsSection(null)
     void orbit.select(shiftRunView(shiftRunId))
   }
-  // The run whose brief opened the session on screen (an item's own). Its first breadcrumb returns to that brief while the
-  // view stays on that session's card, its side sessions included; any other view drops it.
-  const [openedFrom, setOpenedFrom] = useState<{ shiftRunId: string; name: string; sessionId: string } | null>(null)
-  const backToShift =
+  // A session opened from a plugin or shift keeps its first breadcrumb while viewing the same card, including its sides.
+  const backToSource =
     openedFrom && view.kind === 'session' && (view.ref.id === openedFrom.sessionId || (family !== null && familyMembers(family).some((m) => m.row.id === openedFrom.sessionId)))
       ? openedFrom
       : null
   useEffect(() => {
-    if (openedFrom && !backToShift) setOpenedFrom(null)
-  }, [openedFrom, backToShift])
-  // A session's place: where it was opened from (the shift run whose brief opened it, under its name, else Home), then its
-  // card's top session, then the side session on screen.
+    if (openedFrom && !backToSource) setOpenedFrom(null)
+  }, [openedFrom, backToSource])
+  // Show the origin, then the card's top session, then the side session on screen.
   const sessionLevels = (): Crumb[] => {
-    const from = backToShift
-      ? { label: backToShift.name, onOpen: () => void orbit.select(shiftRunView(backToShift.shiftRunId)) }
+    const from = backToSource
+      ? { label: backToSource.name, onOpen: () => void orbit.select(backToSource.destination) }
       : { label: 'Home', onOpen: () => void orbit.select(BOARD) }
     const here = { label: sessionTitle ?? 'Session' }
     if (!family || viewedId === family.row.id) return [from, here]
@@ -450,7 +531,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   }
   // An item's session (always a run Orbit drives) from its run's line or brief.
   const openShiftSession = (shiftRunId: string, name: string, runId: string) => {
-    setOpenedFrom({ shiftRunId, name, sessionId: runId })
+    setOpenedFrom({ destination: shiftRunView(shiftRunId), name, sessionId: runId })
     void orbit.viewSession({ type: 'run', id: runId })
   }
   const openPinned = (key: string) => {
@@ -557,7 +638,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   ), [
     bridge, view, select, viewSession, orbit.intent, orbit.consumeIntent, orbit.openedVisit, orbit.currentVisit,
     orbit.opened, orbit.threadWidth, orbit.board, orbit.boardLayout, voiceBar, sessionCrumbs, threadDrafts,
-    family, pending, viewedRow, sessionTitle, backToShift, sideCosts, sideReviews, pinKey, pinGroup,
+    family, pending, viewedRow, sessionTitle, backToSource, sideCosts, sideReviews, pinKey, pinGroup,
   ])
   const footer = !hasComposer(view) && !(view.kind === 'agents' && interview)
   const usageCorner = useMemo(() => <UsageCorner hidden={covered} footer={footer} />, [covered, footer])
@@ -653,6 +734,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               // A session's thread is the board's child: the Home tab stays lit while it shows. No tab is lit under
               // Settings.
               view={settingsOpen ? null : view.kind === 'session' ? BOARD : view}
+              plugins={plugins?.map((plugin) => ({ key: pluginKey(plugin.source), label: plugin.manifest.contributes.tabs[0].label }))}
               forYouCount={forYouCount}
               agentsCount={agentsCount}
               layout={layout}
@@ -662,6 +744,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               onRailLabels={orbit.setRailLabels}
               onSelect={(next) => {
                 setSettingsSection(null)
+                setShortcut(null)
                 void orbit.select(next)
               }}
               controls={controls}
@@ -676,8 +759,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               <PinnedRow
                 start={
                   <HistoryButtons
-                    back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
-                    forward={settingsOpen ? null : orbit.navigate(1)}
+                    back={settingsOpen ? dismissSettings : orbit.navigate(-1, pluginAvailable)}
+                    forward={settingsOpen ? null : orbit.navigate(1, pluginAvailable)}
                     blocked={asking}
                   />
                 }
@@ -704,6 +787,36 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       <Text variant="body-sm" tone="tertiary" className={styles.checking}>
                         {waitingFor}
                       </Text>
+                    )
+                  ) : view.kind === 'plugin' ? (
+                    selectedPlugin && !covered && proposal && matchesPluginAccess(selectedPlugin, proposal) ? (
+                      <StartDock key={proposal.id} draft={draftFor(pluginDrafts, proposal.source + ':' + proposal.approvalRevision + ':' + proposal.target)} voice={bridge} mode={{
+                        ...startMode, shift: undefined, pluginDraft: true,
+                        onStart: async input => {
+                          await startSession({ ...input, pluginDraftId: proposal.id })
+                          setProposal(current => current?.id === proposal.id ? null : current)
+                        },
+                      }}>
+                        <section className={styles.measure} aria-label="Review plugin context">
+                          <Button size="sm" hierarchy="ghost" onClick={() => setProposal(null)}>Back to {selectedPlugin.manifest.name}</Button>
+                          <h2>{proposal.title}</h2>
+                          <p>Review the reference text from {selectedPlugin.manifest.name}. Orbit will include it with your instructions when you send.</p>
+                          <pre style={{ whiteSpace:'pre-wrap', overflowWrap:'anywhere' }}>{proposal.context}</pre>
+                        </section>
+                      </StartDock>
+                    ) : selectedPlugin && !covered && (
+                      <PluginSurface
+                        key={view.plugin + ':' + selectedPlugin.manifest.version}
+                        api={bridge.pluginSurface}
+                        plugin={view.plugin}
+                        label={selectedPlugin.manifest.name}
+                        session={shortcut?.plugin === view.plugin && shortcut.version === selectedPlugin.manifest.version ? shortcut.session : undefined}
+                        onReturn={(ref) => {
+                          setShortcut(null)
+                          if (ref) void orbit.viewSession(ref)
+                          else returnHome()
+                        }}
+                      />
                     )
                   ) : view.kind === 'for-you' ? (
                     <StartDock key="tasks" mode={startMode} draft={tasksDraft} voice={bridge} dockRef={tasksDock}>
@@ -834,6 +947,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         onApprove={(approval) => approval.source === 'outside'
                           ? bridge.approvals.answer(approval.id, 'allow')
                           : bridge.pending.answer(approval.id, { kind: 'approval', decision: 'accept' })}
+                        sessionExtensions={sessionExtensions}
                         onViewShift={viewShift}
                         fold={previousFold}
                         order={boardOrder}
@@ -866,6 +980,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     storage={bridge.storage}
                     updates={bridge}
                     releaseNotes={bridge.releaseNotes}
+                    plugins={bridge}
                     onInstallUpdate={orbit.installUpdate}
                     section={settingsSection}
                     onSection={setSettingsSection}

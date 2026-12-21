@@ -58,6 +58,7 @@ const DEFINES_BOARD_READERS = ['src/main/outside/file.ts', 'src/main/store/exter
  * projection will not do.
  */
 const READS_BOARD_ROWS: Record<string, [references: number, why: string]> = {
+  'src/main/app.ts': [1, 'approved plugin cards need folders, costs and tickets missing from placement rows. One lazy read, then named patches.'],
   'src/main/boardProjection.ts': [7, 'the shared projection: one read at launch, then only the rows a change names'],
   'src/main/ipc.ts': [2, "the window's two lists, which pass the ids a named change carries"],
   'src/main/mobile/home.ts': [3, 'the iPhone: named runs, and a fresh read for a caller given no projection'],
