@@ -1,66 +1,79 @@
-import { memo } from 'react'
+import { useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import { useDocumentVisible } from '../state/attended'
 import { useCovered } from '../state/covered'
+import { useTheme, type ThemeDef } from '../theme/core'
+import { prepareSky } from './sky/scene'
 import styles from './HomeSky.module.css'
 
-/** Scatter a repeatable sky once. One path per brightness keeps hundreds of stars out of the DOM. */
-function stars(count: number, seed: number) {
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  return Array.from({ length: count }, () => `M${Math.floor(random() * 1400)} ${Math.floor(random() * 840)}h.01`).join('')
+function makeScene(theme: ThemeDef | undefined) {
+  const stars = document.createElement('canvas')
+  const system = document.createElement('canvas')
+  const artwork = prepareSky(stars, system, theme?.kind === 'light')
+  return { theme, stars, system, artwork, elapsed: 0 }
 }
 
-const starfield = (
-  <svg className={styles.stars} viewBox="0 0 1400 840" preserveAspectRatio="none" stroke="currentColor" strokeLinecap="round">
-    <path d={stars(420, 13)} vectorEffect="non-scaling-stroke" opacity=".45" />
-    <path d={stars(140, 39)} vectorEffect="non-scaling-stroke" strokeWidth="1.5" opacity=".7" />
-    <path d={stars(50, 73)} vectorEffect="non-scaling-stroke" strokeWidth="2" />
-    <path fill="currentColor" stroke="none" d="
-      M135 302l1-4 1 4 4 1-4 1-1 4-1-4-4-1z
-      M985 460l1-6 1 6 5 1-5 1-1 6-1-6-5-1z
-      M1123 369l1-4 1 4 4 1-4 1-1 4-1-4-4-1z
-      M376 633l1-5 1 5 4 1-4 1-1 5-1-5-4-1z" />
-  </svg>
-)
+type Cache = MutableRefObject<ReturnType<typeof makeScene> | undefined>
 
-/** Draw annular bands in perspective. Only the far half passes behind the opaque globe. */
-function Rings({ near = false }: { near?: boolean }) {
-  return (
-    <svg className={styles.rings} viewBox="-100 -25 200 50" fill="currentColor">
-      <g transform={near ? 'scale(1 -1)' : undefined}>
-        <path d="M-99 0a99 23 0 0 1 198 0h-2a97 22.5 0 0 0-194 0Z" />
-        <path d="M-95 0a95 22 0 0 1 190 0h-9a86 20 0 0 0-172 0Z" opacity=".65" />
-        <path d="M-81 0a81 18.8 0 0 1 162 0h-14a67 15.5 0 0 0-134 0Z" />
-        <path d="M-66 0a66 15.3 0 0 1 132 0h-7a59 13.7 0 0 0-118 0Z" opacity=".35" />
-      </g>
-    </svg>
-  )
+/** One cache per shell. Leaving Home detaches the canvases but keeps their artwork and orbital positions.
+ * Turning the preference off drops the entire cache. */
+export function useHomeSky(enabled: boolean) {
+  return useMemo(() => (enabled ? <HomeSky cache={{ current: undefined }} /> : undefined), [enabled])
 }
 
-/** A single backdrop behind the Home scroller, independent of card updates. */
-export const HomeSky = memo(function HomeSky() {
+/** An independent clock for the decoration. No board reads or React updates per frame. */
+function HomeSky({ cache }: { cache: Cache }) {
   const visible = useDocumentVisible()
   const covered = useCovered()
-  return (
-    <div className={styles.sky} aria-hidden="true" data-paused={!visible || covered}>
-      {starfield}
-      <div className={styles.meteor} />
-      <div className={styles.comet} />
-      <div className={styles.sun} />
-      <div className={styles.system}>
-        <div className={styles.inner}>
-          <div className={styles.world}><div className={styles.globe} /></div>
-        </div>
-        <div className={styles.middle}>
-          <div className={styles.world}>
-            <Rings />
-            <div className={styles.globe} />
-            <Rings near />
-          </div>
-        </div>
-        <div className={styles.outer}>
-          <div className={styles.world}><div className={styles.globe} /></div>
-        </div>
-      </div>
-    </div>
-  )
-})
+  const paused = !visible || covered
+  const theme = useTheme('color')
+  const host = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (cache.current?.theme !== theme) cache.current = undefined
+    if (paused || !window.requestIdleCallback) return
+    const scene = (cache.current ??= makeScene(theme))
+    const layer = host.current!
+    layer.replaceChildren(scene.stars, scene.system)
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let idle: number
+    let timer: number
+    let started = performance.now()
+    function paint(deadline: IdleDeadline) {
+      // Generate textures in small batches when Home has time to spare.
+      do {
+        const step = scene.artwork.next()
+        if (step.done) return
+        if (step.value) {
+          const now = performance.now()
+          if (!motion.matches) scene.elapsed += (now - started) / 1000
+          started = now
+          step.value(scene.elapsed)
+          if (!motion.matches) timer = window.setTimeout(schedule, 200)
+          return
+        }
+      } while (deadline.timeRemaining() > 4)
+      schedule()
+    }
+    function schedule() {
+      idle = window.requestIdleCallback(paint)
+    }
+    function stop() {
+      window.clearTimeout(timer)
+      window.cancelIdleCallback(idle)
+    }
+    function change() {
+      stop()
+      started = performance.now()
+      schedule()
+    }
+    schedule()
+    motion.addEventListener('change', change)
+    return () => {
+      stop()
+      layer.replaceChildren()
+      motion.removeEventListener('change', change)
+    }
+  }, [cache, paused, theme])
+
+  return <div ref={host} className={styles.sky} aria-hidden="true" data-paused={paused} />
+}

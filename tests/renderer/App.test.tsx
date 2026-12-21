@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VoiceDepsProvider } from '../../src/renderer/voice/deps'
 import { fakeDeps } from './voiceFakes'
@@ -72,6 +72,32 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Tasks/ }))
     await screen.findByRole('heading', { name: 'Tasks' })
     expect(sky()).toHaveLength(0)
+  })
+
+  it('toggles the Home sky immediately and restores the saved choice when the app remounts', async () => {
+    const bridge = homeBridge()
+    const key = 'ui.board.solarSystemBackground'
+    const sky = () => document.querySelector('[aria-hidden="true"][data-paused]')
+    const backgroundSwitch = async () => within(await openSettingsSection('General'))
+      .findByRole('switch', { name: 'Solar system background' })
+
+    await renderHome(bridge)
+    const initialSwitch = await backgroundSwitch()
+    expect(sky()).toBeInTheDocument()
+    fireEvent.click(initialSwitch)
+    expect(initialSwitch).not.toBeChecked()
+    expect(sky()).not.toBeInTheDocument()
+    await waitFor(async () => expect(await bridge.settings.get(key)).toBe('off'))
+
+    cleanup()
+    await renderHome(bridge)
+    expect(sky()).not.toBeInTheDocument()
+    const restoredSwitch = await backgroundSwitch()
+    expect(restoredSwitch).not.toBeChecked()
+    fireEvent.click(restoredSwitch)
+    expect(restoredSwitch).toBeChecked()
+    expect(sky()).toBeInTheDocument()
+    await waitFor(async () => expect(await bridge.settings.get(key)).toBe('on'))
   })
 
   it('search sits in the top strip before the bell; the host filter sits over the board columns, keeping its choice', async () => {

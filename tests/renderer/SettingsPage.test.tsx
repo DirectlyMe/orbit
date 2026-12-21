@@ -78,6 +78,7 @@ describe('Settings page', () => {
     const layout = within(panel).getByRole('radiogroup', { name: 'Tab layout' })
     expect(within(layout).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Top', 'Left'])
     expect(within(panel).getByRole('button', { name: 'Housekeeping: Haiku' })).toBeInTheDocument()
+    expect(await within(panel).findByRole('switch', { name: 'Solar system background' })).toBeChecked()
   })
 
   it('keeps the default and the feature comparison together in Providers, reachable by keyboard', async () => {

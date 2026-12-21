@@ -10,7 +10,7 @@ import { SessionExtensions } from './plugins/SessionExtensions'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
-import { HomeSky } from './board/HomeSky'
+import { useHomeSky } from './board/HomeSky'
 import { useHostFilter } from './board/HostFilter'
 import { OpenExternal, OpenLink } from './openExternal'
 import { SessionNames } from './sessionNames'
@@ -42,6 +42,7 @@ import type { SearchTarget } from './search/Search'
 import { NotificationBell } from './NotificationBell'
 import { DelegationControls, useDelegationControls } from './composer/DelegationPicker'
 import { isSettingsSection, SettingsPage, type SettingsSection } from './SettingsPage'
+import { useSolarSystemBackground } from './SolarSystemBackgroundSetting'
 import { UpdateBadge } from './UpdateBadge'
 import { SetupPage } from './setup/SetupPage'
 import { setupPage, setupState } from '../shared/agents'
@@ -239,6 +240,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   useAppliedThemes(bridge)
   // Held here, not in the board, so returning to the board from another view neither re-reads it nor flashes expanded.
   const previousFold = usePreviousFold(bridge.settings)
+  const solarSystemBackground = useSolarSystemBackground(bridge.settings)
+  const homeSky = useHomeSky(solarSystemBackground.ready && solarSystemBackground.enabled)
   // Held here too, so a return to the board from a session finds its cards where they were.
   const boardOrder = useBoardOrder()
   // Home's unsent message (its text and attached files), kept here so opening a card or another page and coming back
@@ -963,7 +966,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                   ) : view.kind === 'session' ? (
                     sessionPane
                   ) : (
-                    <StartDock key="board" backdrop={<HomeSky />} mode={startMode} draft={homeDraft} voice={bridge}>
+                    <StartDock key="board" backdrop={homeSky} mode={startMode} draft={homeDraft} voice={bridge}>
                       <Board
                         families={families}
                         now={now}
@@ -998,6 +1001,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                   {shellLines}
                   <SettingsPage
                     navigation={orbit}
+                    solarSystemBackground={solarSystemBackground}
                     settings={bridge.settings}
                     tracker={bridge.tracker}
                     chooseTrackerFolder={bridge.sessions.chooseFolder}
