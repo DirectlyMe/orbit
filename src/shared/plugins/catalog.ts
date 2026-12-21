@@ -5,7 +5,7 @@ import type { PluginSource } from './manifest'
 export const officialPlugins = [{
   source: { repositoryId: '1503566776', ownerId: '83720831', pluginId: 'linear-for-orbit' },
   name: 'Linear for Orbit',
-  summary: 'Link sessions to issues and start work from Projects.',
+  summary: 'Link sessions to issues and start work from the Linear tab.',
   description: 'Pin Linear projects and see which sessions are working or waiting for you under each issue. Link a session from Home or review issue context before starting a new session.',
 }]
 
