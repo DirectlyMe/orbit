@@ -91,17 +91,13 @@ describe('RatioChip', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
-  it('marks incomplete current coverage without claiming a percentage change', async () => {
-    renderChip({ ...HOURS, partial: true })
-    await pollUntil(() => expect(chip()).toHaveTextContent('3.42×*'))
-    expect(tooltipOf(chip())).toContain('Some execution records are incomplete.')
-    expect(tooltipOf(chip())).not.toContain('%')
-  })
-
-  it('marks an incomplete previous period separately', async () => {
-    renderChip({ ...HOURS, previousPartial: true })
-    await pollUntil(() => expect(tooltipOf(chip())).toContain('This week 3.42× · Last week 2.81×*'))
-    expect(tooltipOf(chip())).not.toContain('%')
+  it.each(['partial', 'previousPartial'])('shows plain ratios without a change or footnote for %s records', async (flag) => {
+    renderChip({ ...HOURS, [flag]: true })
+    await pollUntil(() => expect(chip().textContent).toBe('3.42×'))
+    expect(chip()).toHaveAccessibleName('This week 3.42× · Last week 2.81×. This week · 136h 48m agent / 40h scheduled. Last week · 112h 24m agent / 40h scheduled')
+    const tip = tooltipOf(chip())!
+    expect(tip).toContain('This week 3.42× · Last week 2.81×')
+    expect(tip).not.toMatch(/[*%]|incomplete|Outside Orbit|missing/i)
   })
 
   it('reads the hours every minute independently of settings and usage', async () => {

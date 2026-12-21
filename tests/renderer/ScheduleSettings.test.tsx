@@ -117,9 +117,10 @@ describe('ScheduleSettings', () => {
     expect(set).not.toHaveBeenCalled()
   })
 
-  it('explains gaps instead of reporting a change', async () => {
+  it('shows the weekly ratios without a footnote or change for partial records', async () => {
     setup({ [SCHEDULE_KEY]: JSON.stringify(defaultSchedule()) }, { ...HOURS, partial: true })
-    expect(await group().findByText(/Some execution records are incomplete/)).toBeInTheDocument()
+    expect(await group().findByText('This week 1.50× · Last week 2.00×')).toBeInTheDocument()
+    expect(group().queryByText(/\*|incomplete|Outside Orbit|missing/i)).not.toBeInTheDocument()
     expect(group().queryByText(/% vs/)).not.toBeInTheDocument()
   })
 })

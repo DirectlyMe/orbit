@@ -124,8 +124,6 @@ Confirm your schedule during setup or in **Settings › Shifts & schedule › Wo
 
 Hover over the ratio or open **Settings › Shifts & schedule** to compare this week so far with the full previous week. Both use your current schedule. The percentage compares the two ratios when both are available, records are complete and last week’s ratio is above zero.
 
-An asterisk marks incomplete records. After an upgrade from shorter history, Orbit rereads available session records, but older waits may be missing.
-
 Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours.
 
 Session costs at API prices are estimates. To run Codex on OpenRouter's Auto or Auto Code, add a key in **Settings › Providers** and choose the model in the prompt box. Codex still needs your ChatGPT sign-in. The OpenRouter section shows actual spend for that key.

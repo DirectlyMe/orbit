@@ -55,13 +55,13 @@ export function checkedLine(checkedAt: string, now: number): string {
 }
 
 function formatRatio(agentMs: number, humanMs: number, partial?: boolean) {
-  if (!humanMs) return partial ? '—*' : '—'
-  if (partial && !agentMs) return 'n/a*'
-  return `${(agentMs / humanMs).toFixed(2)}×${partial ? '*' : ''}`
+  if (!humanMs) return '—'
+  if (partial && !agentMs) return 'n/a'
+  return `${(agentMs / humanMs).toFixed(2)}×`
 }
 
 function comparison({ agentMs, previousAgentMs, humanMs, previousHumanMs, partial, previousPartial }: ScheduledHours) {
-  if (partial || previousPartial) return '* Some execution records are incomplete.'
+  if (partial || previousPartial) return null
   if (!humanMs) return 'The ratio starts when scheduled hours begin.'
   if (!previousAgentMs || !previousHumanMs) return null
   const change = (agentMs / humanMs) / (previousAgentMs / previousHumanMs) - 1
@@ -81,5 +81,3 @@ export function hoursSummary(h: ScheduledHours) {
     detail: comparison(h),
   }
 }
-
-export const coverage = 'Outside Orbit, only recorded Claude and Codex work is included. Some waits may be missing.'

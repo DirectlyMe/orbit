@@ -8,7 +8,7 @@ import { DayToggles } from './DayToggles'
 import { SettingRow } from './SettingRow'
 import styles from './Settings.module.css'
 import { useSettingsChoice } from './state/useSettingsChoice'
-import { coverage, hoursSummary } from './usage/format'
+import { hoursSummary } from './usage/format'
 import { type ScheduledHours, useWeekHours } from './usage/useWeekHours'
 
 type Settings = OrbitBridge['settings']
@@ -85,7 +85,7 @@ function AgentHours({ hours }: { hours: ScheduledHours }) {
       <Text variant="body-sm" tone="secondary">{previousTotals}</Text>
       {detail && <Text variant="body-sm" tone="secondary">{detail}</Text>}
       <Text variant="body-sm" tone="secondary">
-        Weeks start Monday in your time zone. This week counts scheduled hours so far. Agent hours include nights and days off. {coverage}
+        Weeks start Monday in your time zone. This week counts scheduled hours so far. Agent hours include nights and days off.
       </Text>
     </>
   )
