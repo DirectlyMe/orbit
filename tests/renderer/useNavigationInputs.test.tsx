@@ -159,3 +159,24 @@ it.each(['modifier', 'vertical', 'scroller', 'disabled', 'blocked', 'line', 'rev
   expect(back).not.toHaveBeenCalled()
   expect(forward).not.toHaveBeenCalled()
 })
+
+it('accepts repeated and reversed swipes during momentum without any clicks or focus changes', () => {
+  const { back, forward } = setup()
+  let time = 0
+  function tick(deltaX: number, momentum = false, delay = 12) {
+    const event = new WheelEvent('wheel', { deltaX, bubbles: true })
+    Object.defineProperties(event, { momentum: { value: momentum }, timeStamp: { value: time += delay } })
+    document.body.dispatchEvent(event)
+  }
+  tick(-60)
+  tick(-60)
+  tick(-90, true)
+  tick(-80, true)
+  expect(back).toHaveBeenCalledTimes(1)
+  tick(-60)
+  tick(-60)
+  expect(back).toHaveBeenCalledTimes(2)
+  tick(60, false, 75)
+  tick(60)
+  expect(forward).toHaveBeenCalledTimes(1)
+})
