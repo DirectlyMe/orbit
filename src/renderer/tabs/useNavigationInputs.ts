@@ -2,6 +2,15 @@ import { useLayoutEffect, useRef } from 'react'
 import type { HistorySwipe } from '../../shared/navigate'
 
 const SWIPE_REPEAT_MS = 250
+// Chromium reports two-finger swipes as pixel scrolling, including the momentum tail.
+const GESTURE_GAP_MS = 180
+const SWIPE_DISTANCE = 100
+
+function scrollsHorizontally(event: WheelEvent): boolean {
+  return event.composedPath().some(node => node instanceof HTMLElement &&
+    node.scrollWidth > node.clientWidth && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowX))
+}
+
 const mouseEvents = ['mousedown', 'mouseup', 'auxclick'] as const
 
 interface NavigationInputs {
@@ -14,6 +23,9 @@ interface NavigationInputs {
 
 export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trackpadEnabled }: NavigationInputs): void {
   const lastSwipe = useRef<{ direction: HistorySwipe; time: number } | null>(null)
+
+  // Keep the gesture latched when navigating changes the available commands.
+  const gesture = useRef({ last: -Infinity, x: 0, y: 0, done: false })
 
   useLayoutEffect(() => {
     const isBlocked = () => blocked || document.querySelector('[role="dialog"], dialog[open]')
@@ -30,7 +42,7 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
     }
 
     for (const name of mouseEvents) window.addEventListener(name, mouse, true)
-    const unsubscribe = window.orbit?.onHistorySwipe?.((direction) => {
+    function swipe(direction: HistorySwipe): void {
       const action = direction === 'right' ? back : forward
       if (!trackpadEnabled || !action || isBlocked()) return
       // Ignore a burst of identical native notifications even across a history update.
@@ -39,8 +51,35 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
       if (previous?.direction === direction && time - previous.time < SWIPE_REPEAT_MS) return
       lastSwipe.current = { direction, time }
       action()
-    })
+    }
+
+    function wheel(event: WheelEvent): void {
+      const g = gesture.current
+      const first = event.timeStamp - g.last > GESTURE_GAP_MS
+      g.last = event.timeStamp
+      if (first) {
+        g.x = g.y = 0
+        g.done = !trackpadEnabled || !event.deltaX || isBlocked() || scrollsHorizontally(event)
+      }
+      if (g.done) return
+      if (event.defaultPrevented || event.deltaMode !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+          !trackpadEnabled || blocked || g.x * event.deltaX < 0) {
+        g.done = true
+        return
+      }
+      g.x += event.deltaX
+      g.y += Math.abs(event.deltaY)
+      if (g.y * 2 > Math.abs(g.x)) g.done = true
+      // A single wheel tick is not a swipe. Never turn momentum into a second visit.
+      if (first || g.done || Math.abs(g.x) < SWIPE_DISTANCE) return
+      g.done = true
+      swipe(g.x < 0 ? 'right' : 'left')
+    }
+
+    const unsubscribe = window.orbit?.onHistorySwipe?.(swipe)
+    window.addEventListener('wheel', wheel, { passive: true })
     return () => {
+      window.removeEventListener('wheel', wheel)
       for (const name of mouseEvents) window.removeEventListener(name, mouse, true)
       unsubscribe?.()
     }
