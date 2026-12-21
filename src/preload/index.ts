@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { attachmentUrl } from '../shared/attachments'
-import { NAVIGATE_CHANNEL, NAVIGATE_PENDING_CHANNEL } from '../shared/navigate'
+import { HISTORY_SWIPE_CHANNEL, type HistorySwipe, NAVIGATE_CHANNEL, NAVIGATE_PENDING_CHANNEL } from '../shared/navigate'
 import { TERMINAL_ACTION_CHANNEL, TERMINAL_DATA_CHANNEL, type TerminalMenuAction } from '../shared/terminal'
 import type { ChangeEvent, OrbitBridge } from '../shared/types'
 import type { VoiceEvent } from '../shared/voice'
@@ -282,6 +282,13 @@ const orbit: OrbitBridge = {
     }
   },
   pendingNavigate: () => ipcRenderer.invoke(NAVIGATE_PENDING_CHANNEL),
+  onHistorySwipe(cb) {
+    const listener = (_event: unknown, direction: HistorySwipe): void => cb(direction)
+    ipcRenderer.on(HISTORY_SWIPE_CHANNEL, listener)
+    return () => {
+      ipcRenderer.removeListener(HISTORY_SWIPE_CHANNEL, listener)
+    }
+  },
   onNavigate(cb) {
     const listener = (): void => cb()
     ipcRenderer.on(NAVIGATE_CHANNEL, listener)

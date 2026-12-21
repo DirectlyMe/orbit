@@ -1,3 +1,4 @@
+import type { HistorySwipe } from './navigate'
 import type { Subagent, SubagentPage } from './subagents'
 import type { ListHits } from './search'
 import type { ShellRun, Activities, Preview } from './shell'
@@ -1101,6 +1102,7 @@ export interface OrbitBridge {
    * RELEASE_NOTES_PLACE (Settings > Release notes, from the menu bar); null when nothing waits. Main holds the newest link until the page takes it, so one that arrives before the page is ready waits.
    */
   pendingNavigate(): Promise<string | null>
+  onHistorySwipe(cb: (direction: HistorySwipe) => void): () => void
   /** Subscribe to orbit:// link arrivals; cb then takes the link with pendingNavigate(). Returns an unsubscribe function. */
   onNavigate(cb: () => void): () => void
 }

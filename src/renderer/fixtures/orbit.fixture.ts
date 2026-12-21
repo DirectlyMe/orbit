@@ -2150,6 +2150,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     // The fixture has no orbit:// links.
     pendingNavigate: async () => null,
     onNavigate: () => () => {},
+    onHistorySwipe: () => () => {},
   }
   return bridge
 }

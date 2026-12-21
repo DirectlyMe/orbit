@@ -8,3 +8,6 @@ export const NAVIGATE_PENDING_CHANNEL = 'orbit:navigate:pending'
 
 /** The pending place that opens Settings > Release notes (the menu bar's release notifications), not a session. */
 export const RELEASE_NOTES_PLACE = 'settings:releases'
+
+export const HISTORY_SWIPE_CHANNEL = 'orbit:history-swipe'
+export type HistorySwipe = 'right' | 'left'
