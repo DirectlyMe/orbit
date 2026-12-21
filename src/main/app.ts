@@ -1,3 +1,4 @@
+import { codexTrackerGuidance, recordTrackerRefusal } from './tickets/policy'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, watch as watchFs, writeFileSync } from 'node:fs'
 import { lstat, mkdir, readlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -133,7 +134,7 @@ import { ensureSessionIndex } from './store/sessionIndex'
 import { rewatchCodexTurns, stopCodexWatcher } from './providers/codex/watcher'
 import { setKeeperLaunch } from './keeper/client'
 import { orbitKeeperLaunch } from './keeper/mode'
-import { dotRunOf, drivenActiveCount, drivenNow, keeperStateStore, lastUserTurn, listOpenPendingForRun, storedItemIds } from './store/runs'
+import { dotRunOf, drivenActiveCount, drivenNow, getRun, keeperStateStore, lastUserTurn, listOpenPendingForRun, storedItemIds } from './store/runs'
 import { QuitGuard, quitChoiceAt, quitDialog, restartDialog } from './quitGuard'
 import { getSetting, onSendingNotice, setSetting } from './store/settings'
 import { DOT_COLORS, DOT_POINTS, dotBitmap } from './menuBar/dots'
@@ -610,11 +611,17 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   })
   const [claudeAdapter, codexAdapter, geminiAdapter] = [
     new ClaudeAdapter({
+      trackerRefused: (runId) => {
+        const ref = getRun(db, runId)?.nativeRef
+        if (ref) recordTrackerRefusal(db, 'claude', ref)
+      },
       keeperState: keeperStateStore(db),
       injectSkills: skillInjector(db, 'claude'),
       onRemoteControlChange: () => broadcast({ kind: 'remoteControl', provider: 'claude' }),
     }),
     new CodexAdapter({
+      trackerRefused: (id) => recordTrackerRefusal(db, 'codex', id),
+      trackerGuidance: (threadId, runId) => codexTrackerGuidance(db, threadId, runId),
       launchPending: (runId, caller) => supervisor.codexLaunchPending(runId, caller),
       storedItemIds: (runId) => storedItemIds(db, runId),
       lastUserTurn: (runId) => lastUserTurn(db, runId),
@@ -622,7 +629,10 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
       // OpenRouter's models run as Codex threads given OpenRouter as their model provider, with the key Orbit has.
       route: (model) => openRouter.codexRoute(model),
     }),
-    new GeminiAdapter({ injectSkills: skillInjector(db, 'gemini') }),
+    new GeminiAdapter({
+      trackerRefused: (id) => recordTrackerRefusal(db, 'gemini', id),
+      injectSkills: skillInjector(db, 'gemini'),
+    }),
   ]
   claude = claudeAdapter
   codex = codexAdapter
@@ -1077,6 +1087,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     markShown: (version) => setSetting(db, UPDATE_SHOWN_KEY, version),
   })
   const managed = registerIpc(db, supervisor, jobs, {
+    onTrackerTickets: (refs) => { rowData.send(refs) },
     quitting: () => quitGuard.quitting,
     agents,
     agentRuns,

@@ -857,6 +857,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                   <SettingsPage
                     navigation={orbit}
                     settings={bridge.settings}
+                    tracker={bridge.tracker}
+                    chooseTrackerFolder={bridge.sessions.chooseFolder}
                     approvalHook={bridge.approvalHook}
                     chrome={bridge.chrome}
                     phone={bridge}
