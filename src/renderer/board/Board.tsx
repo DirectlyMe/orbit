@@ -18,8 +18,7 @@ import { ColumnHead, ColumnIcon, FoldButton, FoldedColumn, type ApproveAction } 
 import { useCardDrag } from './useCardDrag'
 import type { OnMarked } from './useFamilyDone'
 import { cardSelector, partitionCards } from './boardCards'
-import type { VictoryLap } from '../views'
-import { useVictoryLap } from './useVictoryLap'
+import { useVictoryLap, type VictoryLap } from './useVictoryLap'
 
 export interface BoardProps {
   /**
@@ -251,7 +250,7 @@ export function Board({
                 count={inColumn.length}
                 action={action}
               />
-              <ul {...space.props} className={[styles.cards, space.active ? styles.dropSpace : ''].filter(Boolean).join(' ')}>
+              <ul {...space.props} data-board-column={col.column} className={[styles.cards, space.active ? styles.dropSpace : ''].filter(Boolean).join(' ')}>
                 {inColumn.map((c) => {
                   if (c.kind === 'group') {
                     const target = drag.target({ kind: 'group', groupId: c.group.id })

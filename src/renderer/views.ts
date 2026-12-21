@@ -60,20 +60,6 @@ export interface VoiceStart {
   said: string
 }
 
-/** A saved Done action. Keep only the identities and prior marks needed to match the refreshed card. */
-export interface VictoryLap {
-  key: string
-  id: string
-  target: string
-  marked: ReadonlyMap<string, string | null>
-}
-
-/** Something to do once on arriving at a view. */
-export interface ViewIntent {
-  voice?: VoiceStart
-  victoryLap?: VictoryLap
-}
-
 /**
  * A view as one string: 'board', 'for-you', 'agents', 'sites', 'shifts', 'shifts:<run id>' or
  * 'session:<outside|run>:<id>'. The 'ui.selected' setting and the tab values use it.

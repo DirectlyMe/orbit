@@ -194,9 +194,47 @@ describe('Home Victory lap', () => {
     const outline = findLap()!
     expect(outline).toHaveAttribute('data-title', 'Harbor outline')
     expect(outline.parentElement).toHaveAttribute('data-home-board')
+    expect(outline.querySelector('[inert] [aria-label="Open Harbor outline"]')).toHaveTextContent('Harbor outline')
+    expect(outline.querySelector('[data-card-key]')).toBeNull()
     fireEvent.animationEnd(outline)
     click('Expand Previous work')
     expect((await previousCard()).querySelector(laps)).toBeNull()
+  })
+
+  it('keeps the next card below the completed card until the lap closes', async () => {
+    const older = outsideRow({ id: 'next', firstMessage: 'Next ask', lastActivityAt: new Date(Date.now() - 60_000).toISOString() })
+    const bridge = createFixtureBridge({ outside: [top, older], settings: { 'ui.board.previousCollapsed': '1' } })
+    render(<App bridge={bridge} />)
+    const next = await screen.findByRole('listitem', { name: 'Next ask' })
+    const list = next.parentElement!
+    fireEvent.click(await doneButton())
+    await waitFor(() => expect(next.previousElementSibling).toHaveAttribute('data-victory-lap'))
+    const animation = findLap()!
+    expect(animation.parentElement).toBe(list)
+    fireEvent.animationEnd(animation)
+    expect(list.firstElementChild).toBe(next)
+    expect(findLap()).toBeNull()
+  })
+
+  it('closes overlapping slots together so the second lap stays still', async () => {
+    const outside = ['First', 'Second', 'Last'].map((name, i) => outsideRow({
+      id: name, firstMessage: name, lastActivityAt: new Date(Date.now() - i * 60_000).toISOString(),
+    }))
+    const bridge = createFixtureBridge({ outside, settings: { 'ui.board.previousCollapsed': '1' } })
+    render(<App bridge={bridge} />)
+    const last = await screen.findByRole('listitem', { name: 'Last' })
+    const list = last.parentElement!
+    click('Mark First done')
+    await waitFor(() => expect(list.querySelectorAll(laps)).toHaveLength(1))
+    click('Mark Second done')
+    await waitFor(() => expect(list.querySelectorAll(laps)).toHaveLength(2))
+    const [first, second] = list.querySelectorAll(laps)
+    fireEvent.animationEnd(first!)
+    expect(first).toBeEmptyDOMElement()
+    expect(second!.previousElementSibling).toBe(first)
+    fireEvent.animationEnd(second!)
+    expect(list.children).toHaveLength(1)
+    expect(list.firstElementChild).toBe(last)
   })
 
   it('clears a running lap when the window hides and does not replay it when shown', async () => {

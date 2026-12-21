@@ -60,6 +60,37 @@ describe('Mark done from a session thread', () => {
     expect(card.querySelector(lap)).toBeInTheDocument()
   })
 
+  it.each(['single', 'family', 'waiting side'])('traces the original %s card when Previous work is folded', async (path) => {
+    const rows = [top]
+    if (path !== 'single') rows.push(outsideRow({
+      id: 'c', firstMessage: 'Side ask', parentId: 't', needsYou: path === 'waiting side',
+    }))
+    const bridge = createFixtureBridge({ settings: { 'ui.board.previousCollapsed': '1' }, outside: rows })
+    render(<App bridge={bridge} />)
+    const card = await screen.findByRole('listitem', { name: 'Tree ask' })
+    const original = card.textContent
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(438, 237, 286, 84))
+    if (path === 'waiting side') {
+      fireEvent.click(within(card).getByRole('button', { name: 'Review Side ask' }))
+      fireEvent.click(sessionRow(await findFamilyPanel()))
+    } else {
+      fireEvent.click(within(card).getByRole('button', { name: 'Open Tree ask' }))
+    }
+    await screen.findByRole('heading', { name: 'Tree ask' })
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }))
+    if (path !== 'single') fireEvent.click(await screen.findByRole('button', { name: 'Mark all done' }))
+    await screen.findByRole('button', { name: 'Expand Previous work' })
+    await waitFor(() => expect(document.querySelector(lap)).toHaveStyle({
+      left: '438px', top: '237px', width: '286px', height: '84px',
+    }))
+    expect(document.querySelectorAll(lap)).toHaveLength(1)
+    const animation = document.querySelector(lap)!
+    expect(animation.querySelector('[inert]')?.textContent).toBe(original)
+    expect(animation.querySelector('[data-card-key]')).toBeNull()
+    fireEvent.animationEnd(animation)
+    expect(document.querySelector(lap)).toBeNull()
+  })
+
   it('shows the completed title when returning to folded Previous work without unfolding it', async () => {
     const bridge = createFixtureBridge({
       settings: { 'ui.selected': 'session:outside:t', 'ui.board.previousCollapsed': '1' }, outside: [top],

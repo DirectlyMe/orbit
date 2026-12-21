@@ -1,8 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 import { arrangeBoard, boardCardKey, cardTitle, groupCardKey, type BoardCard } from '../../shared/board'
-import { familyMembers, familyOf, type SessionFamily } from '../../shared/outside'
+import { familyMembers, familyOf, type BoardColumn, type SessionFamily } from '../../shared/outside'
 import type { BoardLayout, OutsideRow } from '../../shared/types'
-import type { VictoryLap } from '../views'
 import { useCovered } from '../state/covered'
 import { cardSelector, type partitionCards } from './boardCards'
 import styles from './Board.module.css'
@@ -15,8 +14,31 @@ const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 const canCelebrate = (covered: boolean) =>
   !covered && document.visibilityState !== 'hidden' && !window.matchMedia?.(REDUCED_MOTION).matches
 
-type Origin = { bounds: DOMRect; title: string }
-type Completion = VictoryLap & { origin?: Origin; detachedAt?: number }
+export interface VictoryLap {
+  key: string
+  id: string
+  target: string
+  marked: ReadonlyMap<string, string | null>
+  origin?: ReturnType<typeof captureCard>
+  column?: BoardColumn
+}
+
+// The real card can move or unmount before Done is acknowledged. Keep only its
+// appearance, without React handlers, a second live card key or focus targets.
+export function captureCard(card: HTMLElement) {
+  const copy = document.createElement('div')
+  copy.className = card.className
+  copy.style.cssText = card.style.cssText
+  for (const child of card.childNodes) copy.append(child.cloneNode(true))
+  copy.setAttribute('inert', '')
+  copy.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'))
+  copy.querySelectorAll('[data-victory-lap], iframe, webview').forEach((element) => element.remove())
+  const fragment = document.createDocumentFragment()
+  fragment.append(copy)
+  return { bounds: card.getBoundingClientRect(), fragment, nextKey: card.nextElementSibling?.getAttribute('data-card-key') }
+}
+
+type Completion = VictoryLap & { detachedAt?: number }
 
 export function savedLap(top: OutsideRow, layout: BoardLayout, rows: readonly OutsideRow[]): VictoryLap {
   const marked = new Map<string, string | null>()
@@ -36,8 +58,22 @@ function completedFamily(card: BoardCard | undefined, { id, key }: VictoryLap) {
 const cardElement = (page: HTMLElement, key: string) =>
   page.querySelector<HTMLElement>(cardSelector({ cardKey: key }))
 
-function playLap(page: HTMLElement, target: string, title: string, origin?: Origin) {
-  const lap = document.createElement('span')
+// A restored session can have no source card. A resize can also put the old card
+// outside Home. In either case use the first slot in the session's former column.
+function columnBounds(page: HTMLElement, viewport: DOMRect | undefined, column?: BoardColumn, height = 64) {
+  const slot = page.querySelector(`[data-board-column="${column}"]`)?.getBoundingClientRect()
+  const width = Math.min(slot?.width ?? 320, viewport?.width ?? 320)
+  const left = slot?.left ?? 0
+  const top = slot?.top ?? 0
+  return new DOMRect(
+    viewport ? Math.max(viewport.left, Math.min(left, viewport.right - width)) : left,
+    viewport ? Math.max(viewport.top, Math.min(top, viewport.bottom - height)) : top,
+    width, height,
+  )
+}
+
+function createLap(tag: 'span' | 'li') {
+  const lap = document.createElement(tag)
   lap.className = styles.victoryLap
   lap.dataset.victoryLap = ''
   lap.setAttribute('aria-hidden', 'true')
@@ -46,40 +82,85 @@ function playLap(page: HTMLElement, target: string, title: string, origin?: Orig
     particle.style.setProperty('--particle', String(i))
     lap.append(particle)
   }
+  return lap
+}
+
+// Hold the space until the lap ends if the next card has moved up into it.
+// A changed layout must not shift unrelated cards just to show a celebration.
+function nextInSlot(page: HTMLElement, { nextKey, bounds }: ReturnType<typeof captureCard>) {
+  if (!nextKey) return
+  const next = cardElement(page, nextKey)
+  const rect = next?.getBoundingClientRect()
+  if (rect && rect.top === bounds.top && rect.left === bounds.left && rect.width === bounds.width) return next
+}
+
+function playLap(page: HTMLElement, target: string, title: string, { origin, column }: VictoryLap) {
   const destination = cardElement(page, target)
-  // Home has just mounted after a session closes. Reveal the finished card before the lap starts.
-  if (!origin) destination?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-  const bounds = destination?.getBoundingClientRect()
   const viewport = page.parentElement?.getBoundingClientRect()
-  const board = destination?.closest(`.${styles.board}`)?.getBoundingClientRect()
+  // Home scrolls vertically, but the grid inside its padding scrolls horizontally.
+  const board = page.querySelector(`.${styles.board}`)?.getBoundingClientRect()
+  const source = origin?.bounds
+  const visible = source && (!viewport?.width || !board || (source.bottom > viewport.top && source.top < viewport.bottom &&
+    source.right > board.left && source.left < board.right))
+  // Without a visible source (e.g. opened via search), reveal the finished card.
+  if (!visible) destination?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+  const bounds = destination?.getBoundingClientRect()
   if (destination && bounds && viewport && board &&
       bounds.bottom >= viewport.top && bounds.top <= viewport.bottom &&
       bounds.right >= board.left && bounds.left <= board.right) {
+    const lap = createLap('span')
     destination.append(lap)
-  } else if (!origin) {
-    lap.classList.add(styles.departed, styles.returned)
-    if (viewport) {
-      lap.style.left = `${viewport.left + viewport.width / 2}px`
-      lap.style.top = `${viewport.bottom}px`
-      lap.style.maxWidth = `${viewport.width * 0.9}px`
-    }
-    lap.dataset.title = title
-    page.append(lap)
+    return lap
+  }
+
+  const next = visible && origin ? nextInSlot(page, origin) : null
+  const lap = createLap(next ? 'li' : 'span')
+  lap.classList.add(styles.departed)
+  lap.dataset.title = title
+  if (origin) {
+    lap.append(origin.fragment)
   } else {
-    // Previous work can be folded or scrolled out of view. Trace the old outline without revealing it.
-    lap.classList.add(styles.departed)
-    lap.dataset.title = origin.title
-    const { left, top, width, height, right, bottom } = origin.bounds
+    // Restored threads and filtered-out cards have no Home snapshot.
+    const label = document.createElement('span')
+    label.className = styles.card
+    label.textContent = title
+    lap.append(label)
+  }
+  const { left, top, width, height, right, bottom } = visible ? source : columnBounds(page, viewport, column, source?.height)
+  lap.style.height = `${height}px`
+  if (next) {
+    next.before(lap)
+  } else {
     if (viewport) {
       const edges = [viewport.top - top, right - viewport.right, bottom - viewport.bottom, viewport.left - left]
       lap.style.clipPath = `inset(${edges.map((n) => n + 'px').join(' ')})`
     }
-    Object.assign(lap.style, {
-      left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
-    })
+    Object.assign(lap.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` })
     page.append(lap)
   }
   return lap
+}
+
+// Keep a finished slot empty while another lap in the same list is still
+// moving. Collapsing the first slot early would pull the second lap upward.
+function removeLap(active: Map<string, HTMLElement>, key: string, finished = false) {
+  const lap = active.get(key)
+  if (!lap) return
+  const list = lap.tagName === 'LI' ? lap.parentElement : null
+  if (finished && list) {
+    lap.replaceChildren()
+    lap.removeAttribute('data-victory-lap')
+  } else {
+    lap.remove()
+    active.delete(key)
+  }
+  if (!list) return
+  const slots = [...active].filter(([, element]) => element.parentElement === list)
+  if (slots.some(([, element]) => element.hasChildNodes())) return
+  for (const [target, slot] of slots) {
+    slot.remove()
+    active.delete(target)
+  }
 }
 
 /** Play on the rendered destination card, after both the write and its board refresh. */
@@ -127,14 +208,14 @@ export function useVictoryLap(
   const playReady = useCallback(() => {
     if (!page.current || !pending.current.size) return
     for (const [key, completion] of pending.current) {
-      const { id, target: original, origin, marked, detachedAt } = completion
+      const { id, target: original, marked, detachedAt } = completion
       if (detachedAt !== undefined && performance.now() - detachedAt > REKEY_GRACE_MS) {
         pending.current.delete(key)
         continue
       }
       let card = cards.byId.get(id) ?? cards.byKey.get(boardCardKey(layout, key))
       // Prefer the group as Home displays it when the completed member is visible.
-      if (!origin && arriving?.length && !completedFamily(card, completion)) {
+      if (arriving?.length && !completedFamily(card, completion)) {
         card = arrangeBoard(arriving, layout).find((c) => completedFamily(c, completion))
       }
       const family = completedFamily(card, completion)
@@ -164,12 +245,10 @@ export function useVictoryLap(
       if (split || !complete || !card.done) continue
       const target = card.key
       if (group?.some((f) => f.children.some((child) => !child.placement.done))) continue
-      active.current.get(target)?.remove()
-      const lap = playLap(page.current, target, cardTitle(card), origin)
+      removeLap(active.current, target)
+      const lap = playLap(page.current, target, cardTitle(card), completion)
       lap.addEventListener('animationend', (event) => {
-        if (event.target !== lap) return
-        lap.remove()
-        if (active.current.get(target) === lap) active.current.delete(target)
+        if (event.target === lap && active.current.get(target) === lap) removeLap(active.current, target, true)
       })
       active.current.set(target, lap)
     }
@@ -194,14 +273,12 @@ export function useVictoryLap(
     const target = boardCardKey(layout, key)
     if (!done) {
       pending.current.delete(key)
-      active.current.get(target)?.remove()
-      active.current.delete(target)
+      removeLap(active.current, target)
     }
     // Even a checked parent can still offer Mark all done for its children.
     const source = cardElement(page.current, target)
-    const card = cards.byKey.get(target)
-    if (!source || !card) return
-    const origin = { bounds: source.getBoundingClientRect(), title: cardTitle(card) }
+    if (!source || !cards.byKey.has(target)) return
+    const origin = captureCard(source)
     const visit = generation.current
     return (rows: readonly OutsideRow[]) => {
       if (visit !== generation.current || !canCelebrate(covered)) return

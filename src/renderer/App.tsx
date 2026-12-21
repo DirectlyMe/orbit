@@ -21,7 +21,8 @@ import { ScreenshotProvider } from './composer/Screenshots'
 import { GoneFolders } from './composer/FolderSet'
 import { CommandList, FileList } from './composer/useSlashMenu'
 import type { BoardFocus } from './board/Board'
-import { savedLap } from './board/useVictoryLap'
+import { cardSelector } from './board/boardCards'
+import { captureCard, savedLap } from './board/useVictoryLap'
 import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -335,8 +336,25 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const agentsCount = running.length + liveRunningAgents(orbit.standing, running)
   // The card a viewed session sits on, for its tabs: refreshed as the board's rows change.
   const viewedId = view.kind === 'session' ? view.ref.id : null
-  /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
-  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id'>) => void orbit.viewSession({ type: row.kind, id: row.id })
+  // Keep one measurement for the visit, including replies that change the thread
+  // reference and detours through its side sessions. Never reuse it for another card.
+  const openedCard = useRef<{ key: string; id: string; origin: ReturnType<typeof captureCard> } | null>(null)
+  useLayoutEffect(() => {
+    if (view.kind !== 'session') openedCard.current = null
+  }, [view.kind])
+  const rememberCard = (row: { id: string; cardKey?: string; parentId?: string | null }) => {
+    if (view.kind !== 'board') return
+    // A waiting side session opens from its parent's card. Search hits can lack a card key.
+    const top = row.cardKey && !row.parentId ? row : familyOf(families, row.id)?.row
+    if (!top?.cardKey) return
+    const key = boardCardKey(orbit.boardLayout, top.cardKey)
+    const card = document.querySelector<HTMLElement>(`[data-home-board] ${cardSelector({ cardKey: key })}`)
+    if (card) openedCard.current = { key, id: top.id, origin: captureCard(card) }
+  }
+  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id'>) => {
+    rememberCard(row)
+    void viewSession({ type: row.kind, id: row.id })
+  }
   // A session just started from a card's thread view, until the board lists it: the card's panel show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
   const [openedFrom, setOpenedFrom] = useState<{ destination: View; name: string; sessionId: string; retained?: string[] } | null>(null)
@@ -540,6 +558,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     const pin = pins.find((p) => p.card.key === key)
     if (!pin) return
     if (pin.opens) {
+      if (pin.opens.kind === 'session') rememberCard(pin.opens.ref)
       void orbit.select(pin.opens)
       return
     }
@@ -616,7 +635,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                         onSetDone:
                           !PROVIDER_TRAITS[viewedMember.row.provider].oneConversation
                             ? (done) => markDone.current(viewedMember.row, done, viewedId === family.row.id
-                                ? (rows) => void select(BOARD, { victoryLap: savedLap(family.row, orbit.boardLayout, rows) })
+                                ? (rows) => {
+                                    const lap = savedLap(family.row, orbit.boardLayout, rows)
+                                    const source = openedCard.current
+                                    const origin = source && (source.key === lap.target || source.id === lap.id) ? source.origin : undefined
+                                    void select(BOARD, { victoryLap: { ...lap, origin, column: family.placement.column } })
+                                  }
                                 : undefined)
                             : undefined,
                         pinTitle: pinGroup?.label,
@@ -725,7 +749,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
           sites: orbit.sites,
           onOpenSession: (session) => {
             setSettingsSection(null)
-            void orbit.viewSession({ type: session.kind, id: session.id })
+            viewRow(session)
           },
           onLand: landOn,
         }}>

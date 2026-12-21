@@ -16,12 +16,19 @@ import { sessionFromKey } from '../../shared/thread'
 import { settingsSectionOf } from '../../shared/navigate'
 import { initialHistory, visit, destination, moveVisits, replaceVisit } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
-import type { Layout, NavLabels, ThreadWidth, View, ViewIntent, VoiceStart } from '../views'
+import type { Layout, NavLabels, ThreadWidth, View, VoiceStart } from '../views'
+import type { VictoryLap } from '../board/useVictoryLap'
 import { visibleReads } from './visibleReads'
 import { shareRows } from './shareRows'
 import { useSettingsChoice } from './useSettingsChoice'
 import { clampRailWidth, RAIL_DEFAULT } from '../tabs/railSize'
 import type { SettingKey } from '../../shared/settingKeys'
+
+/** Something to do once on arriving at a view. */
+interface ViewIntent {
+  voice?: VoiceStart
+  victoryLap?: VictoryLap
+}
 
 export const LAYOUT_KEY = 'ui.layout'
 /** The stored layout; anything but 'left' is the top strip. */
