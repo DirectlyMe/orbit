@@ -6,6 +6,14 @@ import type { ChangeEvent, OrbitBridge } from '../shared/types'
 import type { VoiceEvent } from '../shared/voice'
 
 const orbit: OrbitBridge = {
+  historyMenu: {
+    update: (back, forward) => ipcRenderer.send('orbit:historyAvailability', back, forward),
+    subscribe(callback) {
+      const listener = (_: unknown, direction: 'back' | 'forward') => callback(direction)
+      ipcRenderer.on('orbit:history', listener)
+      return () => { ipcRenderer.removeListener('orbit:history', listener) }
+    },
+  },
   screenshots: {
     hasClipboardImage: () => ipcRenderer.invoke('orbit:screenshots:hasClipboardImage'),
     read: () => ipcRenderer.invoke('orbit:screenshots:read'),

@@ -537,6 +537,10 @@ export interface SearchResults extends ListHits {
 
 /** The typed surface preload exposes as window.orbit. */
 export interface OrbitBridge {
+  historyMenu?: {
+    update(back: boolean, forward: boolean): void
+    subscribe(callback: (direction: 'back' | 'forward') => void): () => void
+  }
   screenshots: {
     hasClipboardImage(): Promise<boolean>
     /** The current clipboard image as PNG. */

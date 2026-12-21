@@ -1,0 +1,11 @@
+.history {
+  display: flex;
+  --bg-disabled: transparent;
+}
+
+.bindings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--gap-xs);
+}

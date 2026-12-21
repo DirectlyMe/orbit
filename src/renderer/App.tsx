@@ -550,6 +550,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 start={
                   <>
                     <HistoryButtons
+                      menu={bridge.historyMenu} preferences={orbit.historyInputs}
                       back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
                       forward={settingsOpen ? null : orbit.navigate(1)}
                       blocked={asking}
