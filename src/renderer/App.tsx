@@ -26,7 +26,7 @@ import { ForYou } from './foryou/ForYou'
 import { Agents } from './agents/Agents'
 import { liveRunningAgents, runningNow, shiftWorkers } from './agents/running'
 import { Shifts } from './shifts/Shifts'
-import { defaultShiftFolder, findRun, useShiftsState } from './shifts/useShifts'
+import { defaultShiftFolder, useShiftHistoryNames, useShiftsState } from './shifts/useShifts'
 import { Sites } from './sites/Sites'
 import type { SiteSession } from '../shared/sites'
 import { SearchBar } from './search/Search'
@@ -68,6 +68,7 @@ import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
 import { WeekHoursProvider } from './usage/useWeekHours'
 import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
+import type { Visit } from './state/history'
 import { type View, BOARD, claudeProjectView, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
@@ -134,17 +135,26 @@ function StartDock({
   draft,
   voice,
   dockRef,
+  visit,
   children,
 }: {
   mode: ComposerMode
   draft: Draft
   voice: OrbitBridge
   dockRef?: Ref<HTMLDivElement>
+  visit?: Visit
   children: ReactNode
 }) {
+  const scroll = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = scroll.current
+    if (!el || !visit) return
+    el.scrollTop = visit.scroll ?? 0
+    return () => { visit.scroll = el.scrollTop }
+  }, [visit])
   return (
     <div className={styles.boardView}>
-      <div className={styles.boardScroll}>{children}</div>
+      <div ref={scroll} className={styles.boardScroll} data-board-scroll={visit ? true : undefined}>{children}</div>
       <div ref={dockRef} className={styles.dock}>
         <div className={styles.measure}>
           <SessionComposer mode={mode} placeholder="Ask Claude, Codex or Gemini to do anything" draft={draft} voice={voice} />
@@ -281,8 +291,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const projectRowId = projectRef && claudeProjectRowId(projectRef)
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
   // A Claude Project's coordinator or thread (remote) opens its conversation.
-  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
-    void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
+  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>, fromShift?: string) =>
+    void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }, fromShift))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
   const viewedRemote = useMemo(() => (projectRowId ? trackedRows.find((r) => r.id === projectRowId) : undefined), [trackedRows, projectRowId])
   // The session here that runs the conversation on screen: a run Orbit drives of it over the Claude app's own session.
@@ -341,33 +351,17 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [setSettingsSection])
   const signals = useSignals(bridge, viewedRow, currentVisit)
   const gearRef = useRef<HTMLButtonElement>(null)
-  const wasSettings = useRef(false)
+  const settingsPage = useRef<Visit | null>(null)
   useLayoutEffect(() => {
     if (asking) return
-    if (wasSettings.current && !settingsOpen) gearRef.current?.focus({ preventScroll: true })
-    wasSettings.current = settingsOpen
-  }, [settingsOpen, asking])
+    if (settingsPage.current === currentVisit && !settingsOpen) gearRef.current?.focus({ preventScroll: true })
+    settingsPage.current = settingsOpen ? currentVisit : null
+  }, [settingsOpen, asking, currentVisit])
   const names = useMemo(() => new Map(trackedRows.map(row => [
     row.remote ? viewKey(claudeProjectView(row.remote.conversation)) : viewKey(sessionView({ type: row.kind, id: row.id })),
     rowTitle(row),
   ])), [trackedRows])
-  // A brief can still be available by ID after it ages out of the recent Shifts list.
-  const [olderShifts, setOlderShifts] = useState(new Map<string, string>())
-  useEffect(() => {
-    if (!shifts) return
-    const ids = new Set<string>()
-    for (const entry of orbit.entries) {
-      const target = viewFromKey(entry.key)
-      if (target.kind === 'shifts' && target.runId && !findRun(shifts, target.runId)) ids.add(target.runId)
-    }
-    if (!ids.size) return
-    let live = true
-    void Promise.all([...ids].map(id => bridge.shifts.run(id).catch(() => null))).then(runs => {
-      if (live) setOlderShifts(new Map(runs.flatMap(run => run ? [[run.id, run.name]] : [])))
-    })
-    return () => { live = false }
-  }, [bridge, orbit.entries, shifts])
-  const shiftName = (id: string) => findRun(shifts, id)?.name ?? olderShifts.get(id)
+  const shiftName = useShiftHistoryNames(bridge, shifts, orbit.entries)
   const labelFor = (target: View) => {
     switch (target.kind) {
       case 'session': case 'claude-project': return names.get(viewKey(target))
@@ -378,11 +372,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
       case 'sites': return 'Sites'
     }
   }
-  const choices = (delta: 1 | -1) => orbit.targets(delta, target => labelFor(target) !== undefined)
-    .map(({ view, entry, index, jump }) => ({
-      index, jump,
-      label: entry.settings ? `Settings · ${settingsLabel(entry.settings)}` : labelFor(view) || 'Session',
-    }))
+  const choices = (delta: 1 | -1) => orbit.targets(delta, (target, entry) => {
+    const label = labelFor(target)
+    if (label === undefined) return
+    return entry.settings ? `Settings · ${settingsLabel(entry.settings)}` : label || 'Session'
+  })
   const previous = choices(-1)
   const nextVisits = choices(1)
 
@@ -422,27 +416,23 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewShift = (shiftRunId: string) => {
     void orbit.select(shiftRunView(shiftRunId))
   }
-  // The run whose brief opened the session on screen (an item's own). Its thread's Back returns to that brief while the
-  // view stays on that session's card, any of its sessions included; any other view drops it.
-  const openedFrom = currentVisit.origin
-  const backToShift =
-    openedFrom && shiftName(openedFrom.shiftRunId) && view.kind === 'session' && (view.ref.id === openedFrom.sessionId || (family !== null && familyMembers(family).some((m) => m.row.id === openedFrom.sessionId)))
-      ? openedFrom.shiftRunId
-      : null
+  // Only movement inside a session family carries its Shift breadcrumb onward.
+  const backToShift = currentVisit.fromShift
+  const shiftTitle = backToShift && shiftName(backToShift)
   // A session's place: where it was opened from (the shift run whose brief opened it, under its name, else Home), then its
   // card's top session, then the side session on screen.
   const sessionLevels = (): Crumb[] => {
-    const from = backToShift
-      ? { label: shiftName(backToShift) ?? 'Shift', onOpen: () => void orbit.select(shiftRunView(backToShift)) }
+    const from = backToShift && shiftTitle
+      ? { label: shiftTitle, onOpen: () => void orbit.select(shiftRunView(backToShift)) }
       : { label: 'Home', onOpen: () => void orbit.select(BOARD) }
     const here = { label: sessionTitle ?? 'Session' }
     if (!family || viewedId === family.row.id) return [from, here]
     const top = family.row
-    return [from, { label: rowTitle(top), onOpen: () => viewRow(top) }, here]
+    return [from, { label: rowTitle(top), onOpen: () => viewRow(top, backToShift) }, here]
   }
   // An item's session (always a run Orbit drives) from its run's line or brief.
   const openShiftSession = (shiftRunId: string, runId: string) => {
-    void orbit.viewSession({ type: 'run', id: runId }, { shiftRunId, sessionId: runId })
+    void orbit.viewSession({ type: 'run', id: runId }, shiftRunId)
   }
   const openPinned = (key: string) => {
     const pin = pins.find((p) => p.card.key === key)
@@ -782,7 +772,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
                             onShowSession={(id) => {
                               const row = family && (id === null ? family.row : family.children.find((c) => c.row.id === id)?.row)
-                              if (row) viewRow(row)
+                              if (row) viewRow(row, backToShift)
                             }}
                           >
                             {(openJob) => (
@@ -808,7 +798,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             parent={family && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}
                             onStarted={(ref, title, voice) => {
                               if (family) setJoining({ id: ref.id, top: family.row.id, title })
-                              void orbit.select(sessionView(ref), voice ? { voice } : null)
+                              void orbit.select(sessionView(ref), voice ? { voice } : null, 'visit', backToShift)
                             }}
                             // The check marks the session on screen, never another on its card. Marking the card's top
                             // session done goes back to the board once saved; a side session's stays on its thread, as
@@ -842,7 +832,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       </div>
                     </div>
                   ) : (
-                    <StartDock key="board" mode={startMode} draft={homeDraft} voice={bridge}>
+                    <StartDock key="board" visit={currentVisit} mode={startMode} draft={homeDraft} voice={bridge}>
                       <Board
                         families={families}
                         now={now}

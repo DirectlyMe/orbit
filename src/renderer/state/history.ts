@@ -13,7 +13,7 @@ export interface Visit {
   folded?: boolean
   expansions?: Map<string, boolean>
   horizontal?: number
-  origin?: { shiftRunId: string; sessionId: string }
+  fromShift?: string
   scroll?: number
 }
 
@@ -24,22 +24,18 @@ export interface History {
 
 export const initialHistory = (key: string): History => ({ entries: [{ key }], at: 0 })
 
-/** Keep each overlay attached to the same page as its siblings after a rename or revocation. */
-function updatePages(history: History, change: (page: Visit) => Visit): History {
+/** A filed reply renames only its visits. Sibling Settings sections still share one page. */
+export function moveVisits(history: History, from: string, to: string): History {
+  if (from === to || !history.entries.some(entry => entry.key === from)) return history
   const pages = new Map<Visit, Visit>()
   const entries = history.entries.map(entry => {
+    if (entry.key !== from) return entry
     const page = entry.page ?? entry
-    const next = pages.get(page) ?? change(page)
-    if (next === page) return entry
-    pages.set(page, next)
-    return entry.page ? { ...entry, key: next.key, page: next } : next
+    const moved = pages.get(page) ?? { ...page, key: to }
+    pages.set(page, moved)
+    return entry.page ? { ...entry, key: to, page: moved } : moved
   })
-  return pages.size ? { ...history, entries } : history
-}
-
-/** A held reply can be filed after the user has navigated elsewhere. Only rename its own entries. */
-export function moveVisits(history: History, from: string, to: string): History {
-  return from === to ? history : updatePages(history, page => page.key === from ? { ...page, key: to } : page)
+  return { ...history, entries }
 }
 
 export function openSection(history: History, settings: SettingsSection): History {
@@ -57,10 +53,10 @@ export function dismiss(history: History): History {
   return at >= 0 ? { ...history, at } : { entries: [current.page, ...history.entries.slice(1)], at: 0 }
 }
 
-export function visit(history: History, key: string, origin?: Visit['origin']): History {
+export function visit(history: History, key: string, fromShift?: string): History {
   const current = history.entries[history.at]
   if (current.key === key && !current.page) return history
-  return append(history, { key, origin: origin ?? (viewFromKey(key).kind === 'session' ? (current.page ?? current).origin : undefined) })
+  return append(history, { key, fromShift })
 }
 
 function append(history: History, entry: Visit): History {
@@ -79,15 +75,16 @@ export function replaceVisit(history: History, key: string): History {
 }
 
 /** The menu and one-step commands use the same order, including repeated visits separated by another page. */
-export function destinations(history: History, delta: 1 | -1, available: (view: View) => boolean) {
+export function destinations(history: History, delta: 1 | -1, labelFor: (view: View, entry: Visit) => string | undefined) {
   const targets = []
   let last = history.entries[history.at]
   for (let i = history.at + delta; history.entries[i]; i += delta) {
     const entry = history.entries[i]
     if (entry.key === last.key && entry.settings === last.settings) continue
     const view = viewFromKey(entry.key)
-    if (!available(view)) continue
-    targets.push({ view, index: i, entry })
+    const label = labelFor(view, entry)
+    if (label === undefined) continue
+    targets.push({ view, index: i, entry, label })
     last = entry
   }
   return targets

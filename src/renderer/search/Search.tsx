@@ -9,6 +9,7 @@ import {
 import { Circle, CircleCheck } from 'lucide-react'
 import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
+import type { Visit } from '../state/history'
 import { dueLabel } from '../../shared/dates'
 import { errorMessage } from '../../shared/errors'
 import { SECTION_SHOWN } from '../../shared/search'
@@ -37,7 +38,7 @@ export interface SearchSnapshot {
 }
 
 export interface SearchBarProps {
-  visit?: import('../state/history').Visit
+  visit?: Visit
   /** Every tracked session (on the board or gone quiet off it), task, site and agent, searched in main. */
   search(query: string): Promise<SearchResults>
   /** Today, YYYY-MM-DD, for a task's due date. */
@@ -236,7 +237,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
       current = false
       clearTimeout(timer)
     }
-  }, [query, search, asked])
+  }, [query, search, asked, visit])
 
   const text = query.trim()
   // The answer for the text in the field, as last asked. An older one (another text, or this text before the field was

@@ -398,14 +398,17 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * board must not look dead meanwhile.
    */
   const select = useCallback(
-    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'replace' | SessionRef | number = 'visit', origin?: Visit['origin']) => {
+    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'replace' | SessionRef | number = 'visit', fromShift?: string) => {
       const key = viewKey(next)
       if (typeof source === 'object') {
         const from = viewKey(sessionView(source))
         setHistory((old) => moveVisits(old, from, key))
         if (selected.current !== from) return
       } else {
-        setHistory((old) => typeof source === 'number' ? { ...old, at: source } : source === 'replace' ? replaceVisit(old, key) : visit(old, key, origin))
+        setHistory(old => {
+          if (typeof source === 'number') return { ...old, at: source }
+          return source === 'replace' ? replaceVisit(old, key) : visit(old, key, fromShift)
+        })
       }
       selected.current = key
       setOpenedKey(key)
@@ -552,9 +555,9 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     opened: openedKey !== null && openedKey === viewKey(view),
     currentVisit,
     layer, openSettings, dismissSettings, entries: history.entries,
-    targets(delta: 1 | -1, available: (view: View) => boolean) {
-      return destinations(history, delta, available).map(target => ({
-        ...target,
+    targets(delta: 1 | -1, label: (view: View, entry: Visit) => string | undefined) {
+      return destinations(history, delta, label).map(target => ({
+        index: target.index, label: target.label,
         jump: () => {
           if (target.entry.key === layer.key) setHistory(old => ({ ...old, at: target.index }))
           else void act(() => select(target.view, null, target.index))
@@ -570,7 +573,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** Opening resolves or rejects to the card, which shows its own error. */
     openOutside: (id: string) => bridge.outside.open(id),
     /** Opens a board session's thread. */
-    viewSession: (ref: SessionRef, origin?: Visit['origin']) => act(() => select(sessionView(ref), null, 'visit', origin)),
+    viewSession: (ref: SessionRef, fromShift?: string) => act(() => select(sessionView(ref), null, 'visit', fromShift)),
     /** Restarts into the downloaded update; a failure shows on the error line like any action's. */
     installUpdate,
     /**

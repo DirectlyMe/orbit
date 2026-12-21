@@ -592,7 +592,11 @@ it('jumps through Settings by index and keeps both sections on Forward', async (
   fireEvent.contextMenu(back)
   const menu = within(screen.getByRole('menu', { name: 'Navigate back' }))
   expect(menu.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['Settings · General', 'Home'])
-  fireEvent.click(menu.getByText('Home'))
+  fireEvent.keyDown(menu.getByText('Home'), { key: 'Escape' })
+  expect(back).toHaveFocus()
+  expect(screen.getByRole('tabpanel')).toHaveAccessibleName(/Appearance/)
+  fireEvent.contextMenu(back)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Home' }))
   expect(screen.getByRole('button', { name: 'Settings' })).toHaveFocus()
   fireEvent.keyDown(screen.getByRole('button', { name: 'Navigate forward' }), { key: 'ArrowDown' })
   const general = screen.getByRole('menuitem', { name: 'Settings · General' })
@@ -610,7 +614,7 @@ it('jumps through Settings by index and keeps both sections on Forward', async (
 
 it('restores scroll and the filter independently on two Home visits', async () => {
   await renderHome()
-  const scroll = () => screen.getByRole('region', { name: 'Needs you' }).parentElement!.parentElement!.parentElement!
+  const scroll = () => document.querySelector<HTMLElement>('[data-board-scroll]')!
   const filter = () => screen.getByRole('button', { name: 'Anthropic only' })
   fireEvent.click(filter())
   scroll().scrollTop = 137

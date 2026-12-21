@@ -156,15 +156,10 @@ export function Board({
   const pageRef = useRef<HTMLDivElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const scroll = pageRef.current?.parentElement
     const board = grid.current
-    if (!visit || !scroll || !board) return
-    scroll.scrollTop = visit.scroll ?? 0
+    if (!visit || !board) return
     board.scrollLeft = visit.horizontal ?? 0
-    return () => {
-      visit.scroll = scroll.scrollTop
-      visit.horizontal = board.scrollLeft
-    }
+    return () => { visit.horizontal = board.scrollLeft }
   }, [visit])
   const previousFolded = fold?.collapsed === true
   // After Chad folds or unfolds, the control that replaces the one he pressed takes the keyboard, so focus is not lost.
