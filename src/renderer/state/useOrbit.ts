@@ -716,7 +716,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
      * folder the lists could not read (worktreeUnchecked), or a Claude session (its transcript names where it works now,
      * which the lists may not know yet), has its worktree read by main first (board.worktreeOf).
      */
-    setRowDone: async (target: { row: OutsideRow; done: boolean } | { rows: OutsideRow[] }, recorded?: () => void) => {
+    setRowDone: async (target: { row: OutsideRow; done: boolean } | { rows: OutsideRow[] }, recorded?: (rows: readonly OutsideRow[]) => void) => {
       // A conservative lower bound on the saved mark. Work that resumes while IPC returns must hold its tree.
       const at = new Date().toISOString()
       // A done mark is not run through act, so it ends the last one's reasons itself.
@@ -726,7 +726,8 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
         const { row, done } = target
         await (row.kind === 'run' ? bridge.sessions.setDone(row.id, done) : bridge.outside.setDone(row.id, done))
       }
-      recorded?.()
+      const rows = 'rows' in target ? target.rows : [target.row]
+      recorded?.(rows)
       if ('row' in target && !target.done) {
         const { row } = target
         // Reopened: it holds its worktree again, and a confirm still waiting on it no longer applies.
@@ -735,7 +736,6 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
         return
       }
       // Every mark must be visible to the shared-worktree check before the first cleanup.
-      const rows = 'rows' in target ? target.rows : [target.row]
       for (const member of rows) doneAt.current.set(member.cardKey, at)
       const seen = new Set<string>()
       for (const member of rows) await cleanWorktree(member, seen)
