@@ -59,6 +59,28 @@ it('guards empty history and dialogs, including a dialog closing on press', () =
   expect(forward).not.toHaveBeenCalled()
 })
 
+it('checks dialogs at event time and lets the first eligible swipe through immediately', () => {
+  const { props, back, forward, rerender, swipe } = setup()
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog')
+  document.body.append(dialog)
+  try {
+    press(3)
+    swipe('left')
+    expect(back).not.toHaveBeenCalled()
+    expect(forward).not.toHaveBeenCalled()
+  } finally {
+    dialog.remove()
+  }
+  swipe('left')
+  expect(forward).toHaveBeenCalledTimes(1)
+  rerender({ ...props, trackpadEnabled: false })
+  swipe('right')
+  rerender(props)
+  swipe('right')
+  expect(back).toHaveBeenCalledTimes(1)
+})
+
 it('keeps the preferences independent and never converts wheel scrolling into steps', () => {
   const { props, back, forward, rerender, swipe } = setup()
   expect(window.dispatchEvent(new WheelEvent('wheel', { deltaX: 500, cancelable: true }))).toBe(true)
