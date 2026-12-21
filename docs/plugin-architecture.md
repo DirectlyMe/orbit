@@ -31,7 +31,11 @@ A new integration that fits the contract ships independently, without a host bui
    document and verified script. Expose the minimum through [guest preload](../src/preload/plugin.ts).
    Check the sender, frame and activation around asynchronous work. Dispose on replacement and revoke stale access.
 3. **Read.** [Projects](../src/main/plugins/projects.ts) checks approval and delegates identity and reads to the
-   [connector](../src/main/plugins/connector.ts). Keep argument validation and response projection in the host.
+   [connector](../src/main/plugins/connector.ts). [Connection selection](../src/main/plugins/connections.ts)
+   binds the provider and verified account to a source. Check the saved revision throughout reference and draft
+   replay. Never rediscover a provider during Send. Keep managed server verification in the
+   [Claude adapter](../src/main/plugins/claudeSession.ts) and service-specific mappings in the plugin manifest.
+   Keep argument validation and response projection in the host.
    Review changes to the [signed policy inputs](../src/main/plugins/profilePayload.ts) for reapproval impact.
    [Cards](../src/main/plugins/cards.ts) explicitly selects fields. Reuse the lazy, shared plugin row reader in
    [app.ts](../src/main/app.ts). Patch named changes and preserve the indexed [record](../src/main/plugins/records.ts)
@@ -45,7 +49,7 @@ A new integration that fits the contract ships independently, without a host bui
 - Describe the smallest reusable addition, what data crosses the boundary, whether it needs consent or a gesture,
   and how older hosts, plugins, disabled views and revoked accounts behave. A breaking change needs a new API
   version and matching guest declarations. Plugin release numbers are independent.
-- Update [shared validation](../src/shared/plugins/manifest.ts), host handlers, preload, [portable types](../examples/orbit-projects-v0.0.1.d.ts)
+- Update [shared validation](../src/shared/plugins/manifest.ts), host handlers, preload, [portable types](../examples/orbit-projects-v0.0.2.d.ts)
   and [author documentation](plugins.md) together. Coordinate the SDK pin and actual archive check in the
   plugin repository. Keep the host independent of plugin source, credentials and availability.
 - Add positive and rejection cases in [manifest tests](../tests/shared/plugins/manifest.test.ts) and

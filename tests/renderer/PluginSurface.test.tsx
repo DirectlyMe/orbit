@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { PluginSurfaceBridge } from '../../src/shared/plugins/surface'
 import { PluginSurface } from '../../src/renderer/plugins/PluginSurface'
@@ -29,6 +29,24 @@ describe('Orbit’s plugin surface', () => {
     await waitFor(() => expect(onReturn).toHaveBeenCalledExactlyOnceWith(session))
     page.unmount()
     expect(api.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('replaces only the matching activation after a connection change', async () => {
+    const api = bridge(false)
+    const listen = vi.fn<NonNullable<PluginSurfaceBridge['onProjects']>>(() => () => {})
+    api.onProjects = listen
+    render(<PluginSurface api={api} plugin={key} label="Sample" onReturn={vi.fn()} />)
+    await waitFor(() => expect(api.open).toHaveBeenCalledTimes(1))
+    const requestId = vi.mocked(api.open).mock.calls[0][0]
+    const notify = listen.mock.calls[0][0]
+    const notice = { kind: 'connectionChanged', requestId, source: key, approvalRevision: 'revision' } as const
+    act(() => notify({ ...notice, source: 'other' }))
+    expect(api.open).toHaveBeenCalledTimes(1)
+    act(() => notify(notice))
+    await waitFor(() => expect(api.open).toHaveBeenCalledTimes(2))
+    expect(api.close).toHaveBeenCalledExactlyOnceWith(requestId)
+    act(() => notify(notice))
+    expect(api.open).toHaveBeenCalledTimes(2)
   })
 
   it('opens a tab without a return control or session payload', async () => {

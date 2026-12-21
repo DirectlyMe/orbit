@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, expectTypeOf, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import type { ProjectMethod, SessionLabel, Snapshot, ViewEntry } from '../../../examples/orbit-projects-v0.0.1'
+import type { ProjectMethod, SessionLabel, Snapshot, ViewEntry } from '../../../examples/orbit-projects-v0.0.2'
 import { ORBIT_PLUGIN_API_VERSION, type PluginViewEntry, type ProjectMethod as HostMethod } from '../../../src/shared/plugins/manifest'
 import type { SessionLabel as HostLabel } from '../../../src/shared/plugins/projects'
 import type { projectCards } from '../../../src/main/plugins/cards'

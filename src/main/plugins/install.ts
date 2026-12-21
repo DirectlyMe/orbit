@@ -1,4 +1,4 @@
-import type { PluginSource } from '../../shared/plugins/manifest'
+import { hasOutdatedPluginGrants, type PluginSource } from '../../shared/plugins/manifest'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { gt } from 'semver'
@@ -315,7 +315,8 @@ export class PluginInstaller {
   async preview(id: string, version: string) {
     await this.ready()
     const row = this.require(id)
-    if (row.active.manifest.version !== version || !row.active.details?.preview) return
+    if (row.active.manifest.version !== version || !row.active.details?.preview ||
+        hasOutdatedPluginGrants(row.active.manifest.grants)) return
     const { preview } = await verifyStored(this.store, row.active)
     if (this.get(id)?.active.digest === row.active.digest) return preview
   }
@@ -327,6 +328,10 @@ export class PluginInstaller {
     const prior = this.snapshot(id, row)
     const view = await verifyStored(this.store, row.active)
     this.verifySnapshot(id, prior)
+    if (view.projects) {
+      const { status } = this.trust.approvalStatus(this.store.db, row)
+      if (status !== 'local' && status !== 'signed') throw new Error('Review connector access in Plugins before opening this plugin')
+    }
     return view
   }
 

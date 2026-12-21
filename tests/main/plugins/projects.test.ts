@@ -4,7 +4,7 @@ import type { WebContents } from 'electron'
 import { expect, it, vi } from 'vitest'
 import { openDb } from '../../../src/main/store/db'
 import { homePublications } from '../../../src/main/plugins/homeReferences'
-import { projectActivation, type ProjectNavigation } from '../../../src/main/plugins/projects'
+import { projectActivation, type ProjectHost, type ProjectNavigation } from '../../../src/main/plugins/projects'
 import { redeemDraft } from '../../../src/main/plugins/drafts'
 import { parseConnector } from '../../../src/shared/plugins/connector'
 import type { ProjectNotice } from '../../../src/shared/plugins/projects'
@@ -59,18 +59,21 @@ async function rpc(method: string, { tool, arguments: args }: { tool: string; ar
   }
 }
 
-function fixture() {
+function fixture(claude?: ProjectHost['claude']) {
   identity = account
   businessCursor = 'initial'
   const db = openDb(':memory:')
+  db.exec("INSERT INTO plugin_installations VALUES ('1:2:sample', '{}')")
   const owner = {} as WebContents
-  const host = { db, rows: () => [outsideRow({ id: 'conversation' })], binary: async () => 'fixture' }
+  const reload = vi.fn()
+  const choose = vi.fn(async () => 0)
+  const host = { db, claude, rows: () => [outsideRow({ id: 'conversation' })], binary: async () => 'fixture' }
   const navigation: ProjectNavigation = new Map()
   const home = homePublications(undefined, () => true, () => {})
   const notices: ProjectNotice[] = []
   const activate = () => projectActivation(host, '1:2:sample', null, notice => notices.push(notice),
-    navigation, home.activate(owner, () => true), profile, owner, () => true)
-  return { db, activate, notices, owner }
+    navigation, home.activate(owner, () => true), profile, owner, () => true, { choose, reload })
+  return { db, activate, notices, owner, choose, reload }
 }
 
 it.each(['userId', 'workspaceId', 'unchanged'])('returns a navigation key once, scoped to the verified account (%s)', async change => {
@@ -186,4 +189,23 @@ it('does not finish an in-flight compose against a replacement collection', asyn
     await expect(composing).rejects.toThrow('missing')
     expect(notices).toEqual([])
   } finally { view.dispose(); db.close() }
+})
+
+it('replaces a connected tab on confirmed change and invalidates the previous view', async () => {
+  const other = { userId: randomUUID(), workspaceId: randomUUID(), workspaceSlug: 'harbor' }
+  const { db, activate, choose, reload } = fixture(() => ({
+    connect: async () => other, verify: async () => {}, read: vi.fn(), contextReader: vi.fn(),
+  }))
+  try {
+    const first = activate()
+    expect(await first.call('connect', undefined)).toMatchObject({ provider: 'codex', capabilities: ['connections.change'] })
+    choose.mockResolvedValueOnce(1)
+    expect(await first.call('changeConnection', undefined)).toBe('changed')
+    expect(reload).toHaveBeenCalledWith('revision')
+    await expect(first.call('snapshot', undefined)).rejects.toThrow('denied')
+    const second = activate()
+    expect(await second.call('connect', undefined)).toMatchObject({ provider: 'claude', identity: other })
+    expect(choose).toHaveBeenCalledTimes(2)
+    second.dispose()
+  } finally { db.close() }
 })

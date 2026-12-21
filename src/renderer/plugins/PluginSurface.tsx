@@ -15,8 +15,15 @@ export function PluginSurface({ api, plugin, label, session, onReturn }: {
   const space = useRef<HTMLDivElement>(null)
   const activation = useRef<string | null>(null)
   const button = useRef<HTMLButtonElement>(null)
+  const [generation, setGeneration] = useState(0)
   const [canReturn, setCanReturn] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useLayoutEffect(() => api.onProjects?.(notice => {
+    if (notice.kind === 'connectionChanged' && notice.source === plugin && notice.requestId === activation.current) {
+      setGeneration(value => value + 1)
+    }
+  }), [api, plugin])
 
   useLayoutEffect(() => {
     const host = space.current
@@ -69,7 +76,7 @@ export function PluginSurface({ api, plugin, label, session, onReturn }: {
       window.removeEventListener('scroll', layout, true)
       void api.close(id).catch(() => {})
     }
-  }, [api, plugin, session])
+  }, [api, plugin, session, generation])
 
   useLayoutEffect(() => { if (canReturn) button.current?.focus() }, [canReturn])
 

@@ -55,8 +55,8 @@ if (process.isMainFrame) {
     api.projects = {
       async call(method: string, input?: unknown) {
         if (typeof method !== 'string') throw new Error('denied')
-        if (['beginContext','external','open','close'].includes(method)) {
-          if (gesture < Date.now()) throw new Error('denied')
+        if (['beginContext','external','open','close','changeConnection'].includes(method)) {
+          if (gesture < Date.now()) throw new Error(method === 'changeConnection' ? 'gesture expired' : 'denied')
           gesture = 0
         }
         return ipcRenderer.invoke('orbit-plugin:projects', method, input)

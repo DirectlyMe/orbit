@@ -24,4 +24,5 @@ export type ProjectNotice = PluginAccess & (
   | { kind: 'compose'; id: string; target: string; title: string; context: string }
   | { kind: 'labels'; scope: Scope; workspaceSlug: string | null; labels: HomeDestination[]; partial?: string }
   | { kind: 'revoked' }
+  | { kind: 'connectionChanged'; requestId: string }
 )

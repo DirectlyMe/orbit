@@ -20,7 +20,7 @@ const bundle: VerifiedBundle = {
   repository: 'owner/connector',
   publisher: 'owner',
   url: 'https://github.com/owner/connector',
-  manifest: parseManifest({ ...sample, id: 'connector', connector, grants: PROJECT_GRANTS }, '0.0.1'),
+  manifest: parseManifest({ ...sample, id: 'connector', connector, grants: PROJECT_GRANTS }, '0.0.2'),
   tag: 'v1.0.0',
   digest: 'a'.repeat(64),
 }
@@ -78,6 +78,7 @@ describe('locally sealed repository approval', () => {
   it('only publishes after a committed save, restores on restart and authorizes verified updates without decrypting on runtime checks', async () => {
     const seal = await trust.sealApproval(bundle)
     expect(seal).toBe(Buffer.from(seal, 'base64').toString('base64'))
+    expect(JSON.parse(ciphertexts.get(seal)!)).toMatchObject({ grants: PROJECT_GRANTS })
     expect(ciphertexts.get(seal)).not.toContain(bundle.digest)
     expect(ciphertexts.get(seal)).not.toContain(bundle.manifest.version)
     const approved = { ...row, approval: { kind: 'local', seal } } satisfies PluginInstallation
@@ -139,6 +140,17 @@ describe('locally sealed repository approval', () => {
     expect(() => trust.requireApproval(db, source)).toThrow(/^denied$/)
     expect(trust.approvalStatus(db, newGrants)).toMatchObject({ status: 'required', changes: ['Connector permissions changed.'] })
     expect(verifySigned).not.toHaveBeenCalled()
+  })
+
+  it('denies a saved installation with outdated grants even if its approval was restored', async () => {
+    const { db, store, approved } = await approve()
+    await trust.restoreApproval(db, approved)
+    expect(trust.requireApproval(db, source)).toBeTruthy()
+    const grants = ['sessions.cardData', 'sessions.interactive', 'connectors.read:codex-reads']
+    const codexOnly = { ...approved, active: { ...bundle, manifest: { ...bundle.manifest, grants } } }
+    db.prepare('UPDATE plugin_installations SET state=? WHERE plugin_id=?').run(JSON.stringify(codexOnly), source)
+    expect(() => trust.requireApproval(db, source)).toThrow(/^denied$/)
+    expect(trust.approvalStatus(db, store.get(source)!)).toEqual({ status: 'required', changes: ['Connector permissions changed.'] })
   })
 
   it('checks enabled state, the stored source and exact seal on each access', async () => {

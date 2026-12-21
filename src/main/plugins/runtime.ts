@@ -137,7 +137,8 @@ export function openPluginView(owner: BrowserWindow, { source, name, code, proje
   if (projects && channel) contents.ipc.handle('orbit-plugin:projects', async (event, method: unknown, input: unknown) => {
     if (event.sender !== contents || event.senderFrame !== frame || !currentFrame(frame) || typeof method !== 'string') throw new Error('denied')
     const answer = await channel.call(method, input)
-    channel.check()
+    // A successful native change has already revoked this channel. Only its constant acknowledgement is safe.
+    if (method !== 'changeConnection' || answer !== 'changed') channel.check()
     if (event.senderFrame !== frame || !currentFrame(frame)) throw new Error('denied')
     return answer
   })

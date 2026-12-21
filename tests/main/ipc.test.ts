@@ -2011,7 +2011,7 @@ describe('session channels', () => {
     const item = { uuid: randomUUID().toUpperCase(), id: 'AB-1', title: 'Reference text' }
     const approval = vi.spyOn(pluginTrust, 'requireApproval').mockReturnValue('approved')
     try {
-      db.exec("INSERT INTO plugin_installations VALUES ('1:2:sample', '{}')")
+      db.exec("INSERT INTO plugin_installations VALUES ('1:2:sample', '{}'); INSERT INTO plugin_connections VALUES ('1:2:sample','codex','account','first')")
       const host = {
         db, rows: () => [], binary: async () => null,
         connector: () => ({ connect: async () => account, read: async () => item, contextReader: () => async () => item, verify: async () => {} }),

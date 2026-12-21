@@ -77,6 +77,7 @@ import { codexCloudStanding } from './standing/codexCloud'
 import { chatgptSitesReader, parseSavedChatgptSites } from './sites/chatgptSites'
 import { claudeArtifactsReader } from './sites/claudeArtifacts'
 import { sessionOfIn, sitesHub, type SitesHub } from './sites/index'
+import { claudeConnector } from './plugins/managedReads'
 import { claudeSession } from './sites/mcp/claude'
 import { codexSession } from './sites/mcp/codex'
 import { parseSavedCollections, siteCollectionsReader } from './sites/mcp/reader'
@@ -362,7 +363,10 @@ app.on('web-contents-created', (_event, contents) => guardWebContents(contents))
 
 let pluginUpdates: PluginUpdates | undefined
 
+const pendingPluginReads = new Set<() => void>()
+
 function resumeReads(): void {
+  for (const wake of pendingPluginReads) wake()
   if (!SMOKE && !pluginAcceptance) pluginUpdates?.resume()
   usage?.resume()
   ticketRefresher?.resume()
@@ -723,6 +727,21 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     return detected ? installedAgents(detected) : []
   }
   const inView = (): boolean => BrowserWindow.getAllWindows().some((w) => w.isVisible() && !w.isMinimized())
+  async function waitForView(signal: AbortSignal) {
+    while (!inView()) {
+      signal.throwIfAborted()
+      await new Promise<void>(resolve => {
+        function wake() {
+          pendingPluginReads.delete(wake)
+          signal.removeEventListener('abort', wake)
+          resolve()
+        }
+        pendingPluginReads.add(wake)
+        signal.addEventListener('abort', wake, { once: true })
+      })
+    }
+    signal.throwIfAborted()
+  }
   const usageService = createUsageService({
     visible: visibleProviders,
     fetchers: {
@@ -1013,7 +1032,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     ...desktopRows(), only, runIds: only === 'runs' ? ids : undefined, outsideIds: only === 'outside' ? ids : undefined,
   }))
   invalidateReferences = registerPluginSurfaces(plugins, (session) => !!(session.type === 'run' ? getRun(db, session.id) : getExternalSession(db, session.id)),
-    { db, rows: pluginRows.read, binary: codexBinary })
+    { db, rows: pluginRows.read, binary: codexBinary, claude: claudeConnector(() => installedClaudeBin(claudeChildEnv()), waitForView) })
   // The dot's service: refreshed at the start (below), on its setting and on Check again; it broadcasts its status.
   // Its updates watch the board's rows and hear every broadcast change; its Agents entry is read again
   // when its run or its state changes.

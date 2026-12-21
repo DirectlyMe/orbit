@@ -6,10 +6,16 @@ import { PluginDescription, PluginRow } from './PluginDetails'
 import css from './PluginSettings.module.css'
 import { errorMessage } from '../../shared/errors'
 import { keychainUnavailable, pluginKey, type InstalledPlugin, type PluginPreview } from '../../shared/plugins/install'
-import { ORBIT_PLUGIN_API_VERSION } from '../../shared/plugins/manifest'
+import { hasOutdatedPluginGrants, ORBIT_PLUGIN_API_VERSION, type PluginManifest } from '../../shared/plugins/manifest'
 import type { OrbitBridge } from '../../shared/types'
 import { SettingsError } from '../HousekeepingPicker'
 import styles from '../Settings.module.css'
+
+function connectorAccess({ connector }: PluginManifest) {
+  if (!connector) return
+  const providers = connector.claude ? 'Codex and Claude Code' : 'Codex'
+  return `Read ${connector.name} through ${providers}. Discover and select workspaces and users.`
+}
 
 export function PluginSettings({ bridge }: { bridge: Pick<OrbitBridge, 'plugins' | 'onChange'> }) {
   const api = bridge.plugins
@@ -135,7 +141,7 @@ export function PluginSettings({ bridge }: { bridge: Pick<OrbitBridge, 'plugins'
 
   const reviewRelease = (useCli = false) => inspect(() => api.inspectRelease(url.trim(), target ? pluginKey(target.source) : undefined, useCli))
   const choosingTrust = !!review?.manifest.grants && (review.action === 'install' || review.action === 'review')
-
+  const reviewAccess = review && connectorAccess(review.manifest)
 
   const locked = !!busy || !!review
   const updates = installed?.filter(plugin => {
@@ -191,8 +197,8 @@ export function PluginSettings({ bridge }: { bridge: Pick<OrbitBridge, 'plugins'
           <Text as="p" variant="body-sm" tone="secondary">{review.url}</Text>
           <Text as="p" variant="body-sm">Tab {review.manifest.contributes.tabs[0].label} · Home action {review.manifest.contributes['home.sessionActions'][0].label}</Text>
           <Text as="p" variant="body-sm" tone="secondary">
-            {review.manifest.grants
-              ? 'Read ' + review.manifest.connector?.name + ' through Codex. Read session cards, including commands, folders and titles derived from prompts. Save links, open conversations and prepare drafts. Only you can send.'
+            {reviewAccess
+              ? `${reviewAccess} Read session cards, including commands, folders and titles derived from prompts. Save links, open conversations and prepare drafts. Only you can send.`
               : 'Runs a local view and receives the Orbit theme and a temporary shortcut reference.'}
           </Text>
           {review.manifest.connector && (
@@ -236,36 +242,40 @@ export function PluginSettings({ bridge }: { bridge: Pick<OrbitBridge, 'plugins'
           const key = pluginKey(plugin.source)
           const official = officialPlugin(plugin.source)
           const details = plugin.details ?? official
-          const { name, version, contributes, connector } = plugin.manifest
+          const { name, version, contributes, grants } = plugin.manifest
+          const outdated = hasOutdatedPluginGrants(grants)
+          const trust = outdated ? undefined : plugin.trust
+          const status = outdated ? 'Update required' : plugin.enabled ? 'Enabled' : 'Disabled'
+          const access = connectorAccess(plugin.manifest)
           const useCli = plugin.privateRelease || catalog.privateChecks?.includes(key)
           const release = catalog.releases[key]
           const update = release && gt(release.version, version) ? release : null
           return <PluginRow key={key} name={name} official={!!official}
             summary={details?.summary ?? `Adds the ${contributes.tabs[0].label} tab and ${contributes['home.sessionActions'][0].label} on Home.`}
             status={<Text variant="body-sm" tone="secondary">
-              {version} · {plugin.enabled ? 'Enabled' : 'Disabled'}
-              {(plugin.trust?.status === 'required' || plugin.trust?.status === 'revoked') && ' · Review access'}
+              {version} · {status}
+              {(trust?.status === 'required' || trust?.status === 'revoked') && ' · Review access'}
             </Text>}
             action={<HStack gap="gap-md" wrap>
               {update && <Button size="xs" hierarchy="secondary" disabled={locked} onClick={() =>
                 inspect(() => api.inspectRelease(update.url, key, !!useCli))
               }>Update available · {update.version}</Button>}
-              <button className={css.toggle} disabled={locked} aria-label={plugin.enabled ? 'Disable' : 'Enable'}
-                aria-pressed={plugin.enabled} onClick={() => change(() => api.setEnabled(key, !plugin.enabled))} />
+              {!outdated && <button className={css.toggle} disabled={locked} aria-label={plugin.enabled ? 'Disable' : 'Enable'}
+                aria-pressed={plugin.enabled} onClick={() => change(() => api.setEnabled(key, !plugin.enabled))} />}
             </HStack>}>
-            {details && <PluginDescription key={version} name={name} details={details} installed={plugin} api={api} />}
+            {details && <PluginDescription key={version} name={name} details={details} installed={outdated ? undefined : plugin} api={api} />}
             <dl className={css.facts}>
               <Text as="dt" variant="body-sm" tone="secondary">Source</Text>
               <Text as="dd" variant="body-sm">{plugin.repository} · {plugin.manifest.id} · v{version}</Text>
               <Text as="dt" variant="body-sm" tone="secondary">Access</Text>
-              <Text as="dd" variant="body-sm">{connector
-                ? `Reads ${connector.name} through Codex. Reads session cards, saves links, opens conversations and prepares drafts.`
+              <Text as="dd" variant="body-sm">{outdated ? 'Update this plugin to review its connector permissions.' : access
+                ? `${access} Read session cards, save links, open conversations and prepare drafts.`
                 : 'Runs a local view with the Orbit theme and a temporary shortcut reference.'}</Text>
-              {plugin.trust && <>
+              {trust && <>
                 <Text as="dt" variant="body-sm" tone="secondary">Approval</Text>
-                <Text as="dd" variant="body-sm">{plugin.trust.status === 'local' ? 'Trusted on this Mac'
-                  : plugin.trust.status === 'signed' ? 'Signed approval'
-                    : plugin.trust.status === 'revoked' ? 'Trust revoked' : 'Connector approval required'}</Text>
+                <Text as="dd" variant="body-sm">{trust.status === 'local' ? 'Trusted on this Mac'
+                  : trust.status === 'signed' ? 'Signed approval'
+                    : trust.status === 'revoked' ? 'Trust revoked' : 'Connector approval required'}</Text>
               </>}
             </dl>
             {catalog.failed.includes(key) && !useCli && <>
@@ -274,20 +284,20 @@ export function PluginSettings({ bridge }: { bridge: Pick<OrbitBridge, 'plugins'
                 Check with GitHub CLI
               </Button>
             </>}
-            {plugin.trust?.changes.map(message => <Text key={message} as="p" variant="body-sm">{message}</Text>)}
+            {trust?.changes.map(message => <Text key={message} as="p" variant="body-sm">{message}</Text>)}
             <HStack gap="gap-md" wrap>
-              {(plugin.trust?.status === 'local' || plugin.trust?.status === 'signed') && (
+              {(trust?.status === 'local' || trust?.status === 'signed') && (
                 <Button size="xs" hierarchy="secondary" disabled={locked} onClick={() =>
                   change(() => api.revokeTrust(key))
                 }>Revoke trust</Button>
               )}
-              {(plugin.trust?.status === 'required' || plugin.trust?.status === 'revoked') &&
+              {(trust?.status === 'required' || trust?.status === 'revoked') &&
                 (!review || pluginKey(review.source) !== key) && (
                 <Button size="xs" hierarchy="secondary" disabled={locked} onClick={() =>
                   inspect(() => api.reviewInstalled(key))
                 }>Trust on this Mac</Button>
               )}
-              {plugin.trust?.changes.includes(keychainUnavailable) && (
+              {trust?.changes.includes(keychainUnavailable) && (
                 <Button size="xs" hierarchy="secondary" disabled={locked} onClick={() =>
                   change(() => api.retryTrust(key))
                 }>Try again</Button>

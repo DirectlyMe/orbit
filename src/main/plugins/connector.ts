@@ -41,7 +41,7 @@ export function result(answer: unknown): Row {
   throw new Error('The connector returned an unreadable page.')
 }
 
-type Call = (tool: string, args: Row) => Promise<Row>
+type Call = (tool: string, args: Row, variant?: number) => Promise<Row>
 
 // Even setup failures can contain private stderr. Translate transport errors before exposing them to the view.
 async function transport<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
@@ -62,7 +62,7 @@ export async function connectProvider(rpc: Rpc, cwd: string, signal: AbortSignal
     const status = await rpc('mcpServerStatus/list', { threadId, serverName: CODEX_APPS_SERVER, detail: 'toolsAndAuthOnly' }) as ListMcpServerStatusResponse
     const server = status.data.find(s => s.name === CODEX_APPS_SERVER)
     if (server?.authStatus === 'notLoggedIn' || server?.runtimeStatus === 'authenticationRequired') {
-      throw new AccessError('denied', 'Sign in to ChatGPT in Codex to use the connector.')
+      throw new AccessError('unavailable', 'Sign in to ChatGPT in Codex to use the connector.')
     }
     if (server?.toolsError) throw readError(server.toolsError)
     return server?.tools
@@ -78,10 +78,11 @@ export async function connectProvider(rpc: Rpc, cwd: string, signal: AbortSignal
   return { call, tools, catalog }
 }
 
-type Session = Awaited<ReturnType<typeof connectProvider>>
+export type VerifiedSession = { call: Call; verify(): Promise<void>; identity?(): Promise<[Row, Row]> }
+export type OpenSession = (signal: AbortSignal) => Promise<VerifiedSession>
 
 /** Check the full catalog at both ends of a read. Link IDs never leave this closure. */
-function connection(tools: Session['tools'], required: string[]) {
+function connection(tools: Awaited<ReturnType<typeof connectProvider>>['tools'], required: string[]) {
   let link: string | undefined
   for (const name of required) {
     const tool = tools?.[name]
@@ -97,8 +98,8 @@ function connection(tools: Session['tools'], required: string[]) {
   return link
 }
 
-async function account(session: Session, config: ConnectorProfile): Promise<Account> {
-  const [workspace, user] = await Promise.all([
+async function account(session: VerifiedSession, config: ConnectorProfile): Promise<Account> {
+  const [workspace, user] = session.identity ? await session.identity() : await Promise.all([
     session.call(config.name + '.' + config.workspace, {}),
     session.call(config.name + '.' + config.user, { query: 'me' }),
   ])
@@ -126,8 +127,8 @@ export class ContextReadError extends Error {
 class MissingItem extends Error {}
 
 /** Construct only for a consented activation. The host revokes its signal on close, disable or update.
- * The activation owns exactly one ephemeral app-server. No guest-provided code or profile runs here. */
-export function createConnector(binary: () => Promise<string | null>, signal: AbortSignal, config: ConnectorProfile, checkAccess?: () => void): Connector {
+ * Each candidate owns an ephemeral provider session. No guest-provided code or profile runs here. */
+export function createConnector(binary: () => Promise<string | null>, signal: AbortSignal, config: ConnectorProfile, checkAccess?: () => void, provider?: OpenSession): Connector {
   const profile = compileProfile(config)
   const revoked = new AbortController()
   const stop = AbortSignal.any([signal, revoked.signal])
@@ -138,7 +139,7 @@ export function createConnector(binary: () => Promise<string | null>, signal: Ab
     checkAccess?.()
   }
 
-  async function open() {
+  async function codex(stop: AbortSignal): Promise<VerifiedSession> {
     const bin = await binary()
     allowed()
     if (!bin) throw new AccessError('unavailable', 'unavailable')
@@ -154,11 +155,25 @@ export function createConnector(binary: () => Promise<string | null>, signal: Ab
       const session = await connectProvider(server.rpc, server.cwd, stop)
       allowed()
       const link = connection(session.tools, profile.tools)
-      const expected = await account(session, config)
-      return { session, link, expected }
+      return { call: session.call, async verify() {
+        if (connection(await session.catalog(), profile.tools) !== link) throw new ReadDenied()
+      } }
     } catch (error) {
       stop.removeEventListener('abort', close)
       if (!stop.aborted) close()
+      throw error
+    }
+  }
+
+  async function open() {
+    const attempt = new AbortController()
+    try {
+      const session = await (provider ?? codex)(AbortSignal.any([stop, attempt.signal]))
+      allowed()
+      const expected = await account(session, config)
+      return { session, expected }
+    } catch (error) {
+      attempt.abort()
       throw error
     }
   }
@@ -176,7 +191,7 @@ export function createConnector(binary: () => Promise<string | null>, signal: Ab
       if (error instanceof ContextReadError) throw error
       if (error instanceof MissingItem) throw new Error('missing')
       const failure = error instanceof AccessError ? error : readError(error instanceof Error ? error.message : '')
-      if (error instanceof ReadDenied || failure instanceof AccessError) {
+      if (error instanceof ReadDenied || (error instanceof Error && error.message === 'denied') || failure instanceof AccessError) {
         revoked.abort()
         throw new Error(failure instanceof AccessError ? failure.kind : 'denied')
       }
@@ -186,10 +201,9 @@ export function createConnector(binary: () => Promise<string | null>, signal: Ab
 
   async function check() {
     if (!opening) throw new ReadDenied()
-    const { session, link, expected } = await opening
+    const { session, expected } = await opening
     allowed()
-    const tools = await session.catalog()
-    if (connection(tools, profile.tools) !== link) throw new ReadDenied()
+    await session.verify()
     allowed()
     const actual = await account(session, config)
     if (actual.workspaceId !== expected.workspaceId ||
@@ -212,7 +226,7 @@ export function createConnector(binary: () => Promise<string | null>, signal: Ab
       allowed()
       // The verified account already contains the only approved workspace and self fields.
       if (operation === config.user || operation === config.workspace) return rules.projectResponse(request, {}, expected)
-      const data = await session.call(`${config.name}.${operation}`, args).catch(error => {
+      const data = await session.call(`${config.name}.${operation}`, args, request.index).catch(error => {
         if (error instanceof AccessError && error.itemOnly) {
           return null
         }

@@ -11,10 +11,10 @@ import sample from '../../../examples/session-shortcut/manifest.json'
 
 it('requires the complete declared read grant on the experimental API and keeps unprivileged plugins unchanged', () => {
   const manifest = { ...sample, connector, grants: PROJECT_GRANTS }
-  expect(parseManifest(manifest, '0.0.1')).toEqual(manifest)
+  expect(parseManifest(manifest, '0.0.2')).toEqual(manifest)
   expect(() => parseManifest(manifest, '1.0.0')).toThrow()
-  expect(() => parseManifest({ ...manifest, grants:[...PROJECT_GRANTS, 'background'] }, '0.0.1')).toThrow()
-  expect(parseManifest(sample,'0.0.1').grants).toBeUndefined()
+  expect(() => parseManifest({ ...manifest, grants:[...PROJECT_GRANTS, 'background'] }, '0.0.2')).toThrow()
+  expect(parseManifest(sample,'0.0.2').grants).toBeUndefined()
 })
 
 it('separates accounts, refuses stale writes and rekeys old decisions while disabled', () => {
@@ -49,7 +49,7 @@ it('restores retained records only for the approved source and rekeys while unin
   const install = (ownerId: string) => store.save({
     active: { source:{repositoryId:'123',ownerId,pluginId:'plugin'}, publisher:'demo', repository:'demo/plugin',
       tag:'v1.0.0', digest:'a'.repeat(64), url:'https://github.com/demo/plugin',
-      manifest:parseManifest({...sample, id:'plugin',connector, grants: PROJECT_GRANTS},'0.0.1') },
+      manifest:parseManifest({...sample, id:'plugin',connector, grants: PROJECT_GRANTS},'0.0.2') },
     previous:null, enabled:true, working:true,
   })
   install('456')

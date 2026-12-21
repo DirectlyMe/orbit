@@ -5,7 +5,7 @@ import type { ConnectorProfile } from '../../shared/plugins/connector'
 import type { Identity } from './cards'
 import { afterCommit } from '../store/db'
 import { serialByKey } from '../serial'
-import { createConnector } from './connector'
+import { reopen, savedRoute, type Route } from './connections'
 import type { ProjectHost } from './projects'
 import { requireApproval } from './repositoryTrust'
 
@@ -22,7 +22,7 @@ const pending = new WeakMap<WebContents, ReturnType<typeof prepare>>()
 const expired = () => new Error('Plugin data or access changed. Reopen the plugin to review a new draft.')
 
 function prepare(owner: WebContents, current: () => boolean, host: ProjectHost, profile: ConnectorProfile,
-  source: string, revision: string, account: Identity, reads: Read[], input: Record<string, unknown>) {
+  source: string, revision: string, account: Identity, route: Route, reads: Read[], input: Record<string, unknown>) {
   const { title, context } = input
   if (typeof title !== 'string' || !title.trim() || title.length > 512 ||
       typeof context !== 'string' || !context.trim() || context.length > 32000 ||
@@ -35,13 +35,14 @@ function prepare(owner: WebContents, current: () => boolean, host: ProjectHost, 
   const id = randomUUID()
   const until = Date.now() + 5 * 60_000
   const check = () => {
+    route.check()
     if (!current() || Date.now() >= until || requireApproval(host.db, source) !== revision) throw expired()
   }
   async function verify() {
     check()
     const stop = new AbortController()
     try {
-      const channel = (host.connector ?? createConnector)(host.binary, AbortSignal.any([stop.signal, AbortSignal.timeout(90_000)]), profile, check)
+      const channel = reopen(host, profile, AbortSignal.any([stop.signal, AbortSignal.timeout(90_000)]), check, route)
       const actual = await channel.connect()
       if (actual.userId !== account.userId || actual.workspaceId !== account.workspaceId ||
           actual.workspaceSlug !== account.workspaceSlug) throw expired()
@@ -73,6 +74,7 @@ function prepare(owner: WebContents, current: () => boolean, host: ProjectHost, 
 // A trusted click starts collection. Only Orbit's renderer can redeem the resulting draft.
 export function draftBuilder(owner: WebContents, current: () => boolean, host: ProjectHost,
   profile: ConnectorProfile, source: string, revision: string, account: Identity) {
+  const route = savedRoute(host.db, source)
   const inOrder = serialByKey<object>()
   let collection: { read(input: unknown): Promise<unknown>; trace: Read[]; deadline: number } | undefined
   return {
@@ -94,7 +96,7 @@ export function draftBuilder(owner: WebContents, current: () => boolean, host: P
     },
     finish(input: Record<string, unknown>) {
       if (!collection || Date.now() >= collection.deadline) throw expired()
-      const draft = prepare(owner, current, host, profile, source, revision, account, collection.trace, input)
+      const draft = prepare(owner, current, host, profile, source, revision, account, route, collection.trace, input)
       collection = undefined
       pending.set(owner, draft)
       return { id: draft.id, target: draft.target, title: draft.title, context: draft.context }

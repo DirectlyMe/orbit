@@ -967,6 +967,12 @@ CREATE TABLE IF NOT EXISTS plugin_installations (
   state TEXT NOT NULL
 );
 
+-- Orbit remembers the selected route outside guest-writable records. Forget it on uninstall.
+CREATE TABLE IF NOT EXISTS plugin_connections (
+  source TEXT PRIMARY KEY REFERENCES plugin_installations(plugin_id) ON DELETE CASCADE,
+  provider TEXT NOT NULL, account_hash TEXT NOT NULL, revision TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS plugin_records (
   plugin_id TEXT NOT NULL REFERENCES plugin_installations(plugin_id) ON DELETE CASCADE,
   source TEXT NOT NULL, workspace TEXT NOT NULL, account TEXT NOT NULL,

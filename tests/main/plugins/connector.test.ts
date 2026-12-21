@@ -48,6 +48,7 @@ it('projects nested results, restricts membership to self and exchanges each cur
 
 function fixture() {
   const db = openDb(':memory:')
+  db.exec("INSERT INTO plugin_installations VALUES ('1:2:fixture', '{}'); INSERT INTO plugin_connections VALUES ('1:2:fixture','codex','account','first')")
   const read = vi.fn(async (_input: unknown) => item)
   const connect = vi.fn(async () => account)
   const host = { db, rows: () => [], binary: async () => null, connector: () => ({read,connect,contextReader: () => read,verify:async () => {}}) }
@@ -57,7 +58,7 @@ function fixture() {
 it('only publishes a verified link for the current account and invalidates replaced evidence', async () => {
   const { db, host } = fixture()
   try {
-    const adapter = referenceAdapter(host,connector,()=>{})
+    const adapter = referenceAdapter(host,connector,'1:2:fixture',()=>{})
     const proof = referenceEvidence()
     proof.remember(adapter.fromRead!(item,account),1)
     expect(proof.verify({ key:item.id, url:item.url })).toMatchObject({ id })

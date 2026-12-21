@@ -5,12 +5,13 @@ import type { HomeDestination, ProjectNotice, Scope } from '../../shared/plugins
 import type { SessionRef } from '../../shared/thread'
 import type { OutsideRow } from '../../shared/types'
 import { projectCards, type Identity } from './cards'
-import { ContextReadError, createConnector } from './connector'
+import { ContextReadError, type Connector, type createConnector } from './connector'
 import { referenceEvidence, type HomePublisher, type ReferenceAdapter } from './homeReferences'
 import { draftBuilder } from './drafts'
 import type { WebContents } from 'electron'
 import type { ConnectorProfile } from '../../shared/plugins/connector'
 import { projectRecords } from './records'
+import { discover, type Binding, type ProviderAccess } from './connections'
 import { requireApproval } from './repositoryTrust'
 
 export type ProjectHost = {
@@ -19,18 +20,20 @@ export type ProjectHost = {
   binary(): Promise<string | null>
   connector?: typeof createConnector
   references?: ReferenceAdapter
+  claude?: typeof createConnector
 }
 
 export type ProjectNavigation = Map<string, Scope & { approvalRevision: string; key: string }>
 
 export function projectActivation(host: ProjectHost, source: string, action: SessionRef | null,
   notify: (notice: ProjectNotice) => void, navigation: ProjectNavigation, home: HomePublisher,
-  profile: ConnectorProfile, owner: WebContents, current: () => boolean) {
+  profile: ConnectorProfile, owner: WebContents, current: () => boolean, providers: ProviderAccess) {
   const { db } = host
   const approvalRevision = requireApproval(db, source)
   const controller = new AbortController()
   const { signal } = controller
-  const connector = (host.connector ?? createConnector)(host.binary, signal, profile, check)
+  let binding: Binding | undefined
+  let connector: Connector
   let readSequence = 0
   let publicationSequence = 0
   let contextSequence = 0
@@ -46,6 +49,7 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
   function check() {
     if (signal.aborted) throw new Error('denied')
     checkApproval()
+    binding?.check()
     home.check()
   }
   function begin(identity: Identity) {
@@ -80,9 +84,31 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
   }
 
   async function invoke(method: string, input: unknown) {
+    if (method === 'changeConnection' && binding && state && !action && !connecting) {
+      connecting = true
+      try {
+        const next = await discover(host, providers, source, profile, signal, check, true)
+        if (!next) return 'unchanged'
+        // Invalidate pending reads before requesting a new sandbox. No connection state crosses views.
+        navigation.delete(source)
+        home.revoke()
+        controller.abort()
+        providers.reload(approvalRevision)
+        return 'changed'
+      } finally { connecting = false }
+    }
     if (method === 'connect' && !connecting) {
       connecting = true
-      const identity = await connector.connect().finally(() => { connecting = false })
+      let identity: Identity
+      try {
+        if (!binding) {
+          const selected = await discover(host, providers, source, profile, signal, check, false)
+          if (!selected) throw new Error('cancelled')
+          binding = selected
+          connector = selected.connector
+          identity = selected.identity
+        } else identity = await connector.connect()
+      } finally { connecting = false }
       check()
       state = begin(identity)
       home.connect({ source, approvalRevision }, { workspaceId: identity.workspaceId, userId: identity.userId }, !!action)
@@ -92,7 +118,8 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
         prior.workspaceId === identity.workspaceId && prior.userId === identity.userId ? prior.key : undefined
       navigation.delete(source)
       return { identity, sessions: state.cards.snapshot, sessionRef: state.sessionRef, returnKey,
-        ...state.records.current(), capabilities: home.adapter ? ['home.sessionReferences'] : [] }
+        ...state.records.current(), provider: binding.provider,
+        capabilities: [...(home.adapter ? ['home.sessionReferences'] : []), ...(!action ? ['connections.change'] : [])] }
     }
     if (!state) throw new Error('denied')
     const activation = state
@@ -193,11 +220,18 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
         check()
         if (busy > 16) throw new Error('transient')
         const answer = await invoke(method,input)
-        check()
+        if (method !== 'changeConnection' || answer !== 'changed') check()
         return answer
       } catch (err) {
         if (err instanceof ContextReadError) throw err
         const reason = err instanceof Error ? err.message : ''
+        if (!signal.aborted && (method === 'changeConnection' || (method === 'connect' && !state))) {
+          if (reason === 'cancelled') throw new Error('cancelled')
+          if (reason === 'unavailable') {
+            if (method === 'changeConnection') return 'unavailable'
+            throw new Error('unavailable')
+          }
+        }
         if (reason === 'denied' || reason === 'unavailable') {
           if (!signal.aborted) {
             home.revoke()

@@ -450,7 +450,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     if (view.kind !== 'plugin') setShortcut(null)
   }, [view.kind])
   useEffect(() => bridge.pluginSurface?.onProjects?.(notice => {
-    if (notice.kind === 'revoked') {
+    if (notice.kind === 'revoked' || notice.kind === 'connectionChanged') {
       clearReferences(notice.source)
       setProposal(old => old?.source === notice.source ? null : old)
       return

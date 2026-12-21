@@ -3,8 +3,17 @@ import { satisfies, valid, validRange } from 'semver'
 import { isRecord } from '../guards'
 import type { SessionLabel } from './projects'
 
-export const ORBIT_PLUGIN_API_VERSION = '0.0.1'
-export const PROJECT_GRANTS = ['sessions.cardData', 'sessions.interactive', 'connectors.read:codex-reads'] as const
+export const ORBIT_PLUGIN_API_VERSION = '0.0.2'
+export const PROJECT_GRANTS = ['sessions.cardData', 'sessions.interactive', 'connectors.read:provider-reads'] as const
+
+export function matchPluginGrants(input: unknown) {
+  if (Array.isArray(input) && input.length === PROJECT_GRANTS.length &&
+      PROJECT_GRANTS.every((grant, index) => input[index] === grant)) return PROJECT_GRANTS
+}
+
+export function hasOutdatedPluginGrants(grants: unknown): boolean {
+  return grants !== undefined && !matchPluginGrants(grants)
+}
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const VIEW = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.js$/
@@ -27,7 +36,7 @@ export type PluginViewEntry =
   | { kind: 'tab'; theme: PluginTheme }
   | { kind: 'action'; theme: PluginTheme; token: string }
 
-export type ProjectMethod = 'connect' | 'read' | 'snapshot' | 'save' | 'open' | 'external'
+export type ProjectMethod = 'connect' | 'changeConnection' | 'read' | 'snapshot' | 'save' | 'open' | 'external'
   | 'beginContext' | 'contextRead' | 'labels' | 'compose' | 'close'
 
 export interface PluginApi {
@@ -78,9 +87,8 @@ function requireContribution(value: unknown, field: string): Contribution {
 export function parseManifest(input: unknown, apiVersion: string): PluginManifest {
   const granted = isRecord(input) && Object.hasOwn(input, 'grants')
   const manifest = requireFields(input, ['id', 'name', 'version', 'orbitApi', 'view', 'contributes', ...(granted ? ['grants', 'connector'] : [])], 'manifest')
-  if (granted && (JSON.stringify(manifest.grants) !== JSON.stringify(PROJECT_GRANTS))) {
-    throw new Error('Unsupported plugin grants')
-  }
+  const grants = granted ? matchPluginGrants(manifest.grants) : undefined
+  if (granted && !grants) throw new Error('Unsupported plugin grants')
   const { version, orbitApi, view } = manifest
   if (typeof version !== 'string' || !STABLE_VERSION.test(version) || valid(version) !== version) {
     throw new Error('Expected a stable plugin version')
@@ -99,7 +107,7 @@ export function parseManifest(input: unknown, apiVersion: string): PluginManifes
   if (tab.id === action.id) throw new Error('Duplicate plugin contribution ID')
 
   return {
-    ...(granted && { grants: PROJECT_GRANTS, connector: parseConnector(manifest.connector) }),
+    ...(grants && { grants, connector: parseConnector(manifest.connector) }),
     id: requireId(manifest.id, 'manifest'),
     name: requireLabel(manifest.name, 'name'),
     version,

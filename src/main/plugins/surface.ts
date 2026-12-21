@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, shell, type WebContents } from 'electron'
+import { BrowserWindow, dialog, shell, type WebContents } from 'electron'
 import { isRecord, isUuid } from '../../shared/guards'
 import { parsePluginEntry } from '../../shared/plugins/bridge'
 import { isPluginApprovalRevision, isPluginKey, pluginKey } from '../../shared/plugins/install'
@@ -69,7 +69,7 @@ export function registerPluginSurfaces(installer: PluginInstaller, exists: Sessi
     }
     let publications = references.get(source)
     if (!publications) {
-      publications = homePublications(host.references ?? referenceAdapter(host, profile, () => { requireApproval(host.db, source) }), (session, cardKey) => exists(session) &&
+      publications = homePublications(host.references ?? referenceAdapter(host, profile, source, () => { requireApproval(host.db, source) }), (session, cardKey) => exists(session) &&
         host.rows().some(row => !row.dotTask && row.cardKey === cardKey && row.kind === session.type && row.id === session.id),
       (owner, access) => sendToTrustedRenderer(owner, 'orbit:projects', { kind: 'revoked', ...access }))
       references.set(source, publications)
@@ -121,7 +121,26 @@ export function registerPluginSurfaces(installer: PluginInstaller, exists: Sessi
       const channel = bundle.projects && host && bundle.connector ? projectActivation(host, plugin, session, notice => {
         if (find(sender, requestId) !== activation) return
         sendToTrustedRenderer(sender, 'orbit:projects', notice)
-      }, navigation, publisher(bundle.connector, plugin, sender, activation.current), bundle.connector, sender, activation.current) : undefined
+      }, navigation, publisher(bundle.connector, plugin, sender, activation.current), bundle.connector, sender, activation.current, {
+        async choose(choices) {
+          if (find(sender, requestId) !== activation || window.isDestroyed()) throw new Error('denied')
+          const buttons = choices.map(({ provider, identity }) =>
+            [provider === 'claude' ? 'Claude Code' : 'Codex', identity.workspaceSlug ?? identity.workspaceId,
+              'Account ' + identity.userId.slice(0, 8)].join(' · '))
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'question', message: 'Choose a connection for ' + bundle.name,
+            detail: 'Orbit will remember this choice on this Mac. Each workspace and account keeps its own pins and links.',
+            buttons: [...buttons, 'Cancel'], cancelId: buttons.length, defaultId: buttons.length, noLink: true,
+          })
+          if (find(sender, requestId) !== activation) throw new Error('denied')
+          return response === buttons.length ? undefined : response
+        },
+        reload(approvalRevision) {
+          if (find(sender, requestId) === activation) {
+            sendToTrustedRenderer(sender, 'orbit:projects', { kind:'connectionChanged', requestId, source: plugin, approvalRevision })
+          }
+        },
+      }) : undefined
       const guest = openPluginView(window, bundle, channel)
       activation.view = guest
       if (session) activation.back = conversationReturn(session, exists)

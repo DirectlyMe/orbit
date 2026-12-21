@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { isRecord } from '../../shared/guards'
 import { keychainUnavailable, pluginKey, type PluginTrustStatus } from '../../shared/plugins/install'
-import { PROJECT_GRANTS } from '../../shared/plugins/manifest'
+import { matchPluginGrants } from '../../shared/plugins/manifest'
 import { orbitHome } from '../paths'
 import { pluginApprovalRevision, type PluginInstallation, type VerifiedBundle } from '../store/plugins'
 import { profilePayload } from './profilePayload'
@@ -34,7 +34,7 @@ type Restored = { record?: SealedApproval; keychainUnavailable?: boolean }
 export const connectorPermissionsChanged = 'Connector permissions changed.'
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
-const supported = (bundle: VerifiedBundle) => !!bundle.manifest.connector && isDeepStrictEqual(bundle.manifest.grants, PROJECT_GRANTS)
+const supportedGrants = (bundle: VerifiedBundle) => bundle.manifest.connector && matchPluginGrants(bundle.manifest.grants)
 const denied = () => new Error('denied')
 
 function readInstallation(db: DatabaseSync, id: string): PluginInstallation | undefined {
@@ -64,8 +64,9 @@ export function createRepositoryTrust({ profileIdentity, policyPayload, verifySi
 
   /** Seal only. A failed or canceled installation must never populate the runtime cache. */
   async function sealApproval(bundle: VerifiedBundle): Promise<string> {
-    if (!supported(bundle)) throw new Error('Unsupported plugin grants')
-    const record: SealedApproval = { version: 1, source: pluginKey(bundle.source), grants: PROJECT_GRANTS, policy: policy(bundle), profile: fingerprint() }
+    const grants = supportedGrants(bundle)
+    if (!grants) throw new Error('Unsupported plugin grants')
+    const record: SealedApproval = { version: 1, source: pluginKey(bundle.source), grants, policy: policy(bundle), profile: fingerprint() }
     if (!await available()) throw new Error(keychainUnavailable)
     try {
       const encrypted = await storage.encrypt(JSON.stringify(record))
@@ -120,7 +121,7 @@ export function createRepositoryTrust({ profileIdentity, policyPayload, verifySi
     const { source, grants, profile } = proof.record
     const changes: string[] = []
     if (source !== pluginKey(row.active.source)) changes.push('Plugin source changed.')
-    if (!supported(row.active) || !isDeepStrictEqual(grants, row.active.manifest.grants)) changes.push(connectorPermissionsChanged)
+    if (!supportedGrants(row.active) || !isDeepStrictEqual(grants, row.active.manifest.grants)) changes.push(connectorPermissionsChanged)
     else if (proof.record.policy !== policy(row.active)) changes.push('Orbit connector policy changed.')
     if (profile !== fingerprint()) changes.push('Orbit profile changed.')
     return changes
@@ -139,7 +140,7 @@ export function createRepositoryTrust({ profileIdentity, policyPayload, verifySi
         return { status: changes.length ? 'required' : 'local', changes }
       }
       if (approval?.kind === 'signed') {
-        if (!supported(active)) return { status: 'required', changes: [] }
+        if (!supportedGrants(active)) return { status: 'required', changes: [] }
         verifySigned(active)
         return { status: 'signed', changes: [] }
       }
@@ -150,7 +151,7 @@ export function createRepositoryTrust({ profileIdentity, policyPayload, verifySi
   function requireApproval(db: DatabaseSync, source: string): string {
     try {
       const row = readInstallation(db, source)
-      if (row?.enabled === true && row.active.digest && pluginKey(row.active.source) === source && supported(row.active)) {
+      if (row?.enabled === true && row.active.digest && pluginKey(row.active.source) === source && supportedGrants(row.active)) {
         const { status } = approvalStatus(db, row)
         if (status === 'local' || status === 'signed') {
           return pluginApprovalRevision(db, row.active)

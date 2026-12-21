@@ -3,9 +3,9 @@ import { lookupRequest, type ConnectorProfile } from '../../shared/plugins/conne
 import { isTicketStateType } from '../../shared/tickets'
 import type { ReferenceAdapter } from './homeReferences'
 import type { ProjectHost } from './projects'
-import { createConnector } from './connector'
+import { reopen, savedRoute } from './connections'
 
-export function referenceAdapter(host: ProjectHost, profile: ConnectorProfile, check: () => void): ReferenceAdapter {
+export function referenceAdapter(host: ProjectHost, profile: ConnectorProfile, source: string, check: () => void): ReferenceAdapter {
   const fromRead: NonNullable<ReferenceAdapter['fromRead']> = (data, account) => {
     if (!isRecord(data)) return []
     const rows = [data, ...Object.values(data).filter(Array.isArray).flat()]
@@ -27,7 +27,7 @@ export function referenceAdapter(host: ProjectHost, profile: ConnectorProfile, c
   return { fromRead, async resolve(scope, id, signal) {
     const controller = new AbortController()
     try {
-      const channel = (host.connector ?? createConnector)(host.binary, AbortSignal.any([signal, controller.signal]), profile, check)
+      const channel = reopen(host, profile, AbortSignal.any([signal, controller.signal]), check, savedRoute(host.db, source))
       const account = await channel.connect()
       if (account.workspaceId !== scope.workspaceId || account.userId !== scope.userId) throw new Error('denied')
       const result = await channel.read(lookupRequest(profile, id))

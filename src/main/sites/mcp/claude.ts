@@ -24,8 +24,11 @@ const SOFT_ERROR_RESULT = 'mcp_call_soft_error_result_v1'
 /** Why a CLI that cannot call tools for Orbit is not used: shown in the collection's place. */
 export const CANNOT_CALL = "this Claude Code version can't call tools for Orbit. Update Claude Code."
 
+/** The local control transport stopped before it could return a tool or status reply. */
+export class ClaudeTransportError extends Error {}
+
 /** The name Claude gives a server's tool: `mcp__<server>__<tool>`. */
-const claudeToolName = (server: string, tool: string): string => `mcp__${claudeServerName(server)}__${tool}`
+export const claudeToolName = (server: string, tool: string): string => `mcp__${claudeServerName(server)}__${tool}`
 
 /** Claude's `needs-auth` and the rest, as one status. */
 function statusOf(status: string): CliServer['status'] {
@@ -99,7 +102,7 @@ export class ClaudeMcp {
   /** The fully qualified tools a call is in flight for: the only asks Orbit allows. */
   private readonly calling = new Map<string, number>()
   private exitError: Error | null = null
-  private readonly exited: Promise<void>
+  readonly exited: Promise<void>
   private readonly stop: () => void
   /** What initialize answered: the CLI's capabilities, and whether it is on a claude.ai login (which loads connectors). */
   private init: { capabilities: ReadonlySet<string>; claudeAi: boolean } = { capabilities: new Set(), claudeAi: false }
@@ -112,12 +115,14 @@ export class ClaudeMcp {
     const stderr = collectStderr(child.stderr)
     this.stop = stopper(child)
     this.exited = new Promise<void>((resolve) => {
-      const gone = (err: Error) => {
-        this.fail(err)
+      const gone = (message: string) => {
+        this.fail(new ClaudeTransportError(message))
         resolve()
       }
-      child.on('error', (err) => gone(new Error(`claude could not start: ${err.message}`)))
-      child.on('close', (code, signal) => gone(new Error(withStderr(`claude exited (${signal ? `signal ${signal}` : `code ${code}`})`, stderr))))
+      child.on('error', (err) => gone(`claude could not start: ${err.message}`))
+      child.on('close', (code, signal) => {
+        gone(withStderr(`claude exited (${signal ? `signal ${signal}` : `code ${code}`})`, stderr))
+      })
     })
     readMessages(child.stdout, (m) => this.onMessage(m))
   }
@@ -133,8 +138,12 @@ export class ClaudeMcp {
    */
   static async open(bin: string, cwd: string, spawn: SpawnClaude = spawnClaude, signal?: AbortSignal): Promise<ClaudeMcp> {
     const client = new ClaudeMcp(spawn(bin, CLAUDE_MCP_ARGS, cwd))
-    if (signal?.aborted) void client.close()
-    signal?.addEventListener('abort', () => void client.close(), { once: true })
+    const abort = () => { void client.close() }
+    if (signal?.aborted) abort()
+    else if (signal) {
+      signal.addEventListener('abort', abort, { once: true })
+      void client.exited.then(() => signal.removeEventListener('abort', abort))
+    }
     try {
       const answer = await client.request({ subtype: 'initialize' })
       const caps = isRecord(answer) && Array.isArray(answer['capabilities']) ? answer['capabilities'].filter((c): c is string => typeof c === 'string') : []
@@ -182,6 +191,7 @@ export class ClaudeMcp {
     this.exitError = err
     for (const p of this.pending.values()) p.reject(err)
     this.pending.clear()
+    this.wake?.()
   }
 
   private request(request: { subtype: string; [field: string]: unknown }): Promise<unknown> {
@@ -193,11 +203,26 @@ export class ClaudeMcp {
     })
   }
 
+  /** Host-only status metadata. The Sites adapter still publishes its existing projection. */
+  async metadata(): Promise<unknown[]> {
+    const answer = await this.request({ subtype: 'mcp_status' })
+    return isRecord(answer) && Array.isArray(answer['mcpServers']) ? answer['mcpServers'] : []
+  }
+
   /** Every server Claude Code would load here, with its tools, as it stands now. */
   async status(): Promise<CliServer[]> {
-    const answer = await this.request({ subtype: 'mcp_status' })
-    const servers = isRecord(answer) && Array.isArray(answer['mcpServers']) ? answer['mcpServers'] : []
-    return servers.map(claudeServer).filter((s): s is CliServer => s !== null)
+    return siteServers(await this.metadata())
+  }
+
+  async settledStatus(only?: string): Promise<{ list: CliServer[]; partial: string | null }> {
+    const { list, partial } = await this.settle(only)
+    return { list, partial }
+  }
+
+  /** Wait for the selected servers to settle and return the full snapshot for namespace checks. */
+  async settledMetadata(relevant: (server: unknown) => boolean, beforePoll?: () => Promise<void>): Promise<{ metadata: unknown[]; partial: string | null }> {
+    const { metadata, partial } = await this.settle(undefined, relevant, beforePoll)
+    return { metadata, partial }
   }
 
   /**
@@ -209,18 +234,23 @@ export class ClaudeMcp {
    * when the list settled with no sign that the connectors arrived: they may still be missing. Rejects when the child
    * exits meanwhile.
    */
-  async settledStatus(only?: string): Promise<{ list: CliServer[]; partial: string | null }> {
+  private async settle(only?: string, relevant?: (server: unknown) => boolean, beforePoll?: () => Promise<void>): Promise<{ list: CliServer[]; metadata: unknown[]; partial: string | null }> {
     let last = ''
     let equal = 0
     for (;;) {
-      const servers = await this.status()
-      if (only && servers.some((s) => s.name === only && s.status !== 'pending')) return { list: servers, partial: null }
-      const shape = JSON.stringify(servers.map((s) => [s.name, s.status, s.tools.length]))
+      if (beforePoll) await beforePoll()
+      const metadata = await this.metadata()
+      const servers = siteServers(metadata)
+      if (only && servers.some((s) => s.name === only && s.status !== 'pending')) return { list: servers, metadata, partial: null }
+      const observed = relevant ? siteServers(metadata.filter(relevant)) : servers
+      const shape = JSON.stringify(observed.map((s) => [s.name, s.status, s.tools.length]))
       equal = shape === last ? equal + 1 : 0
       last = shape
       const connectors = !this.init.claudeAi || this.commandsChanged > 0
-      if (!servers.some((s) => s.status === 'pending') && equal >= 1 && (connectors || equal >= SETTLE_EQUAL)) {
-        return { list: servers, partial: connectors ? null : "Claude Code hadn't loaded its claude.ai connectors yet" }
+      // A commands change can come from a different server before the managed endpoint first appears.
+      const stable = connectors && (!relevant || observed.length > 0) ? 1 : SETTLE_EQUAL
+      if (!observed.some((s) => s.status === 'pending') && equal >= stable) {
+        return { list: servers, metadata, partial: connectors ? null : "Claude Code hadn't loaded its claude.ai connectors yet" }
       }
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, SETTLE_POLL_MS)
@@ -266,11 +296,12 @@ export class ClaudeMcp {
   }
 }
 
-/**
- * Claude for one read or change of site collections: a ClaudeMcp in a fresh scratch folder (so no project's servers
- * join), its servers once settled. close() stops it and removes the folder and the project Claude made for it.
- */
-export async function claudeSession(bin: string, signal?: AbortSignal, spawn?: SpawnClaude): Promise<CliSession> {
+function siteServers(metadata: unknown[]): CliServer[] {
+  return metadata.map(claudeServer).filter((s): s is CliServer => s !== null)
+}
+
+/** A ClaudeMcp in a fresh folder (so no project's servers join), cleaned up when the child exits. */
+export async function openScratchClaude(bin: string, signal?: AbortSignal, spawn?: SpawnClaude) {
   const folder = scratchFolder()
   const cleanup = () => {
     folder.remove()
@@ -283,13 +314,24 @@ export async function claudeSession(bin: string, signal?: AbortSignal, spawn?: S
     cleanup()
     throw err
   }
+  const cleaned = client.exited.then(cleanup)
+  void cleaned.catch(() => {}) // A caller can still observe a cleanup failure on close.
+  return {
+    client,
+    async close() {
+      await client.close()
+      await cleaned
+    },
+  }
+}
+
+/** Claude for one read or change of site collections. */
+export async function claudeSession(bin: string, signal?: AbortSignal, spawn?: SpawnClaude): Promise<CliSession> {
+  const { client, close } = await openScratchClaude(bin, signal, spawn)
   return {
     cannotCall: client.canCall ? null : CANNOT_CALL,
     servers: (only) => client.settledStatus(only),
     call: (server, tool, args) => client.call(server, tool, args),
-    async close() {
-      await client.close()
-      cleanup()
-    },
+    close,
   }
 }

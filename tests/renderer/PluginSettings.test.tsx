@@ -45,7 +45,7 @@ describe('Settings → Plugins', () => {
   it('opens without fetching releases and requires consent showing publisher, version and access', async () => {
     const { plugins } = setup()
     await screen.findByText('No plugins installed.')
-    expect(screen.getByText(/Plugin API 0\.0\.1 is experimental/)).toBeVisible()
+    expect(screen.getByText(/Plugin API 0\.0\.2 is experimental/)).toBeVisible()
     expect(plugins.inspectRelease).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Add from GitHub' }))
     const field = screen.getByRole('textbox', { name: 'GitHub release URL' })
@@ -134,20 +134,45 @@ describe('connector repository approval', () => {
     trust: { status: 'required' as const, changes: [] },
   }
 
-  it('shows the approved scope and offers local trust and a separate signed choice on install', async () => {
+  it.each([false, true])('shows only requested providers during install and after approval (Claude %s)', async managed => {
+    const claude = { endpoint: 'https://example.org/mcp', tool: 'GetSelf', user: 'self', workspace: 'team', args: {} }
+    const manifest = { ...connector.manifest, connector: { ...profile, ...(managed && { claude }) } }
+    const access = `Read sample through ${managed ? 'Codex and Claude Code' : 'Codex'}. Discover and select workspaces and users.`
     const { plugins } = setup()
-    vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({ ...connector, action: 'install', token: 'connector-install' })
+    vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({ ...connector, manifest, action: 'install', token: 'connector-install' })
+    vi.mocked(plugins.confirm).mockResolvedValueOnce([{ ...installed, ...connector, manifest, trust: { status: 'local', changes: [] } }])
     fireEvent.click(screen.getByRole('button', { name: 'Add from GitHub' }))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: connector.url } })
     fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
     const review = await screen.findByRole('region', { name: 'Release review' })
     expect(within(review).getByText('Trust Sample for Orbit on this Mac?')).toBeVisible()
-    expect(within(review).getByText(/Read sample through Codex\. Read session cards/)).toBeVisible()
+    expect(within(review).getByText(text => text.startsWith(`${access} Read session cards`))).toBeVisible()
     expect(within(review).getByRole('button', { name: 'Install with signed approval' })).toBeEnabled()
     const approve = within(review).getByRole('button', { name: 'Trust and install' })
     expect(approve).toBeEnabled()
     fireEvent.click(approve)
+    fireEvent.click(await screen.findByRole('button', { name: /^Sample for Orbit/ }))
+    expect(screen.getByText(text => text.startsWith(`${access} Read session cards`))).toBeVisible()
     await waitFor(() => expect(plugins.confirm).toHaveBeenCalledExactlyOnceWith('connector-install', 'local'))
+  })
+
+  it('offers update and data removal choices for an installation with outdated grants', async () => {
+    const outdated = ['sessions.cardData', 'sessions.interactive', 'connectors.read:codex-reads']
+    const { plugins } = setup([{
+      ...installed, ...connector, enabled: false, hasSavedConnectorData: true,
+      manifest: { ...connector.manifest, grants: outdated as unknown as typeof PROJECT_GRANTS },
+    }])
+    fireEvent.click(await screen.findByRole('button', { name: /Sample for Orbit.*Update required/ }))
+    expect(screen.getByText('Update this plugin to review its connector permissions.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Enable' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Trust on this Mac' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Roll back/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    expect(screen.getByRole('textbox', { name: 'GitHub release URL for Sample for Orbit' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove and keep data' }))
+    await waitFor(() => expect(plugins.remove).toHaveBeenCalledExactlyOnceWith(pluginKey(connector.source), true))
   })
 
   it('reviews and reapproves an installed plugin, then can revoke it', async () => {

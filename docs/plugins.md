@@ -1,6 +1,6 @@
-# Orbit plugin API 0.0.1 (experimental)
+# Orbit plugin API 0.0.2 (experimental)
 
-The API is experimental until 1.0. Permissions and methods may change between versions. Set `"orbitApi": "0.0.1"` in your manifest and test against the matching host before publishing. Rebuild plugins that previously targeted `^1.0.0` and review their permissions again.
+The API is experimental until 1.0. Permissions and methods may change between versions. Set `"orbitApi": "0.0.2"` in your manifest and test against the matching host before publishing. Rebuild plugins that previously targeted `^1.0.0` and review their permissions again.
 
 A plugin ships a local JavaScript view. Orbit supplies a tab, one action on Home session cards, and the user controls for installation and removal. A fresh profile loads no plugins.
 
@@ -8,7 +8,7 @@ A plugin ships a local JavaScript view. Orbit supplies a tab, one action on Home
 
 ## Build a view
 
-Start with [Session Shortcut](../examples/session-shortcut/README.md). Its two example releases exercise updates using the same API. The plugin's own `version` matches the version in its GitHub release tag. The independent `orbitApi` range must accept `0.0.1`.
+Start with [Session Shortcut](../examples/session-shortcut/README.md). Its two example releases exercise updates using the same API. The plugin's own `version` matches the version in its GitHub release tag. The independent `orbitApi` range must accept `0.0.2`.
 
 Copy the [sample manifest](../examples/session-shortcut/manifest.json). Use exactly one tab and one
 `home.sessionActions` entry, with distinct IDs. IDs start with a lowercase letter and use lowercase letters,
@@ -66,11 +66,17 @@ Omit both `grants` and `connector` for a basic view. The experimental API also s
 | --- | --- |
 | `sessions.cardData` | Projected session families, including titles, activity, commands, folders, costs and displayed ticket information |
 | `sessions.interactive` | Save account-scoped links and preferences, publish labels, open sessions and propose context for a new session |
-| `connectors.read:codex-reads` | Approved reads through a Codex connection with a verified workspace and user |
+| `connectors.read:provider-reads` | Approved reads through Codex or a managed Claude.ai connector with a verified workspace and user |
 
 Review the [profile schema](../src/shared/plugins/connector.ts) and [synthetic profile](../tests/main/plugins/sampleConnector.ts). The manifest specifies the connector name, HTTPS origin, resource path, workspace and self probes, item lookup and read operations. Orbit prefixes operation names with the connector name. Every tool must advertise read-only, non-destructive access on the same connection.
 
 Each operation declares exact argument variants. A variant supplies literal values or constrained selectors and a list of permitted response fields. Dotted paths select nested leaves. The optional `self` list filters membership to the verified user. A `remember` field can supply an `observed` selector for a subsequent read. Paged operations specify a row property. Orbit exchanges provider cursors for single-use tokens bound to that query.
+
+For a Claude Code connection, add a `claude` identity definition with the exact managed HTTPS endpoint, a fixed read-only tool and arguments, and the paths to the user and workspace. Each non-identity variant then needs a `claude` mapping with a tool, argument template and result array path (`rows`). Use `$self` for the verified user and `$selector` for a declared selector named `selector`. Optional `map` aliases fields before projection. Set `newestFirst` to a timestamp field to sort an embedded array before limiting results. Use `pageSize` for offset-based lists with a total count and `excludeArchived` for rows with an explicit `archivedAt`. The guest gets neither raw responses nor a way to name a server. Local servers are ineligible.
+
+On first use Orbit checks the supported providers. It uses the only verified account automatically, preferring Codex when both report the same identity. Different accounts require a choice in Orbit. Later opens start with the saved provider. Changing accounts requires confirmation. A denial stops discovery. Show setup steps and retry for an unavailable connection, let the user retry after cancellation and discard stale data on denial.
+
+API `0.0.2` replaces the previous connector grant. Update Orbit first, then update the plugin under **Settings → Plugins**, review access and enable it. Orbit keeps incompatible connector installations disabled so the user can update or remove them. Saved pins and links remain scoped to the workspace and user.
 
 Approval binds the source, grants and profile to Orbit's policy. Local approval also binds the decision to this Mac and Orbit data directory. A changed profile needs fresh approval. Disabling a plugin closes its view. Removal offers a choice about retaining saved plugin data and leaves conversations intact.
 
@@ -80,7 +86,7 @@ For signed approval, keep the pinned Ed25519 public key in `connector-trust/revi
 
 ## Working with an approved view
 
-Use `window.orbitPlugin.projects.call(method, input)`. The [portable declarations](../examples/orbit-projects-v0.0.1.d.ts)
+Use `window.orbitPlugin.projects.call(method, input)`. The [portable declarations](../examples/orbit-projects-v0.0.2.d.ts)
 type requests and describe the minimum reply shapes. Replies are `unknown` until validated. Treat session
 references as opaque and keep every cache scoped to the active source, workspace and user. Never log card data.
 For an end-to-end example, open the public `orbit-plugins` repository under the same GitHub owner as Orbit.
@@ -89,7 +95,8 @@ In `plugins/linear/src/orbit/`, see `reader.ts` for bounded reads, `records.ts` 
 
 | Call | Request and result |
 | --- | --- |
-| `connect` | No input. Returns identity, sessions, record revision, book, optional preferences and anchor, and capabilities. A Home action supplies `sessionRef`. A return from a session can supply a one-use `returnKey`. |
+| `connect` | No input. Returns `provider` (`codex` or `claude`), identity, sessions, record revision, book, optional preferences and anchor, and capabilities. A Home action supplies `sessionRef`. A return from a session can supply a one-use `returnKey`. |
+| `changeConnection` | No input. Call from a user gesture in the tab when `connections.change` is advertised. Orbit owns the chooser. Results are `unchanged`, `unavailable` or `changed`. A change replaces the view. |
 | `snapshot` | No input. Returns the current session families with their own revision. Use a family’s `root` for links and labels. Members include individual refs. |
 | `read` | `{ operation, args }` with the unprefixed operation name. Returns only projected fields. Continue a page by adding its one-use token to `args.cursor` on the same query. |
 | `save` | `{ revision, book: { entries }, preferences?, anchor? }` returns the new numeric record revision. See the rules below. |
@@ -109,7 +116,7 @@ replies. Bound concurrency below the host ceiling of 16 in-flight calls and leav
 
 Start from the complete book returned by `connect`. Serialize writes using the last successful record revision,
 independent of the snapshot revision. Preserve existing entries and pass any preferences and anchor you want to
-keep. Key changes by family root. Each changed [entry](../examples/orbit-projects-v0.0.1.d.ts) needs its own
+keep. Key changes by family root. Each changed [entry](../examples/orbit-projects-v0.0.2.d.ts) needs its own
 increasing nonnegative integer revision, finite order and related UUID list. At most one of `primary` and
 `directProjectId` can hold a UUID. Use a manual entry with both null to unlink. Never demote a manual choice.
 Use `launch` only to represent a matching host launch origin. Keep the serialized payload within 4 MiB.

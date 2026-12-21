@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import sample from '../../../examples/session-shortcut/manifest.json'
-import { ORBIT_PLUGIN_API_VERSION, parseManifest } from '../../../src/shared/plugins/manifest'
+import { ORBIT_PLUGIN_API_VERSION, parseManifest, PROJECT_GRANTS } from '../../../src/shared/plugins/manifest'
+import { connector } from '../../main/plugins/sampleConnector'
 
 const parse = (input: unknown) => parseManifest(input, ORBIT_PLUGIN_API_VERSION)
 
@@ -14,6 +15,22 @@ describe('plugin manifests', () => {
   it('accepts a compatible range and a nested local view', () => {
     const manifest = { ...sample, orbitApi: '>=0.0.1 <0.1.0', view: 'assets/views/main.js' }
     expect(parse(manifest)).toEqual(manifest)
+  })
+
+  it('accepts the exact provider-read tuple', () => {
+    const grants = ['sessions.cardData', 'sessions.interactive', 'connectors.read:provider-reads']
+    expect(parse({ ...sample, connector, grants })).toMatchObject({ grants, connector })
+  })
+
+  it.each([
+    ['incomplete', PROJECT_GRANTS.slice(0, 2)],
+    ['reordered', [...PROJECT_GRANTS].reverse()],
+    ['combined', [...PROJECT_GRANTS, 'connectors.read:codex-reads']],
+    ['Codex-only', ['sessions.cardData', 'sessions.interactive', 'connectors.read:codex-reads']],
+    ['unrecognized read grant', [...PROJECT_GRANTS.slice(0, 2), 'connectors.read:unknown']],
+    ['serialized stand-in', { toJSON: () => PROJECT_GRANTS }],
+  ])('rejects %s connector grants', (_label, grants) => {
+    expect(() => parse({ ...sample, connector, grants })).toThrow('Unsupported plugin grants')
   })
 
   it.each([

@@ -13,7 +13,7 @@ import { projectRecords } from '../../../src/main/plugins/records'
 import { createRepositoryTrust } from '../../../src/main/plugins/repositoryTrust'
 import { PluginInstaller } from '../../../src/main/plugins/install'
 import { openDb } from '../../../src/main/store/db'
-import { installationRevision, PluginStore } from '../../../src/main/store/plugins'
+import { installationRevision, PluginStore, type VerifiedBundle } from '../../../src/main/store/plugins'
 import { releaseFixture, sampleFiles, TAG_URL, zipFiles } from './releaseFixture'
 
 let root: string
@@ -236,13 +236,22 @@ describe('connector repository trust in Settings', () => {
     return installer.confirm(owner, preview.token, current, 'local')
   }
   const installedReview = () => installer.reviewInstalled(owner, ID, current)
+  const outdated = (bundle: VerifiedBundle) => {
+    const grants = ['sessions.cardData', 'sessions.interactive', 'connectors.read:codex-reads']
+    const { digest, bytes } = connectorRelease(bundle.manifest.version, { grants })
+    store.stage(digest, bytes)
+    return { ...bundle, digest, manifest: { ...bundle.manifest, grants } }
+  }
+  const seedInstallation = (installation: unknown) => {
+    db!.prepare('UPDATE plugin_installations SET state=? WHERE plugin_id=?').run(JSON.stringify(installation), ID)
+  }
 
   beforeEach(() => {
     connectorRelease('1.0.0')
     connectorRelease('1.1.0')
   })
 
-  it('requires explicit consent, rejects cancelled, expired and replayed reviews, and returns only display status', async () => {
+  it('requires explicit consent and rejects stale reviews', async () => {
     const unapproved = await installer.inspect(owner, url('1.0.0'))
     expect(unapproved.trust).toEqual({ status: 'required', changes: [] })
     await expect(installer.confirm(owner, unapproved.token, current)).rejects.toThrow('approval method')
@@ -363,7 +372,7 @@ describe('connector repository trust in Settings', () => {
     expect(trust.requireApproval(db!, ID)).toBeTruthy()
   })
 
-  it('keeps exactly one seal through updates and recovery, and preserves revoke on rollback', async () => {
+  it('keeps one seal through updates and recovery, and preserves revoke on rollback', async () => {
     await local()
     const before = row()
     const update = await installer.inspect(owner, url('1.1.0'), ID)
@@ -478,6 +487,74 @@ describe('connector repository trust in Settings', () => {
     expect((await installer.confirm(owner, preview.token, current))[0]?.trust).toEqual(expected)
     connectorRelease('1.2.0', { grants: ['connectors.write'] })
     await expect(installer.inspect(owner, url('1.2.0'))).rejects.toThrow('Unsupported plugin grants')
+  })
+
+  it('recovers an outdated installation dormant, then updates it with fresh approval and saved data', async () => {
+    await local()
+    await apply('1.1.0')
+    const before = row()
+    seedInstallation({ ...before, active: outdated(before.active), previous: outdated(before.previous!) })
+    const account = { workspaceId: 'workspace', userId: 'user' }
+    projectRecords(db!, ID, account).save({ revision: 0, book: { entries: {} } }, new Set(), new Map())
+    decrypt.mockClear()
+    restart()
+
+    const required = { status: 'required', changes: ['Connector permissions changed.'] }
+    const [dormant] = await installer.list()
+    expect(dormant).toMatchObject({ enabled: false, rollbackVersion: null, hasSavedConnectorData: true, trust: required,
+      manifest: { version: '1.1.0' } })
+    expect(dormant?.approvalRevision).toBeUndefined()
+    expect(row().working).toBe(false)
+    expect(decrypt).not.toHaveBeenCalled()
+    await expect(installer.view(ID)).rejects.toThrow('disabled')
+    await expect(installer.setEnabled(ID, true, current)).rejects.toThrow('Update this plugin')
+    await expect(installedReview()).rejects.toThrow('Update this plugin')
+    await expect(installer.rollback(ID, current)).rejects.toThrow('No verified rollback')
+    await expect(installer.inspect(owner, url('1.1.0'), ID)).rejects.toThrow('Unsupported plugin grants')
+    expect(() => trust.requireApproval(db!, ID)).toThrow('denied')
+
+    connectorRelease('1.2.0')
+    const preview = await installer.inspect(owner, url('1.2.0'), ID)
+    expect(preview).toMatchObject({ action: 'update', trust: required, manifest: { grants: PROJECT_GRANTS } })
+    expect(await installer.confirm(owner, preview.token, current)).toMatchObject([
+      { enabled: false, rollbackVersion: null, trust: required },
+    ])
+    await installer.setEnabled(ID, true, current)
+    expect(() => trust.requireApproval(db!, ID)).toThrow('denied')
+    await expect(installer.view(ID)).rejects.toThrow('Review connector access')
+    const approval = await installedReview()
+    expect(await installer.confirm(owner, approval.token, current, 'local')).toMatchObject([{ trust: { status: 'local' } }])
+    expect(trust.requireApproval(db!, ID)).toBeTruthy()
+    expect((await installer.view(ID)).code.toString()).toContain('1.2.0')
+    expect(projectRecords(db!, ID, account).current().revision).toBe(1)
+  })
+
+  it('keeps an outdated installation dormant even with a compatible fallback, and can remove it with data', async () => {
+    await local()
+    await apply('1.1.0')
+    const before = row()
+    seedInstallation({ ...before, active: outdated(before.active) })
+    const account = { workspaceId: 'workspace', userId: 'user' }
+    projectRecords(db!, ID, account).save({ revision: 0, book: { entries: {} } }, new Set(), new Map())
+    restart()
+    expect(await installer.list()).toMatchObject([
+      { enabled: false, rollbackVersion: '1.0.0', manifest: { version: '1.1.0' }, hasSavedConnectorData: true },
+    ])
+    await expect(installer.remove(ID, current)).rejects.toThrow('Choose whether to keep or erase')
+    expect(await installer.remove(ID, current, true)).toEqual([])
+    expect(await local()).toMatchObject([{ hasSavedConnectorData: true }])
+    expect(projectRecords(db!, ID, account).current().revision).toBe(1)
+  })
+
+  it('prunes an outdated rollback from a compatible installation during recovery', async () => {
+    await local()
+    await apply('1.1.0')
+    const before = row()
+    seedInstallation({ ...before, previous: outdated(before.previous!) })
+    restart()
+    expect(await installer.list()).toMatchObject([{ enabled: true, rollbackVersion: null, trust: { status: 'local' } }])
+    await expect(installer.rollback(ID, current)).rejects.toThrow('No verified rollback')
+    expect((await installer.view(ID)).code.toString()).toContain('1.1.0')
   })
 
   it('restores the same saved seal after temporary Keychain unavailability without resealing', async () => {

@@ -67,7 +67,9 @@ An Orbit plugin is separate from a provider plugin, MCP server or scheduled mana
 
 Orbit owns installation, trust, identity, isolated views, navigation, session lifecycle and Send. If an integration
 needs something the bridge cannot do, describe the missing capability and the data it exposes. Review any new
-authority with Chad before extending the shared API. Keep provider-specific branches out of the plugin host.
+authority with Chad before extending the shared API. Keep provider details in the connector adapters. Plugins declare reviewed read mappings and never select
+a connection themselves. Test discovery, account changes, cancellation, revocation and replay with synthetic providers
+in `tests/main/plugins/`. Ship the host contract before releasing a plugin that pins it.
 List official plugins by verified repository ID, owner ID and manifest ID in `src/shared/plugins/catalog.ts`.
 Keep descriptions and raster previews in the release ZIP. Check update discovery, review, rollback and removal
 with fixture releases. Never grant a bundled or familiar publisher a shortcut around review. Keep the core usable with zero plugins.
@@ -149,6 +151,9 @@ back; never weaken or delete one to land a branch. Fix the branch, or take the r
   Workday and hour edits update the ratio without scanning sessions. A time zone change can move the week boundary
   (`tests/main/hours.test.ts`, `tests/renderer/useBridgeRead.test.tsx`,
   `tests/renderer/RatioChip.test.tsx`).
+  Reopening a plugin checks its saved provider first. Count probes and closed sessions in
+  `tests/main/plugins/connections.test.ts`.
+  Managed connector discovery suspends status reads while hidden (`tests/main/plugins/claudeSession.test.ts`).
   Plugin update checks pause while hidden and share one release listing per repository and access mode.
   `tests/main/plugins/updates.test.ts`, `tests/renderer/quietUpdates.test.tsx`, `tests/main/tickets/refresh.test.ts`, `tests/main/usage/service.test.ts`,
   `tests/main/terminal/ptyHost.test.ts`, `tests/renderer/Previews.test.tsx`.

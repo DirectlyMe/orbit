@@ -1,4 +1,4 @@
-// Experimental Orbit plugin API 0.0.1 for views with the three Projects grants.
+// Experimental Orbit plugin API 0.0.2 for views with the three Projects grants.
 // Replies cross a process boundary. Validate them before using these shapes.
 export type Identity = { workspaceId: string; userId: string; workspaceSlug: string | null }
 export type Snapshot = {
@@ -25,7 +25,11 @@ export type SavedRecords = {
   preferences?: unknown
   anchor?: unknown
 }
+export type ConnectionProvider = 'codex' | 'claude'
+export type ConnectionChange = 'changed' | 'unchanged' | 'unavailable'
 export type Connection = SavedRecords & {
+  /** Only the selected provider is disclosed. */
+  provider: ConnectionProvider
   identity: Identity
   sessions: Snapshot
   sessionRef?: string | undefined
@@ -40,6 +44,8 @@ export type SessionLabel = {
 export type ConnectorRequest = { operation: string; args: Record<string, unknown> }
 export type Proposal = Destination & { title: string; context: string }
 export type ProjectCall =
+  /** Requires connections.change and a user gesture. Orbit owns the picker and replaces the view on change. */
+  | [method: 'changeConnection']
   | [method: 'connect' | 'snapshot' | 'beginContext' | 'close']
   | [method: 'read' | 'contextRead', input: ConnectorRequest]
   | [method: 'save', input: SavedRecords]
