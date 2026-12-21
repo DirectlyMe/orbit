@@ -434,13 +434,24 @@ describe('NotificationBell in the navigation', () => {
   })
 
   it("a session's notification opened over Settings closes Settings, even when that session is the one under it", async () => {
-    await renderBellIn((bridge) => vi.spyOn(bridge, 'openLink').mockResolvedValue(undefined))
+    let navigate!: () => void
+    const bridge = await renderBellIn(b => {
+      b.onNavigate = cb => { navigate = cb; return () => {} }
+      vi.spyOn(b, 'openLink').mockResolvedValue(undefined)
+    })
+    vi.spyOn(bridge, 'pendingNavigate').mockResolvedValueOnce('run:l1')
+    await act(async () => navigate())
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     await screen.findByRole('heading', { name: 'Settings' })
     fireEvent.click(bell())
     fireEvent.click(within(panel()!).getByRole('button', { name: /Due date editor fixed/ }))
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull())
-    expect(panel()).toBeNull()
+    // openLink can resolve before the renderer picks up main's pending session.
+    await waitFor(() => expect(panel()).toBeNull())
+    vi.mocked(bridge.pendingNavigate).mockResolvedValueOnce('run:l1')
+    await act(async () => navigate())
+    expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
   })
 
   it('over Settings, Escape closes the open list first, and the next Escape goes Back', async () => {

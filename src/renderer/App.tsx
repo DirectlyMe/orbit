@@ -483,7 +483,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
         </Tag>
       )}
       {/* The bell sits between the update arrow (the strip's notice, before these) and the gear. */}
-      <NotificationBell bridge={bridge} onAllReleaseNotes={openReleaseNotes} onSessionOpened={closeSettings} onInstallUpdate={orbit.installUpdate} />
+      <NotificationBell bridge={bridge} onAllReleaseNotes={openReleaseNotes} onInstallUpdate={orbit.installUpdate} />
       {/* The gear opens Settings, or, while Settings shows, goes back. */}
       <Button
         ref={gearRef}

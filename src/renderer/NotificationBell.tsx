@@ -42,8 +42,8 @@ export const NotificationBell = memo(function NotificationBell({
 }: {
   bridge: Pick<OrbitBridge, 'notifications' | 'onChange' | 'openLink'>
   onAllReleaseNotes(): void
-  /** After a session's notification opened its session: whatever covers the session (Settings) goes. */
-  onSessionOpened(): void
+  /** openLink succeeded. The session navigation may still be in flight. */
+  onSessionOpened?(): void
   /** Restarts into the downloaded update (as the update arrow does), saying any failure on the shell's error line. */
   onInstallUpdate(): Promise<void>
 }) {
@@ -65,7 +65,7 @@ export const NotificationBell = memo(function NotificationBell({
   const { close } = menu
   const opened = useCallback(() => {
     close()
-    onSessionOpened()
+    onSessionOpened?.()
   }, [close, onSessionOpened])
 
   return (
