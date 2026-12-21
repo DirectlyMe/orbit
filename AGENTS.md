@@ -56,6 +56,24 @@ fast-forward. Install only after bootstrapping the public branch. The guard is l
 bypassed by `git push --no-verify` or a hook-path override. Existing public history and the coverage of the private
 policy and Gitleaks rules still require maintainer review.
 
+## Plugins and integrations
+
+Start with [the plugin guide](docs/plugins.md) before adding a service integration. Prefer a plugin for a
+service-specific tab, Home action, session labels, linked records or reviewed context. Keep the service's UI,
+queries, matching rules and dependencies in the sibling `orbit-plugins` repository.
+Use [Session Shortcut](examples/session-shortcut/) for a basic view and
+`orbit-plugins/plugins/linear` for an approved connector.
+An Orbit plugin is separate from a provider plugin, MCP server or scheduled managed agent.
+
+Orbit owns installation, trust, identity, isolated views, navigation, session lifecycle and Send. If an integration
+needs something the bridge cannot do, describe the missing capability and the data it exposes. Review any new
+authority with Chad before extending the shared API. Keep provider-specific branches out of the plugin host.
+Never grant a bundled or familiar publisher a shortcut around review. Keep the core usable with zero plugins.
+
+For host changes follow [the boundary and testing checklist](docs/plugin-architecture.md). Keep the parser,
+preload, portable declarations, examples and docs in sync. Check actual archives with `node --run plugin:check -- <zip> <tag>`.
+Keep synthetic fixtures here so normal Orbit tests work without another checkout or a live account.
+
 ## Commands
 
 - `pnpm typecheck` and `node --run test` (vitest) are the verification floor for every change. Run the suite with

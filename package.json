@@ -24,6 +24,7 @@
     "test:live": "ORBIT_LIVE=1 vitest run --passWithNoTests --config vitest.live.config.ts",
     "bench:board": "node --run test -- --config vitest.bench.config.ts",
     "acceptance": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/acceptance.ts",
+    "plugin:check": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/check-plugin.ts",
     "keeper:packaged-check": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/keeper-packaged-check.ts",
     "acceptance:voice": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/voice-acceptance.ts",
     "bakeoff": "node --experimental-transform-types --import ./scripts/ts-resolve.mjs scripts/bakeoff.ts",

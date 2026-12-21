@@ -51,6 +51,12 @@ The [user guide](docs/using-orbit.md) walks through board approvals, side sessio
 Browse [themes](https://section4-ed.github.io/orbit/themes.html) to customize the app, or see the
 [release notes](https://github.com/section4-ed/orbit/releases) for individual changes.
 
+## Plugins
+
+An experimental Orbit plugin adds a tab and an action on Home session cards. In **Settings → Plugins** you can
+[review and install a release](docs/using-orbit.md#manage-plugins). Start with the [plugin API](docs/plugins.md)
+to build your own or explore the Linear example in the sibling `orbit-plugins` repository.
+
 ## Requirements
 
 - macOS 26 or later on Apple silicon.

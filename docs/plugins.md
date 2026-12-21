@@ -4,13 +4,31 @@ The API is experimental until 1.0. Permissions and methods may change between ve
 
 A plugin ships a local JavaScript view. Orbit supplies a tab, one action on Home session cards, and the user controls for installation and removal. A fresh profile loads no plugins.
 
+[Install and manage a plugin](using-orbit.md#manage-plugins) · [Choose a host or guest change](plugin-architecture.md)
+
 ## Build a view
 
 Start with [Session Shortcut](../examples/session-shortcut/README.md). Its two example releases exercise updates using the same API. The plugin's own `version` matches the version in its GitHub release tag. The independent `orbitApi` range must accept `0.0.1`.
 
-Publish a stable GitHub release with one `orbit-plugin.zip` asset. Put `manifest.json` at the root of the ZIP and the JavaScript bundle at the manifest's `view` path. Bundle styles and dependencies locally. The archive limit is 4 MiB, the manifest limit is 16 KiB, and the script limit is 2 MiB.
+Copy the [sample manifest](../examples/session-shortcut/manifest.json). Use exactly one tab and one
+`home.sessionActions` entry, with distinct IDs. IDs start with a lowercase letter and use lowercase letters,
+digits and single internal hyphens (64 characters maximum). Names and labels are trimmed and at most 80
+characters. Extra manifest or contribution fields fail validation. The host serves just the selected JS file
+and its own HTML. Inline styles and dependencies in the bundle.
+
+Publish a stable GitHub release with one `orbit-plugin.zip` asset. Put `manifest.json` at the root of the ZIP and the JavaScript bundle at the manifest's `view` path. The archive limit is 4 MiB, the manifest limit is 16 KiB, and the script limit is 2 MiB.
 
 Plugin source files can live anywhere in the repository. To publish several plugins from one repository, use a separate release for each plugin and version. Name each tag `<manifest-id>-v<version>`, for example `session-shortcut-v1.0.0` and `notes-v1.0.0`. Each release carries its own `orbit-plugin.zip`. Orbit checks both the ID and version against the manifest. Plain tags such as `v1.0.0` and `1.0.0` also work.
+
+Before publishing, run this in a matching Orbit checkout with dependencies installed, using the actual tag.
+
+```sh
+node --run plugin:check -- examples/session-shortcut/dist/1.0.0/orbit-plugin.zip session-shortcut-v1.0.0
+```
+
+The offline check runs the installer's ZIP, manifest, API, connector schema and tag checks without executing
+the script. It also enforces 64 entries and 8 MiB expanded. GitHub identity, digest, approval, tool availability
+and runtime behavior need separate checks. See [packaged acceptance](plugin-acceptance.md).
 
 In **Settings → Plugins**, paste the exact release URL, for example `https://github.com/example/shortcut/releases/tag/v1.0.0`. Review the publisher, repository, contributions and any permissions before installing. Private releases can use the signed-in GitHub CLI. Orbit verifies the release identity and digest again at confirmation. Orbit tracks each plugin by GitHub repository, owner and manifest ID. Each has its own approval, saved data and rollback version. To update one, supply a release with the same identity and a newer version.
 
@@ -40,12 +58,64 @@ For signed approval, keep the pinned Ed25519 public key in `connector-trust/revi
 
 ## Working with an approved view
 
-Use `window.orbitPlugin.projects.call(method, input)` with the [TypeScript declarations](../examples/orbit-projects-v0.0.1.d.ts). Validate replies before displaying data. The [host implementation](../src/main/plugins/projects.ts) defines the request shapes.
+Use `window.orbitPlugin.projects.call(method, input)`. The [portable declarations](../examples/orbit-projects-v0.0.1.d.ts)
+type requests and describe the minimum reply shapes. Replies are `unknown` until validated. Treat session
+references as opaque and keep every cache scoped to the active source, workspace and user. Never log card data.
+For an end-to-end example, open the public `orbit-plugins` repository under the same GitHub owner as Orbit.
+In `plugins/linear/src/orbit/`, see `reader.ts` for bounded reads, `records.ts` for serialized saves,
+`labels.ts` for Home and `launch.ts` for draft collection. The plugin README covers preview and verification.
 
-1. Call `connect` for the current identity, session snapshot, stored records and optional Home target. References are opaque to plugins. Call `snapshot` for updated cards.
-2. Call `read` with `{ operation, args }`. Supply a returned cursor only to continue that exact query. Account or permission loss ends the activation.
-3. Call `save` with the last record revision, link book and optional preferences and anchor. A conflict requires reloading. Call `labels` with a list of session references and text. Clickable references must match a connector result and Orbit checks the destination again when clicked on Home.
-4. A user gesture can open a known conversation with `open`, follow a verified URL with `external`, or return from a Home action with `close`.
-5. A gesture can also start `beginContext`. Use `contextRead` for all prerequisites, including the reads that supply observed selectors and page cursors. Each `beginContext` starts with empty evidence so Orbit can repeat those reads at Send. A prerequisite from ordinary browsing or an earlier draft must be fetched again before preview. Then call `compose` with a title, reference text and a verified target UUID in either `primary` or `directProjectId`. Set the other field to null. Orbit displays the text as untrusted reference material. The user supplies instructions and chooses **Send with context** in Orbit. Orbit repeats the reads, checks the approval and account, and consumes the draft once. The plugin cannot send a message.
+| Call | Request and result |
+| --- | --- |
+| `connect` | No input. Returns identity, sessions, record revision, book, optional preferences and anchor, and capabilities. A Home action supplies `sessionRef`. A return from a session can supply a one-use `returnKey`. |
+| `snapshot` | No input. Returns the current session families with their own revision. Use a family’s `root` for links and labels. Members include individual refs. |
+| `read` | `{ operation, args }` with the unprefixed operation name. Returns only projected fields. Continue a page by adding its one-use token to `args.cursor` on the same query. |
+| `save` | `{ revision, book: { entries }, preferences?, anchor? }` returns the new numeric record revision. See the rules below. |
+| `labels` | `{ labels: [{ ref, text, reference? }] }` replaces the tab’s publication or just the originating Home card for an action. An empty array clears that scope. `window.orbitPlugin.extensions.setLabels(labels)` is shorthand. |
+| `open` | `{ ref, returnKey? }` opens a known conversation. A family root follows its current open target. Keep the return key within 256 characters. |
+| `external` | `{ url }` opens a destination verified by a read in this activation. |
+| `close` | No input. Returns from a Home action only. |
+| `beginContext` | No input. Starts a fresh collection of reads for a draft. |
+| `contextRead` | Same shape as `read`, with separate evidence and cursors for this draft. |
+| `compose` | `{ title, context, primary, directProjectId }` opens Orbit’s review. Only the user can send. |
 
-See [packaged acceptance](plugin-acceptance.md) for the disposable profile procedure.
+A trusted click or keydown grants **one** of `open`, `external`, `close` or `beginContext` within 15 seconds.
+Call it promptly. A second action requires another gesture. Dispose subscriptions on close and discard late
+replies. Bound concurrency below the host ceiling of 16 in-flight calls and leave room for user actions.
+
+### Save links and preferences
+
+Start from the complete book returned by `connect`. Serialize writes using the last successful record revision,
+independent of the snapshot revision. Preserve existing entries and pass any preferences and anchor you want to
+keep. Key changes by family root. Each changed [entry](../examples/orbit-projects-v0.0.1.d.ts) needs its own
+increasing nonnegative integer revision, finite order and related UUID list. At most one of `primary` and
+`directProjectId` can hold a UUID. Use a manual entry with both null to unlink. Never demote a manual choice.
+Use `launch` only to represent a matching host launch origin. Keep the serialized payload within 4 MiB.
+
+A `conflict` can indicate a stale revision, missing prior entry or invalid edit. Inspect the edit and reconcile
+with a fresh connection before saving again. On `missing`, refresh the affected item. On loss of access,
+clear account data from the view and reopen it after access is restored. After a failed continuation, restart
+the query from page one. The token was consumed before the provider read and reusing it can revoke access. Never automatically repeat an action whose outcome is unknown.
+
+### Publish a Home link
+
+Use nonempty, already trimmed text up to 80 characters without angle brackets or control characters. For a clickable label, look for
+`home.sessionReferences` in capabilities. Project `uuid`, `id` (display key) and `url` from the same row.
+The workspace probe must yield a usable slug. The URL must match the HTTPS origin and
+`/<workspace-slug>/<profile.path>/<key>` with optional trailing path segments, without credentials, query or
+fragment. Pass `reference: { key, url }` with optional matching `status` and boolean `collapseLeadingKey`.
+Fall back to plain text when evidence is unavailable. Labels expire after five minutes. Orbit rechecks clickable
+destinations on Home. Publish changes while visible and stop refresh work when the view closes.
+
+### Prepare a draft
+
+From a gesture, call `beginContext`, then repeat every prerequisite with `contextRead`, including reads
+that establish observed selectors or page cursors. A list row alone cannot establish the target. Request the
+individual item or project so one response contains its UUID in **top-level** `uuid`. Finish within 90 seconds
+and 256 reads. For an item, pass that UUID as `primary` and set `directProjectId` to null. Reverse those fields
+for a project. Supply a nonblank title (512 characters maximum) and reference text in `context` (32,000 maximum).
+
+Orbit displays the proposal as untrusted reference material. The user supplies instructions and chooses
+**Send with context**. The draft expires after five minutes. Orbit rechecks approval and identity, repeats the
+reads in order and checks their results before committing a single launch. If evidence changes, start a new
+review. See [draft validation](../src/main/plugins/drafts.ts) and [replay tests](../tests/main/plugins/projects.test.ts).

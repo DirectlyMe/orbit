@@ -62,6 +62,22 @@ For native Linear creation and completion, connect a team-scoped personal API ke
 
 Orbit can add one API list-price estimate when the same session completes an issue it created using Orbit’s native Linear tools. Set both **Comment on tickets** and **Share estimated API cost** to Allow before creation and keep the grant through completion. **Include side sessions in the estimate** is a separate choice. Orbit marks partial estimates and leaves usage it cannot price out of the total. Orbit reports write failures in the session without retrying an uncertain completion or comment.
 
+## Manage plugins
+
+Orbit starts with no plugins. In **Settings → Plugins**, paste the URL of one stable GitHub release with an
+`orbit-plugin.zip` asset. Choose **Review release** for public downloads or **Review with GitHub CLI** for a
+private release you can access. Check the publisher, repository, plugin ID, version, tab and Home action.
+
+A basic view gets your theme and the way you opened it. An approved connector can also read session cards,
+including titles derived from prompts, commands, folders, costs and ticket information. Expand the read profile
+before granting access. **Trust on this Mac** can carry over to updates with unchanged access and policy.
+A plugin can propose reference text. Review it and add your instructions before choosing **Send with context**.
+
+Use **Update** with a newer release from the same source. **Roll back** returns to a retained version when
+available. **Disable** closes the view and keeps data. When removing a plugin with saved links and preferences,
+choose whether to retain or erase them across accounts. Conversations stay in Orbit.
+See [the plugin guide](plugins.md) for packaging and approval details.
+
 ## Manage an agent in another project
 
 You can ask the current session to create, update or move a managed agent for another project. Orbit can use the folder implied by the task. If several projects match, give the folder path. Check the full project path in **Review request** before confirming. Moving an agent keeps its schedule and model settings unless you change them. Its next run starts a fresh conversation. The session making the request keeps its own folder permissions and only sees run history from its own project.
