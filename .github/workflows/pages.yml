@@ -1,4 +1,4 @@
-# Publishes Orbit's website (docs/site) to GitHub Pages, at jinkxed.github.io/orbit, whenever a push to main changes it.
+# Publishes Orbit's website (docs/site) to GitHub Pages, at section4-ed.github.io/orbit, whenever a push to main changes it.
 # Only docs/site is deployed: the specs and plans beside it in docs/ stay in the repository, never on the site. The site
 # is static (no build step), so the build job uploads the folder as it is.
 #

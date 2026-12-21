@@ -7,8 +7,8 @@ import { join } from 'node:path'
 
 export function publicationCheck(gitDir, urls, { required = false } = {}) {
   const path = join(gitDir, 'orbit-public.json')
-  // Match the repository even behind an SSH alias, alternate port or a separate push URL.
-  const official = urls.some((url) => /(?:^|[/:])jinkxed\/orbit(?:\.git)?\/?$/i.test(url.trim()))
+  // Protect both the current repository and its redirect, even behind an SSH alias, alternate port or a separate push URL.
+  const official = urls.some((url) => /(?:^|[/:])(?:jinkxed\/orbit|section4-ed\/orbit)(?:\.git)?\/?$/i.test(url.trim()))
   if (!required && !official && !existsSync(path)) return () => {}
   const policy = readFileSync(path)
   let rules, approved, ids

@@ -1,5 +1,5 @@
 // What the release scripts share: the GitHub repo (`owner/name`) a git remote URL points at, so they act on this
-// checkout's origin (Jinkxed/orbit here, a fork's own repo in a fork) instead of a hard-coded name; and how they run a
+// checkout's origin (section4-ed/orbit here, a fork's own repo in a fork) instead of a hard-coded name; and how they run a
 // command and report one that failed.
 import { execFileSync } from 'node:child_process'
 

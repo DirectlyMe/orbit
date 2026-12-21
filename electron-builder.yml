@@ -1,4 +1,4 @@
-# Packages Orbit as a signed, notarized macOS app. Releases are GitHub Releases of Jinkxed/orbit, which are also the
+# Packages Orbit as a signed, notarized macOS app. Releases are GitHub Releases of section4-ed/orbit, which are also the
 # update feed installed copies poll (`publish` below; see src/main/updater.ts). The release workflow is
 # .github/workflows/release.yml; the release tick (release-tick.yml) or `pnpm release` starts it. Local check without a
 # certificate: pnpm package:local.
@@ -92,9 +92,9 @@ dmg:
   # (electron-builder notarizes only the app, and a signed dmg without its own ticket fails Gatekeeper).
   sign: true
 # The update feed, written into the app: a fork that publishes its own signed releases changes owner and repo to its
-# own, or its copies keep updating from Jinkxed/orbit.
+# own, or its copies keep updating from section4-ed/orbit.
 publish:
   provider: github
-  owner: Jinkxed
+  owner: section4-ed
   repo: orbit
   releaseType: release

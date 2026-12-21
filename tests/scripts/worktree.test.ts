@@ -720,7 +720,14 @@ describe('private publication policy', () => {
 
   it('requires the private policy even for an official push URL behind a different fetch URL', async () => {
     const root = await repo()
-    for (const url of ['git@github.com:Jinkxed/orbit.git', 'ssh://git@ssh.github.com:443/Jinkxed/orbit.git', 'https://github.com/jinkxed/orbit/']) {
+    for (const url of [
+      'git@github.com:Jinkxed/orbit.git',
+      'ssh://git@ssh.github.com:443/Jinkxed/orbit.git',
+      'https://github.com/jinkxed/orbit/',
+      'https://github.com/section4-ed/orbit.git',
+      'ssh://git@ssh.github.com:443/section4-ed/orbit.git',
+      'gh-work:Section4-ED/Orbit',
+    ]) {
       expect(() => publicationCheck(join(root, '.git'), [root, url])).toThrow('orbit-public.json')
     }
   })

@@ -10,16 +10,16 @@
 </p>
 
 <p align="center">
-  <a href="https://jinkxed.github.io/orbit/"><strong>Website</strong></a> ·
-  <a href="https://github.com/Jinkxed/orbit/releases/latest/download/Orbit.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://jinkxed.github.io/orbit/features.html">Features</a> ·
+  <a href="https://section4-ed.github.io/orbit/"><strong>Website</strong></a> ·
+  <a href="https://github.com/section4-ed/orbit/releases/latest/download/Orbit.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://section4-ed.github.io/orbit/features.html">Features</a> ·
   <a href="docs/using-orbit.md">User guide</a> ·
-  <a href="https://jinkxed.github.io/orbit/themes.html">Themes</a> ·
-  <a href="https://jinkxed.github.io/orbit/#privacy">Privacy and security</a>
+  <a href="https://section4-ed.github.io/orbit/themes.html">Themes</a> ·
+  <a href="https://section4-ed.github.io/orbit/#privacy">Privacy and security</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jinkxed/orbit/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Jinkxed/orbit?label=release"></a>
+  <a href="https://github.com/section4-ed/orbit/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/section4-ed/orbit?label=release"></a>
   <img alt="macOS 26 or later on Apple silicon" src="https://img.shields.io/badge/macOS-26%2B%2C%20Apple%20silicon-black">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
@@ -46,10 +46,10 @@ first, and that branch stays until its work is merged.
 As an experiment, your ChatGPT dot can join the board as one ongoing session. It works through ChatGPT's unpublished
 interface on your Codex sign-in, so it may stop working.
 
-The [website](https://jinkxed.github.io/orbit/) shows Orbit in action and lists [what each agent supports](https://jinkxed.github.io/orbit/features.html#supported).
+The [website](https://section4-ed.github.io/orbit/) shows Orbit in action and lists [what each agent supports](https://section4-ed.github.io/orbit/features.html#supported).
 The [user guide](docs/using-orbit.md) walks through board approvals, side sessions, delegation, Shifts and usage.
-Browse [themes](https://jinkxed.github.io/orbit/themes.html) to customize the app, or see the
-[release notes](https://github.com/Jinkxed/orbit/releases) for individual changes.
+Browse [themes](https://section4-ed.github.io/orbit/themes.html) to customize the app, or see the
+[release notes](https://github.com/section4-ed/orbit/releases) for individual changes.
 
 ## Requirements
 
@@ -72,7 +72,7 @@ Browse [themes](https://jinkxed.github.io/orbit/themes.html) to customize the ap
 
 ## Install
 
-[Download Orbit for Mac](https://github.com/Jinkxed/orbit/releases/latest/download/Orbit.dmg), open the disk image,
+[Download Orbit for Mac](https://github.com/section4-ed/orbit/releases/latest/download/Orbit.dmg), open the disk image,
 and drag Orbit to Applications. When the copy finishes, open Orbit from Applications.
 
 Orbit updates itself from this repository's releases. It downloads an update in the background and shows a green
@@ -104,7 +104,7 @@ Orbit's updater checks before installing.
 
 Orbit has no telemetry, analytics or crash reporting, and no server, account or connectors of its own. Model traffic
 goes through each agent's own tool, under your plan. The website lists
-[every connection Orbit makes and every file it changes](https://jinkxed.github.io/orbit/#privacy). To report a
+[every connection Orbit makes and every file it changes](https://section4-ed.github.io/orbit/#privacy). To report a
 vulnerability, see [SECURITY.md](SECURITY.md).
 
 ### Orbit for iPhone
@@ -151,7 +151,7 @@ with `dry_run` checked) needs no secrets and builds an unsigned dmg and zip.
 [AGENTS.md](AGENTS.md) is the guide for changing Orbit (written for the coding agents that build it), and
 [docs/](docs/) has the product brief, the design notes for each feature, the probes behind how Orbit talks to each
 command-line tool, and the website's source (`docs/site`). Bug reports and ideas are welcome in
-[Issues](https://github.com/Jinkxed/orbit/issues).
+[Issues](https://github.com/section4-ed/orbit/issues).
 
 ## License
 

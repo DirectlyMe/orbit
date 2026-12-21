@@ -22,7 +22,7 @@ export const CONTACTED_HOSTS: ContactedHost[] = [
   { host: 'api.github.com', for: 'Plugin repository and release checks and archive requests', content: false, site: 'api.github.com' },
   { host: 'release-assets.githubusercontent.com', for: 'GitHub plugin release downloads', content: false, site: 'release-assets.githubusercontent.com' },
   { host: 'objects.githubusercontent.com', for: 'GitHub plugin release downloads', content: false, site: 'objects.githubusercontent.com' },
-  { host: 'github.com', for: 'Update checks and downloads (the update feed, electron-builder.yml)', content: false, site: 'github.com/Jinkxed/orbit' },
+  { host: 'github.com', for: 'Update checks and downloads (the update feed, electron-builder.yml)', content: false, site: 'github.com/section4-ed/orbit' },
   {
     host: 'chatgpt.com',
     for: "The ChatGPT dot's API: finds the dot, reads and sends its messages and Orbit's updates; ChatGPT pages opened in the browser",

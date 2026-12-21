@@ -242,7 +242,7 @@ private struct MobileSettings: View {
                 Section {
                     Toggle("Allow sharing with AI services", isOn: $device.allowsAISharing)
                         .accessibilityIdentifier("settings.aiSharing")
-                    Link("Privacy policy", destination: URL(string: "https://jinkxed.github.io/orbit/#iphone-privacy")!)
+                    Link("Privacy policy", destination: URL(string: "https://section4-ed.github.io/orbit/#iphone-privacy")!)
                         .accessibilityIdentifier("settings.privacy")
                 } header: {
                     Text("Privacy")

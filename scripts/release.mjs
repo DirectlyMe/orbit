@@ -1,5 +1,5 @@
 // pnpm release [patch|minor|major]: starts this repo's Release workflow (.github/workflows/release.yml) on origin for
-// that bump, once main is published there. origin is Jinkxed/orbit here and a fork's own repo in a fork. It tags
+// that bump, once main is published there. origin is section4-ed/orbit here and a fork's own repo in a fork. It tags
 // nothing and cannot name the version: the workflow's header says why both happen there. Nothing is committed either,
 // so the shared main checkout is never touched.
 import { spawnSync } from 'node:child_process'

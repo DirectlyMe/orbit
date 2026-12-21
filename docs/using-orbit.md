@@ -1,6 +1,6 @@
 # Using Orbit
 
-See the [README](../README.md#install) for installation and the [feature table](https://jinkxed.github.io/orbit/features.html#supported) for provider support.
+See the [README](../README.md#install) for installation and the [feature table](https://section4-ed.github.io/orbit/features.html#supported) for provider support.
 
 ## Start and find work
 
@@ -46,7 +46,7 @@ Programs that report activity using OSC 7501 in an Orbit terminal or command can
 
 ## Approve requests and see alerts
 
-Use **Approve?** on a card in **Needs you** to approve a pending request. Open the thread to review the full request, deny it or answer a question. See the [provider table](https://jinkxed.github.io/orbit/features.html#supported) for approvals in sessions started outside Orbit.
+Use **Approve?** on a card in **Needs you** to approve a pending request. Open the thread to review the full request, deny it or answer a question. See the [provider table](https://section4-ed.github.io/orbit/features.html#supported) for approvals in sessions started outside Orbit.
 
 In Codex sessions and shifts, **Auto** uses Codex's workspace sandbox and automatic review. If Codex still needs your decision, Orbit shows an approval card. Open the thread to see the action details Codex supplies and allow or deny the connector action once. When Codex performs its own automatic review, the thread shows a notice with the outcome and any reason Codex provides. Tool-free housekeeping uses read-only permissions.
 

@@ -11,7 +11,7 @@ Orbit is maintained by one person.
 
 ## Reporting a vulnerability
 
-Report it privately through GitHub: open the repository's [Security tab](https://github.com/Jinkxed/orbit/security)
+Report it privately through GitHub: open the repository's [Security tab](https://github.com/section4-ed/orbit/security)
 and choose **Report a vulnerability**. Please don't open a public issue for it.
 
 Include:
@@ -28,7 +28,7 @@ rather stay anonymous.
 Orbit is a desktop app that runs the Claude Code, Codex and Antigravity (`agy`) command-line tools on your Mac, with
 your accounts. It has no hosted service, no account of its own and no telemetry. If you pair an iPhone, the phone
 connects to your Mac directly, or through a public relay when it can't reach the Mac. The website's
-[Privacy and security](https://jinkxed.github.io/orbit/#privacy) section lists every connection it makes and every file it
+[Privacy and security](https://section4-ed.github.io/orbit/#privacy) section lists every connection it makes and every file it
 changes outside its own data folder.
 
 In scope:

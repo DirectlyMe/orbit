@@ -4,7 +4,7 @@ Orbit is Chad's macOS Electron app that drives the Claude Code, Codex and Gemini
 under the MIT license. This file is the guidance shared by every coding agent that works here.
 
 `main` is the integration branch, and the first entry in `git worktree list` is the main checkout. Its `origin`
-is the public `Jinkxed/orbit` on GitHub. There are no PRs and no CI on
+is the public `section4-ed/orbit` on GitHub. There are no PRs and no CI on
 it: changes merge locally through the lifecycle below.
 
 origin's `main` is a squashed public mirror of local `main`, never local `main` itself. Local `main` keeps the full
@@ -149,7 +149,7 @@ generated runs; `ORBIT_BENCH_RUNS` sets the size) for the main process, and
 ## Releases
 
 Orbit ships as a signed, notarized Mac app (`com.jinkxed.orbit`, config in `electron-builder.yml`) that updates
-itself from `Jinkxed/orbit`'s own GitHub Releases (`publish` in `electron-builder.yml`).
+itself from `section4-ed/orbit`'s own GitHub Releases (`publish` in `electron-builder.yml`).
 
 - `pnpm release [patch|minor|major]` (default patch) refuses unless `origin/main`'s tree is local `main`'s (main is
   published), then starts `.github/workflows/release.yml` on origin's repo (read from origin's URL, so a fork releases
@@ -187,7 +187,7 @@ itself from `Jinkxed/orbit`'s own GitHub Releases (`publish` in `electron-builde
   no tick, so cancelling stops releases until the next push (or a scheduled tick). Nothing depends on its
   10-minute schedule, which GitHub never fired here (see the workflow header). No one needs to ask Chad first, and there is nothing to run by
   hand: if a change is not released within half an hour of its ship, read the tick's and the Release workflow's runs
-  (`gh run list -R Jinkxed/orbit`). After three build failures on one head, fix it on `main` (the new head starts
+  (`gh run list -R section4-ed/orbit`). After three build failures on one head, fix it on `main` (the new head starts
   again) or run `pnpm release`. Minor and major bumps (`pnpm release minor|major`) follow Chad's word.
 - The Developer ID certificate lives only in the workflow's secrets: no keychain holds a signing identity, and local
   builds (`pnpm package:local`) are ad hoc. `node scripts/release-secrets.mjs` turns Apple's certificate, the private

@@ -58,7 +58,10 @@ describe('website', () => {
     const config = readFileSync(join(__dirname, '../../electron-builder.yml'), 'utf8')
     const filename = config.match(/^dmg:\n(?:  .*\n)*?  artifactName: (\S+\.dmg)$/m)?.[1]
     expect(filename).toBe('Orbit.dmg')
-    const url = `https://github.com/Jinkxed/orbit/releases/latest/download/${filename}`
+    const repo = 'section4-ed/orbit'
+    const feed = config.match(/^publish:\n  provider: github\n  owner: (\S+)\n  repo: (\S+)$/m)
+    expect(feed?.slice(1).join('/')).toBe(repo)
+    const url = `https://github.com/${repo}/releases/latest/download/${filename}`
     for (const name of Object.keys(PAGES)) {
       const links = [...page(name).matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs)]
       const downloads = links.filter(([, , label]) => label?.includes('Download'))
@@ -262,7 +265,7 @@ describe('website', () => {
 
   it("the README's links into the site name pages and anchors that exist", () => {
     const readme = readFileSync(join(__dirname, '../../README.md'), 'utf8')
-    const links = [...readme.matchAll(/https:\/\/jinkxed\.github\.io\/orbit\/([^)"\s]*)/g)].map((m) => m[1]!)
+    const links = [...readme.matchAll(/https:\/\/section4-ed\.github\.io\/orbit\/([^)"\s]*)/g)].map((m) => m[1]!)
     expect(links.length).toBeGreaterThan(3)
     for (const link of links) {
       const [file = '', anchor] = link.split('#')

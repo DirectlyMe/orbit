@@ -4,7 +4,7 @@
 //   node scripts/worktree.mjs clean                                remove every worktree and branch already merged into main, and stop what removed worktrees left running
 //   node scripts/worktree.mjs publish [--internal] "<summary>"      publish main to origin (what ship does after its merge; a retry)
 //
-// origin (the public Jinkxed/orbit) is a squashed mirror of local main: local main keeps its full history and is never
+// origin (the public section4-ed/orbit) is a squashed mirror of local main: local main keeps its full history and is never
 // pushed. Publishing makes one new commit per ship origin lacks, each with that ship's merged tree and summary, on top of
 // origin's main, with ORBIT_PUBLIC_AUTHOR ("Name <email>", default Chad's GitHub noreply address) as author and committer,
 // and pushes them: a ship whose publish failed goes out with the next one as its own commit, so its note is kept. Where
@@ -473,7 +473,7 @@ if (command === 'new' && slug) {
     fail(`git refused to merge into ${root} (its message is above); if another session's edits are in the way, tell Chad`)
   }
   console.log(git(['log', '--oneline', '-1']))
-  // origin (Jinkxed/orbit) is the public source the release workflow builds from. Ship starts no release: the release
+  // origin (section4-ed/orbit) is the public source the release workflow builds from. Ship starts no release: the release
   // tick (.github/workflows/release-tick.yml) releases what this publishes. Skipped in a repo without origin
   // (worktree.test.ts ships in throwaway repos).
   if (authorEnv) {
