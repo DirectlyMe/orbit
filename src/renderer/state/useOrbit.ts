@@ -14,7 +14,7 @@ import { opensStarted } from '../composer/send'
 import type { NewSession, SessionRef } from '../../shared/thread'
 import { sessionFromKey } from '../../shared/thread'
 import { RELEASE_NOTES_PLACE } from '../../shared/navigate'
-import { initialHistory, visit, destination, moveVisits } from './history'
+import { initialHistory, visit, destinations, moveVisits, openSection, dismiss, replaceVisit, type Visit } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
 import type { Layout, NavLabels, ThreadWidth, View, ViewIntent, VoiceStart } from '../views'
 import { useSettingsChoice } from './useSettingsChoice'
@@ -108,7 +108,10 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   const threadWidth = useSettingsChoice<ThreadWidth>(bridge.settings, 'standard', readThreadWidth)
   /** The stored view key ('board', 'for-you', a session's); see views.ts. */
   const [history, setHistory] = useState(() => initialHistory('board'))
-  const currentVisit = history.entries[history.at]
+  const layer = history.entries[history.at]
+  const currentVisit = layer.page ?? layer
+  const openSettings = useCallback((section: NonNullable<Visit['settings']>) => setHistory(old => openSection(old, section)), [])
+  const dismissSettings = useCallback(() => setHistory(dismiss), [])
   const selectedSetting = currentVisit.key
   const selected = useRef(selectedSetting)
   selected.current = selectedSetting
@@ -395,14 +398,14 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * board must not look dead meanwhile.
    */
   const select = useCallback(
-    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | SessionRef | number = 'visit') => {
+    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'replace' | SessionRef | number = 'visit', origin?: Visit['origin']) => {
       const key = viewKey(next)
       if (typeof source === 'object') {
         const from = viewKey(sessionView(source))
         setHistory((old) => moveVisits(old, from, key))
         if (selected.current !== from) return
       } else {
-        setHistory((old) => typeof source === 'number' ? { ...old, at: source } : visit(old, key))
+        setHistory((old) => typeof source === 'number' ? { ...old, at: source } : source === 'replace' ? replaceVisit(old, key) : visit(old, key, origin))
       }
       selected.current = key
       setOpenedKey(key)
@@ -548,10 +551,15 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** Whether Chad navigated to the view on screen himself (a click, a link), not the view restored at launch. */
     opened: openedKey !== null && openedKey === viewKey(view),
     currentVisit,
-    navigate(delta: 1 | -1) {
-      const target = destination(history, delta, (v) => v.kind !== 'session' ||
-        (v.ref.type === 'run' ? sessionRows : outside).some((row) => row.id === v.ref.id))
-      return target ? () => void act(() => select(target.view, null, target.index)) : null
+    layer, openSettings, dismissSettings, entries: history.entries,
+    targets(delta: 1 | -1, available: (view: View) => boolean) {
+      return destinations(history, delta, available).map(target => ({
+        ...target,
+        jump: () => {
+          if (target.entry.key === layer.key) setHistory(old => ({ ...old, at: target.index }))
+          else void act(() => select(target.view, null, target.index))
+        },
+      }))
     },
     select,
     setLayout: (next: Layout) => layout.write(next, [[LAYOUT_KEY, next]]),
@@ -562,7 +570,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** Opening resolves or rejects to the card, which shows its own error. */
     openOutside: (id: string) => bridge.outside.open(id),
     /** Opens a board session's thread. */
-    viewSession: (ref: SessionRef) => act(() => select(sessionView(ref))),
+    viewSession: (ref: SessionRef, origin?: Visit['origin']) => act(() => select(sessionView(ref), null, 'visit', origin)),
     /** Restarts into the downloaded update; a failure shows on the error line like any action's. */
     installUpdate,
     /**

@@ -42,6 +42,7 @@ const SECTIONS = [
   { value: 'releases', label: 'Release notes', onlyShown: true },
 ] as const
 
+export const settingsLabel = (section: SettingsSection) => SECTIONS.find(item => item.value === section)!.label
 export type SettingsSection = (typeof SECTIONS)[number]['value']
 
 const fills = (s: (typeof SECTIONS)[number]): boolean => 'fill' in s && s.fill

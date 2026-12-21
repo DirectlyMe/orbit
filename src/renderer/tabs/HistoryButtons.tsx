@@ -1,3 +1,4 @@
+import { HistoryArrow, type HistoryItem } from './HistoryArrow'
 import { Button } from '@orbit/design-system'
 import { ArrowLeft, ArrowRight, Mail, MailOpen } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -11,6 +12,8 @@ interface Props {
   forward: (() => void) | null
   unread: boolean
   toggle: (() => void) | null
+  backItems?: HistoryItem[]
+  forwardItems?: HistoryItem[]
   blocked: boolean
   preferences: HistoryPreferences
   menu: OrbitBridge['historyMenu']
@@ -52,7 +55,7 @@ function useHistoryBlocked() {
   return blocked
 }
 
-export function HistoryButtons({ back, forward, toggle, unread, blocked, preferences, menu }: Props) {
+export function HistoryButtons({ back, forward, toggle, unread, blocked, preferences, menu, backItems, forwardItems }: Props) {
   const inactive = useHistoryBlocked() || blocked
   // A visit changes the destination even when availability stays the same. Keep the listeners
   // stable across those changes and dispatch to the latest committed destination.
@@ -96,9 +99,9 @@ export function HistoryButtons({ back, forward, toggle, unread, blocked, prefere
   const label = unread ? 'Mark as read' : 'Mark as unread'
   return (
     <div role="group" aria-label="Visit history" className={styles.history}>
-      <Button iconOnly size="sm" hierarchy="ghost" startIcon={<ArrowLeft />} aria-label="Navigate back"
+      <HistoryArrow items={backItems} blocked={inactive} iconOnly size="sm" hierarchy="ghost" startIcon={<ArrowLeft />} aria-label="Navigate back"
         title={`Back (${preferences.back.join(', ')})`} disabled={!canBack} onClick={commands.back ?? undefined} />
-      <Button iconOnly size="sm" hierarchy="ghost" startIcon={<ArrowRight />} aria-label="Navigate forward"
+      <HistoryArrow items={forwardItems} blocked={inactive} iconOnly size="sm" hierarchy="ghost" startIcon={<ArrowRight />} aria-label="Navigate forward"
         title={`Forward (${preferences.forward.join(', ')})`} disabled={!canForward} onClick={commands.forward ?? undefined} />
       {toggle && <Button iconOnly size="sm" hierarchy="ghost" startIcon={unread ? <MailOpen /> : <Mail />}
         aria-label={label} title={label + ' (' + unreadShortcut + ')'} disabled={!commands.toggle} onClick={commands.toggle ?? undefined} />}
