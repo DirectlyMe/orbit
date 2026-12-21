@@ -201,9 +201,9 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
   const [activeKey, setActiveKey] = useState<string | null>(visit?.search?.activeKey ?? null)
   // The sections whose Show more was chosen, for the text in the field; new text folds them again.
   const [expanded, setExpanded] = useState<ReadonlySet<SectionId>>(visit?.search?.expanded ?? new Set())
-  const [shown, setShown] = useState(visit)
-  if (shown !== visit) {
-    setShown(visit)
+  const [shownVisit, setShownVisit] = useState(visit)
+  if (shownVisit !== visit) {
+    setShownVisit(visit)
     setQuery(visit?.search?.query ?? '')
     setActiveKey(visit?.search?.activeKey ?? null)
     setExpanded(visit?.search?.expanded ?? new Set())
