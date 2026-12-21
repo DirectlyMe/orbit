@@ -81,7 +81,7 @@ it('checks dialogs at event time and lets the first eligible swipe through immed
   expect(back).toHaveBeenCalledTimes(1)
 })
 
-it('keeps the preferences independent and never converts wheel scrolling into steps', () => {
+it('keeps the preferences independent and ignores isolated wheel ticks', () => {
   const { props, back, forward, rerender, swipe } = setup()
   expect(window.dispatchEvent(new WheelEvent('wheel', { deltaX: 500, cancelable: true }))).toBe(true)
   rerender({ ...props, mouseEnabled: false })
@@ -108,4 +108,54 @@ it('deduplicates swipes across renders while allowing reversals and later gestur
   expect(back).toHaveBeenCalledTimes(1)
   expect(next).toHaveBeenCalledTimes(1)
   expect(forward).toHaveBeenCalledTimes(1)
+})
+
+function scroll(dx: number, dy = 0, target = document.body, init: WheelEventInit = {}) {
+  target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX: dx, deltaY: dy, ...init }))
+}
+
+it('takes a single step per horizontal gesture across renders and native notifications', () => {
+  const { props, back, forward, rerender, swipe } = setup()
+  scroll(-50, 2)
+  expect(back).not.toHaveBeenCalled()
+  scroll(-60)
+  const nextBack = vi.fn()
+  rerender({ ...props, back: nextBack })
+  scroll(-140)
+  scroll(-120)
+  swipe('right')
+  expect(back).toHaveBeenCalledTimes(1)
+  expect(forward).not.toHaveBeenCalled()
+  expect(nextBack).not.toHaveBeenCalled()
+})
+
+it('goes forward after the previous gesture settles', () => {
+  const { back, forward } = setup()
+  let time = 0
+  vi.spyOn(Event.prototype, 'timeStamp', 'get').mockImplementation(() => time)
+  scroll(-60)
+  scroll(-60)
+  time += 300
+  scroll(50)
+  scroll(70)
+  expect(back).toHaveBeenCalledTimes(1)
+  expect(forward).toHaveBeenCalledTimes(1)
+})
+
+it.each(['modifier', 'vertical', 'scroller', 'disabled', 'blocked', 'line', 'reversal'])('leaves %s gestures alone', kind => {
+  const { props, back, forward, rerender } = setup()
+  const target = document.createElement('div')
+  document.body.append(target)
+  if (kind === 'scroller') {
+    target.style.overflowX = 'auto'
+    Object.defineProperty(target, 'scrollWidth', { value: 400 })
+  }
+  rerender({ ...props, trackpadEnabled: kind !== 'disabled', blocked: kind === 'blocked' })
+  scroll(kind === 'reversal' ? -60 : 60, kind === 'vertical' ? 90 : 0, target,
+    { shiftKey: kind === 'modifier', deltaMode: kind === 'line' ? 1 : 0 })
+  scroll(120, 0, target)
+  scroll(120, 0, target)
+  target.remove()
+  expect(back).not.toHaveBeenCalled()
+  expect(forward).not.toHaveBeenCalled()
 })

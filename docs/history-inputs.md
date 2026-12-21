@@ -4,9 +4,10 @@ Physical device verification is pending. Run the integrated build with an isolat
 (`ORBIT_HOME=$(mktemp -d) ORBIT_USAGE=0 pnpm dev`). Record the macOS version, mouse and driver,
 trackpad model, gesture setting, and results for each check.
 
-1. In System Settings → Trackpad → More Gestures, set Swipe between pages to Swipe with two or
-   three fingers. Use the three-finger page swipe. Electron's native swipe event requires a
-   compatible macOS gesture setting. Two-finger scrolling alone may produce only wheel events.
+1. Leave macOS settings unchanged. Try a two-finger horizontal swipe over a non-scrolling
+   area of the window. With natural scrolling on, moving fingers right goes Back. Orbit
+   recognizes sustained horizontal pixel scrolling, so other precision scrolling devices
+   may work too. If macOS also sends native three-finger page swipes, test those separately.
 2. Enable both inputs in Orbit. Visit three distinct places A, B and C. Press and hold Mouse 4
    at C. Confirm B appears once and releasing stays at B. Press again for A. Two rapid Mouse 5
    presses should return to C via B. Check the driver sends side buttons without remapping them.
