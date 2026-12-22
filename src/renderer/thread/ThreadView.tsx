@@ -1174,6 +1174,7 @@ function keepShells(prev: ShellRun[], next: ShellRun[]): ShellRun[] {
 }
 
 interface ItemProps {
+  webOnly?: boolean
   item: ThreadItem
   provider: Provider
   /** Where the session works now, where a relative file link in a message is (`src/a.ts`). */
@@ -1224,7 +1225,7 @@ const MessagePage = memo(function MessagePage({
 })
 
 /** One thread entry. Memoized: reconcile keeps an unchanged item's object across re-reads, so it does not re-render. */
-export const Item = memo(function Item({ item, provider, folder, onOpenLink, onRunCommand }: ItemProps) {
+export const Item = memo(function Item({ item, provider, folder, webOnly, onOpenLink, onRunCommand }: ItemProps) {
   if (item.kind === 'tools') return <Tools item={item} provider={provider} folder={folder} />
   // Orbit's own line (a speed notice), quieter than the agent's words, where it happened.
   if (item.kind === 'notice') {
@@ -1264,7 +1265,7 @@ export const Item = memo(function Item({ item, provider, folder, onOpenLink, onR
   // The agent's words, then the files it sent with them by name (the ChatGPT dot's attachments).
   return (
     <li role="listitem">
-      <Markdown text={item.text} folder={folder} onOpenLink={onOpenLink} onRunCommand={onRunCommand} />
+      <Markdown webOnly={webOnly} text={item.text} folder={folder} onOpenLink={onOpenLink} onRunCommand={onRunCommand} />
       {item.files && item.files.length > 0 && <FileChips names={item.files} className={styles.agentFiles} />}
     </li>
   )
@@ -1274,7 +1275,7 @@ export const Item = memo(function Item({ item, provider, folder, onOpenLink, onR
  * A message of Chad's the thread does not hold yet (queued, held, or not sent), after it, under `label`: what goes ahead
  * of it (`before`: the commands he ran), its files and words, a `note` on where it stands, then what he can do about it.
  */
-function PendingUserMessage({
+export function PendingUserMessage({
   label,
   before,
   images,

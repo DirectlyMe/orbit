@@ -4,6 +4,8 @@ export interface Visit {
   key: string
   /** Pixel position when reading older messages. At the end, follow new output instead. */
   scroll?: number
+  /** Restore a paged conversation by reading it again within the same access period. */
+  conversation?: { generation: number; earlier: number; top?: number }
   /** The first mounted row in a visit whose earlier messages have yet to be revealed. */
   threadStart?: { id: string; index: number }
 }

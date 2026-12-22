@@ -1,7 +1,9 @@
 import type { SessionExtensions } from '../plugins/SessionExtensions'
 import { Button, HoverTooltip, Input, Tag, Text, useDropdown, VisuallyHidden } from '@orbit/design-system'
 import { ArrowRight, ArrowUpRight, ChevronRight, CornerDownRight, Layers, Pencil } from 'lucide-react'
-import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { claudeProjectUrl } from '../../shared/claudeProjects'
+import { OpenExternal } from '../openExternal'
+import { Fragment, useContext, memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode, Ref, RefObject } from 'react'
 import { costLines } from '../../shared/cost'
 import { activityAt, familyOpens, isLive, rowTitle } from '../../shared/outside'
@@ -245,7 +247,8 @@ const CardView = memo(function CardView({
   const line = rowTitle(row)
   const folders = row.folder ? folderSummary(row.folder, row.extraFolders) : null
   const edit = useInlineEdit(line, (title) => void run(() => onRename!(row, title)))
-  const opens = familyOpens({ row, waitingOn })
+  const threads = row.remote && sideSessions.every((s) => s.row.remote)
+  const opens = row.remote && waitingOn?.remote ? row : familyOpens({ row, waitingOn })
   const status = [placementLook({ column, unseen, background, jobs }).note, polling && DOT_POLLING, age].filter(Boolean).join(' · ')
   const className = [styles.card, fresh ? styles.fresh : '', dropActive ? styles.dropTarget : '', assistant ? styles.assistant : '']
     .filter(Boolean)
@@ -311,13 +314,13 @@ const CardView = memo(function CardView({
         )}
         {assistant && unseen && <Tag color="lilac" aria-hidden className={styles.newTag}>New</Tag>}
         <div className={styles.iconActions}>
-          {!assistant && (
+          {!assistant && !row.remote && (
             <>
               <PinButton title={line} pinned={pinned} disabled={busy} onToggle={() => void run(() => onPin(row.cardKey, !pinned))} />
               <DoneCheck title={line} done={done} pinned={pinned} disabled={busy} onToggle={() => void run(() => onSetDone(row, !done))} />
             </>
           )}
-          {(row.opensIn || onRename || sessionExtensions) && (
+          {row.remote ? <ProjectLink row={row} /> : (row.opensIn || onRename || sessionExtensions) && (
             <SessionMenu
               title={line}
               titleButton={titleButton}
@@ -330,7 +333,8 @@ const CardView = memo(function CardView({
           )}
         </div>
       </div>
-      {sessionExtensions?.labels(row)}
+      {row.linkedProject && <LinkedProject project={row.linkedProject} onView={onView} />}
+      {!row.remote && sessionExtensions?.labels(row)}
       <CardSignals rows={[row, ...sideSessions.map((c) => c.row)]} onView={onView} />
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>
@@ -338,7 +342,7 @@ const CardView = memo(function CardView({
         <div className={styles.details}>
           <span className={styles.host}>
             {row.worktree && <WorktreeBadge worktree={row.worktree} />}
-            <HoverTooltip
+            {!row.remote && <HoverTooltip
               content={[`Hosted by ${HOST[host]}`, ...costs].map((text) => (
                 <div key={text}>{text}</div>
               ))}
@@ -347,12 +351,13 @@ const CardView = memo(function CardView({
             >
               <HostBadge provider={host} />
               {costs.length > 0 && <VisuallyHidden>{`, ${costs.join(', ')}`}</VisuallyHidden>}
-            </HoverTooltip>
+            </HoverTooltip>}
           </span>
           {/* One run of text that wraps at spaces: the folder (its full path on hover), the git chip inline, the status. */}
           <Text variant="body-xs" tone="tertiary" as="span" className={styles.meta}>
-            <VisuallyHidden>{PROVIDER_LABEL[row.provider]}</VisuallyHidden>
+            {!row.remote && <VisuallyHidden>{PROVIDER_LABEL[row.provider]}</VisuallyHidden>}
             {dotted([
+              row.remote && (row.remote.conversation.threadId ? row.remote.projectName : "Claude Project"),
               folders && <span title={folders.title}>{folders.label}</span>,
               row.git && <GitChip git={row.git} density="card" />,
               row.checks?.length ? <CardChecks checks={row.checks} /> : null,
@@ -363,13 +368,13 @@ const CardView = memo(function CardView({
         </div>
         {sides && (
           <div {...trackFocus} className={sideStyles.counts}>
-            <SideCounts sides={sides} filter={filter} onChange={setFilter} allButton={allButton} />
+            <SideCounts threads={threads} sides={sides} filter={filter} onChange={setFilter} allButton={allButton} />
           </div>
         )}
       </div>
       {waitingOn && <ReviewRow row={waitingOn} reason={reason} onOpen={onView} onApprove={onApprove} />}
       {family && visible && (
-        <ul {...trackFocus} aria-label="Side sessions" className={`${sideStyles.side} ${sideStyles.list}`}>
+        <ul {...trackFocus} aria-label={threads ? "Threads" : "Side sessions"} className={`${sideStyles.side} ${sideStyles.list}`}>
           <SideRows
             rows={visible}
             now={family.now}
@@ -500,11 +505,11 @@ export function SideRows({
       busy={busy}
       onView={onView}
       onOpen={onOpen}
-      sessionExtensions={sessionExtensions}
+      sessionExtensions={row.remote ? undefined : sessionExtensions}
       // The dot is never done (sessionPlacement): a dot row shows no check, as its own card does not.
       actions={
         onSetDone &&
-        !PROVIDER_TRAITS[row.provider].oneConversation && (
+        !row.remote && !PROVIDER_TRAITS[row.provider].oneConversation && (
           <DoneCheck title={rowTitle(row)} done={placement.done} disabled={busy} onToggle={() => onSetDone(row, !placement.done)} />
         )
       }
@@ -559,7 +564,7 @@ export function SessionRow({
   const step = liveTurn(placement, [{ row, placement: ownPlacement }])
   const titleButton = useRef<HTMLButtonElement>(null)
   const hasActions = !!actions || !!sessionExtensions
-  const out = app && (
+  const out = row.remote ? <ProjectLink row={row} /> : app && (
     <HoverTooltip content={`Open in ${app}`} focusable={false} className={hasActions ? undefined : styles.outWrap}>
       <Button hierarchy="ghost" size="xs" iconOnly startIcon={<ArrowUpRight />} aria-label={`Open ${line} in ${app}`} disabled={busy} onClick={() => onOpen(row.id)} />
     </HoverTooltip>
@@ -589,9 +594,29 @@ export function SessionRow({
           out
         )}
       </div>
-      {sessionExtensions?.labels(row)}
+      {row.linkedProject && <LinkedProject project={row.linkedProject} onView={onView} />}
+      {!row.remote && sessionExtensions?.labels(row)}
       {below}
     </li>
+  )
+}
+
+function LinkedProject({ project, onView }: { project: OutsideRow; onView(row: OutsideRow): void }) {
+  return (
+    <Button hierarchy="link" size="xs" onClick={() => onView(project)}>
+      {project.remote?.conversation.threadId ? 'Open project thread' : 'Open project chat'}
+    </Button>
+  )
+}
+
+function ProjectLink({ row }: { row: OutsideRow }) {
+  const open = useContext(OpenExternal)
+  if (!row.remote) return null
+  const url = claudeProjectUrl(row.remote.conversation)
+  return (
+    <HoverTooltip content="Open on claude.ai" focusable={false}>
+      <Button hierarchy="ghost" size="xs" iconOnly startIcon={<ArrowUpRight />} aria-label={`Open ${rowTitle(row)} on claude.ai`} onClick={() => open(url)} />
+    </HoverTooltip>
   )
 }
 
@@ -626,7 +651,9 @@ function ReviewRow({ row, reason, onOpen, onApprove }: {
           Review <ArrowRight size={13} aria-hidden />
         </Text>
       </button>
-      <ReasonTag reason={reason} row={row} onApprove={onApprove} approvalOnly />
+      {row.remote && row.lastTurn === 'failed'
+        ? <Tag color="destructive">Failed</Tag>
+        : <ReasonTag reason={reason} row={row} onApprove={onApprove} approvalOnly />}
     </div>
   )
 }
@@ -691,7 +718,8 @@ function sideGroups(all: SessionFamily['children'], reviewing: boolean): SideGro
   return groups
 }
 
-function SideCounts({ sides, filter, onChange, allButton }: {
+function SideCounts({ sides, filter, onChange, allButton, threads }: {
+  threads?: boolean
   allButton: Ref<HTMLButtonElement>
   sides: SideGroups
   filter: SideFilter | null
@@ -700,7 +728,7 @@ function SideCounts({ sides, filter, onChange, allButton }: {
   const count = (key: SideFilter, icon: ReactNode, suffix = '') => {
     const n = sides[key].length
     if (!n) return null
-    const label = sideCount(n) + suffix
+    const label = (threads ? `${n} thread${n === 1 ? '' : 's'}` : sideCount(n)) + suffix
     const open = key === filter
     return (
       <HoverTooltip content={label} focusable={false}>

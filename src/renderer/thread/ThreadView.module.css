@@ -77,6 +77,12 @@
   padding-bottom: var(--padding-3xl);
 }
 
+/* A thread with no bar above it (a Claude Project's: its way back is the pinned row's breadcrumb): the bar's room is
+   the scroller's own. */
+.scroll.unbarred > .measure {
+  padding-top: var(--padding-2xl);
+}
+
 .header {
   display: flex;
   flex-direction: column;
@@ -452,4 +458,24 @@
 /* An explicit load keeps the controls in view so keyboard readers can continue into the new rows. */
 .scroll:has(.history:focus-within) {
   overflow-anchor: none;
+}
+
+/* "Runs on this Mac · Open the session": the way to the session here that runs a Claude Project conversation. */
+.runsHere {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin: 0;
+}
+
+/* A Claude Project conversation's model and effort, with when a change applies. */
+.sessionRow {
+  /* Project controls sit at the top of a scrolling transcript. Open into the space below. */
+  --run-menu-top: calc(100% + var(--gap-sm));
+  --run-menu-bottom: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs);
+  margin: 0;
 }

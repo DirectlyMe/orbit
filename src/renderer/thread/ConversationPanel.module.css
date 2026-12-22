@@ -13,6 +13,23 @@
   gap: var(--gap-md);
 }
 
+/* A side panel beside a conversation (a Claude Project's threads, a session's subagents), scrolling on its own so the conversation's place is kept. */
+.projectPanel {
+  /* The containing block of its hidden "Unread" labels, which would otherwise escape its scroll (scrollerContainment). */
+  position: relative;
+  flex: none;
+  /* Wide enough for a thread title on one line, narrow enough to leave the conversation its measure. */
+  width: clamp(260px, 30%, 360px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--padding-lg);
+  /* The bottom keeps the last rows clear of the usage corner, which sits over the content area's lower right. */
+  padding: var(--padding-xl) var(--padding-lg) 64px;
+  border-left: var(--border-width-thin) solid var(--border-primary);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
 .chat,
 .row,
 .heading {
@@ -51,8 +68,10 @@
   border: var(--border-width-thin) solid var(--border-primary);
 }
 
+/* A thread's row and its pull requests read as one block: the whole item takes the hover and the open highlight. */
 .chat:hover,
-.thread:hover {
+.thread:hover,
+.card:hover {
   background: var(--bg-interactive-ghost-hover);
 }
 
@@ -61,9 +80,17 @@
   background: var(--bg-interactive-ghost-focus);
 }
 
+/* On a row already lit, a pull request shows its hover by its own words and edge. */
+.pr:hover {
+  border-color: var(--fg-tertiary);
+  color: var(--fg-primary);
+}
+
 .chat:focus-visible,
 .row:focus-visible,
-.heading:focus-visible {
+.heading:focus-visible,
+.pr:focus-visible,
+.card:focus-visible {
   outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
   outline-offset: -2px;
 }
@@ -90,7 +117,6 @@
 }
 
 .heading {
-  box-sizing: border-box;
   padding: 0 var(--padding-md);
   color: var(--fg-secondary);
   cursor: default;
@@ -134,16 +160,101 @@ button.heading:disabled {
   min-width: 0;
 }
 
+/* A thread's pull requests, under its row and in line with its title. */
+.prs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  list-style: none;
+  margin: 0;
+  /* In line with the title: past the row's padding, its 14px status icon and the gap after it. */
+  padding: 0 var(--padding-md) var(--padding-sm) calc(var(--padding-md) + 14px + var(--gap-lg));
+}
+
+.pr,
+.card {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  border: var(--border-width-thin) solid var(--border-primary);
+  border-radius: var(--border-radius-sm);
+  background: none;
+  color: var(--fg-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pr {
+  padding: var(--gap-xs) var(--padding-xs);
+}
+
+.artifacts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-lg);
+}
+
+/* The artifacts as small cards, two to a row. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap-lg);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-sm);
+  padding: var(--padding-sm) var(--padding-md);
+  color: var(--fg-primary);
+  text-align: left;
+}
+
+.cardTitle {
+  width: 100%;
+}
+
+.cardMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+
+.viewAll {
+  justify-content: center;
+}
+
 .title {
   flex: 1;
   min-width: 0;
 }
 
+/* A title, a thread's latest line (what its session is doing) or an artifact's title: cut to one line. */
 .title,
-.latest {
+.latest,
+.cardTitle {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.title[data-unseen] {
+  font-weight: 600;
+}
+
+/* Unread, as the bell's dot marks it. */
+.dot {
+  flex: none;
+  width: var(--gap-md);
+  height: var(--gap-md);
+  border-radius: var(--border-radius-rounded);
+  background: var(--fg-accent-blue);
 }
 
 .age {
@@ -155,8 +266,41 @@ button.heading:disabled {
   padding: 0 var(--padding-sm);
 }
 
-.mark {
+/* The laptop by a conversation that runs on this Mac. */
+.runsHere {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--fg-secondary);
+}
+
+/* What the last Resolve, Reopen or Undo said, with claude.ai's Undo: a line at the panel's top. */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-md);
+  padding: var(--padding-sm) var(--padding-md);
+  border-radius: var(--border-radius-sm);
+  background: var(--bg-interactive-ghost-hover);
+}
+
+/* A thread's Resolve or Reopen: in place of the row's age, shown while the row is hovered or the action has focus. */
+.thread {
+  position: relative;
+}
+
+.rowAction {
+  position: absolute;
+  top: 2px;
+  right: var(--padding-xs);
+  opacity: 0;
+}
+
+.thread:hover .rowAction,
+.rowAction:focus-within {
+  opacity: 1;
+}
+
+.thread:has(.rowAction):hover .age,
+.thread:has(.rowAction:focus-within) .age {
+  visibility: hidden;
 }

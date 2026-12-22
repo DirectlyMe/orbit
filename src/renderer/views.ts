@@ -1,5 +1,7 @@
 import { sessionFromKey, sessionKey } from '../shared/thread'
+import type { OutsideRow } from '../shared/types'
 import type { SessionRef } from '../shared/thread'
+import type { ClaudeProjectConversationRef } from '../shared/claudeProjects'
 
 /** Where the tabs sit: a strip across the top or a rail down the left. */
 export type Layout = 'top' | 'left'
@@ -12,7 +14,7 @@ export type ThreadWidth = 'standard' | 'wide'
 
 /**
  * What the content area shows: the board, Tasks, Agents, Sites, Shifts (with the run whose brief shows there, when one
- * is), or one board session's thread.
+ * is), one board session's thread, or a Claude Project's conversation (project chat or thread).
  */
 export type View =
   | { kind: 'board' }
@@ -22,6 +24,7 @@ export type View =
   | { kind: 'shifts'; runId?: string }
   | { kind: 'session'; ref: SessionRef }
   | { kind: 'plugin'; plugin: string }
+  | { kind: 'claude-project'; ref: ClaudeProjectConversationRef }
 
 export const BOARD: View = { kind: 'board' }
 export const FOR_YOU: View = { kind: 'for-you' }
@@ -43,6 +46,7 @@ export function hasComposer(view: View): boolean {
     case 'agents':
     case 'sites':
     case 'plugin':
+    case 'claude-project':
       return false
     case 'shifts':
       // The add box, docked as Home's is; a run's brief has none.
@@ -50,10 +54,16 @@ export function hasComposer(view: View): boolean {
   }
 }
 export const sessionView = (ref: SessionRef): View => ({ kind: 'session', ref })
+export const claudeProjectView = (ref: ClaudeProjectConversationRef): View => ({ kind: 'claude-project', ref })
+
+export function rowView(row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) {
+  return row.remote ? claudeProjectView(row.remote.conversation) : sessionView({ type: row.kind, id: row.id })
+}
 
 const PLUGIN_PREFIX = 'plugin:'
 const SESSION_PREFIX = 'session:'
 const SHIFT_PREFIX = 'shifts:'
+const CLAUDE_PROJECT_PREFIX = 'claude-project:'
 
 /** A session started by voice, as its thread takes it up: the words it started with, whose answer voice awaits. */
 export interface VoiceStart {
@@ -61,12 +71,14 @@ export interface VoiceStart {
 }
 
 /**
- * A view as one string: 'board', 'for-you', 'agents', 'sites', 'shifts', 'shifts:<run id>' or
- * 'session:<outside|run>:<id>'. The 'ui.selected' setting and the tab values use it.
+ * A view as one string: 'board', 'for-you', 'agents', 'sites', 'shifts', 'shifts:<run id>',
+ * 'session:<outside|run>:<id>', or 'claude-project:<project id>[:<thread id>]'. The 'ui.selected' setting and the tab
+ * values use it.
  */
 export function viewKey(view: View): string {
   if (view.kind === 'plugin') return PLUGIN_PREFIX + view.plugin
   if (view.kind === 'session') return SESSION_PREFIX + sessionKey(view.ref)
+  if (view.kind === 'claude-project') return CLAUDE_PROJECT_PREFIX + [view.ref.projectId, view.ref.threadId].filter(Boolean).join(':')
   if (view.kind === 'shifts' && view.runId) return SHIFT_PREFIX + view.runId
   return view.kind
 }
@@ -86,6 +98,10 @@ export function viewFromKey(key: string | null | undefined): View {
   if (key.startsWith(SESSION_PREFIX)) {
     const ref = sessionFromKey(key.slice(SESSION_PREFIX.length))
     return ref ? sessionView(ref) : BOARD
+  }
+  if (key.startsWith(CLAUDE_PROJECT_PREFIX)) {
+    const [projectId, threadId, ...rest] = key.slice(CLAUDE_PROJECT_PREFIX.length).split(':')
+    return projectId && rest.length === 0 ? claudeProjectView({ projectId, threadId: threadId || null }) : BOARD
   }
   return BOARD
 }
