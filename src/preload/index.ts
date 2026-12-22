@@ -10,7 +10,7 @@ import type { VoiceEvent } from '../shared/voice'
 
 const orbit: OrbitBridge = {
   historyMenu: {
-    update: (back, forward) => ipcRenderer.send(HISTORY_AVAILABILITY_CHANNEL, back, forward),
+    update: state => ipcRenderer.send(HISTORY_AVAILABILITY_CHANNEL, state),
     subscribe(callback) {
       const listener = (_: unknown, direction: HistoryDirection) => callback(direction)
       ipcRenderer.on(HISTORY_COMMAND_CHANNEL, listener)

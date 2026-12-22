@@ -1,5 +1,7 @@
+import type { Visit } from '../state/history'
+import { BoardVisit } from './boardVisit'
 import { Text } from '@orbit/design-system'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { arrangeBoard, EMPTY_LAYOUT, steadyOrder } from '../../shared/board'
 import type { BoardCard } from '../../shared/board'
 import type { SessionFamily } from '../../shared/outside'
@@ -57,6 +59,7 @@ export interface BoardProps {
    * Without it the board keeps its own.
    */
   hostFilter?: HostFilterState
+  visit?: Visit
   /** A line over the columns about where a source of cards stands (ClaudeProjectsNotice); nothing when absent. */
   notice?: ReactNode
 }
@@ -99,9 +102,22 @@ export interface PreviousFold {
  * Previous work is the least pressing column and often the longest, so Chad can fold it to a strip at the left. The
  * choice is a per-viewer preference in settings, defaulting to expanded.
  */
-export function usePreviousFold(settings: OrbitBridge['settings']): PreviousFold {
+export function usePreviousFold(settings: OrbitBridge['settings'], visit?: Visit): PreviousFold {
   const { value, write, error } = useSettingsChoice(settings, false, readFold)
-  return { collapsed: value, onChange: (next) => write(next, [[FOLD_KEY, next ? '1' : '0']]), error }
+  const collapsed = visit?.folded ?? value
+  const last = useRef(collapsed)
+  useLayoutEffect(() => () => {
+    if (visit) visit.folded = last.current
+  }, [visit])
+  useLayoutEffect(() => { last.current = collapsed })
+  return {
+    collapsed,
+    onChange: next => {
+      if (visit) delete visit.folded
+      write(next, [[FOLD_KEY, next ? '1' : '0']])
+    },
+    error,
+  }
 }
 
 /** The order a board last showed its cards in, per host filter (null for every host), for steadyOrder. */
@@ -133,10 +149,18 @@ export function Board({
   focus = null,
   onFocused = noop,
   now = Date.now(),
+  visit,
   hostFilter,
   notice,
 }: BoardProps) {
   const pageRef = useRef<HTMLDivElement>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const board = grid.current
+    if (!visit || !board) return
+    board.scrollLeft = visit.horizontal ?? 0
+    return () => { visit.horizontal = board.scrollLeft }
+  }, [visit])
   const previousFolded = fold?.collapsed === true
   // After Chad folds or unfolds, the control that replaces the one he pressed takes the keyboard, so focus is not lost.
   const [refocus, setRefocus] = useState(false)
@@ -197,8 +221,8 @@ export function Board({
           {error}
         </Text>
       )}
-      <div className={styles.board} style={{ gridTemplateColumns: BOARD_COLUMNS.map((c) => (c.column === 'previous' && previousFolded ? 'auto' : 'minmax(200px, 1fr)')).join(' ') }}>
-        {BOARD_COLUMNS.map((col, i) => {
+      <div ref={grid} className={styles.board} style={{ gridTemplateColumns: BOARD_COLUMNS.map((c) => (c.column === 'previous' && previousFolded ? 'auto' : 'minmax(200px, 1fr)')).join(' ') }}>
+        <BoardVisit.Provider value={visit}>{BOARD_COLUMNS.map((col, i) => {
           const inColumn = cards.filter((c) => c.column === col.column)
           if (col.column === 'previous' && previousFolded)
             return (
@@ -280,7 +304,7 @@ export function Board({
               </ul>
             </section>
           )
-        })}
+        })}</BoardVisit.Provider>
       </div>
     </div>
   )

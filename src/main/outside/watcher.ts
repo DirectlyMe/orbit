@@ -23,6 +23,8 @@ import { scanSessionUsage } from '../cost/scan'
 import { scanSessionTickets } from '../tickets/scan'
 import type { AppState, AppTitles, OutsideSession, SessionSource } from './sources/types'
 import { inTempFolder, tempRoots } from './folders'
+import { isMissing } from '../fsErrors'
+import { poll, pollFiles, watchOrFallback } from '../watchFallback'
 
 /** The first scan (no cursor yet) lists sessions active this recently. */
 export const FIRST_SCAN_WINDOW_MS = 30 * 24 * 3_600_000
@@ -30,6 +32,8 @@ export const FIRST_SCAN_WINDOW_MS = 30 * 24 * 3_600_000
 export const SCAN_INTERVAL_MS = 60_000
 /** A write to a watched record folder scans its provider this long after the last write of a burst. */
 export const WATCH_DEBOUNCE_MS = 250
+/** Degraded mode for provider trees. Reuse the incremental listing, at most once a second. */
+const FAILED_TREE_WATCH_MS = 1_000
 /**
  * Per provider and listing version: the newest activity (epoch ms) any scan has listed, never past a listing's start;
  * the next scan lists from there. A new version (see SessionSource.listingVersion) starts without a cursor.
@@ -195,6 +199,8 @@ export class SessionWatcher {
   /** Providers whose folders changed while a scan was in flight: scanned again once it ends. */
   private queued = new Set<Provider>()
   private watches: { close(): void }[] = []
+  private failedTreeProviders = new Set<Provider>()
+  private treePoll: { close(): void } | undefined
   private debounce = new Map<Provider, NodeJS.Timeout>()
   private judging: Promise<void> | null = null
   private used = new Set<Housekeeper>()
@@ -240,6 +246,9 @@ export class SessionWatcher {
     this.timer = null
     for (const w of this.watches) w.close()
     this.watches = []
+    this.treePoll?.close()
+    this.treePoll = undefined
+    this.failedTreeProviders.clear()
     for (const t of this.debounce.values()) (this.deps.clearTimeout ?? clearTimeout)(t)
     this.debounce.clear()
   }
@@ -247,26 +256,45 @@ export class SessionWatcher {
   /**
    * Scans a provider as soon as its records change, so the board follows a session within a moment instead of at the
    * next interval: every source's folders() and its app titles file are watched, each one's writes are gathered for
-   * WATCH_DEBOUNCE_MS, then only that source's provider is scanned (when a window is open). One that cannot be watched
-   * (a missing folder), or whose watch fails later (EMFILE), is logged and left to the interval. Read only.
+   * WATCH_DEBOUNCE_MS, then only that source's provider is scanned (when a window is open). When native
+   * watching fails, poll named title files or use the existing incremental scans for provider trees.
    */
   watchFolders(): void {
-    if (this.disposed) return
-    const watch = this.deps.watch ?? watchTree
-    const watchFile = this.deps.watchFile ?? watchInFolder
+    if (this.disposed || this.watches.length) return
+    const { watch = watchTree, watchFile = watchInFolder } = this.deps
     for (const { provider, folders, appTitles } of this.deps.sources) {
-      const targets = [
-        ...folders().map((path) => ({ path, start: watch })),
-        ...(appTitles ? [{ path: appTitles.file(), start: watchFile }] : []),
-      ]
-      for (const { path, start } of targets) {
-        const failed = (err: unknown) => this.log(`[orbit] watching ${path} failed; ${provider} sessions update each minute: ${errorMessage(err)}`)
-        try {
-          this.watches.push(start(path, () => this.changed(provider), failed))
-        } catch (err) {
-          failed(err)
-        }
+      const change = () => this.changed(provider)
+      for (const path of folders()) {
+        this.watches.push(watchOrFallback(
+          (notify, fail) => watch(path, notify, fail),
+          change,
+          (_notify, error) => {
+            if (watch !== watchTree || isMissing(error)) {
+              this.log(`[orbit] watching ${path} failed; ${provider} sessions update each minute: ${errorMessage(error)}`)
+              return
+            }
+            this.log(`[orbit] watching ${path} failed; scanning ${provider} periodically: ${errorMessage(error)}`)
+            this.failedTreeProviders.add(provider)
+            this.treePoll ??= poll(async () => {
+              if (!this.inFlight && (this.deps.shown?.() ?? true)) await this.scan(new Set(this.failedTreeProviders))
+            }, err => this.log(`[orbit] scanning after a watch failure: ${errorMessage(err)}`), FAILED_TREE_WATCH_MS)
+          },
+        ))
       }
+      if (!appTitles) continue
+      const path = appTitles.file()
+      this.watches.push(watchOrFallback(
+        (notify, fail) => watchFile(path, notify, fail),
+        change,
+        (notify, error) => {
+          if (watchFile !== watchInFolder || isMissing(error)) {
+            this.log(`[orbit] watching ${path} failed; ${provider} sessions update each minute: ${errorMessage(error)}`)
+            return
+          }
+          this.log(`[orbit] watching ${path} failed, polling: ${errorMessage(error)}`)
+          return pollFiles(() => [path], notify, err => this.log(`[orbit] polling ${path} failed: ${errorMessage(err)}`))
+        },
+      ))
     }
   }
 

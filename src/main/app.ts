@@ -203,6 +203,7 @@ let ticketRefresher: TicketRefresher | undefined
 /** The Agents tab's hub, and the watch on the Codex app's database; both end with Orbit. */
 let standing: StandingHub | undefined
 let sites: SitesHub | undefined
+let stopThemeWatch: (() => void) | undefined
 let stopStandingWatch: (() => void) | undefined
 let gitProgress: GitProgressPoller | undefined
 let liveness: ClaudeLiveness | undefined
@@ -457,7 +458,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   startThemes(db)
   // Theme files added, edited or removed show up live.
   try {
-    watchThemes(themesDir(), () => broadcast({ kind: 'themes' }))
+    stopThemeWatch = watchThemes(themesDir(), () => broadcast({ kind: 'themes' }))
   } catch (err) {
     console.warn(`[themes] ${themesDir()} not watched, theme file edits need a restart: ${errorMessage(err)}`)
   }
@@ -1369,6 +1370,7 @@ app.on('before-quit', (event) => {
   ])
   watcher?.dispose()
   ticketRefresher?.dispose()
+  stopThemeWatch?.()
   stopStandingWatch?.()
   gitProgress?.dispose()
   stopCodexLimits?.()

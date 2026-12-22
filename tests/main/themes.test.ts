@@ -67,7 +67,7 @@ describe('readThemeFiles', () => {
 describe('watchThemes', () => {
   it('creates the folder and reports an added, edited and removed file live', async () => {
     const onChange = vi.fn()
-    watchThemes(themesDir(), onChange, 20)
+    const stop = watchThemes(themesDir(), onChange, 20)
     // Each step lets the last step's late events settle, clears the calls, then waits for one from its own change;
     // file events can arrive late on a loaded machine.
     const step = async (change: () => void) => {
@@ -76,12 +76,16 @@ describe('watchThemes', () => {
       change()
       await vi.waitFor(() => expect(onChange).toHaveBeenCalled(), { timeout: 8000 })
     }
-    await step(() => write('ink.json', ink))
-    expect(readThemeFiles(themesDir()).themes[0].def.label).toBe('Ink')
-    await step(() => write('ink.json', { ...ink, label: 'Ink, edited' }))
-    expect(readThemeFiles(themesDir()).themes[0].def.label).toBe('Ink, edited')
-    await step(() => unlinkSync(join(themesDir(), 'ink.json')))
-    expect(readThemeFiles(themesDir()).themes).toEqual([])
+    try {
+      await step(() => write('ink.json', ink))
+      expect(readThemeFiles(themesDir()).themes[0].def.label).toBe('Ink')
+      await step(() => write('ink.json', { ...ink, label: 'Ink, edited' }))
+      expect(readThemeFiles(themesDir()).themes[0].def.label).toBe('Ink, edited')
+      await step(() => unlinkSync(join(themesDir(), 'ink.json')))
+      expect(readThemeFiles(themesDir()).themes).toEqual([])
+    } finally {
+      stop()
+    }
   }, 30_000)
 })
 

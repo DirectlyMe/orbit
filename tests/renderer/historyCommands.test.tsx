@@ -34,12 +34,16 @@ it('shares availability and guards across toolbar, keyboard and menu', async () 
   const buttons = (blocked: boolean) => <HistoryButtons unread={false} toggle={null} {...{ back, menu, blocked }} forward={null} preferences={defaults} />
   const view = render(buttons(false))
   const button = screen.getByRole('button', { name: 'Navigate back' })
-  expect(menu.update).toHaveBeenLastCalledWith(true, false)
+  expect(menu.update).toHaveBeenLastCalledWith({
+    back: { enabled: true, shortcut: '⌘[' }, forward: { enabled: false, shortcut: '⌘]' },
+  })
   invoke!('back')
   expect(back).toHaveBeenCalledOnce()
   const check = () => {
     expect(button).toBeDisabled()
-    expect(menu.update).toHaveBeenLastCalledWith(false, false)
+    expect(menu.update).toHaveBeenLastCalledWith({
+      back: { enabled: false, shortcut: '⌘[' }, forward: { enabled: false, shortcut: '⌘]' },
+    })
     invoke('back')
     fireEvent.click(button)
     fireEvent.keyDown(window, { metaKey: true, key: '[' })

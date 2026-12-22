@@ -7,8 +7,9 @@ import {
   Text,
 } from '@orbit/design-system'
 import { Circle, CircleCheck } from 'lucide-react'
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
+import type { Visit } from '../state/history'
 import { dueLabel } from '../../shared/dates'
 import { errorMessage } from '../../shared/errors'
 import { SECTION_SHOWN } from '../../shared/search'
@@ -30,7 +31,14 @@ export interface SearchTarget {
   provider?: Provider
 }
 
+export interface SearchSnapshot {
+  query: string
+  activeKey: string | null
+  expanded: ReadonlySet<SectionId>
+}
+
 export interface SearchBarProps {
+  visit?: Visit
   /** Every tracked session (on the board or gone quiet off it), task, site and agent, searched in main. */
   search(query: string): Promise<SearchResults>
   /** Today, YYYY-MM-DD, for a task's due date. */
@@ -181,19 +189,30 @@ function itemKey(item: Item): string {
  * which Command K focuses.
  */
 export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function SearchBar(
-  { search, today, onOpenSession, onLand },
+  { search, today, onOpenSession, onLand, visit },
   ref,
 ) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(visit?.search?.query ?? '')
   const [focused, setFocused] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
   // Bumped on each focus, so a query kept in the field is asked again (a session renamed or started since). The
   // answer held from before is then an older asking's: drawn, but no choice until this one answers.
   const [asked, setAsked] = useState(0)
   // The highlighted result by its key, so a list that comes back re-sorted (sessions worked) keeps the same one lit.
-  const [activeKey, setActiveKey] = useState<string | null>(null)
+  const [activeKey, setActiveKey] = useState<string | null>(visit?.search?.activeKey ?? null)
   // The sections whose Show more was chosen, for the text in the field; new text folds them again.
-  const [expanded, setExpanded] = useState<ReadonlySet<SectionId>>(new Set())
+  const [expanded, setExpanded] = useState<ReadonlySet<SectionId>>(visit?.search?.expanded ?? new Set())
+  const [shownVisit, setShownVisit] = useState(visit)
+  if (shownVisit !== visit) {
+    setShownVisit(visit)
+    setQuery(visit?.search?.query ?? '')
+    setActiveKey(visit?.search?.activeKey ?? null)
+    setExpanded(visit?.search?.expanded ?? new Set())
+    setAnswer(null)
+  }
+  useLayoutEffect(() => {
+    if (visit) visit.search = query ? { query, activeKey, expanded } : undefined
+  }, [visit, query, activeKey, expanded])
   const listId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   useImperativeHandle(ref, () => inputRef.current!, [])
@@ -218,7 +237,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
       current = false
       clearTimeout(timer)
     }
-  }, [query, search, asked])
+  }, [query, search, asked, visit])
 
   const text = query.trim()
   // The answer for the text in the field, as last asked. An older one (another text, or this text before the field was
@@ -255,6 +274,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
       if (next) setActiveKey(itemKey(next))
       return
     }
+    if (visit) visit.search = { query, activeKey: itemKey(item), expanded }
     setQuery('')
     inputRef.current?.blur()
     if (item.kind === 'session') onOpenSession(item.session)

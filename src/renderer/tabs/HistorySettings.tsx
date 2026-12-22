@@ -44,6 +44,7 @@ function ShortcutRow({ direction, value, save }: {
     const binding = shortcut(event.nativeEvent)
     const reason = conflict(binding)
     if (reason) return setError(reason)
+    if (binding === bindings[recording]) return cancel()
     const owner = directions.find(dir => value[dir].includes(binding))
     if (owner) return setError(`${binding} is already assigned to ${labels[owner]}.`)
     const next = [...bindings]

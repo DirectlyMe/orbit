@@ -17,7 +17,7 @@ import { CommandList, FileList } from './composer/useSlashMenu'
 import type { BoardFocus } from './board/Board'
 import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey } from '../shared/board'
 import { familyMembers, familyOf, rowTitle, sideSessionsUnder } from '../shared/outside'
@@ -26,14 +26,14 @@ import { ForYou } from './foryou/ForYou'
 import { Agents } from './agents/Agents'
 import { liveRunningAgents, runningNow, shiftWorkers } from './agents/running'
 import { Shifts } from './shifts/Shifts'
-import { defaultShiftFolder, findRun, useShiftsState } from './shifts/useShifts'
+import { defaultShiftFolder, useShiftHistoryNames, useShiftsState } from './shifts/useShifts'
 import { Sites } from './sites/Sites'
 import type { SiteSession } from '../shared/sites'
 import { SearchBar } from './search/Search'
 import type { SearchTarget } from './search/Search'
 import { NotificationBell } from './NotificationBell'
 import { DelegationControls, useDelegationControls } from './composer/DelegationPicker'
-import { SettingsPage, type SettingsSection } from './SettingsPage'
+import { SettingsPage, settingsLabel } from './SettingsPage'
 import { UpdateBadge } from './UpdateBadge'
 import { SetupPage } from './setup/SetupPage'
 import { setupPage, setupState } from '../shared/agents'
@@ -68,7 +68,8 @@ import { UsageCorner } from './usage/UsageCorner'
 import { UsageProvider } from './usage/useUsage'
 import { WeekHoursProvider } from './usage/useWeekHours'
 import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
-import { BOARD, claudeProjectView, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
+import type { Visit } from './state/history'
+import { type View, BOARD, claudeProjectView, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
 import styles from './App.module.css'
@@ -134,17 +135,26 @@ function StartDock({
   draft,
   voice,
   dockRef,
+  visit,
   children,
 }: {
   mode: ComposerMode
   draft: Draft
   voice: OrbitBridge
   dockRef?: Ref<HTMLDivElement>
+  visit?: Visit
   children: ReactNode
 }) {
+  const scroll = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = scroll.current
+    if (!el || !visit) return
+    el.scrollTop = visit.scroll ?? 0
+    return () => { visit.scroll = el.scrollTop }
+  }, [visit])
   return (
     <div className={styles.boardView}>
-      <div className={styles.boardScroll}>{children}</div>
+      <div ref={scroll} className={styles.boardScroll} data-board-scroll={visit ? true : undefined}>{children}</div>
       <div ref={dockRef} className={styles.dock}>
         <div className={styles.measure}>
           <SessionComposer mode={mode} placeholder="Ask Claude, Codex or Gemini to do anything" draft={draft} voice={voice} />
@@ -158,10 +168,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const [voiceBar, setVoiceBar] = useState<HTMLDivElement | null>(null)
   // Where a session view puts its breadcrumb (its subagent's level is its own), beside back and forward.
   const [sessionCrumbs, setSessionCrumbs] = useState<HTMLDivElement | null>(null)
-  // The Settings section showing; null while Settings is closed. The gear opens General, the bell's All release notes
-  // and the menu bar's release notifications Release notes.
-  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
-  const orbit = useOrbit(bridge, { onSession: () => setSettingsSection(null), onReleaseNotes: () => setSettingsSection('releases') })
+  const orbit = useOrbit(bridge, { onReleaseNotes: () => setSettingsSection('releases') })
+  const { openSettings: setSettingsSection, dismissSettings: closeSettings, currentVisit, layer } = orbit
+  const settingsSection = layer.settings ?? null
   // Setup covers the content area until a preferred agent is chosen or one is installed, and on a first run until its
   // Continue; the tab strip waits under it.
   const agents = useAgents()
@@ -181,7 +190,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const viewReady = orbit.ready && !findingAgents && !orbit.awaitsLaunch
   useAppliedThemes(bridge)
   // Held here, not in the board, so returning to the board from another view neither re-reads it nor flashes expanded.
-  const previousFold = usePreviousFold(bridge.settings)
+  const previousFold = usePreviousFold(bridge.settings, currentVisit)
   // Held here too, so a return to the board from a session finds its cards where they were.
   const boardOrder = useBoardOrder()
   // Home's unsent message (its text and attached files), kept here so opening a card or another page and coming back
@@ -214,7 +223,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     moveDraft(threadDrafts, event.key, sessionKey(event.movedTo))
   }), [bridge, threadDrafts])
   // The host filter, kept here so the board, Sites and a search landing share it.
-  const hostFilter = useHostFilter()
+  const hostFilter = useHostFilter(currentVisit)
   const [host, setHost] = hostFilter
   const { layout, view } = orbit
   // Command K focuses the search field (in the top strip, or at the pinned row's end in the left layout).
@@ -244,8 +253,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // A conversation needs Claude Projects on: one restored at launch, or left open as they are turned off, goes to the board.
   const claudeProjectsOff = claudeProjects.status?.state === 'off'
   useEffect(() => {
-    if (claudeProjectsOff && view.kind === 'claude-project') void orbit.select(BOARD)
-  }, [claudeProjectsOff, view.kind]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!covered && claudeProjectsOff && view.kind === 'claude-project') void orbit.select(BOARD, null, 'replace')
+  }, [claudeProjectsOff, view.kind, covered]) // eslint-disable-line react-hooks/exhaustive-deps
   // Every tracked session: outside sessions, the runs Orbit drives and Claude Projects side by side. The board shows
   // them one row per card; what opens a row looks it up here, since a row the board folds away still opens.
   const trackedRows = useMemo(() => [...orbit.outside, ...orbit.sessionRows, ...claudeProjects.rows], [orbit.outside, orbit.sessionRows, claudeProjects.rows])
@@ -282,8 +291,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const projectRowId = projectRef && claudeProjectRowId(projectRef)
   /** Opens a board row's thread (a card, its tab, or a row in its side-session list). */
   // A Claude Project's coordinator or thread (remote) opens its conversation.
-  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) =>
-    void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }))
+  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>, fromShift?: string) =>
+    void (row.remote ? orbit.select(claudeProjectView(row.remote.conversation)) : orbit.viewSession({ type: row.kind, id: row.id }, fromShift))
   // The Claude Project conversation on screen as its card shows it (its name, whether it waits on Chad).
   const viewedRemote = useMemo(() => (projectRowId ? trackedRows.find((r) => r.id === projectRowId) : undefined), [trackedRows, projectRowId])
   // The session here that runs the conversation on screen: a run Orbit drives of it over the Claude app's own session.
@@ -339,17 +348,37 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // and a live voice conversation are all still there on Back. Any change of view (a search hit, a link) leaves Settings
   // for it, and so does picking a tab, a pin or a hit for the view already under it.
   const delegation = useDelegationControls(bridge, setSettingsSection)
-  const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [])
-  // A session opened from elsewhere (the bell) shows: Settings goes even when it was over that same session.
-  const dismissSettings = useCallback(() => setSettingsSection(null), [])
-  useEffect(() => setSettingsSection(null), [shownKey])
-  const signals = useSignals(bridge, viewedRow, orbit.currentVisit)
-  // Back and Escape hand focus back to the gear, which the page's controls held.
+  const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [setSettingsSection])
+  const signals = useSignals(bridge, viewedRow, currentVisit)
   const gearRef = useRef<HTMLButtonElement>(null)
-  const closeSettings = useCallback(() => {
-    setSettingsSection(null)
-    gearRef.current?.focus()
-  }, [])
+  const settingsPage = useRef<Visit | null>(null)
+  useLayoutEffect(() => {
+    if (asking) return
+    if (settingsPage.current === currentVisit && !settingsOpen) gearRef.current?.focus({ preventScroll: true })
+    settingsPage.current = settingsOpen ? currentVisit : null
+  }, [settingsOpen, asking, currentVisit])
+  const names = useMemo(() => new Map(trackedRows.map(row => [
+    row.remote ? viewKey(claudeProjectView(row.remote.conversation)) : viewKey(sessionView({ type: row.kind, id: row.id })),
+    rowTitle(row),
+  ])), [trackedRows])
+  const shiftName = useShiftHistoryNames(bridge, shifts, orbit.entries)
+  const labelFor = (target: View) => {
+    switch (target.kind) {
+      case 'session': case 'claude-project': return names.get(viewKey(target))
+      case 'shifts': return target.runId ? shiftName(target.runId) : 'Shifts'
+      case 'board': return 'Home'
+      case 'for-you': return 'Tasks'
+      case 'agents': return 'Agents'
+      case 'sites': return 'Sites'
+    }
+  }
+  const choices = (delta: 1 | -1) => orbit.targets(delta, (target, entry) => {
+    const label = labelFor(target)
+    if (label === undefined) return
+    return entry.settings ? `Settings · ${settingsLabel(entry.settings)}` : label || 'Session'
+  })
+  const previous = choices(-1)
+  const nextVisits = choices(1)
 
   // A pinned group with nobody waiting opens the board on its card; a new focus object flashes it again.
   const [boardFocus, setBoardFocus] = useState<BoardFocus | null>(null)
@@ -369,7 +398,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // so a later visit does not jump to it (its list still unread, or never read).
   const landingReached = useRef(false)
   const landOn = (target: SearchTarget) => {
-    setSettingsSection(null)
     // A site the host filter hides shows again with every host, as a focused board card does; one it shows keeps it.
     if (target.provider && host !== null && target.provider !== host) setHost(null)
     landingReached.current = false
@@ -386,37 +414,27 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const goToSession = ({ ref }: Pick<SiteSession, 'ref'>) => void orbit.viewSession(ref)
   // A run's brief on the Shifts tab, from a card's shift line, a thread's strip or an item's row in Running now.
   const viewShift = (shiftRunId: string) => {
-    setSettingsSection(null)
     void orbit.select(shiftRunView(shiftRunId))
   }
-  // The run whose brief opened the session on screen (an item's own). Its thread's Back returns to that brief while the
-  // view stays on that session's card, any of its sessions included; any other view drops it.
-  const [openedFrom, setOpenedFrom] = useState<{ shiftRunId: string; sessionId: string } | null>(null)
-  const backToShift =
-    openedFrom && view.kind === 'session' && (view.ref.id === openedFrom.sessionId || (family !== null && familyMembers(family).some((m) => m.row.id === openedFrom.sessionId)))
-      ? openedFrom.shiftRunId
-      : null
-  useEffect(() => {
-    if (openedFrom && !backToShift) setOpenedFrom(null)
-  }, [openedFrom, backToShift])
+  // Only movement inside a session family carries its Shift breadcrumb onward.
+  const backToShift = currentVisit.fromShift
+  const shiftTitle = backToShift && shiftName(backToShift)
   // A session's place: where it was opened from (the shift run whose brief opened it, under its name, else Home), then its
   // card's top session, then the side session on screen.
   const sessionLevels = (): Crumb[] => {
-    const from = backToShift
-      ? { label: findRun(shifts, backToShift)?.name ?? 'Shift', onOpen: () => void orbit.select(shiftRunView(backToShift)) }
+    const from = backToShift && shiftTitle
+      ? { label: shiftTitle, onOpen: () => void orbit.select(shiftRunView(backToShift)) }
       : { label: 'Home', onOpen: () => void orbit.select(BOARD) }
     const here = { label: sessionTitle ?? 'Session' }
     if (!family || viewedId === family.row.id) return [from, here]
     const top = family.row
-    return [from, { label: rowTitle(top), onOpen: () => viewRow(top) }, here]
+    return [from, { label: rowTitle(top), onOpen: () => viewRow(top, backToShift) }, here]
   }
   // An item's session (always a run Orbit drives) from its run's line or brief.
   const openShiftSession = (shiftRunId: string, runId: string) => {
-    setOpenedFrom({ shiftRunId, sessionId: runId })
-    void orbit.viewSession({ type: 'run', id: runId })
+    void orbit.viewSession({ type: 'run', id: runId }, shiftRunId)
   }
   const openPinned = (key: string) => {
-    setSettingsSection(null)
     const pin = pins.find((p) => p.card.key === key)
     if (!pin) return
     if (pin.opens) {
@@ -448,10 +466,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const searchBar = (
     <SearchBar
       ref={searchRef}
+      visit={layer}
       search={bridge.search}
       today={today}
       onOpenSession={(session) => {
-        setSettingsSection(null)
         void orbit.viewSession({ type: session.kind, id: session.id })
       }}
       onLand={landOn}
@@ -466,7 +484,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
         </Tag>
       )}
       {/* The bell sits between the update arrow (the strip's notice, before these) and the gear. */}
-      <NotificationBell bridge={bridge} onAllReleaseNotes={openReleaseNotes} onSessionOpened={dismissSettings} onInstallUpdate={orbit.installUpdate} />
+      <NotificationBell bridge={bridge} onAllReleaseNotes={openReleaseNotes} onInstallUpdate={orbit.installUpdate} />
       {/* The gear opens Settings, or, while Settings shows, goes back. */}
       <Button
         ref={gearRef}
@@ -476,7 +494,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
         startIcon={<SettingsIcon />}
         aria-label="Settings"
         aria-pressed={settingsOpen}
-        onClick={() => setSettingsSection((open) => (open === null ? 'general' : null))}
+        onClick={() => settingsOpen ? closeSettings() : setSettingsSection('general')}
       />
     </>
   )
@@ -518,7 +536,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
               onRailWidth={orbit.setRailWidth}
               onRailLabels={orbit.setRailLabels}
               onSelect={(next) => {
-                setSettingsSection(null)
                 void orbit.select(next)
               }}
               controls={controls}
@@ -552,8 +569,10 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                   <>
                     <HistoryButtons
                       menu={bridge.historyMenu} preferences={orbit.historyInputs}
-                      back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
-                      forward={settingsOpen ? null : orbit.navigate(1)}
+                      back={previous[0]?.jump ?? null}
+                      backItems={previous}
+                      forward={nextVisits[0]?.jump ?? null}
+                      forwardItems={nextVisits}
                       blocked={asking}
                       toggle={covered ? null : signals.toggle}
                       unread={signals.unread}
@@ -754,7 +773,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
                             onShowSession={(id) => {
                               const row = family && (id === null ? family.row : family.children.find((c) => c.row.id === id)?.row)
-                              if (row) viewRow(row)
+                              if (row) viewRow(row, backToShift)
                             }}
                           >
                             {(openJob) => (
@@ -780,7 +799,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                             parent={family && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}
                             onStarted={(ref, title, voice) => {
                               if (family) setJoining({ id: ref.id, top: family.row.id, title })
-                              void orbit.select(sessionView(ref), voice ? { voice } : null)
+                              void orbit.select(sessionView(ref), voice ? { voice } : null, 'visit', backToShift)
                             }}
                             // The check marks the session on screen, never another on its card. Marking the card's top
                             // session done goes back to the board once saved; a side session's stays on its thread, as
@@ -814,7 +833,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       </div>
                     </div>
                   ) : (
-                    <StartDock key="board" mode={startMode} draft={homeDraft} voice={bridge}>
+                    <StartDock key="board" visit={currentVisit} mode={startMode} draft={homeDraft} voice={bridge}>
                       <Board
                         families={families}
                         now={now}
@@ -826,6 +845,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                           ? bridge.approvals.answer(approval.id, 'allow')
                           : bridge.pending.answer(approval.id, { kind: 'approval', decision: 'accept' })}
                         onViewShift={viewShift}
+                        visit={currentVisit}
                         fold={previousFold}
                         order={boardOrder}
                         layout={orbit.boardLayout}

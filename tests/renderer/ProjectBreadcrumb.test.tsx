@@ -59,3 +59,16 @@ describe('ProjectBreadcrumb', () => {
     expect(onHome).toHaveBeenCalledOnce()
   })
 })
+
+it('labels a project thread in history and restores its hierarchy after a jump', async () => {
+  renderAt('claude-project:chan_fixture_app:cmsg_fixture_1')
+  const nav = await breadcrumb()
+  fireEvent.click(await within(nav).findByRole('button', { name: 'Ship the billing page' }))
+  fireEvent.click(within(nav).getByRole('button', { name: 'Home' }))
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Navigate back' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Pick the invoice PDF layout/ }))
+  const restored = await breadcrumb()
+  await waitFor(() => expect(crumbs(restored)).toEqual(['Home', 'Ship the billing page', 'Pick the invoice PDF layout']))
+  fireEvent.click(screen.getByRole('button', { name: 'Navigate forward' }))
+  await waitFor(() => expect(crumbs(restored)).toEqual(['Home', 'Ship the billing page']))
+})

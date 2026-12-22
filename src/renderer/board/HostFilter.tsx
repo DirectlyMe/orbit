@@ -1,5 +1,6 @@
 import { Button, HoverTooltip } from '@orbit/design-system'
-import { useState } from 'react'
+import type { Visit } from '../state/history'
+import { useLayoutEffect, useState } from 'react'
 import { CLI_PROVIDERS, isCliProvider, type Provider } from '../../shared/types'
 import { useAgents } from '../state/useAgents'
 import styles from './Board.module.css'
@@ -17,7 +18,7 @@ export type HostFilterState = [Provider | null, (host: Provider | null) => void]
 export const matchesHost = (host: Provider | null, provider: Provider): boolean => host === null || HOST[provider] === HOST[host]
 
 /** The board's host filter, remembered across restarts. Storage can be unavailable; the board then starts unfiltered. */
-export function useHostFilter(): HostFilterState {
+export function useHostFilter(visit?: Visit): HostFilterState {
   const [host, setHost] = useState<Provider | null>(() => {
     try {
       const saved = localStorage.getItem(KEY)
@@ -35,6 +36,15 @@ export function useHostFilter(): HostFilterState {
       // Not remembered; the filter still applies for this session.
     }
   }
+  // Traversal restores the visible filter without writing the preference again.
+  const [shown, setShown] = useState(visit)
+  if (shown !== visit) {
+    setShown(visit)
+    if (visit?.host !== undefined) setHost(visit.host)
+  }
+  useLayoutEffect(() => {
+    if (visit) visit.host = host
+  }, [visit, host])
   return [host, set]
 }
 

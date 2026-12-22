@@ -1,6 +1,7 @@
+import { useExpansion } from './boardVisit'
 import { Button, HoverTooltip, Input, Tag, Text, VisuallyHidden } from '@orbit/design-system'
 import { ArrowUpRight, ChevronRight, Cloud, Network, Pencil } from 'lucide-react'
-import { Fragment, useContext, useState } from 'react'
+import { Fragment, useContext } from 'react'
 import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { claudeProjectUrl } from '../../shared/claudeProjects'
 import { costLines } from '../../shared/cost'
@@ -342,6 +343,7 @@ export function SessionCard({
       </div>
       {sideSessions.length > 0 && (
         <FoldedRows
+          expansionKey={row.cardKey}
           count={threads ? plural(sideSessions.length, 'thread', 'threads') : sideCount(sideSessions.length)}
           label={threads ? 'Threads' : 'Side sessions'}
           rows={sideSessions}
@@ -385,6 +387,7 @@ export function WaitingLine({ row, onOpen }: { row: OutsideRow; onOpen(row: Outs
  * keeps the icons on its line; one open by default shows them only while folded.
  */
 export function FoldedRows({
+  expansionKey,
   count,
   label,
   rows,
@@ -396,11 +399,12 @@ export function FoldedRows({
   /** The open list's name. */
   label: string
   rows: { row: OutsideRow; placement: Placement }[]
+  expansionKey: string
   defaultOpen?: boolean
   /** The rows (SessionRow). */
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = useExpansion('card:' + expansionKey, defaultOpen)
   return (
     <div className={sideStyles.side}>
       <FoldToggle open={open} onToggle={() => setOpen(!open)} text={count}>
