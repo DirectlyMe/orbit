@@ -10,6 +10,7 @@ import type { LinearTicket } from './tickets'
 import type { Attachment, StoredAttachment } from './attachments'
 import type { ApprovalHookInfo, HookProvider } from './approvalHook'
 import type { StorageKind, StorageLocation } from './storage'
+import type { ClaudeProjectArtifact, ClaudeProjectConversation, ClaudeProjectConversationRef, ClaudeProjectResolveResult, ClaudeProjectSendResult, ClaudeProjectSessionChange, ClaudeProjectSessionChangeResult, ClaudeProjectSessionSettings, ClaudeProjectsStatus, ClaudeProjectThreadRef } from './claudeProjects'
 import type { DotStatus } from './dot'
 import type { ModelRoute, OpenRouterStatus } from './openrouter'
 import type { NewShiftItem, ShiftGroup, ShiftItem, ShiftItemPatch, ShiftLink, ShiftRun, ShiftsState } from './shifts'
@@ -128,6 +129,8 @@ export type ChangeEvent =
   | { kind: 'remoteControl'; provider: RemoteControlProvider }
   /** The ChatGPT dot's state changed (found, lost, live or polling, failed); dot.status() reads it. */
   | { kind: 'dot' }
+  /** Where Claude Projects stand changed (turned on or off, read, failed); claudeProjects.status() reads it. */
+  | { kind: 'claudeProjects'; accessEnded?: boolean }
   /** OpenRouter's key was saved or removed, or its spend read again; openrouter.status() reads it. */
   | { kind: 'openrouter' }
   /** A shift group, item or run changed (added, moved, started, an item's state, a stop); shifts.state() reads them. */
@@ -462,7 +465,10 @@ export interface OutsideRow {
   approval?: BoardApproval
   /** ISO time Chad last looked at it: focused in Claude desktop or opened from Orbit; null when never. */
   seenAt: string | null
-  /** ISO time Chad marked it done (finished with it); null when he has not. */
+  /**
+   * ISO time the user marked it done, or null if still open. For a remote session,
+   * this is when its service says the thread was resolved.
+   */
   markedDoneAt: string | null
   /** The row id of the tracked session that started this one as a side session; null when none is tracked. */
   parentId: string | null
@@ -494,6 +500,10 @@ export interface OutsideRow {
   cost?: SessionCost
   /** Its shift: on an item's own session, that item; on the thread an item was added from, that item; absent when none. */
   shift?: ShiftLink
+  /** Board-only shortcut from a local card to the project conversation it runs. */
+  linkedProject?: OutsideRow
+  /** A project conversation. Its optional local key identifies the actual session that runs it on this Mac. */
+  remote?: { conversation: ClaudeProjectConversationRef; projectName: string; local?: string }
 }
 
 /** Which board row: an outside session or a run Orbit drives, by id. */
@@ -669,6 +679,20 @@ export interface OrbitBridge {
     devices(): Promise<RemoteControlDevices | null>
     /** Codex only: a new short-lived pairing code for the ChatGPT app; rejects with why when Codex cannot make one. */
     pair(): Promise<RemoteControlPairing>
+  }
+  /** Optional Projects preview. Only the synthetic fixture implements these operations. */
+  claudeProjects?: {
+    status(): Promise<ClaudeProjectsStatus>
+    refresh(projectId?: string): Promise<ClaudeProjectsStatus>
+    watch(): Promise<void>
+    unwatch(): Promise<void>
+    conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation>
+    artifacts(projectId: string): Promise<ClaudeProjectArtifact[]>
+    /** Explicit user action only. Retries reuse the original client message id. */
+    send(ref: ClaudeProjectConversationRef, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult>
+    resolve(ref: ClaudeProjectThreadRef, resolved: boolean): Promise<ClaudeProjectResolveResult>
+    sessionSettings(ref: ClaudeProjectConversationRef): Promise<ClaudeProjectSessionSettings>
+    changeSession(ref: ClaudeProjectConversationRef, change: ClaudeProjectSessionChange): Promise<ClaudeProjectSessionChangeResult>
   }
   /** The ChatGPT dot (experimental): whether it is on, found and live. */
   dot: {

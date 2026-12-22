@@ -149,21 +149,30 @@ function groupPlacement(members: SessionFamily[], waiting: SessionFamily | undef
 }
 
 /**
- * The board's rows with one row per card key, for sessionFamilies. An outside session and the run it became
- * share a key until the next reload: the run's row stays, and a side session whose parent was the outside row names
- * the run's row instead, so it stays on that card.
+ * The board's rows with one row per card, for sessionFamilies. Rows share a card when they have one card key, or when
+ * one is a Claude Project's row that a session here runs (`remote.local`, that session's key). An outside session and
+ * the run it became share a key until the next reload. Keep the run first, then a local outside session, so linking
+ * a project preserves controls, pins and plugin labels. Reparent children to the surviving row.
  */
-export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKey' | 'parentId'>>(rows: T[]): T[] {
+export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKey' | 'parentId' | 'remote'>>(rows: T[]): T[] {
+  const rank = (row: T): number => (row.kind === 'run' ? 2 : row.remote ? 0 : 1)
+  const card = (row: T): string => row.remote?.local ?? row.cardKey
   const kept = new Map<string, T>()
   for (const row of rows) {
-    const seen = kept.get(row.cardKey)
-    if (!seen || (seen.kind !== 'run' && row.kind === 'run')) kept.set(row.cardKey, row)
+    const seen = kept.get(card(row))
+    if (!seen || rank(row) > rank(seen)) kept.set(card(row), row)
   }
   if (kept.size === rows.length) return rows
   const keptRows = new Set(kept.values())
-  // A dropped row's id, to the id of the row kept under its key.
-  const movedTo = new Map(rows.filter((r) => !keptRows.has(r)).map((r) => [r.id, kept.get(r.cardKey)!.id]))
-  return rows.filter((r) => keptRows.has(r)).map((r) => (r.parentId && movedTo.has(r.parentId) ? { ...r, parentId: movedTo.get(r.parentId)! } : r))
+  // A dropped row's id, to the id of the row kept in its place.
+  const movedTo = new Map(rows.filter((r) => !keptRows.has(r)).map((r) => [r.id, kept.get(card(r))!.id]))
+  const links = new Map(rows.filter((r) => r.remote?.local && !keptRows.has(r)).map((r) => [card(r), r]))
+  return rows.filter((r) => keptRows.has(r)).map((row) => {
+    const parentId = row.parentId && movedTo.get(row.parentId)
+    const linkedProject = !row.remote && links.get(row.cardKey)
+    if (!parentId && !linkedProject) return row
+    return { ...row, ...(parentId && { parentId }), ...(linkedProject && { linkedProject }) }
+  })
 }
 
 /**
