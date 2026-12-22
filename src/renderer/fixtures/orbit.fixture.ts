@@ -171,7 +171,7 @@ function fixtureSubagentPage(sessionId: string, id: string): SubagentPage | null
 export type FixtureBridge = OrbitBridge & {
   readonly fixture: true
   /** Replace the synthetic Projects listing, including loss of access. */
-  setClaudeProjects(status: ClaudeProjectsStatus): void
+  setClaudeProjects(status: ClaudeProjectsStatus, failedThreadReads?: string[]): void
   /** A new outside session appears, as a watcher scan would list it. */
   addOutside(row: OutsideRow): void
   /** The Tasks session pauses (with its reason) or resumes, as main's runner would after three failures or Retry. */
@@ -354,6 +354,8 @@ const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++cou
 export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: boolean } = {}): FixtureBridge {
   let mobile: MobileStatus = { state: seed.mobile ?? 'off', revision: 0 }
   let projectStatus = clone(seed.claudeProjects)
+  // The synthetic service holds the next successful result aside until the user retries that project.
+  const retryThreads = new Map<string, ClaudeProjectThread[]>()
   const projectMessages = clone(seed.claudeProjectConversations ?? {})
   const runs = clone(seed.runs ?? [])
   const events = clone(seed.events ?? [])
@@ -1078,9 +1080,21 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       remove: async () => [],
     },
     fixture: true,
-    setClaudeProjects: (status) => {
+    setClaudeProjects: (status, failedThreadReads = []) => {
       settings.set(CLAUDE_PROJECTS_ENABLED_KEY, status.state === 'off' ? 'off' : 'on')
+      const previous = projectStatus
       projectStatus = clone(status)
+      retryThreads.clear()
+      if (projectStatus.state === 'ready') {
+        for (const project of projectStatus.projects) {
+          if (!failedThreadReads.includes(project.id)) continue
+          project.threadReadFailed = true
+          retryThreads.set(project.id, projectStatus.threads.filter((t) => t.projectId === project.id))
+          const cached = previous?.state === 'ready' || previous?.state === 'error' ? previous.threads : []
+          projectStatus.threads = projectStatus.threads.filter((t) => t.projectId !== project.id)
+          projectStatus.threads.push(...cached.filter((t) => t.projectId === project.id))
+        }
+      }
       emit({ kind: 'claudeProjects', accessEnded: status.state === 'off' })
     },
     inApplications: true,
@@ -1609,7 +1623,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       const writable = ({ projectId, threadId }: ClaudeProjectConversationRef) => {
         if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' || projectStatus?.state !== 'ready') return null
         const project = projectStatus.projects.find((p) => p.id === projectId)
-        if (!project || project.archivedAt) return null
+        if (!project || project.threadReadFailed || project.archivedAt) return null
         if (threadId === null) return { thread: null }
         const thread = projectStatus.threads.find((t) => t.projectId === projectId && t.id === threadId)
         return thread && thread.status !== 'archived' ? { thread } : null
@@ -1654,8 +1668,20 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         Object.assign(sessionOf(ref), 'model' in change ? { model: change.model } : { effort: change.effort })
         return { ok: true, settings: clone(sessionOf(ref)) }
       }
-      const refresh = async (): Promise<ClaudeProjectsStatus> => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' || projectStatus?.state !== 'error') return status()
+      const refresh = async (projectId?: string): Promise<ClaudeProjectsStatus> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return status()
+        if (projectId && projectStatus?.state === 'ready') {
+          const project = projectStatus.projects.find((p) => p.id === projectId)
+          if (project?.threadReadFailed) {
+            const threads = retryThreads.get(projectId)
+            if (threads) projectStatus.threads = [...projectStatus.threads.filter((t) => t.projectId !== projectId), ...threads]
+            retryThreads.delete(projectId)
+            delete project.threadReadFailed
+            emit({ kind: 'claudeProjects' })
+          }
+          return status()
+        }
+        if (projectStatus?.state !== 'error') return status()
         // Apply the simulated recovery before yielding so it cannot overwrite a newer listing.
         projectStatus = { state: 'ready', projects: projectStatus.projects, threads: projectStatus.threads }
         emit({ kind: 'claudeProjects' })
@@ -2517,10 +2543,10 @@ export function withDotPreview(seed: FixtureSeed, name: string | null, now = Dat
 /**
  * Claude Projects' previews over the sample (`?claudeProjects=` in the fixture preview), each turning them on.
  * `ready`: a project whose coordinator has threads in five states (needs input, failed, working, idle, resolved) and a
- * quiet second project. `error`: the same, last read before a read that failed. Unchanged for any other name.
+ * quiet second project. `error` fails the listing. `partial` fails just the billing project's thread read.
  */
 export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null, now = Date.now()): FixtureSeed {
-  if (name !== 'ready' && name !== 'error') return seed
+  if (name !== 'ready' && name !== 'error' && name !== 'partial') return seed
   const ago = (min: number) => new Date(now - min * 60_000).toISOString()
   const project = (id: string, name: string, min: number, hasUnread: boolean): ClaudeProject => ({
     id, name, topic: null, archivedAt: null, lastActivityAt: ago(min), hasUnread, coordinatorSessionId: `cse_${id}`,
@@ -2539,8 +2565,9 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
     thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90, { latestLine: 'Drafted three versions of the pricing page copy' }),
     thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5, { pullRequests: prs(398, 401) }),
   ]
+  if (name === 'partial') projects[0]!.threadReadFailed = true
   const claudeProjects: ClaudeProjectsStatus =
-    name === 'ready'
+    name !== 'error'
       ? { state: 'ready', projects, threads }
       : { state: 'error', error: 'The project list could not be refreshed. Try again.', projects, threads }
   const message = (id: string, from: ClaudeProjectMessage['from'], min: number, text: string, links: ClaudeProjectMessage['links'] = []): ClaudeProjectMessage => ({

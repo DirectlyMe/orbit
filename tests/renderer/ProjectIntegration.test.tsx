@@ -14,6 +14,51 @@ const threadId = 'cmsg_fixture_3'
 const destination = { projectId, threadId }
 const seed = (selected = 'board') => withClaudeProjectsPreview({ settings: { 'agent.preferred': 'claude', 'ui.selected': selected } }, 'ready')
 
+it('keeps stale rows read-only and retries only the failed project against the latest listing', async () => {
+  const bridge = createFixtureBridge(seed('claude-project:chan_fixture_app:cmsg_fixture_3'))
+  const api = bridge.claudeProjects!
+  const listing = await api.status()
+  if (listing.state !== 'ready') throw new Error('Expected the ready fixture')
+  const retry = vi.spyOn(api, 'refresh')
+  render(<App bridge={bridge} />)
+  await screen.findByRole('heading', { name: 'Wire the Stripe webhook' })
+  const updated = listing.threads.map((t) => t.id === threadId ? { ...t, title: 'Webhook configured' } : t)
+  act(() => bridge.setClaudeProjects({ ...listing, threads: updated }, [projectId]))
+  await screen.findByText(/Showing the last known threads/)
+  expect(screen.getByRole('heading', { name: 'Wire the Stripe webhook' })).toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull()
+  expect(await api.send(destination, 'later', 'Hello')).toMatchObject({ ok: false })
+  expect(await api.changeSession(destination, { effort: 'high' })).toMatchObject({ ok: false })
+  expect(await api.resolve(destination, true)).toMatchObject({ ok: false })
+  expect(await api.send({ projectId: 'chan_fixture_docs', threadId: null }, 'other', 'Hello')).toMatchObject({ ok: true })
+  fireEvent.click(screen.getByRole('button', { name: 'Retry threads' }))
+  await screen.findByRole('heading', { name: 'Webhook configured' })
+  expect(retry).toHaveBeenCalledWith(projectId)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+})
+
+it('distinguishes an unavailable first read from a complete empty list and evicts removed rows', async () => {
+  const bridge = createFixtureBridge(seed('claude-project:chan_fixture_app'))
+  const api = bridge.claudeProjects!
+  const listing = await api.status()
+  if (listing.state !== 'ready') throw new Error('Expected the ready fixture')
+  bridge.setClaudeProjects({ state: 'off' })
+  bridge.setClaudeProjects(listing, [projectId])
+  render(<App bridge={bridge} />)
+  await screen.findByText(/Threads are unavailable/)
+  expect(screen.queryByText('Wire the Stripe webhook')).toBeNull()
+  act(() => bridge.setClaudeProjects({ ...listing, threads: [] }))
+  await waitFor(() => expect(screen.queryByText(/Threads are unavailable/)).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Retry threads' })).toBeNull()
+  act(() => {
+    bridge.setClaudeProjects(listing, [projectId])
+    bridge.setClaudeProjects({ state: 'ready', projects: [], threads: [] })
+  })
+  expect(await api.refresh(projectId)).toEqual({ state: 'ready', projects: [], threads: [] })
+  expect(await api.send(destination, 'removed', 'Hello')).toMatchObject({ ok: false })
+})
+
 it('never restores access to a removed project when a retry is overtaken by a newer list', async () => {
   const bridge = createFixtureBridge(withClaudeProjectsPreview({}, 'error'))
   const api = bridge.claudeProjects!
@@ -34,6 +79,8 @@ it('keeps fixture messages and thread changes isolated and validates the destina
   expect(await first.send(destination, 'id', 'Hello')).toMatchObject({ ok: true, deduplicated: false })
   expect(await first.send(destination, 'id', 'Hello')).toMatchObject({ ok: true, deduplicated: true })
   expect(await first.send({ projectId, threadId: null }, 'id', 'Hello')).toMatchObject({ ok: false })
+  expect(await first.send({ projectId } as typeof destination, 'missing', 'Hello')).toMatchObject({ ok: false })
+  expect(await first.send({ projectId, threadId: null }, 'explicit', 'Hello')).toMatchObject({ ok: true })
   expect(await first.send(wrong, 'new', 'Hello')).toMatchObject({ ok: false })
   expect(await first.resolve(wrong, true)).toMatchObject({ ok: false })
   expect(await first.changeSession(wrong, { effort: 'low' })).toMatchObject({ ok: false })

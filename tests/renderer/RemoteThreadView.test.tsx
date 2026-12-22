@@ -206,9 +206,9 @@ describe("RemoteThreadView's way back", () => {
 
 describe('RemoteThreadView sending', () => {
   const CHAT = { projectId: 'chan_a', threadId: null }
-  const view = (b: ReturnType<typeof bridge>, props: { archived?: boolean; threadId?: string | null } = {}) =>
+  const view = (b: ReturnType<typeof bridge>, props: { archived?: boolean | null; threadId?: string | null } = {}) =>
     render(
-      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: props.threadId ?? null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={props.archived ?? false} onOpenExternal={vi.fn()} />,
+      <RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: props.threadId ?? null }} title="Ship billing" url="https://claude.ai" needsYou={false} archived={props.archived === undefined ? false : props.archived} onOpenExternal={vi.fn()} />,
     )
   const type = (text: string) => fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: text } })
   /** A send that stays out until `answer` is called with how it went. */
@@ -228,6 +228,51 @@ describe('RemoteThreadView sending', () => {
     expect(b.claudeProjects.send).toHaveBeenCalledTimes(1)
     await answer({ ok: false, unsure: true, error: 'Unknown delivery' })
     expect(screen.queryByRole('button', { name: 'Send again' })).not.toBeNull()
+  })
+
+  it('keeps two identical uncertain sends distinct after an earlier page with the same text', async () => {
+    const b = bridge({
+      newest: { messages: [msg('other', 4)], earlier: 'p1' },
+      p1: { messages: [{ ...msg('old', 1, 'person'), text: 'Continue' }], earlier: null },
+    })
+    view(b)
+    await screen.findByText('Message other')
+    const first = held(b)
+    const second = held(b)
+    for (let i = 0; i < 2; i++) {
+      type('Continue')
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    }
+    await second({ ok: false, unsure: true, error: 'Second timed out' })
+    await first({ ok: false, unsure: true, error: 'First timed out' })
+    fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+    await vi.waitFor(() => expect(screen.getAllByText('Continue')).toHaveLength(3))
+    const retry = screen.getAllByRole('button', { name: 'Send again' })
+    expect(retry).toHaveLength(2)
+    const answer = held(b)
+    fireEvent.click(retry[1])
+    const ids = b.claudeProjects.send.mock.calls.map((call) => call[1])
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[2]).toBe(ids[1])
+    await answer({ ok: true, message: { ...msg('resent', 5, 'person'), text: 'Continue' }, deduplicated: true })
+    expect(screen.getByText(/First timed out/)).toBeInTheDocument()
+    expect(screen.queryByText(/Second timed out/)).toBeNull()
+  })
+
+  it.each(['timeout', 'missing message', 'missing id', 'invalid link'])('keeps an ambiguous %s for explicit retry', async (problem) => {
+    const b = bridge({ newest: { messages: [], earlier: null } })
+    view(b)
+    await screen.findByText('No messages yet')
+    if (problem === 'timeout') b.claudeProjects.send.mockRejectedValueOnce(new Error('timed out'))
+    else {
+      const message = problem === 'missing message' ? null : { ...msg(problem === 'missing id' ? '' : 'id', 2, 'person'), links: problem === 'invalid link' ? [null] : [] }
+      b.claudeProjects.send.mockResolvedValueOnce({ ok: true, message } as never)
+    }
+    type('Continue')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText(/May not have been sent/)
+    expect(screen.getByRole('button', { name: 'Send again' })).toBeInTheDocument()
+    expect(b.claudeProjects.send).toHaveBeenCalledOnce()
   })
 
   it('keeps the send result without refreshing a conversation after leaving it', async () => {
@@ -270,15 +315,15 @@ describe('RemoteThreadView sending', () => {
     expect(b.claudeProjects.send).toHaveBeenCalledOnce()
   })
 
-  it('keeps a failed message as not sent with why, and Retry sends it again with the same id', async () => {
+  it('keeps an uncertain 502 response and retries only on request with the same id', async () => {
     const b = bridge({ newest: { messages: [], earlier: null } })
     view(b)
     await screen.findByText('No messages yet')
-    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, error: 'claude.ai had a problem (502).' })
+    b.claudeProjects.send.mockResolvedValueOnce({ ok: false, statusCode: 502, error: 'claude.ai had a problem (502).' })
     type('Hello')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    const failed = await screen.findByRole('region', { name: 'Not sent' })
-    expect(failed).toHaveTextContent('Not sent: claude.ai had a problem (502).')
+    const failed = await screen.findByRole('region', { name: 'Delivery uncertain' })
+    expect(failed).toHaveTextContent('May not have been sent: claude.ai had a problem (502).')
     // Nothing goes again on its own.
     await act(async () => {})
     expect(b.claudeProjects.send).toHaveBeenCalledOnce()
@@ -375,6 +420,10 @@ describe('RemoteThreadView sending', () => {
     // A new message with the same text could be a different send.
     b.pages['newest'] = { messages: [{ ...msg('landed', 5, 'person'), text: 'Hello' }], earlier: null }
     second.unmount()
+    const unknown = view(b, { archived: null })
+    expect(await screen.findByRole('region', { name: 'Delivery uncertain' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()
+    unknown.unmount()
     view(b, { archived: true })
     await vi.waitFor(() => expect(screen.getAllByText('Hello')).toHaveLength(2))
     expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()

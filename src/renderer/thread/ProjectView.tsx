@@ -1,7 +1,10 @@
 import { Text } from '@orbit/design-system'
-import { claudeProjectRowId, claudeProjectUrl, type ClaudeProjectConversationRef } from '../../shared/claudeProjects'
+import { useMemo } from 'react'
+import { claudeProjectRowId, claudeProjectUrl, type ClaudeProjectConversationRef, type ClaudeProjectThreadRef, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import type { OrbitBridge, OutsideRow } from '../../shared/types'
+import type { Visit } from '../state/history'
 import type { useClaudeProjects } from '../state/useClaudeProjects'
+import { ProjectSessionAccess } from '../state/useSessionSettings'
 import { useThreadResolve } from '../state/useThreadResolve'
 import { projectKey } from '../state/projectOutgoing'
 import { draftFor } from '../composer/drafts'
@@ -20,9 +23,21 @@ export function projectSelection({ status, rows }: Projects, ref: ClaudeProjectC
   return { read, project, thread, row }
 }
 
+// Undefined means the conversation cannot be changed. A writable thread can have no session yet.
+function writableSession(status: ClaudeProjectsStatus | null, { projectId, threadId }: ClaudeProjectConversationRef) {
+  if (status?.state !== 'ready') return undefined
+  const project = status.projects.find((project) => project.id === projectId)
+  if (!project || project.threadReadFailed || project.archivedAt) return undefined
+  if (threadId === null) return project.coordinatorSessionId
+  const thread = status.threads.find((thread) => thread.projectId === projectId && thread.id === threadId)
+  if (!thread || thread.status === 'archived') return undefined
+  return thread.sessionId
+}
+
 /** Only a bridge that supplies Projects can render a project conversation. */
-export function ProjectView({ bridge, projects, selection, conversation, localRows, now, open, openLocal, openExternal }: {
+export function ProjectView({ visit, bridge, projects, selection, conversation, localRows, now, open, openLocal, openExternal }: {
   bridge: Required<Pick<OrbitBridge, 'claudeProjects' | 'openLink'>>
+  visit?: Visit
   projects: Projects
   selection: ReturnType<typeof projectSelection>
   conversation: ClaudeProjectConversationRef
@@ -34,40 +49,56 @@ export function ProjectView({ bridge, projects, selection, conversation, localRo
 }) {
   const { projectId, threadId } = conversation
   const { read, project, thread, row } = selection
-  const resolve = useThreadResolve(bridge)
-  const warning = <ClaudeProjectsNotice status={projects.status} onRetry={projects.retry} />
+  const { generation } = projects
+  const sessionId = threadId === null ? project?.coordinatorSessionId : thread?.sessionId
+  const available = read?.state === 'ready' && !!project && !project.threadReadFailed
+  const writable = available && !project.archivedAt
+  const canChangeSettings = writable && thread?.status !== 'archived' && sessionId != null
+  const access = useMemo(() => ({
+    writable: canChangeSettings,
+    matches: (status: ClaudeProjectsStatus) => writableSession(status, { projectId, threadId }) === sessionId,
+  }), [canChangeSettings, generation, projectId, threadId, sessionId])
+  const resolve = useThreadResolve(bridge, (ref: ClaudeProjectThreadRef, status) => {
+    if (ref.projectId !== projectId) return undefined
+    const id = writableSession(status ?? read, ref)
+    return id === undefined ? undefined : JSON.stringify([generation, id])
+  })
+  const warning = <ClaudeProjectsNotice status={projects.status} projectId={projectId} onRetry={projects.retry} />
   if (!read) return <Text role="status">Loading project…</Text>
   if (!project || (threadId !== null && !thread)) {
-    if (read.state === 'error') return warning
+    if (read.state === 'error' || project?.threadReadFailed) return warning
     return <Text role="status">{project ? 'This thread is unavailable.' : 'This project is unavailable.'}</Text>
   }
   const localKey = row?.remote?.local
   const local = localKey && localRows.find((r) => r.cardKey === localKey)
-  const writable = read.state === 'ready' && !project.archivedAt
-  const archived = read.state === 'ready' ? !!project.archivedAt || thread?.status === 'archived' : null
+  const archived = available ? !!project.archivedAt || thread?.status === 'archived' : null
   const unseen = new Set(projects.rows.filter((r) => r.seenAt === null).map((r) => r.id))
   const change = (id: string, resolved: boolean) => resolve.change({ projectId, threadId: id }, resolved)
   return (
     <div className={styles.projectView}>
       <div className={styles.projectConversation}>
-        <RemoteThreadView
-          key={claudeProjectRowId(conversation)}
-          draft={draftFor(projects.drafts, projectKey(conversation))}
-          bridge={bridge}
-          conversation={conversation}
-          title={thread?.title ?? project.name}
-          url={claudeProjectUrl(conversation)}
-          needsYou={row?.needsYou ?? false}
-          archived={archived}
-          onOpenConversation={open}
-          runsHere={!!row?.remote?.local}
-          onOpenLocal={local ? () => openLocal(local) : undefined}
-          onOpenExternal={openExternal}
-          onRead={(at) => projects.markSeen(claudeProjectRowId(conversation), at)}
-          resolved={thread ? thread.status === 'resolved' : null}
-          onResolve={(resolved) => threadId && change(threadId, resolved)}
-          resolveBusy={resolve.busy}
-        />
+        <ProjectSessionAccess.Provider value={access}>
+          <RemoteThreadView
+            key={claudeProjectRowId(conversation)}
+            visit={visit}
+            generation={generation}
+            draft={draftFor(projects.drafts, projectKey(conversation))}
+            bridge={bridge}
+            conversation={conversation}
+            title={thread?.title ?? project.name}
+            url={claudeProjectUrl(conversation)}
+            needsYou={row?.needsYou ?? false}
+            archived={archived}
+            onOpenConversation={open}
+            runsHere={!!row?.remote?.local}
+            onOpenLocal={local ? () => openLocal(local) : undefined}
+            onOpenExternal={openExternal}
+            onRead={(at) => projects.markSeen(claudeProjectRowId(conversation), at)}
+            resolved={thread ? thread.status === 'resolved' : null}
+            onResolve={(resolved) => threadId && change(threadId, resolved)}
+            resolveBusy={resolve.busy}
+          />
+        </ProjectSessionAccess.Provider>
       </div>
       <ProjectPanel
         projectId={projectId}

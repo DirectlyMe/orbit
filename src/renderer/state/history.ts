@@ -17,6 +17,8 @@ export interface Visit {
   horizontal?: number
   fromShift?: string
   scroll?: number
+  /** Restore a paged conversation by reading it again within the same access period. */
+  conversation?: { generation: number; earlier: number; top?: number }
   /** The first mounted row in a visit whose earlier messages have yet to be revealed. */
   threadStart?: { id: string; index: number }
 }

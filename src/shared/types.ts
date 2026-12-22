@@ -688,7 +688,7 @@ export interface OrbitBridge {
   /** Optional Projects preview. Only the synthetic fixture implements these operations. */
   claudeProjects?: {
     status(): Promise<ClaudeProjectsStatus>
-    refresh(): Promise<ClaudeProjectsStatus>
+    refresh(projectId?: string): Promise<ClaudeProjectsStatus>
     watch(): Promise<void>
     unwatch(): Promise<void>
     conversation(ref: ClaudeProjectConversationRef, cursor: string | null): Promise<ClaudeProjectConversation>

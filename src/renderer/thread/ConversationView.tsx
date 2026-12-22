@@ -5,6 +5,9 @@ import { errorMessage } from '../../shared/errors'
 import { mergeById, pageGap, type ConversationPage } from '../../shared/pages'
 import type { ThreadItem } from '../../shared/thread'
 import type { OrbitBridge, Provider } from '../../shared/types'
+import type { Visit } from '../state/history'
+import { useDocumentVisible } from '../state/attended'
+import { useCovered } from '../state/covered'
 import { useAction } from '../state/useAction'
 import { usePollWhileShown } from '../state/usePollWhileShown'
 import { Item, nearEnd } from './ThreadView'
@@ -92,6 +95,8 @@ export function useConversationPages<P extends ConversationPage<unknown>>(
 export type ConversationPages = Pick<ReturnType<typeof useConversationPages>, 'pages' | 'loadError' | 'readNow' | 'showEarlier' | 'older' | 'earlierJoined'>
 
 export interface ConversationViewProps {
+  visit?: Visit
+  generation?: number
   provider?: Provider
   bridge: Pick<OrbitBridge, 'openLink'>
   /** Its heading. */
@@ -130,6 +135,8 @@ export interface ConversationViewProps {
  * move what they read.
  */
 export function ConversationView({
+  visit,
+  generation = 0,
   provider,
   bridge,
   title,
@@ -147,7 +154,15 @@ export function ConversationView({
 }: ConversationViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  const atBottom = useRef(true)
+  const restore = useRef(visit?.conversation?.generation === generation ? visit.conversation : undefined)
+  const atBottom = useRef(restore.current?.top === undefined)
+  const visible = useDocumentVisible()
+  const covered = useCovered()
+  // Replay only pages the reader requested. A failed page waits for an explicit retry.
+  const restoring = !!pages?.earlier && earlierJoined < (restore.current?.earlier ?? 0)
+  useEffect(() => {
+    if (restoring && visible && !covered && !loadError && !older.busy && !older.error) showEarlier()
+  }, [restoring, visible, covered, loadError, older.busy, older.error, showEarlier])
   /** How far the reader is from the end, kept as they scroll and as items land, for a page joining above. */
   const fromEnd = useRef(0)
   const joined = useRef(earlierJoined)
@@ -159,12 +174,18 @@ export function ConversationView({
   }, [])
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (!el || !items) return
-    if (joined.current !== earlierJoined) el.scrollTop = el.scrollHeight - fromEnd.current
+    if (!el || !items || restoring || (restore.current && !pages)) return
+    const saved = restore.current
+    restore.current = undefined
+    if (saved?.top !== undefined) {
+      el.scrollTop = saved.top
+      atBottom.current = nearEnd(el)
+    } else if (!saved && joined.current !== earlierJoined) el.scrollTop = el.scrollHeight - fromEnd.current
     else place()
+    if (visit) visit.conversation = { generation, earlier: earlierJoined, top: atBottom.current ? undefined : el.scrollTop }
     joined.current = earlierJoined
     fromEnd.current = el.scrollHeight - el.scrollTop
-  }, [items, earlierJoined, place])
+  }, [items, pages, earlierJoined, place, visit, generation, restoring])
   useEffect(() => {
     const observer = new ResizeObserver(place)
     for (const el of [scrollRef.current, contentRef.current]) if (el) observer.observe(el)
@@ -182,7 +203,9 @@ export function ConversationView({
         ref={scrollRef}
         className={`${styles.scroll} ${styles.unbarred}`}
         onScroll={(e) => {
+          if (restore.current) return
           atBottom.current = nearEnd(e.currentTarget)
+          if (visit?.conversation) visit.conversation.top = atBottom.current ? undefined : e.currentTarget.scrollTop
           fromEnd.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop
         }}
       >

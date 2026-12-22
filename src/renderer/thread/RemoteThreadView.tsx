@@ -10,19 +10,19 @@ import {
   type ClaudeProjectConversation,
   type ClaudeProjectConversationRef,
   type ClaudeProjectMessage,
-  type ClaudeProjectSendResult,
   type ClaudeProjectSessionSettings,
 } from '../../shared/claudeProjects'
 import { baseModelId, effortLabel, effortsFor, listedModels, modelLabel } from '../../shared/models'
-import { errorMessage } from '../../shared/errors'
 import { pageGap } from '../../shared/pages'
 import type { OrbitBridge } from '../../shared/types'
+import type { Visit } from '../state/history'
 import { useModels } from '../state/useModels'
 import { useSessionSettings } from '../state/useSessionSettings'
 import { RunSettings, type RunAgent } from '../composer/RunSettings'
 import { PendingUserMessage } from './ThreadView'
 import { ConversationView, OpenElsewhere, useConversationPages } from './ConversationView'
-import { useOutgoing, type Outgoing } from '../state/projectOutgoing'
+import type { Outgoing } from '../state/projectOutgoing'
+import { useProjectDelivery } from '../state/useProjectDelivery'
 import { DeliveryActions } from './DeliveryActions'
 import { LiveStatus } from './LiveStatus'
 import type { Draft } from '../composer/drafts'
@@ -31,6 +31,8 @@ import shared from '../shared.module.css'
 import styles from './ThreadView.module.css'
 
 export interface RemoteThreadViewProps {
+  visit?: Visit
+  generation?: number
   draft?: Draft
   bridge: Required<Pick<OrbitBridge, 'claudeProjects' | 'openLink'>>
   conversation: ClaudeProjectConversationRef
@@ -84,6 +86,8 @@ function outgoingNote(o: Exclude<Outgoing, { state: 'sent' }>): string {
  * as the answer comes, so the side panel follows. Everything else is done on claude.ai.
  */
 export function RemoteThreadView({
+  visit,
+  generation,
   draft,
   bridge,
   conversation,
@@ -109,7 +113,6 @@ export function RemoteThreadView({
    * or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
    */
   const [expectingSince, setExpectingSince] = useState<number | null>(null)
-  const expect = useCallback(() => setExpectingSince(Date.now()), [])
   // Read at once, then every poll while the view can be seen (sooner after a failure, quicker while an answer is
   // expected); Try again reads now.
   const pages = useConversationPages(readPage, rules, {
@@ -117,26 +120,14 @@ export function RemoteThreadView({
     onRead,
   })
   const { pages: read, readNow } = pages
-  const { outgoing, put, update } = useOutgoing(bridge.claudeProjects, conversation)
+  const onPossibleDelivery = useCallback(() => {
+    setExpectingSince(Date.now())
+    void readNow()
+  }, [readNow])
+  const { messages, outgoing, canSend, refusedArchived, send, dismiss, retry, retryable } =
+    useProjectDelivery(bridge.claudeProjects, conversation, read?.messages ?? null, archived, onPossibleDelivery)
   const session = useSessionSettings(bridge, conversation)
   const { shown: modelsShown } = useModels()
-  /** claude.ai answered a send that the project is archived: the box goes, as it does for one read as archived. */
-  const refusedArchived = outgoing.some((o) => o.state === 'failed' && o.refusal === 'archived')
-  const readMessages = read?.messages ?? null
-  // What claude.ai accepted from this view joins what was read until a read brings claude.ai's own copy, which wins.
-  const messages = useMemo(() => {
-    const read = new Set(readMessages?.map((m) => m.id))
-    const sent = outgoing.flatMap((o) => (o.state === 'sent' && !read.has(o.message.id) ? [o.message] : []))
-    return sent.length === 0 ? readMessages : mergeMessages(sent, readMessages ?? [])
-  }, [outgoing, readMessages])
-  // Repeated text is common. Only a confirmed message id proves which send landed.
-  useEffect(() => {
-    if (!readMessages || outgoing.length === 0) return
-    const ids = new Set(readMessages.map((m) => m.id))
-    const shown = (o: Outgoing) => o.state === 'sent' && ids.has(o.message.id)
-    if (outgoing.some(shown)) update((list) => list.filter((o) => !shown(o)))
-  }, [readMessages, outgoing, update])
-
   const working = read?.working === true
   // Answered: Claude wrote after the person's newest message. A message sent from here shows as theirs at once, so an
   // earlier page read back, or the answer to an earlier send, does not count; one that may not have landed is answered
@@ -166,44 +157,15 @@ export function RemoteThreadView({
     if (phase !== 'waiting') void bridge.claudeProjects.refresh().catch(() => {})
   }, [phase, bridge])
 
-  const active = useRef(false)
-  useEffect(() => {
-    active.current = true
-    return () => { active.current = false }
-  }, [])
-
-  /** Sends one message (a new one, or a Retry of one not sent, with its own id), once; never again on its own. */
-  const deliver = useCallback(
-    async ({ id, text }: Pick<Outgoing, 'id' | 'text'>) => {
-      const ref = { projectId, threadId }
-      put({ id, text, state: 'sending' })
-      let result: ClaudeProjectSendResult
-      try {
-        result = await bridge.claudeProjects.send(ref, id, text)
-      } catch (err) {
-        result = { ok: false, error: errorMessage(err) }
-      }
-      if (!result.ok) {
-        const { ok: _, unsure, ...why } = result
-        put({ id, text, state: 'failed', ...why, unsure: unsure === true })
-        if (!result.unsure) return
-      } else {
-        put({ id, text, state: 'sent', message: result.message })
-      }
-      if (!active.current) return
-      expect()
-      void readNow().catch(() => {})
-    },
-    [bridge, projectId, threadId, readNow, expect, put],
-  )
   const shownArchived = archived === true || refusedArchived
-  const canSend = archived === false && !refusedArchived
 
   const items = useMemo(() => (messages ? conversationItems(messages) : null), [messages])
   const onClaude = { where: 'on claude.ai', open: () => onOpenExternal(url) }
 
   return (
     <ConversationView
+      visit={visit}
+      generation={generation}
       bridge={bridge}
       title={title ?? (threadId ? 'Thread' : 'Project chat')}
       meta={`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${shownArchived ? ' · archived, read only' : ''}`}
@@ -251,12 +213,12 @@ export function RemoteThreadView({
         return (
           <PendingUserMessage
             key={o.id}
-            label={o.state === 'sending' ? 'Sending' : strayed ? 'Sent elsewhere' : 'Not sent'}
+            label={o.state === 'sending' ? 'Sending' : strayed ? 'Sent elsewhere' : o.unsure ? 'Delivery uncertain' : 'Not sent'}
             text={o.text}
             tone={o.state === 'failed' ? 'system-destructive' : 'tertiary'}
             note={outgoingNote(o)}
           >
-            {strayed && onOpenConversation && (
+            {strayed && strayed.projectId === projectId && onOpenConversation && (
               <Button hierarchy="link" size="xs" onClick={() => onOpenConversation(strayed.threadId)}>
                 {strayed.threadId ? 'Open the thread it went to' : 'Open the project chat'}
               </Button>
@@ -264,9 +226,9 @@ export function RemoteThreadView({
             {o.state === 'failed' && (
               <DeliveryActions
                 // A refused message cannot go, and a stray one already exists where it went.
-                canResend={canSend && !o.refusal && !o.strayed}
+                canResend={retryable(o)}
                 whyNot={null}
-                onResolve={async (action) => (action === 'resend' ? deliver(o) : update((list) => list.filter((x) => x.id !== o.id)))}
+                onResolve={async (action) => (action === 'resend' ? retry(o) : dismiss(o.id))}
               />
             )}
           </PendingUserMessage>
@@ -280,7 +242,7 @@ export function RemoteThreadView({
           </Text>
         )
       }
-      dock={canSend && <ProjectComposer draft={draft} placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />}
+      dock={canSend && <ProjectComposer draft={draft} placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={send} />}
     />
   )
 }
