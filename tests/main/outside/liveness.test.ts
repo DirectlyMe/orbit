@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -288,6 +288,26 @@ describe('ClaudeLiveness', () => {
       liveness.stop()
       vi.useRealTimers()
     }
+  })
+
+  it('closes a failed registry watch once and still refreshes holders on subsequent scans', async () => {
+    const watcher = Object.assign(new EventEmitter(), { close: vi.fn() })
+    const { liveness } = make({ watch: () => watcher })
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      liveness.start()
+      await liveness.refresh()
+      watcher.emit('error', new Error('EMFILE'))
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('EMFILE'))
+      expect(watcher.close).toHaveBeenCalledOnce()
+      record(11, REF(1))
+      await liveness.refresh()
+      expect(liveness.holder(REF(1))).not.toBeNull()
+    } finally {
+      liveness.stop()
+      warning.mockRestore()
+    }
+    expect(watcher.close).toHaveBeenCalledOnce()
   })
 
   it('reads the registry again when its folder changes', async () => {

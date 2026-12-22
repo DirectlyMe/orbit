@@ -259,7 +259,7 @@ export interface LivenessDeps {
    */
   onStarted?: (started: SessionHolder[]) => void
   /** Default: fs.watch on the registry folder. */
-  watch?: (dir: string, onChange: () => void) => { close(): void }
+  watch?: (dir: string, onChange: () => void) => { close(): void; on?(event: 'error', listener: (error: Error) => void): void }
   now?: () => number
   intervalMs?: number
   debounceMs?: number
@@ -406,9 +406,17 @@ export class ClaudeLiveness {
   start(): void {
     if (this.started) return
     this.started = true
-    const watch = this.deps.watch ?? ((dir, cb) => fsWatch(dir, { persistent: false }, () => cb()))
+    const watch: NonNullable<LivenessDeps['watch']> = this.deps.watch ?? ((dir, cb) => fsWatch(dir, { persistent: false }, () => cb()))
     try {
-      this.watcher = watch(this.deps.registryDir(), () => this.changed())
+      const watcher = watch(this.deps.registryDir(), () => this.changed())
+      this.watcher = watcher
+      // macOS can refuse a watch asynchronously. Regular scans still refresh the registry.
+      watcher.on?.('error', (error) => {
+        if (this.watcher !== watcher) return
+        this.watcher = null
+        watcher.close()
+        console.warn(`[liveness] registry watch stopped: ${errorMessage(error)}`)
+      })
     } catch {
       // A registry folder that does not exist yet: the scans' refreshes still read it.
       this.watcher = null
