@@ -61,7 +61,7 @@ export function ProjectPanel({
   notice = null,
   onDismissNotice,
 }: ProjectPanelProps) {
-  const artifacts = useProjectArtifacts(readArtifacts, projectId)
+  const { artifacts, failed, retry } = useProjectArtifacts(readArtifacts, projectId)
   // Not memoized: the caller's `unseen` and `onResolve` are new on each render, and a project has few threads.
   const groups =
     threads &&
@@ -92,6 +92,14 @@ export function ProjectPanel({
                 </Button>
               )}
               {onDismissNotice && <Button hierarchy="ghost" size="xs" iconOnly startIcon={<X />} aria-label="Dismiss" onClick={onDismissNotice} />}
+            </div>
+          )}
+          {failed && (
+            <div className={styles.notice} role="status">
+              <Text variant="body-sm" as="span" tone="system-warning" className={styles.grow}>
+                {artifacts ? 'Artifacts may be out of date.' : 'Artifacts are unavailable.'}
+              </Text>
+              <Button hierarchy="link" size="xs" onClick={() => void retry()}>Retry artifacts</Button>
             </div>
           )}
           {artifacts && artifacts.length > 0 && (
