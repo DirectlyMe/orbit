@@ -2,6 +2,7 @@ import { Text } from '@orbit/design-system'
 import { useMemo } from 'react'
 import { claudeProjectRowId, claudeProjectUrl, type ClaudeProjectConversationRef, type ClaudeProjectThreadRef, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import type { OrbitBridge, OutsideRow } from '../../shared/types'
+import type { Visit } from '../state/history'
 import type { useClaudeProjects } from '../state/useClaudeProjects'
 import { ProjectSessionAccess } from '../state/useSessionSettings'
 import { useThreadResolve } from '../state/useThreadResolve'
@@ -34,8 +35,9 @@ function writableSession(status: ClaudeProjectsStatus | null, { projectId, threa
 }
 
 /** Only a bridge that supplies Projects can render a project conversation. */
-export function ProjectView({ bridge, projects, selection, conversation, localRows, now, open, openLocal, openExternal }: {
+export function ProjectView({ visit, bridge, projects, selection, conversation, localRows, now, open, openLocal, openExternal }: {
   bridge: Required<Pick<OrbitBridge, 'claudeProjects' | 'openLink'>>
+  visit?: Visit
   projects: Projects
   selection: ReturnType<typeof projectSelection>
   conversation: ClaudeProjectConversationRef
@@ -77,6 +79,8 @@ export function ProjectView({ bridge, projects, selection, conversation, localRo
         <ProjectSessionAccess.Provider value={access}>
           <RemoteThreadView
             key={claudeProjectRowId(conversation)}
+            visit={visit}
+            generation={generation}
             draft={draftFor(projects.drafts, projectKey(conversation))}
             bridge={bridge}
             conversation={conversation}

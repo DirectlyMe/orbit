@@ -15,6 +15,7 @@ import {
 import { baseModelId, effortLabel, effortsFor, listedModels, modelLabel } from '../../shared/models'
 import { pageGap } from '../../shared/pages'
 import type { OrbitBridge } from '../../shared/types'
+import type { Visit } from '../state/history'
 import { useModels } from '../state/useModels'
 import { useSessionSettings } from '../state/useSessionSettings'
 import { RunSettings, type RunAgent } from '../composer/RunSettings'
@@ -30,6 +31,8 @@ import shared from '../shared.module.css'
 import styles from './ThreadView.module.css'
 
 export interface RemoteThreadViewProps {
+  visit?: Visit
+  generation?: number
   draft?: Draft
   bridge: Required<Pick<OrbitBridge, 'claudeProjects' | 'openLink'>>
   conversation: ClaudeProjectConversationRef
@@ -83,6 +86,8 @@ function outgoingNote(o: Exclude<Outgoing, { state: 'sent' }>): string {
  * as the answer comes, so the side panel follows. Everything else is done on claude.ai.
  */
 export function RemoteThreadView({
+  visit,
+  generation,
   draft,
   bridge,
   conversation,
@@ -159,6 +164,8 @@ export function RemoteThreadView({
 
   return (
     <ConversationView
+      visit={visit}
+      generation={generation}
       bridge={bridge}
       title={title ?? (threadId ? 'Thread' : 'Project chat')}
       meta={`${threadId ? 'A Claude Project thread' : 'Claude Project chat'}${shownArchived ? ' · archived, read only' : ''}`}

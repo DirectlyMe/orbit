@@ -58,6 +58,47 @@ it('labels a project thread in history and restores its hierarchy after a jump',
   await waitFor(() => expect(crumbs(restored)).toEqual(['Home', 'Ship the billing page']))
 })
 
+it('restores earlier pages and the reading position only on the original visit', async () => {
+  renderAt('claude-project:chan_fixture_app')
+  fireEvent.click(await screen.findByRole('button', { name: 'Show earlier messages' }))
+  const earlier = /Ship the new billing page this week/
+  await screen.findByText(earlier)
+  const scroller = () => screen.getByRole('list', { name: 'Thread' }).parentElement!.parentElement!
+  const el = scroller()
+  Object.defineProperty(el, 'scrollHeight', { value: 1400 })
+  fireEvent.scroll(el, { target: { scrollTop: 238 } })
+  const panel = await screen.findByRole('complementary', { name: 'Project' })
+  fireEvent.click(await within(panel).findByText('Wire the Stripe webhook'))
+  await screen.findByRole('button', { name: 'Open the session' })
+  expect(screen.queryByText(earlier)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+  await screen.findByText(earlier)
+  expect(scroller().scrollTop).toBe(238)
+})
+
+it('waits for a manual retry when an earlier page fails on Back', async () => {
+  const bridge = preview('claude-project:chan_fixture_app')
+  const api = bridge.claudeProjects!
+  const read = api.conversation
+  let attempts = 0
+  api.conversation = async (ref, cursor) => {
+    if (cursor !== null && ++attempts === 2) throw new Error('Earlier page unavailable')
+    return read(ref, cursor)
+  }
+  render(<App bridge={bridge} />)
+  const earlier = /Ship the new billing page this week/
+  fireEvent.click(await screen.findByRole('button', { name: 'Show earlier messages' }))
+  await screen.findByText(earlier)
+  fireEvent.click(within(await breadcrumb()).getByRole('button', { name: 'Home' }))
+  await screen.findByRole('region', { name: 'Needs you' })
+  fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+  await screen.findByText('Earlier page unavailable')
+  expect(attempts).toBe(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }))
+  await screen.findByText(earlier)
+  expect(attempts).toBe(3)
+})
+
 it('returns from a linked local session and keeps the next project separate', async () => {
   renderAt('board')
   const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }))
