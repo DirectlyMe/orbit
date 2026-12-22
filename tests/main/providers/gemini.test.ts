@@ -828,6 +828,18 @@ describe('GeminiAdapter', () => {
     expect(agent().sent('session/prompt')).toHaveLength(1)
   })
 
+  it.each(['session/resume', 'session/set_config_option'])('withdraws a resume during %s and ignores the late result', async (method) => {
+    let resumeId: unknown
+    const { adapter, agent, waitFor } = setup(WRITE_AND_RUN, {}, (a) => a.handlers.set(method, (_p, id) => ((resumeId = id), HOLD)))
+    const cancel = new AbortController()
+    const resumed = adapter.resume({ ...cfg(), nativeRef: SESSION }, cancel.signal)
+    await waitFor(() => resumeId !== undefined)
+    cancel.abort()
+    await expect(resumed).rejects.toBeInstanceOf(StoppedBeforeSendError)
+    agent().emitLine({ jsonrpc: '2.0', id: resumeId, result: { configOptions: fixtureConfigOptions(loadAcpFixture(WRITE_AND_RUN)) } })
+    await expect(adapter.send('run-1', msg('late'))).rejects.toThrow(/No live Gemini session/)
+  })
+
   it('a Stop during a resume that then fails holds back nothing later', async () => {
     let resumeId: unknown
     const { adapter, agent, types, waitFor } = setup(WRITE_AND_RUN, {}, (a) => a.handlers.set('session/resume', (_p, id) => ((resumeId = id), HOLD)))

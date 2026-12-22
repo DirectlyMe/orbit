@@ -459,11 +459,12 @@ export class GeminiAdapter implements ProviderAdapter {
         // Written before the call: agy may load the session with this list even when the answer fails or times out, so
         // a later list without one of these folders moves the session to a new child (leaveStale).
         conn.loaded.set(cfg.nativeRef, cfg.extraFolders ?? [])
-        const res = (await this.call(conn, 'session/resume', { sessionId: cfg.nativeRef, ...params })) as {
+        const res = (await this.call(conn, 'session/resume', { sessionId: cfg.nativeRef, ...params }, signal)) as {
           configOptions?: ConfigOption[] | null
         }
         // A resumed session comes back in whatever mode and thinking level it was left in, so it is configured again.
-        const options = await this.prepare(conn, cfg.nativeRef, res.configOptions ?? undefined, cfg)
+        const options = await this.prepare(conn, cfg.nativeRef, res.configOptions ?? undefined, cfg, signal)
+        assertNotStopped(signal)
         if (this.retiredConns.has(conn)) continue
         // A session that went live meanwhile (a start on the run) is never replaced.
         if (!this.sessions.has(cfg.runId)) this.addSession(conn, cfg, cfg.nativeRef, options)
@@ -723,12 +724,12 @@ export class GeminiAdapter implements ProviderAdapter {
    * session or agy's own settings carry (sessionMode). A model, level or mode the account does not offer fails with what
    * it does offer, never a silent fallback.
    */
-  private async configure(conn: Connection, sessionId: string, options: ConfigOption[] | undefined, cfg: RunConfig): Promise<ConfigOption[] | undefined> {
+  private async configure(conn: Connection, sessionId: string, options: ConfigOption[] | undefined, cfg: RunConfig, signal?: AbortSignal): Promise<ConfigOption[] | undefined> {
     const model = geminiModelId(cfg.model)
     const effort = configuredEffort(cfg)
-    options = await this.setOption(conn, sessionId, options, 'model', model, 'model')
-    if (effort) options = await this.setOption(conn, sessionId, options, 'thought_level', effort, 'effort')
-    return this.setOption(conn, sessionId, options, 'mode', this.sessionMode(cfg), 'mode')
+    options = await this.setOption(conn, sessionId, options, 'model', model, 'model', signal)
+    if (effort) options = await this.setOption(conn, sessionId, options, 'thought_level', effort, 'effort', signal)
+    return this.setOption(conn, sessionId, options, 'mode', this.sessionMode(cfg), 'mode', signal)
   }
 
   /**
@@ -742,13 +743,13 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   /** Sets one of the session's config options, refusing a value agy did not offer and saying what a refusal was. */
-  private async setOption(conn: Connection, sessionId: string, options: ConfigOption[] | undefined, configId: string, value: string, what: string): Promise<ConfigOption[] | undefined> {
+  private async setOption(conn: Connection, sessionId: string, options: ConfigOption[] | undefined, configId: string, value: string, what: string, signal?: AbortSignal): Promise<ConfigOption[] | undefined> {
     const values = offered(options, configId)
     if (values && !values.includes(value)) {
       throw new Error(`Gemini ${what} ${value} is not available on this account. It offers: ${values.join(', ')}`)
     }
     try {
-      const result = (await this.call(conn, 'session/set_config_option', { sessionId, configId, value })) as { configOptions?: ConfigOption[] } | null
+      const result = (await this.call(conn, 'session/set_config_option', { sessionId, configId, value }, signal)) as { configOptions?: ConfigOption[] } | null
       // The available thinking levels can change with the model (Claude on Antigravity offers Max).
       return result?.configOptions ?? options
     } catch (err) {
@@ -1017,13 +1018,15 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   /** A setup call on the child, under a deadline (a prompt is never one: it lasts the turn); agy's sign-in refusal reads as what to do about it. */
-  private async call(conn: Connection, method: string, params: unknown): Promise<unknown> {
+  private async call(conn: Connection, method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
     try {
       const limit = this.opts.callTimeoutMs ?? CALL_TIMEOUT_MS
       const giveUp = new AbortController()
       const message = timeoutMessage(method, limit)
-      return await withDeadline(conn.rpc.request(method, params, giveUp.signal), limit, message, () => giveUp.abort(new Error(message)))
+      const stop = signal ? AbortSignal.any([signal, giveUp.signal]) : giveUp.signal
+      return await withDeadline(conn.rpc.request(method, params, stop), limit, message, () => giveUp.abort(new Error(message)))
     } catch (err) {
+      assertNotStopped(signal)
       if (notSignedIn(err)) throw new Error(NOT_SIGNED_IN)
       throw err
     } finally {
@@ -1259,11 +1262,11 @@ export class GeminiAdapter implements ProviderAdapter {
    * Configures a new or resumed session. A tool-less one is configured only after agy confirms its agent; when either
    * step fails the session is never added, so its guard and reported commands go with it.
    */
-  private async prepare(conn: Connection, sessionId: string, options: ConfigOption[] | undefined, cfg: RunConfig): Promise<ConfigOption[] | undefined> {
+  private async prepare(conn: Connection, sessionId: string, options: ConfigOption[] | undefined, cfg: RunConfig, signal?: AbortSignal): Promise<ConfigOption[] | undefined> {
     const guard = conn.kind === 'none' ? this.guard(conn, sessionId) : null
     try {
       await guard?.confirmed(this.opts.agentCheckMs ?? AGENT_CHECK_MS, conn.ended)
-      return await this.configure(conn, sessionId, options, cfg)
+      return await this.configure(conn, sessionId, options, cfg, signal)
     } catch (err) {
       // Kept while a live session (another run's) uses them, so a guard's failure still holds that session closed.
       if (!this.added(sessionId)) {

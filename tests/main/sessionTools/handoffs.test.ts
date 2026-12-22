@@ -403,6 +403,190 @@ describe('wait_for_session', () => {
   })
 })
 
+/** A session whose live turn the user's composer message `text` began, as Orbit's composer sends one. */
+async function composerSession(text: string, over: Record<string, unknown> = {}) {
+  const run = await startSession(deps, {
+    provider: 'claude', model: 'claude-opus-5-5', fast: false, folder, permissionProfile: 'auto', text, ...over,
+  }, async (_target, message) => ({ ...message, composerRequest: message.text }))
+  adapterOf(run).emit(run.id, { type: 'turn.started' })
+  return run
+}
+
+/** Ends the turn, then the user's next composer message `text` begins the next one. */
+async function say(run: Run, text: string) {
+  finish(run, 'Turn over')
+  await sup.continueRun(run.id, { text, images: [], composerRequest: text })
+  adapterOf(run).emit(run.id, { type: 'turn.started' })
+}
+
+describe('handoffs to an existing session', () => {
+  const send = (from: Run, to: Run, wait = false) => tools.send(from.id, { session: linkOf(to), prompt: 'Review the export', wait })
+  const waitFor = (from: Run, to: Run) => tools.wait(from.id, { session: linkOf(to) })
+
+  it('continues the named session across providers, attributes the sender and waits only for the new reply', async () => {
+    const target = await session({ provider: 'codex', model: DEFAULT_MODEL.codex.model })
+    finish(target, 'Old reply')
+    const caller = await composerSession(`Please send this ticket to ${linkOf(target)}. Ask it to verify the export works without caching.`, { delegation: 'balanced' })
+    await expect(waitFor(caller, target)).rejects.toThrow(/neither/)
+    const reply = send(caller, target, true)
+    await blocked()
+    const sent = adapters.codex.callsOf('send')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ runId: target.id, text: expect.stringContaining(`(${linkOf(caller)}), not from the user:\n\nReview the export`) })
+    expect(adapters.codex.callsOf('start')).toHaveLength(1)
+    expect(await tools.list(caller.id)).not.toContain(linkOf(target))
+    finish(target, 'New reply')
+    expect(await reply).toContain('New reply')
+    expect(await reply).not.toContain('Old reply')
+    await expect(send(caller, target)).rejects.toThrow(/neither/)
+  })
+
+  it('resolves an exact unique title, then allows a separate wait until either side changes turns', async () => {
+    const target = await session({ text: 'Export Review' })
+    finish(target, 'Ready')
+    const caller = await composerSession('Send this ticket to my existing Export Review session.')
+    expect(await tools.send(caller.id, { session: 'Export Review', prompt: 'Review the export' })).toContain(linkOf(target))
+    finish(target, 'Checked')
+    expect(await waitFor(caller, target)).toContain('Checked')
+    await sup.continueRun(target.id, { text: 'Something else', images: [] })
+    finish(target, 'Private reply')
+    await expect(waitFor(caller, target)).rejects.toThrow(/neither/)
+    await say(caller, 'Yes')
+    await expect(send(caller, target)).rejects.toThrow(/neither/)
+    await say(caller, `Forward it to ${linkOf(target)}`)
+    await send(caller, target)
+    finish(target, 'Second')
+    await say(caller, 'Thanks')
+    await expect(waitFor(caller, target)).rejects.toThrow(/neither/)
+  })
+
+  it('does not treat reads, ambiguous titles, another destination, quotations or agent messages as permission', async () => {
+    const target = await session({ text: 'Export Review' })
+    const other = await session({ text: 'Export Review' })
+    finish(target, 'Ready')
+    const link = linkOf(target)
+    const request = `Send the ticket to ${link}`
+    const caller = await composerSession('Send it to my Export Review session')
+    await expect(send(caller, target)).rejects.toThrow(/neither/)
+    for (const text of [`Read ${link}`, `${request}. Cancel that send.`, `${request}. Please do not actually send it.`, `Don't ${request}`, `> ${request}`, `\`\`\`\n${request}\n\`\`\``,
+      `Send it to ${linkOf(other)} and read ${link}`, `Send it to ${link}-other`, `Send it to ${link}?other=1`, 'Send it to my Export session']) {
+      await say(caller, text)
+      await expect(send(caller, target)).rejects.toThrow(/neither/)
+    }
+    const agent = await session({ text: request })
+    adapterOf(agent).emit(agent.id, { type: 'turn.started' })
+    await expect(send(agent, target)).rejects.toThrow(/neither/)
+    expect(adapters.claude.callsOf('send').some(call => call.runId === target.id)).toBe(false)
+  })
+
+  it('keeps permission, workspace, busy and outside-writer checks', async () => {
+    const other = join(root, 'other')
+    mkdirSync(other)
+    const request = (target: Run) => composerSession(`Hand this off to ${linkOf(target)}`, { provider: 'codex', model: DEFAULT_MODEL.codex.model })
+    const full = await session({ permissionProfile: 'full' })
+    finish(full, 'Ready')
+    await expect(send(await request(full), full)).rejects.toThrow(/full permissions/)
+    const remote = await session({ folder: other })
+    finish(remote, 'Ready')
+    await expect(send(await request(remote), remote)).rejects.toThrow(/further than/)
+    const target = await session({ provider: 'codex', model: DEFAULT_MODEL.codex.model })
+    const caller = await request(target)
+    await expect(send(caller, target)).rejects.toThrow(/still working/)
+    finish(target, 'Done')
+    await expect(handlersWith({ appHolds: () => true }).send(caller.id, { session: linkOf(target), prompt: 'Hi' })).rejects.toThrow(/cannot take a message/)
+    expect(adapters.codex.callsOf('send')).toHaveLength(0)
+  })
+
+  it('matches the full title exactly, including capitalization, before accepting the tool address', async () => {
+    const target = await session({ text: 'Équipe' })
+    const other = await session({ text: 'équipe' })
+    finish(target, 'Ready')
+    finish(other, 'Ready')
+    const caller = await composerSession('Send it to my Équipe session')
+    await expect(send(caller, other)).rejects.toThrow(/neither/)
+    await expect(tools.send(caller.id, { session: 'équipe', prompt: 'Review' })).rejects.toThrow(/unique/)
+    await expect(send(caller, target)).resolves.toContain(linkOf(target))
+  })
+
+  it('uses normal child routing for a child addressed by title', async () => {
+    const caller = await composerSession('Send it to my Export Review session')
+    const child = await session({ text: 'Export Review', parent: { ref: { type: 'run', id: caller.id }, fork: false } })
+    finish(child, 'Ready')
+    await tools.send(caller.id, { session: 'Export Review', prompt: 'Review it' })
+    expect(adapters.claude.callsOf('send').at(-1)).toMatchObject({ runId: child.id, text: 'Review it' })
+  })
+
+  it('looks up only title-based destinations in the search index and rechecks ambiguity before dispatch', async () => {
+    const target = await session({ text: 'Summer Research' })
+    finish(target, 'Ready')
+    const caller = await composerSession(`Send the ticket to ${linkOf(target)}`)
+    const iterate = vi.spyOn(StatementSync.prototype, 'iterate')
+    try {
+      await send(caller, target)
+      expect(iterate).not.toHaveBeenCalled()
+      finish(target, 'Received')
+      await say(caller, 'Send it to my Summer Research session')
+      adapters.claude.beforeResume = () => {
+        upsertExternalSession(db, { provider: 'codex', nativeRef: 'other', folder, title: 'Summer Research', firstMessage: 'Other', lastActivityAt: Date.now(), startedIn: 'codex_app' })
+      }
+      await expect(send(caller, target)).rejects.toThrow('session name changed')
+      expect(iterate.mock.calls.filter(args => String(args[0]).includes('Research'))).toHaveLength(2)
+      expect(adapters.claude.callsOf('send').filter(call => call.runId === target.id)).toHaveLength(1)
+    } finally {
+      iterate.mockRestore()
+    }
+  })
+
+  it('ends a pending wait when a new message reaches the destination', async () => {
+    const target = await session()
+    finish(target, 'Ready')
+    const caller = await composerSession(`Send it to ${linkOf(target)}`)
+    const result = send(caller, target, true)
+    await blocked()
+    await sup.continueRun(target.id, { text: 'A different task', images: [] })
+    expect(waits.size).toBe(0)
+    expect(await result).toContain('moved on')
+  })
+
+  it('cancels an in-flight resume when the sender withdraws the handoff', async () => {
+    const target = await session()
+    finish(target, 'Ready')
+    const caller = await composerSession(`Send this to ${linkOf(target)}. Do not wait.`)
+    const cancel = new AbortController()
+    adapters.claude.beforeResume = () => {
+      cancel.abort()
+      expect(adapters.claude.signals.get(target.id)?.aborted).toBe(true)
+    }
+    await expect(tools.send(caller.id, { session: linkOf(target), prompt: 'Review' }, cancel.signal)).rejects.toThrow(/abort/i)
+    expect(adapters.claude.callsOf('send')).toHaveLength(0)
+    expect(getRun(db, target.id)?.status).toBe('idle')
+  })
+
+  it('refuses automatic workers in either direction', async () => {
+    const target = await session()
+    finish(target, 'Ready')
+    const caller = await composerSession(`Send it to ${linkOf(target)}`)
+    const lead = await session()
+    const makeWorker = db.prepare("INSERT INTO delegation_workers(run_id, lead_id, seq, role) VALUES (?, ?, 1, 'execute')")
+    makeWorker.run(target.id, lead.id)
+    await expect(send(caller, target)).rejects.toThrow('automatic worker')
+    makeWorker.run(caller.id, lead.id)
+    await expect(send(caller, target)).rejects.toThrow('delegated worker')
+  })
+
+  it('withdraws authorization when workspace access changes during resume', async () => {
+    const target = await session()
+    finish(target, 'Ready')
+    const caller = await composerSession(`Send it to ${linkOf(target)}`)
+    adapters.claude.beforeResume = () => {
+      db.prepare('UPDATE runs SET extra_folders = ? WHERE id = ?').run(JSON.stringify([root]), target.id)
+    }
+    await expect(send(caller, target)).rejects.toThrow(/access changed/)
+    expect(adapters.claude.callsOf('send')).toHaveLength(0)
+    await expect(waitFor(caller, target)).rejects.toThrow(/neither/)
+  })
+})
+
 describe('send_to_session', () => {
   it('continues the same side session (no new one), and with wait returns this turn\'s reply, not the last', async () => {
     const parent = await session()
@@ -761,22 +945,6 @@ describe('read_session scope', () => {
     upsertExternalSession(db, { provider: 'codex', nativeRef: 'memo-1', folder: elsewhere, title: MEMO_TITLE, firstMessage: 'x', lastActivityAt: Date.now(), startedIn: 'codex_app' })
     records.set('memo-1', [{ kind: 'assistant', id: 'a', text: SECRET, at: null }])
   })
-
-  /** A session whose live turn the user's composer message `text` began, as Orbit's composer sends one. */
-  async function composerSession(text: string, over: Record<string, unknown> = {}) {
-    const run = await startSession(deps, {
-      provider: 'claude', model: 'claude-opus-5-5', fast: false, folder, permissionProfile: 'auto', text, ...over,
-    }, async (_target, message) => ({ ...message, composerRequest: message.text }))
-    adapterOf(run).emit(run.id, { type: 'turn.started' })
-    return run
-  }
-
-  /** Ends the turn, then the user's next composer message `text` begins the next one. */
-  async function say(run: Run, text: string) {
-    finish(run, 'Turn over')
-    await sup.continueRun(run.id, { text, images: [], composerRequest: text })
-    adapterOf(run).emit(run.id, { type: 'turn.started' })
-  }
 
   /** The read is refused with the refusal alone: nothing of the session it names. */
   async function refused(read: Promise<string>) {

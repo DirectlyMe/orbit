@@ -60,3 +60,25 @@ for that model, and folder access follows the scope of the request.
 Limits: the agent still decides what the user meant ("don't use astra" names
 Astra). A name that is part of a longer project name ("Field Notes" in "Field
 Notes for Work") also counts, so the agent's folder choice is trusted there.
+
+## Sending work to an existing session
+
+In the Mac composer, start your message with “Send this ticket to
+orbit://session/codex/example” using the destination’s actual Orbit link.
+“Send this ticket to my Export Review session” also works when Export Review
+is its full, unique title, including capitalization. If several sessions
+share a title, use the link.
+
+Orbit continues that conversation and identifies the sending session by name
+and link. It leaves the sessions on their original cards. Reading a session,
+mentioning it, or saying “yes” on a later turn gives no permission to send.
+
+Outside a parent and its direct children, one request allows one
+`send_to_session` to an idle session Orbit runs. The destination must be
+within the sender’s existing permissions and folder access. Automatic workers,
+sessions with extra folders and sessions held by another app or terminal
+cannot receive these handoffs. To send another message, make a new request.
+
+The agent can set `wait` to true or call `wait_for_session` with the same link
+during this turn. It can retrieve only the reply to that handoff. A later
+message to the destination ends that access.

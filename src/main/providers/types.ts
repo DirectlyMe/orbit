@@ -12,6 +12,8 @@ export interface DeliveryGuard {
   /** Replaying recorded text would lose required staged inputs or authorization. */
   requiresFreshInputs?: boolean
   existingSessionOnly?: boolean
+  /** A handoff withdrawn while the recipient is reopening cancels the resume only. */
+  resumeSignal?: AbortSignal
   /** Revalidate project access after preparation, before launching a provider in the folder. */
   beforeResume?: () => void
   /** The provider passed the creation guard and is about to create its native session. */

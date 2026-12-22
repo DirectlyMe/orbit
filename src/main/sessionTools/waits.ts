@@ -38,7 +38,7 @@ export type TurnOutcome =
  * A queued reply needs the caller to end its turn. Only the CLI call limit (launch.ts waitBudgetMs)
  * calls for waiting again in the same turn.
  */
-export type WaitEnd = TurnOutcome | { kind: 'reply-queued' } | { kind: 'caller-ended' } | { kind: 'closed' } | { kind: 'still-working'; waitedMs: number }
+export type WaitEnd = TurnOutcome | { kind: 'superseded' } | { kind: 'reply-queued' } | { kind: 'caller-ended' } | { kind: 'closed' } | { kind: 'still-working'; waitedMs: number }
 
 interface Wait {
   caller: string
@@ -51,6 +51,19 @@ interface Wait {
 export class TurnWaits {
   private readonly waits = new Set<Wait>()
   private closed = false
+
+  // One explicitly requested handoff per composer turn. Keep the message number so a later
+  // wait can never read another turn on the destination.
+  private readonly handoffs = new Map<string, { turn: number; target: string; message: number }>()
+
+  handedOff(caller: string, turn: number, target: string, message: number): void {
+    this.handoffs.set(caller, { turn, target, message })
+  }
+
+  handoff(caller: string, turn: number) {
+    const sent = this.handoffs.get(caller)
+    return sent?.turn === turn ? sent : undefined
+  }
 
   /** The supervisor and its wait hooks need each other, so look it up only once a run is active. */
   static forSupervisor(db: DatabaseSync, supervisor: () => RunSupervisor): TurnWaits {
@@ -104,6 +117,8 @@ export class TurnWaits {
 
   /** Return a ready result first. Otherwise let the caller end its turn to receive a queued correction. */
   private waitOutcome(caller: string, child: string, afterSeq: number): WaitEnd | null {
+    const sent = this.handoffs.get(caller)
+    if (sent?.target === child && lastMessageSeq(this.db, child) !== sent.message) return { kind: 'superseded' }
     return this.outcome(child, afterSeq) ?? (this.replyQueued(caller) ? { kind: 'reply-queued' } : null)
   }
 
@@ -205,12 +220,14 @@ export class TurnWaits {
    * supervisor broadcasts (changed) before it says a turn ended.
    */
   turnEnded(run: Pick<Run, 'id'>): void {
+    this.handoffs.delete(run.id)
     for (const wait of [...this.waits]) if (wait.caller === run.id) wait.done({ kind: 'caller-ended' })
   }
 
   /** Orbit is quitting: every wait ends now, and none starts after. */
   close(): void {
     this.closed = true
+    this.handoffs.clear()
     for (const wait of [...this.waits]) wait.done({ kind: 'closed' })
   }
 }

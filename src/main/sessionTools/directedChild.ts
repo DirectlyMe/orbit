@@ -34,7 +34,7 @@ export function resolveChildProject(db: DatabaseSync, folder: string, home: stri
 
 /** Only a Mac composer message that began the current turn can authorize a start. A steer supersedes it without
  * granting a new start, since some providers may queue steers or continue on their own. */
-function currentComposerRequest(db: DatabaseSync, run: Run) {
+export function currentComposerRequest(db: DatabaseSync, run: Run) {
   if (run.status !== 'running' || run.stopping || !isOrbitDriven(run)) return
   const events = stmt(db, `SELECT seq, type, json_extract(payload, '$.composerRequest') AS request,
       json_extract(payload, '$.steer') AS steer, json_extract(payload, '$.replayed') AS replayed FROM events
@@ -43,7 +43,7 @@ function currentComposerRequest(db: DatabaseSync, run: Run) {
     ORDER BY seq DESC LIMIT 2`).all(run.id) as { seq: number; type: string; request: string | null; steer: number | null; replayed: number | null }[]
   const [start, message] = events
   if (start?.type === 'turn.started' && !start.replayed && message?.type === 'message' && !message.steer && message.request?.trim()) {
-    return { seq: message.seq, turnSeq: start.seq }
+    return { seq: message.seq, turnSeq: start.seq, text: message.request }
   }
 }
 
@@ -85,7 +85,7 @@ const REAFFIRMS_WORDS = 6
 const reaffirms = (sent: string) => sent.trim().split(/\s+/).length <= REAFFIRMS_WORDS && !modelMentions(sent).length
 
 const CARRIED = [FENCED_BLOCK, /^[ \t]*>.*$/gmu]
-const ownWords = (text: string) => CARRIED.reduce((left, pattern) => left.replace(pattern, ' '), text)
+export const ownWords = (text: string) => CARRIED.reduce((left, pattern) => left.replace(pattern, ' '), text)
 
 export function userWords(db: DatabaseSync, run: Run): UserWords | undefined {
   const current = currentComposerRequest(db, run)
@@ -98,7 +98,7 @@ export function userWords(db: DatabaseSync, run: Run): UserWords | undefined {
     ORDER BY seq DESC LIMIT 2`).all(run.id, current.seq) as { request: string | null }[]).map(({ request }) => request)
   const requests = [asked!, ...(before && reaffirms(asked!) ? [before] : [])]
   const texts = requests.map(ownWords)
-  return { ...current, texts, mentions: texts.map(modelMentions) }
+  return { seq: current.seq, turnSeq: current.turnSeq, texts, mentions: texts.map(modelMentions) }
 }
 
 /** Whether the user named exactly this provider's model, by any of its names (modelNames.ts). */

@@ -31,6 +31,7 @@ import { TurnWaits } from '../../src/main/sessionTools/waits'
 import { openDb } from '../../src/main/store/db'
 import { getRun } from '../../src/main/store/runs'
 import { RunSupervisor } from '../../src/main/supervisor'
+import { runLink } from '../../src/shared/orbitLinks'
 import { DEFAULT_MODEL, findModel } from '../../src/shared/models'
 import type { CliProvider, NormalizedEvent, Provider, RequestAnswer } from '../../src/shared/types'
 
@@ -191,6 +192,37 @@ describe.skipIf(process.env['ORBIT_LIVE'] !== '1')('agent handoffs through the r
       o.finish('codex', child.id, 'Done')
     } finally {
       if (lead) await claude.stop(lead).catch(() => {})
+      await claude.dispose()
+      o.close()
+    }
+  })
+
+  it('claude delivers a composer handoff to an unrelated Codex session and reads its reply', { timeout: 480_000 }, async () => {
+    const claude = new ClaudeAdapter({ injectSkills: noSkills })
+    const o = orbit('claude', claude)
+    let caller: string | undefined
+    try {
+      const folder = temp()
+      const target = await startSession(o.deps, {
+        provider: 'codex', model: DEFAULT_MODEL.codex.model, effort: null, fast: false, folder, permissionProfile: 'auto', text: 'Plan the site',
+      })
+      o.finish('codex', target.id, 'Ready')
+      const source = await startSession(o.deps, {
+        provider: 'claude', model: 'claude-haiku-5-5', effort: null, fast: false, folder, permissionProfile: 'auto',
+        text: `Send this question to ${runLink(target)}. Use the orbit send_to_session tool once with prompt "Which color?" and wait true. Reply with only the last line of its reply.`,
+      }, async (_target, message) => ({ ...message, composerRequest: message.text }))
+      caller = source.id
+      await o.blocked(source.id)
+      expect(o.fakes.codex.callsOf('send')).toEqual([expect.objectContaining({
+        runId: target.id, text: expect.stringContaining(`(${runLink(source)}), not from the user:\n\nWhich color?`),
+      })])
+      o.finish('codex', target.id, 'COLOR-7403')
+      await vi.waitFor(() => expect(o.seen.turnsEnded(source.id)).toBe(1), { timeout: 200_000, interval: 500 })
+      expect(o.seen.finals(source.id).at(-1)).toContain('COLOR-7403')
+      expect(o.seen.failures(source.id)).toEqual([])
+      expect(o.seen.unexpected).toEqual([])
+    } finally {
+      if (caller) await claude.stop(caller).catch(() => {})
       await claude.dispose()
       o.close()
     }

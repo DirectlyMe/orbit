@@ -685,6 +685,10 @@ CREATE TABLE IF NOT EXISTS session_search_index (
   text TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_session_search_ref ON session_search_index(kind, ref_id);
+-- The first line is the title. A handoff by name never searches messages or folders.
+CREATE INDEX IF NOT EXISTS idx_session_search_title ON session_search_index(
+  substr(text, 1, instr(text, char(10)) - 1)
+);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS session_search_fts USING fts5(
   text, content = 'session_search_index', content_rowid = 'id', tokenize = 'trigram'

@@ -16,7 +16,7 @@ import { PROVIDER_TRAITS } from '../../shared/providerTraits'
 import { isActive, openKinds, runWorking } from '../../shared/status'
 import { PARENT_NOT_STARTED } from '../../shared/thread'
 import { type CliProvider, isCliProvider, type Provider, type Run } from '../../shared/types'
-import { runLink, sessionLink } from '../../shared/orbitLinks'
+import { type OrbitLink, runLink, sessionLink } from '../../shared/orbitLinks'
 import { plural } from '../../shared/text'
 import { errorMessage } from '../../shared/errors'
 import { hasManagedReview } from '../managedRequests'
@@ -40,7 +40,8 @@ import { standing, WAITING } from './standing'
 import type { TurnWaits, WaitEnd } from './waits'
 import { oneDiscoveryPerAction } from '../skills/discover'
 import { assertNotWorker, authorizeWorker, isDelegatedWorker } from './delegation'
-import { directedChildGuard, directedStart, resolveChildProject, userChosenModel, userNamedModel, type UserWords, userWords } from './directedChild'
+import { namedHandoff, requestedSession } from './handoff'
+import { currentComposerRequest, directedChildGuard, directedStart, resolveChildProject, userChosenModel, userNamedModel, type UserWords, userWords } from './directedChild'
 import { waitBudgetMs } from './launch'
 import type { ShowNotice } from '../notices'
 import { trimmedText } from '../../shared/guards'
@@ -448,7 +449,7 @@ async function withLaunchRecovery(failures: Map<string, string>, key: string, si
  * session, which is never one of its side sessions.
  */
 function assertRoomUnder(
-  db: DatabaseSync, top: string, sendingTo?: Pick<Run, 'id' | 'provider' | 'nativeRef'>, lead?: { run: Run & { nativeRef: string }; concurrent: number },
+  db: DatabaseSync, top: string, sendingTo?: Pick<Run, 'id' | 'provider' | 'nativeRef'>, lead?: { run: Run & { nativeRef: string }; concurrent: number }, privateCard = false,
 ): void {
   if (sendingTo && sessionRefKey(sendingTo.provider, sendingTo.nativeRef ?? '') === top) return
   const live = liveUnder(db, top)
@@ -462,6 +463,7 @@ function assertRoomUnder(
     }
   }
   if (live.length < MAX_LIVE_SIDE_SESSIONS) return
+  if (privateCard) throw new Error('That session’s card already has the maximum number of running side sessions.')
   // Every one under the card, at any depth (LIST_TOOL shows only the caller's own), each as Orbit shows it.
   const now = Date.now()
   const names = live.map((r) => {
@@ -495,22 +497,54 @@ function starterOf(db: DatabaseSync, caller: Run & { nativeRef: string }): (Run 
   return card?.kind === 'session' ? (newestRunOf(db, card.provider, card.nativeRef) as (Run & { nativeRef: string }) | null) : null
 }
 
-/**
- * The session an orbit:// link names, when run `caller` may send to it and wait on it: one of its own side sessions
- * (started under its session, by it or by the user from its +), or the session that started it (`starter`), so either
- * end of a handoff can take the next turn. Its newest run. Rejects with why for any other link, so an agent never
- * drives a session outside its own handoffs.
- */
-function reachable(db: DatabaseSync, caller: Run & { nativeRef: string }, link: unknown): { target: Run & { nativeRef: string }; starter: boolean } {
-  if (typeof link !== 'string' || !link.trim()) throw new Error(`session is required: the session's orbit:// link, from ${START_TOOL} or ${LIST_TOOL}`)
-  const parsed = parseSessionLink(link.trim())
-  const named = (r: Run | null): r is Run & { nativeRef: string } => r !== null && r.provider === parsed.provider && r.nativeRef === parsed.ref
+type LinkedRun = Run & { nativeRef: string }
+interface Reach {
+  target: LinkedRun
+  starter: boolean
+  handoff?: NonNullable<ReturnType<typeof namedHandoff>>
+  message?: number
+}
+
+function familyTarget(db: DatabaseSync, caller: LinkedRun, ref: OrbitLink): Reach | undefined {
+  const named = (r: Run | null): r is LinkedRun => r !== null && r.provider === ref.provider && r.nativeRef === ref.ref
   const child = listChildRuns(db, sessionRefKey(caller.provider, caller.nativeRef)).findLast(named)
   if (child) return { target: child, starter: false }
   const starter = starterOf(db, caller)
   if (named(starter)) return { target: starter, starter: true }
+}
+
+/** Direct relatives can always address each other. Other sends need a current
+ * request, and a wait needs the receipt of that exact send in the same turn. */
+function reachable(db: DatabaseSync, waits: TurnWaits, caller: LinkedRun, address: unknown, action: 'send' | 'wait'): Reach {
+  if (typeof address !== 'string' || !address.trim()) throw new Error('session is required. Give the session’s Orbit link.')
+  const link = address.trim()
+  const parsed = link.includes('://') ? parseSessionLink(link) : undefined
+  const family = parsed && familyTarget(db, caller, parsed)
+  if (family) return family
+
+  const request = currentComposerRequest(db, caller)
+  if (request) {
+    const sent = waits.handoff(caller.id, request.turnSeq)
+    if (action === 'wait' && parsed && sent) {
+      const target = newestRunOf(db, parsed.provider, parsed.ref)
+      if (target?.nativeRef && sent.target === target.id && sent.message === lastMessageSeq(db, target.id)) {
+        return { target: target as LinkedRun, starter: false, message: sent.message }
+      }
+    }
+    if (action === 'send' && !sent) {
+      const requested = requestedSession(db, request, link)
+      if (requested) {
+        const { target } = requested
+        const relative = !parsed && familyTarget(db, caller, { provider: target.provider, ref: target.nativeRef })
+        if (relative) return relative
+        const handoff = namedHandoff(db, caller, requested)
+        if (handoff) return { target, starter: false, handoff }
+      }
+    }
+  }
+  if (!parsed) throw new Error('Ask the user to send the request with the exact Orbit session link. The title must be unique and match their request.')
   throw new Error(
-    `${link} is neither one of this session's side sessions nor the session that started it. ${SEND_TOOL} and ${WAIT_TOOL} take only the sessions ${LIST_TOOL} shows; use ${READ_TOOL} to read any other session.`,
+    `${link} is neither one of this session's side sessions nor the session that started it. For another session, ask the user to say “Send this to <orbit:// link>” in the composer. One send per request. Only wait for a message sent this turn.`,
   )
 }
 
@@ -525,7 +559,7 @@ function assertNotWaitedOnBy(waits: TurnWaits, caller: Run, target: Run, name: s
 }
 
 /**
- * Sends a follow-up to one of run `runId`'s own side sessions, or to the session that started it (send_to_session), as
+ * Sends a follow-up to a side session, its starter, or a session the user explicitly addressed, as
  * the user's reply from its thread view would, so a draft, review and revise loop stays one conversation per agent and
  * either end can take the next turn. A message to the starter says which side session sent it. The guards a start has
  * hold here too: the card's cap of live side sessions (the card's own top session takes no place), a session reaching
@@ -546,7 +580,7 @@ async function sendToSession(
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('prompt is required: the message to send it')
   const wait = parseWait(raw)
   const caller = callingRun(deps.db, runId)
-  const { target, starter } = reachable(deps.db, caller, raw['session'])
+  const { target, starter, handoff } = reachable(deps.db, waits, caller, raw['session'], 'send')
   const name = `"${runDisplayTitle(target)}"`
   // What the caller does instead of a send refused for its target's reach: to its starter, its final answer (which a
   // wait on it returns) carries what it would have said.
@@ -554,13 +588,14 @@ async function sendToSession(
   if (target.permissionProfile === 'full' && caller.permissionProfile !== 'full') {
     throw new Error(`${name} runs with full permissions and this session does not, so it cannot send to it. ${instead}`)
   }
-  const scratch = starter ? undefined : workspaceFor(deps.db, caller, target)
-  const project = starter ? undefined : directedChildGuard(deps.db, caller, target)
+  const ownChild = !starter && !handoff
+  const scratch = !ownChild ? undefined : workspaceFor(deps.db, caller, target)
+  const project = !ownChild ? undefined : directedChildGuard(deps.db, caller, target)
   if (project) assertNotWorker(deps.db, caller.id)
   if (!scratch && raw.inputs !== undefined) throw new Error('inputs require your own Scratch side session')
   const inputs = inputPaths(raw.inputs)
-  if (starter) {
-    // The same reach rule holds upward; a refusal here says why, not how to start a side session.
+  if (!ownChild) {
+    // Neither an upward send nor a direct handoff can extend folder access.
     await childFolder(caller, target.provider, target.folder, deps.home).catch(() => {
       throw new Error(`${name} works in ${target.folder}, further than this session may reach from ${caller.folder}, so it cannot send to it. ${instead}`)
     })
@@ -569,10 +604,11 @@ async function sendToSession(
   } else if (!scratch) {
     await childFolder(caller, target.provider, target.folder, deps.home)
   }
-  const top = topOf(deps.db, caller)
+  const top = topOf(deps.db, handoff ? target : caller)
   const link = runLink(target)
-  // To its starter, a side session's message is one more agent's words, not the user's: it says whose they are.
-  const text = starter ? `From your side session "${runDisplayTitle(caller)}" (${sessionLink(caller.provider, caller.nativeRef)}), not from the user:\n\n${prompt}` : prompt
+  // Attribute messages sent outside the caller’s own children. They carry no composer authority.
+  const sender = starter ? 'your side session' : 'Orbit session'
+  const text = !ownChild ? `From ${sender} ${JSON.stringify(runDisplayTitle(caller))} (${runLink(caller)}), not from the user:\n\n${prompt}` : prompt
   let afterSeq = 0
   // The send is one action for skill discovery, as Chad's reply is; a wait after it is not.
   await oneDiscoveryPerAction(() =>
@@ -582,6 +618,7 @@ async function sendToSession(
       const current = callingRun(deps.db, target.id)
       assertNotWaitedOnBy(waits, caller, current, name)
       const held = waits.held(current)
+      if (held === 'working' && handoff) throw new Error(`${name} is still working. Ask the user to retry when it finishes.`)
       if (held === 'working') throw new Error(`${name} is still working on its turn. Call ${WAIT_TOOL} with its link to wait for its reply, then send the follow-up.`)
       if (held) throw new Error(`${name} is ${WAITING[held].toLowerCase()}. Ask the user to answer it in Orbit, then send.`)
       // One that holds a place already (work going on between turns) takes no new one, nor does the card's top session.
@@ -593,9 +630,9 @@ async function sendToSession(
         }
         return grant
       }
-      const worker = isDelegatedWorker(deps.db, current.id)
+      const worker = !handoff && isDelegatedWorker(deps.db, current.id)
       let access: ReturnType<typeof check> = null
-      if (!project) {
+      if (!project && !handoff) {
         try {
           access = check(current)
         } catch (error) {
@@ -606,7 +643,13 @@ async function sendToSession(
         }
       }
       const guardedWorker = !!access || (!project && worker)
-      assertRoomUnder(deps.db, top, current, access ? { run: caller, concurrent: access.limits.concurrent } : undefined)
+      const checkHandoff = handoff && ((dispatch = false) => {
+        signal?.throwIfAborted()
+        if (waits.handoff(runId, handoff.turn)) throw new Error('Already sent this handoff.')
+        handoff.check(dispatch)
+      })
+      checkHandoff?.()
+      assertRoomUnder(deps.db, top, current, access ? { run: caller, concurrent: access.limits.concurrent } : undefined, !!handoff)
       if (scratch) verifyWorkspace(scratch, current)
       const batch = scratch ? await revision(scratch, caller, text, inputs) : null
       afterSeq = lastEventSeq(deps.db, current.id)
@@ -615,6 +658,7 @@ async function sendToSession(
       const guard = (dispatch?: boolean) => {
         if (scratch) verifyWorkspace(scratch, callingRun(deps.db, current.id))
         project?.()
+        checkHandoff?.(dispatch)
         if (guardedWorker && check()?.turnSeq !== access?.turnSeq)
           throw new Error('The request changed before the follow-up was sent.')
         if (!dispatch) return
@@ -622,15 +666,20 @@ async function sendToSession(
         if (current.provider !== 'codex') batch?.deliver?.()
         if (access) stmt(deps.db, 'UPDATE delegation_workers SET corrected = corrected + 1 WHERE run_id = ?').run(current.id)
       }
-      guard.requiresFreshInputs = inputs.length > 0
-      guard.beforeResume = project
-      guard.existingSessionOnly = !!project
+      guard.requiresFreshInputs = inputs.length > 0 || !!handoff
+      guard.beforeResume = checkHandoff ?? project
+      if (handoff && signal) guard.resumeSignal = signal
+      guard.existingSessionOnly = !!project || !!handoff
+      if (handoff) guard.onDispatch = (id: string, seq: number) => {
+        waits.handedOff(runId, handoff.turn, id, seq)
+        afterSeq = seq - 1
+      }
       try {
-        await sendInOrbit(deps, current, { text: batch?.text ?? text, images: [] }, guardedWorker || scratch || project ? guard : undefined)
+        await sendInOrbit(deps, current, { text: batch?.text ?? text, images: [] }, guardedWorker || scratch || project || handoff ? guard : undefined)
         if (current.provider === 'codex') batch?.deliver?.()
       } catch (err) {
         if (err instanceof HeldElsewhereError) {
-          throw new Error(`${name} cannot take a message from here. ${ELSEWHERE} A message sent from here would go there, and Orbit could not wait for its reply. ${starter ? STARTER_INSTEAD : 'Start a new side session instead.'}`)
+          throw new Error(`${name} cannot take a message from here. ${ELSEWHERE} A message sent from here would go there, and Orbit could not wait for its reply. ${starter || handoff ? instead : 'Start a new side session instead.'}`)
         }
         throw err
       } finally {
@@ -639,6 +688,7 @@ async function sendToSession(
     }),
   )
   const sent = `Sent to ${name}${link ? ` (${link})` : ''}.`
+  if (handoff && !waits.handoff(runId, handoff.turn)) return sent
   if (!wait) return `${sent} It works on it on its own; call ${WAIT_TOOL} for its reply.`
   return `${sent}\n\n${await waitedText(deps.db, waits, caller, getRun(deps.db, target.id) ?? target, afterSeq, arrived, signal)}`
 }
@@ -656,12 +706,12 @@ const ELSEWHERE = 'It is open where Orbit does not run its turns (a terminal, or
 async function waitForSession(deps: SessionsDeps, waits: TurnWaits, runId: string, raw: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string> {
   const arrived = Date.now()
   const caller = callingRun(deps.db, runId)
-  const { target } = reachable(deps.db, caller, raw['session'])
+  const { target, message } = reachable(deps.db, waits, caller, raw['session'], 'wait')
   const name = `"${runDisplayTitle(target)}"`
   assertNotWaitedOnBy(waits, caller, target, name)
   // Its turns there never reach Orbit's record of it, so no wait here would see one end.
   if (heldElsewhere(deps, target)) throw new Error(`${name} cannot be waited on from here. ${ELSEWHERE} Read what it has said with ${READ_TOOL}.`)
-  return waitedText(deps.db, waits, caller, target, waits.afterSeqFor(target), arrived, signal)
+  return waitedText(deps.db, waits, caller, target, message ? message - 1 : waits.afterSeqFor(target), arrived, signal)
 }
 
 /** How long a wait from run `caller` lasts at most: the longest call its CLI allows (waitBudgetMs). */
@@ -672,6 +722,8 @@ export function outcomeText(end: WaitEnd, child: Run): string {
   const name = `"${runDisplayTitle(child)}"`
   const link = runLink(child)
   switch (end.kind) {
+    case 'superseded':
+      return 'That session moved on to another message. Open it in Orbit to see the handoff.'
     case 'gone':
       return `Orbit no longer has a record of ${name}.`
     case 'lost':

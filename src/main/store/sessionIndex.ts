@@ -136,3 +136,11 @@ export function matchSessions(db: DatabaseSync, words: readonly Word[], messageC
          OR os.state = 'new' AND NOT EXISTS (SELECT 1 FROM runs held WHERE held.provider = os.provider AND held.native_ref = os.native_ref))`,
   ).all(...params) as unknown as SessionMatch[]
 }
+
+/** Stream just the exact title matches. The fallback title of a long first message
+ * is stored abbreviated, so include its short form and check the display title too. */
+export function titleCandidates(db: DatabaseSync, title: string, short: string) {
+  return stmt(db, `SELECT kind, ref_id AS id FROM session_search_index
+    WHERE substr(text, 1, instr(text, char(10)) - 1) IN (?, ?)`)
+    .iterate(title, short) as unknown as Iterable<Pick<SessionMatch, 'kind' | 'id'>>
+}

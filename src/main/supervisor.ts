@@ -1615,7 +1615,8 @@ export class RunSupervisor {
       // dead child an idle run has no live session in the adapter even though the database says idle.
       if (run.nativeRef) {
         const cfg = { ...this.configFor(run), nativeRef: run.nativeRef }
-        await adapter.resume(cfg, signal, beforeDelivery?.beforeResume)
+        const resumeSignal = beforeDelivery?.resumeSignal ? AbortSignal.any([signal, beforeDelivery.resumeSignal]) : signal
+        await adapter.resume(cfg, resumeSignal, beforeDelivery?.beforeResume)
         await this.syncLaunch(run.id, cfg)
       }
       // A Stop begun while the session was resumed (under way or done by now): the message must not reach the session.
