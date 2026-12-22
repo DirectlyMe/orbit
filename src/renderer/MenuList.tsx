@@ -6,6 +6,8 @@ import dialogStyles from './dialog.module.css'
 import styles from './MenuList.module.css'
 
 export interface MenuItem {
+  /** Distinguish contributions from different plugins with the same label. */
+  key?: string
   /** Its text, and its name while `content` shows instead. */
   label: string
   /** What the row shows in place of its label (marks, a second line); `label` stays its name. */
@@ -84,7 +86,7 @@ export function MenuList({
         {items.map((item, i) => {
           const option = (
             <MenuOption
-              key={item.label}
+              key={item.key ?? item.label}
               id={`${id}-${i}`}
               role={item.selected === undefined ? 'menuitem' : 'menuitemradio'}
               aria-checked={item.selected}
@@ -101,7 +103,7 @@ export function MenuList({
           )
           // Hover-only: the list owns focus, so the row's tooltip never takes it; aria-description carries it to the keyboard.
           return item.tooltip && !item.content ? (
-            <HoverTooltip key={item.label} content={item.tooltip} focusable={false} fill>
+            <HoverTooltip key={item.key ?? item.label} content={item.tooltip} focusable={false} fill>
               {option}
             </HoverTooltip>
           ) : (

@@ -1,7 +1,8 @@
+import type { SessionExtensions } from '../plugins/SessionExtensions'
 import { Button, HoverTooltip, Input, Tag, Text, useDropdown, VisuallyHidden } from '@orbit/design-system'
 import { ArrowRight, ArrowUpRight, ChevronRight, CornerDownRight, Layers, Pencil } from 'lucide-react'
 import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react'
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode, Ref, RefObject } from 'react'
 import { costLines } from '../../shared/cost'
 import { activityAt, familyOpens, isLive, rowTitle } from '../../shared/outside'
 import { PROVIDER_TRAITS } from '../../shared/providerTraits'
@@ -125,7 +126,7 @@ export interface SessionCardProps {
   onApprove?: ApproveAction
   /** Shows its shift (row.shift) on the Shifts tab; without it the card shows no shift line. */
   onViewShift?(shiftRunId: string): void
-  sessionExtensions?(row: OutsideRow): ReactNode
+  sessionExtensions?: SessionExtensions
   /** Opens it in the app it lives in (when it has one). */
   onOpen(id: string): Promise<unknown>
   /** Marks it done, or not done. */
@@ -316,10 +317,12 @@ const CardView = memo(function CardView({
               <DoneCheck title={line} done={done} pinned={pinned} disabled={busy} onToggle={() => void run(() => onSetDone(row, !done))} />
             </>
           )}
-          {(row.opensIn || onRename) && (
+          {(row.opensIn || onRename || sessionExtensions) && (
             <SessionMenu
               title={line}
-              app={row.opensIn}
+              titleButton={titleButton}
+              row={row}
+              sessionExtensions={sessionExtensions}
               disabled={busy}
               onOpen={() => void run(() => onOpen(row.id))}
               onRename={onRename && edit.begin}
@@ -327,7 +330,7 @@ const CardView = memo(function CardView({
           )}
         </div>
       </div>
-      {sessionExtensions?.(row)}
+      {sessionExtensions?.labels(row)}
       <CardSignals rows={[row, ...sideSessions.map((c) => c.row)]} onView={onView} />
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
       <div className={styles.foot}>
@@ -485,7 +488,7 @@ export function SideRows({
   onView(row: OutsideRow): void
   onOpen(id: string): void
   onSetDone?(row: OutsideRow, done: boolean): void
-  sessionExtensions?(row: OutsideRow): ReactNode
+  sessionExtensions?: SessionExtensions
 }) {
   return rows.map(({ row, placement }) => (
     <SessionRow
@@ -497,7 +500,7 @@ export function SideRows({
       busy={busy}
       onView={onView}
       onOpen={onOpen}
-      below={sessionExtensions?.(row)}
+      sessionExtensions={sessionExtensions}
       // The dot is never done (sessionPlacement): a dot row shows no check, as its own card does not.
       actions={
         onSetDone &&
@@ -525,6 +528,7 @@ export function SessionRow({
   onView,
   onOpen,
   badge,
+  sessionExtensions,
   actions,
   below,
   rowProps,
@@ -543,6 +547,7 @@ export function SessionRow({
   onView(row: OutsideRow): void
   onOpen(id: string): void
   badge?: ReactNode
+  sessionExtensions?: SessionExtensions
   actions?: ReactNode
   below?: ReactNode
   rowProps?: Omit<HTMLAttributes<HTMLElement>, 'className'>
@@ -552,8 +557,10 @@ export function SessionRow({
   const line = rowTitle(row)
   const app = row.opensIn ? PROVIDER_LABEL[row.opensIn] : null
   const step = liveTurn(placement, [{ row, placement: ownPlacement }])
+  const titleButton = useRef<HTMLButtonElement>(null)
+  const hasActions = !!actions || !!sessionExtensions
   const out = app && (
-    <HoverTooltip content={`Open in ${app}`} focusable={false} className={actions ? undefined : styles.outWrap}>
+    <HoverTooltip content={`Open in ${app}`} focusable={false} className={hasActions ? undefined : styles.outWrap}>
       <Button hierarchy="ghost" size="xs" iconOnly startIcon={<ArrowUpRight />} aria-label={`Open ${line} in ${app}`} disabled={busy} onClick={() => onOpen(row.id)} />
     </HoverTooltip>
   )
@@ -562,7 +569,7 @@ export function SessionRow({
       <div {...rowProps} className={sideStyles.row}>
         <CardIcon column={placement.column} unseen={placement.unseen} background={placement.background} jobs={placement.jobs} />
         <TicketChip tickets={row.tickets} />
-        <button type="button" className={sideStyles.title} aria-label={`Open ${rowTitle(opens)}`} onClick={() => onView(opens)}>
+        <button ref={titleButton} type="button" className={sideStyles.title} aria-label={`Open ${rowTitle(opens)}`} onClick={() => onView(opens)}>
           <Text variant="body-sm" as="span" className={styles.titleLine} title={line}>
             {line}
           </Text>
@@ -572,15 +579,17 @@ export function SessionRow({
         <Text variant="body-xs" tone="tertiary" as="span" className={sideStyles.age}>
           {step ? <TurnTimer {...step} /> : formatAgo(at, now)}
         </Text>
-        {actions ? (
-          <span className={sideStyles.actions}>
+        {hasActions ? (
+          <div className={sideStyles.actions}>
             {out}
             {actions}
-          </span>
+            {sessionExtensions && <SessionMenu title={line} titleButton={titleButton} row={row} sessionExtensions={sessionExtensions} disabled={busy} />}
+          </div>
         ) : (
           out
         )}
       </div>
+      {sessionExtensions?.labels(row)}
       {below}
     </li>
   )
@@ -622,24 +631,35 @@ function ReviewRow({ row, reason, onOpen, onApprove }: {
   )
 }
 
-/** The provider app is available only when the session has a link to it. */
-function SessionMenu({ title, app, disabled, onOpen, onRename }: {
+/** Full cards and compact rows share a menu for actions on this particular session. */
+function SessionMenu({ title, titleButton, row, sessionExtensions, disabled, onOpen, onRename }: {
   title: string
-  app: OutsideRow['opensIn']
+  titleButton: RefObject<HTMLButtonElement | null>
+  row: OutsideRow
+  sessionExtensions?: SessionExtensions
   disabled: boolean
-  onOpen(): void
+  onOpen?(): void
   onRename?: () => void
 }) {
   const dropdown = useDropdown()
-  // A native link can arrive while Rename is highlighted. Never switch the action under Enter.
-  const actions = `${app}:${!!onRename}`
+  // Removing the last action can remove the focused menu and its trigger together.
+  const { rootRef } = dropdown
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    return () => {
+      if (root?.contains(document.activeElement)) titleButton.current?.focus({ preventScroll: true })
+    }
+  }, [rootRef, titleButton])
+  // Compact rows already have an out-arrow. Close if a link or plugin change would retarget Enter.
+  const app = onOpen && row.opensIn
+  const actions = `${app}:${!!onRename}:${sessionExtensions?.menuKey}`
   const previous = useRef(actions)
   useLayoutEffect(() => {
     if (previous.current !== actions && dropdown.open) dropdown.close()
     previous.current = actions
   }, [actions, dropdown.open, dropdown.close])
   const items: MenuItem[] = []
-  if (app) {
+  if (app && onOpen) {
     const label = `Open in ${PROVIDER_LABEL[app]}`
     items.push({
       label, disabled, onSelect: onOpen,
@@ -652,6 +672,7 @@ function SessionMenu({ title, app, disabled, onOpen, onRename }: {
       content: <span className={styles.menuItem}><Pencil size={13} aria-hidden />Rename</span>,
     })
   }
+  if (dropdown.open && sessionExtensions) items.push(...sessionExtensions.items(row, disabled))
   // MoreMenu keys its list by label. A generated title arriving must not reset the keyboard selection.
   return <MoreMenu text={title} label="Session actions" items={items} dropdown={dropdown} />
 }

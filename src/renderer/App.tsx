@@ -6,7 +6,7 @@ import type { SessionRef } from '../shared/thread'
 import type { ProjectNotice } from '../shared/plugins/projects'
 import { matchesPluginAccess, useHomeReferences } from './plugins/homeReferences'
 import { PluginSurface } from './plugins/PluginSurface'
-import { SessionExtensions } from './plugins/SessionExtensions'
+import { createSessionExtensions } from './plugins/SessionExtensions'
 import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
@@ -473,11 +473,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     setShortcut({ plugin: key, version: plugin.manifest.version, session: { type: row.kind, id: row.id } })
     void select({ kind: 'plugin', plugin: key })
   }, [select])
-  const sessionExtensions = useMemo(() => plugins?.length ? (row: OutsideRow) =>
-    <SessionExtensions references={references} openReference={reference => {
-      void bridge.pluginSurface.openReference(reference).catch(() => clearReferences(reference.source))
-    }} plugins={plugins} row={row} onOpen={openShortcut} /> : undefined,
-  [bridge, clearReferences, openShortcut, plugins, references])
+  const sessionExtensions = useMemo(() => createSessionExtensions(plugins, references, openShortcut, reference => {
+    void bridge.pluginSurface.openReference(reference).catch(() => clearReferences(reference.source))
+  }), [bridge, clearReferences, openShortcut, plugins, references])
 
   // Back and Escape hand focus back to the gear, which the page's controls held.
   const gearRef = useRef<HTMLButtonElement>(null)

@@ -18,9 +18,9 @@
   overflow-x: auto;
 }
 
-/* The board scrolls sideways and therefore clips vertically. Even with just one card, give its two menu rows room. */
-.board:has(.iconActions [data-open]) {
-  min-height: 224px;
+/* The board scrolls sideways and therefore clips vertically. Leave room for session actions even on a short board. */
+.board:has([aria-haspopup='menu'][aria-expanded='true']) {
+  min-height: 260px;
 }
 
 /* The folded column: its expand icon, column icon and count stacked, then its name running up the strip. The whole

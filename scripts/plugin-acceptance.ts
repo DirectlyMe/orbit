@@ -261,7 +261,16 @@ async function run() {
   const invoke = async (index: number, keyboard: boolean) => {
     await tab(page, 'Home').click()
     const source = page.getByRole('listitem').filter({ has: button(page, 'Open ' + names[index]!) })
-    await source.getByRole('button', { name: 'Open shortcut', exact: true }).click()
+    assert.equal(await source.getByText('Open shortcut', { exact: true }).count(), 0)
+    await source.getByRole('button', { name: 'More actions for ' + names[index]!, exact: true }).click()
+    const action = source.getByRole('menuitem', { name: 'Open shortcut', exact: true })
+    await action.waitFor()
+    if (keyboard) {
+      const menu = source.getByRole('menu', { name: 'Session actions' })
+      await menu.press('ArrowUp')
+      assert.equal(await menu.getAttribute('aria-activedescendant'), await action.getAttribute('id'))
+      await menu.press('Enter')
+    } else await action.click()
     await guest(/Use Return to conversation in Orbit/)
     const back = button(page, 'Return to conversation')
     await back.waitFor()

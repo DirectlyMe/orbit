@@ -2,7 +2,7 @@
 
 The API is experimental until 1.0. Permissions and methods may change between versions. Set `"orbitApi": "0.0.2"` in your manifest and test against the matching host before publishing. Rebuild plugins that previously targeted `^1.0.0` and review their permissions again.
 
-A plugin ships a local JavaScript view. Orbit supplies a tab, one action on Home session cards, and the user controls for installation and removal. A fresh profile loads no plugins.
+A plugin ships a local JavaScript view. Orbit supplies a tab, one action in each Home session’s three-dot menu, and the user controls for installation and removal. A fresh profile loads no plugins.
 
 [Install and manage a plugin](using-orbit.md#manage-plugins) · [Choose a host or guest change](plugin-architecture.md)
 

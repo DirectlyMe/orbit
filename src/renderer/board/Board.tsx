@@ -1,5 +1,6 @@
+import type { SessionExtensions } from '../plugins/SessionExtensions'
 import { Text } from '@orbit/design-system'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { arrangeBoard, EMPTY_LAYOUT, groupCardKey, steadyOrder } from '../../shared/board'
 import type { BoardCard } from '../../shared/board'
 import type { SessionFamily } from '../../shared/outside'
@@ -37,7 +38,7 @@ export interface BoardProps {
   /** Opens a session's thread inside Orbit (an outside session or a run Orbit drives). */
   onViewSession?(row: OutsideRow): void
   onApprove?: ApproveAction
-  sessionExtensions?(row: OutsideRow): ReactNode
+  sessionExtensions?: SessionExtensions
   /** Shows a card's shift run on the Shifts tab; without it a card shows no shift line. */
   onViewShift?(shiftRunId: string): void
   /** Previous work folded to a strip (usePreviousFold, kept by the shell so a return to the board neither re-reads

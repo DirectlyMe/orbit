@@ -1,4 +1,7 @@
 import { Profiler } from 'react'
+import sample from '../../examples/session-shortcut/manifest.json'
+import { createSessionExtensions } from '../../src/renderer/plugins/SessionExtensions'
+import { pluginKey, type InstalledPlugin } from '../../src/shared/plugins/install'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -1482,6 +1485,64 @@ describe('Board card tools: pin and group', () => {
     // The group's line times the side session's turn; Alpha's own row, stale itself, keeps its family's age.
     expect(within(group).getAllByText('Working 9s')).toHaveLength(1)
     expect(within(group).getByRole('listitem', { name: 'Alpha' })).toHaveTextContent('Alpha+12m ago')
+  })
+
+  it('keeps links on the card and puts plugin actions in the menu of the exact session', () => {
+    const plugin: InstalledPlugin = {
+      manifest: sample as InstalledPlugin['manifest'],
+      publisher: 'fixture', repository: 'fixture/shortcut', url: 'https://example.org',
+      source: { repositoryId: '31', ownerId: '73', pluginId: sample.id },
+      enabled: true, rollbackVersion: null, hasSavedConnectorData: true, approvalRevision: 'current',
+    }
+    const open = vi.fn()
+    const follow = vi.fn()
+    const source = pluginKey(plugin.source)
+    const row = session('c', 'Gamma', { opensIn: null })
+    const extensions = createSessionExtensions([plugin], [{
+      kind: 'labels', source, approvalRevision: 'current', scope: { userId: 'user', workspaceId: 'workspace' }, workspaceSlug: null,
+      labels: [{ cardKey: row.cardKey, text: 'ABC-21', reference: {
+        id: 'item', key: 'ABC-21', status: 'Active', url: 'https://example.org/ABC-21', token: 'link', collapseLeadingKey: false,
+      } }],
+    }], open, follow)!
+    const items = vi.spyOn(extensions, 'items')
+    const outside = [row, session('a', 'Alpha'), session('k', 'Alpha side', { parentId: 'a' }), session('b', 'Beta')]
+    const props = { now: NOW, outside, layout: ops, ...actions() }
+    const view = render(<BoardOf {...props} sessionExtensions={extensions} />)
+    expect(screen.queryByText('Open shortcut')).toBeNull()
+    expect(items).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'ABC-21 · Active' }))
+    expect(follow).toHaveBeenCalledExactlyOnceWith({ source, approvalRevision: 'current', cardKey: row.cardKey, token: 'link' })
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '+1 side session' }))
+    for (const [title, id] of [['Gamma', 'c'], ['Alpha', 'a'], ['Alpha side', 'k']]) {
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for ' + title }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Open shortcut' }))
+      expect(open).toHaveBeenLastCalledWith(plugin, expect.objectContaining({ id }))
+      expect(screen.queryByText('Open shortcut')).toBeNull()
+    }
+    expect(open).toHaveBeenCalledTimes(3)
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Alpha' }))
+    expect(screen.getByRole('menu')).toHaveFocus()
+    view.rerender(<BoardOf {...props} />)
+    expect(screen.getByRole('button', { name: 'Open Alpha' })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'More actions for Alpha' })).toBeNull()
+    expect(screen.queryByText('ABC-21 · Active')).toBeNull()
+  })
+
+  it('closes an open menu when the plugin behind a highlighted action changes', () => {
+    const row = session('c', 'Gamma', { opensIn: null })
+    const open = vi.fn()
+    const extensions = (menuKey: string) => ({
+      menuKey, items: () => [{ label: 'Link', onSelect: open }], labels: () => null,
+    })
+    const view = render(<BoardOf now={NOW} outside={[row]} sessionExtensions={extensions('first')} />)
+    const trigger = screen.getByRole('button', { name: 'More actions for Gamma' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menuitem', { name: 'Link' })).toBeVisible()
+    view.rerender(<BoardOf now={NOW} outside={[row]} sessionExtensions={extensions('second')} />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(trigger).toHaveFocus()
+    expect(open).not.toHaveBeenCalled()
   })
 
   it("a group member's side sessions each have their own check, apart from the member's", async () => {

@@ -71,6 +71,10 @@ available version. To add a plugin directly, choose **Add from GitHub** and past
 `orbit-plugin.zip` asset. Choose **Review release** for public downloads or **Review with GitHub CLI** for a
 private release you can access. Check the publisher, repository, plugin ID, version, tab and Home action.
 
+On Home, open a session’s **•••** menu to use a plugin action such as **Link to Linear**. For a grouped
+session or side session, expand the group or parent and use the menu on that session’s row. Linked issues
+and project labels stay visible on the card.
+
 A basic view gets your theme and the way you opened it. An approved connector can also read session cards,
 including titles derived from prompts, commands, folders, costs and ticket information. Expand the read profile
 before granting access. **Trust on this Mac** can carry over to updates with unchanged access and policy.
