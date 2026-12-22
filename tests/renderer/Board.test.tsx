@@ -11,7 +11,6 @@ import { Board, usePreviousFold } from '../../src/renderer/board/Board'
 import type { BoardOrder, BoardProps } from '../../src/renderer/board/Board'
 import { matchesHost } from '../../src/renderer/board/HostFilter'
 import * as startComposer from '../../src/renderer/composer/StartComposer'
-import { OpenExternal } from '../../src/renderer/openExternal'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { EMPTY_LAYOUT, pinnedOnBoard } from '../../src/shared/board'
 import { sessionFamilies } from '../../src/shared/outside'
@@ -382,58 +381,6 @@ describe('Board tracks outside sessions', () => {
     expect(card).toHaveTextContent('harbor · Working · 2m ago')
     expect(card).not.toHaveTextContent('codex review')
     expect(within(card).getByTitle('Working in background: 2 jobs: Build approval box, codex review')).toBeInTheDocument()
-  })
-
-  it("a Claude Project's card is read-only and says so: no Pin, Rename, Done or drag, a failed thread in red, its threads, and its out-arrows open claude.ai", async () => {
-    const openExternal = vi.fn()
-    const onViewSession = vi.fn()
-    const remote = (threadId: string | null) => ({ conversation: { projectId: 'chan', threadId }, projectName: 'Ship billing' })
-    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote: remote(null) })
-    const failed = session({
-      id: 'claudeai:t1',
-      title: 'Migrate the tax table',
-      folder: null,
-      opensIn: null,
-      cardKey: 'claudeai:t1',
-      parentId: 'claudeai:chan',
-      needsYou: true,
-      lastTurn: 'failed',
-      remote: remote('t1'),
-    })
-    render(
-      <OpenExternal.Provider value={openExternal}>
-        <BoardOf now={NOW} outside={[coordinator, failed]} onViewSession={onViewSession} onRenameRow={vi.fn(async () => {})} />
-      </OpenExternal.Provider>,
-    )
-    const card = within(screen.getByRole('region', { name: 'Needs you' })).getByRole('listitem', { name: 'Ship billing' })
-    expect(card).not.toHaveAttribute('draggable', 'true')
-    expect(within(card).queryByRole('button', { name: /^(Pin|Unpin|Rename|Mark) / })).not.toBeInTheDocument()
-    expect(within(card).getByText('Failed').closest('[data-color]')).toHaveAttribute('data-color', 'destructive')
-    // Named a Claude Project where a folder goes, with its mark in place of the host's.
-    expect(card).toHaveTextContent('Claude Project · 2m ago')
-    expect(within(card).queryByText('Anthropic')).not.toBeInTheDocument()
-    fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing on claude.ai' }))
-    expect(openExternal).toHaveBeenCalledWith('https://claude.ai/code/project/chan')
-    // The card body opens the project chat, where its side panel lists the threads; the waiting line opens the thread.
-    fireEvent.click(within(card).getByRole('button', { name: 'Open Ship billing' }))
-    fireEvent.click(within(card).getByRole('button', { name: /Review Migrate the tax table/ }))
-    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['claudeai:chan', 'claudeai:t1'])
-    fireEvent.click(within(card).getByRole('button', { name: '1 thread' }))
-    const side = within(within(card).getByRole('list', { name: 'Threads' })).getByRole('listitem')
-    expect(within(side).queryByRole('button', { name: /^Mark .* done$/ })).not.toBeInTheDocument()
-    fireEvent.click(within(side).getByRole('button', { name: 'Open Migrate the tax table on claude.ai' }))
-    expect(openExternal).toHaveBeenLastCalledWith('https://claude.ai/code/project/chan?thread=t1')
-  })
-
-  it("a Claude Project's card opens a local session waiting on it, which its project's side panel does not list", () => {
-    const onViewSession = vi.fn()
-    const remote = { conversation: { projectId: 'chan', threadId: null }, projectName: 'Ship billing' }
-    const coordinator = session({ id: 'claudeai:chan', title: 'Ship billing', folder: null, opensIn: null, cardKey: 'claudeai:chan', remote })
-    const local = session({ id: 'local', title: 'Local helper', parentId: 'claudeai:chan', needsYou: true })
-    render(<BoardOf now={NOW} outside={[coordinator, local]} onViewSession={onViewSession} onRenameRow={vi.fn(async () => {})} />)
-    const card = within(screen.getByRole('region', { name: 'Needs you' })).getByRole('listitem', { name: 'Ship billing' })
-    fireEvent.click(within(card).getByRole('button', { name: 'Open Local helper' }))
-    expect(onViewSession.mock.calls.map(([row]) => row.id)).toEqual(['local'])
   })
 
   it('clicking a card opens its thread in Orbit; its menu opens it in its app', async () => {

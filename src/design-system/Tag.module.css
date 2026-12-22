@@ -34,11 +34,6 @@
   --tag-ink: var(--fg-system-warning);
 }
 
-.tag[data-color='destructive'] {
-  --tag-fill: var(--bg-system-light-destructive);
-  --tag-ink: var(--fg-system-destructive);
-}
-
 .tag[data-color='lilac'] {
   --tag-fill: var(--bg-accent-light-lilac);
   --tag-ink: var(--fg-accent-lilac);

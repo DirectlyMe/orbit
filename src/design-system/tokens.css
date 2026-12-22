@@ -75,7 +75,6 @@
   --bg-accent-light-blue: #e4ecfb;
   --bg-accent-strong-black: rgba(0, 0, 0, 0.9);
   --bg-system-light-warning: #fcefd6;
-  --bg-system-light-destructive: #fbe3df;
 
   /* Controls: the primary fill, quiet fills and the highlights laid under a hovered, pressed or chosen row */
   --bg-interactive-primary-enabled: #17191c;

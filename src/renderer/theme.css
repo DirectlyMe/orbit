@@ -110,9 +110,8 @@
   --bg-accent-strong-pink: #e0559f;
   --bg-accent-strong-black: var(--cx-text);
 
-  /* Warning and destructive tints (a warning tag, a failed one) */
+  /* Warning tint (a warning tag) */
   --bg-system-light-warning: var(--cx-orange-900);
-  --bg-system-light-destructive: var(--cx-red-900);
 
   /* Interactive: Codex's primary button is light on dark, the rest are quiet white tints. A selected fill carries
      inverse text (light theme: black under white), so it is light here. */

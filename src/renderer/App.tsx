@@ -54,10 +54,6 @@ import { OpenRouterProvider } from './state/useOpenRouter'
 import { sameData } from './state/shareRows'
 import { useOrbit } from './state/useOrbit'
 import { useToday } from './state/useToday'
-import { ProjectView, projectSelection } from './thread/ProjectView'
-import { useClaudeProjects } from './state/useClaudeProjects'
-import { ClaudeProjectsNotice } from './board/ClaudeProjectsNotice'
-import { Breadcrumb } from './tabs/Breadcrumb'
 import { HistoryButtons } from './tabs/HistoryButtons'
 import { useSignals, Signals } from './state/signals'
 import { NavTabs } from './tabs/NavTabs'
@@ -78,7 +74,7 @@ import { UsageProvider } from './usage/useUsage'
 import { WeekHoursProvider } from './usage/useWeekHours'
 import { useSessionVoiceOn, VoiceProvider } from './voice/VoiceProvider'
 import type { Visit } from './state/history'
-import { type View, BOARD, claudeProjectView, hasComposer, rowView, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
+import { type View, BOARD, hasComposer, sessionView, shiftRunView, SHIFTS, viewFromKey, viewKey } from './views'
 import { inertWhen } from './inert'
 import { PROVIDER_TRAITS } from '../shared/providerTraits'
 import composerStyles from './composer/SessionComposer.module.css'
@@ -306,16 +302,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     shift: shiftTarget,
   } satisfies ComposerMode), [startSession, folders, chooseFolder, checkFolder, bridge.settings, shiftTarget])
   const forYouCount = useMemo(() => sectionTodos(orbit.todos, today).due.length, [orbit.todos, today])
-  // The board tracks outside sessions and the runs Orbit drives side by side, one row per card.
-  const projectRef = view.kind === 'claude-project' ? view.ref : null
-  const projects = useClaudeProjects(bridge, (view.kind === 'board' || !!projectRef) && !asking && !settingsSection)
-  const selectedProject = projectRef && projectSelection(projects, projectRef)
-  const projectBridge = useMemo(() => bridge.claudeProjects && { claudeProjects: bridge.claudeProjects, openLink: bridge.openLink }, [bridge])
-  const openProject = (threadId: string | null) => {
-    if (projectRef) void orbit.select(claudeProjectView({ projectId: projectRef.projectId, threadId }))
-  }
-  const localRows = useMemo(() => [...orbit.sessionRows, ...orbit.outside], [orbit.outside, orbit.sessionRows])
-  const trackedRows = useMemo(() => [...orbit.outside, ...orbit.sessionRows, ...projects.rows], [orbit.outside, orbit.sessionRows, projects.rows])
+  const trackedRows = useMemo(() => [...orbit.outside, ...orbit.sessionRows], [orbit.outside, orbit.sessionRows])
   const boardRows = useMemo(() => oneRowPerCard(trackedRows), [trackedRows])
   // A session's orbit:// link in a message shows the board's name for it, found by its card key (`provider:nativeRef`).
   const sessionName = useMemo(() => {
@@ -369,11 +356,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     const card = document.querySelector<HTMLElement>(`[data-home-board] ${cardSelector({ cardKey: key })}`)
     if (card) openedCard.current = { key, id: top.id, origin: captureCard(card) }
   }
-  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>, fromShift?: string) => {
+  const viewRow = (row: Pick<OutsideRow, 'kind' | 'id'>, fromShift?: string) => {
     rememberCard(row)
-    const destination = rowView(row)
-    if (destination.kind === 'session') void viewSession(destination.ref, fromShift)
-    else void orbit.select(destination)
+    void viewSession({ type: row.kind, id: row.id }, fromShift)
   }
   // A session just started from a card's thread view, until the board lists it: the card's panel show it as pending.
   const [joining, setJoining] = useState<{ id: string; top: string; title: string } | null>(null)
@@ -387,10 +372,9 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     if (own || !joining || joining.id !== viewedId) return { family: own, pending: null }
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
   }, [families, viewedId, joining, retained, boardRows, orbit.boardLayout, now]))
-  const nativeSides = useMemo(() => family?.children.filter(({ row }) => !row.remote), [family])
   // The open session's title for the breadcrumb: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
-  const viewedRow = useMemo(() => (viewedId ? localRows.find((r) => r.id === viewedId) : undefined), [localRows, viewedId])
+  const viewedRow = useMemo(() => (viewedId ? trackedRows.find((r) => r.id === viewedId) : undefined), [trackedRows, viewedId])
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
   // Costs follow the board family. Reviews also reach an older parent reopened from history.
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
@@ -420,9 +404,6 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   const openReleaseNotes = useCallback(() => setSettingsSection('releases'), [setSettingsSection])
   const signals = useSignals(bridge, viewedRow, currentVisit)
   const covered = settingsOpen || asking
-  useEffect(() => {
-    if (!covered && projectRef && (!projectBridge || projects.status?.state === 'off')) void orbit.select(BOARD, null, 'replace')
-  }, [covered, projectRef, projectBridge, projects.status?.state, orbit.select])
   const { references, receiveReferences, clearReferences } = useHomeReferences()
   const [proposal, setProposal] = useState<Extract<ProjectNotice, {kind:'compose'}> | null>(null)
   const pluginDrafts = useDrafts()
@@ -501,13 +482,13 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     settingsPage.current = settingsOpen ? currentVisit : null
   }, [settingsOpen, asking, currentVisit])
   const names = useMemo(() => new Map(trackedRows.map(row => [
-    viewKey(rowView(row)),
+    viewKey(sessionView({ type: row.kind, id: row.id })),
     rowTitle(row),
   ])), [trackedRows])
   const shiftName = useShiftHistoryNames(bridge, shifts, orbit.entries)
   const labelFor = (target: View) => {
     switch (target.kind) {
-      case 'session': case 'claude-project': return names.get(viewKey(target))
+      case 'session': return names.get(viewKey(target))
       case 'plugin': return findPlugin(target.plugin)?.manifest.contributes.tabs[0].label
       case 'shifts': return target.runId ? shiftName(target.runId) : 'Shifts'
       case 'board': return 'Home'
@@ -623,19 +604,19 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
           {voiceBar && createPortal(<VoiceNotice />, voiceBar)}
           <SessionSubagents
             // Reset the panel on a new family, without remounting the thread when a parent ages off the board.
-            familyKey={family ? viewKey(rowView(family.row)) : viewKey(view)}
+            familyKey={family ? viewKey(sessionView({ type: family.row.kind, id: family.row.id })) : viewKey(view)}
             bridge={bridge}
             session={view.ref}
             provider={viewedRow?.provider ?? null}
             visit={orbit.openedVisit}
             breadcrumb={{ levels: sessionLevels(), into: sessionCrumbs }}
             topSession={family}
-            sides={nativeSides}
+            sides={family?.children}
             pending={pending}
             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
             onShowSession={(id) => {
-              const row = family && (id === null ? family.row : nativeSides?.find((c) => c.row.id === id)?.row)
-              if (row) viewRow(row, backToShift)
+              const row = family && (id === null ? family.row : family.children.find((c) => c.row.id === id)?.row)
+              if (row) void viewSession({ type: row.kind, id: row.id }, backToShift)
             }}
           >
             {(openJob) => (
@@ -658,7 +639,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 onShow={(ref) => void select(sessionView(ref), null, view.ref)}
                 // New Child Session starts under the card's top session, so it joins this card's panel. A card
                 // whose top keeps one conversation of its own (the dot) takes none: no button, no `/clear`.
-                parent={family && !family.row.remote && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}
+                parent={family && !PROVIDER_TRAITS[family.row.provider].oneConversation ? { type: family.row.kind, id: family.row.id } : null}
                 parentTitle={family ? rowTitle(family.row) : null}
                 onStarted={(ref, title, voice, top) => {
                   setJoining({ id: ref.id, top, title })
@@ -705,7 +686,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   ), [
     bridge, view, select, viewSession, orbit.intent, orbit.consumeIntent, orbit.openedVisit, orbit.currentVisit,
     orbit.opened, orbit.threadWidth, orbit.board, orbit.boardLayout, voiceBar, sessionCrumbs, threadDrafts,
-    family, nativeSides, pending, viewedRow, sessionTitle, backToSource, backToShift, shiftTitle, sideCosts, sideReviews, pinKey, pinGroup,
+    family, pending, viewedRow, sessionTitle, backToSource, backToShift, shiftTitle, sideCosts, sideReviews, pinKey, pinGroup,
   ])
   const footer = !hasComposer(view) && !(view.kind === 'agents' && interview)
   const usageCorner = useMemo(() => <UsageCorner hidden={covered} footer={footer} onSchedule={() => setSettingsSection('schedule')} />, [covered, footer, setSettingsSection])
@@ -799,7 +780,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
             <NavTabs
               // A session's thread is the board's child: the Home tab stays lit while it shows. No tab is lit under
               // Settings.
-              view={settingsOpen ? null : view.kind === 'session' || projectRef ? BOARD : view}
+              view={settingsOpen ? null : view.kind === 'session' ? BOARD : view}
               plugins={plugins?.map((plugin) => ({ key: pluginKey(plugin.source), label: plugin.manifest.contributes.tabs[0].label }))}
               forYouCount={forYouCount}
               agentsCount={agentsCount}
@@ -833,13 +814,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     toggle={covered ? null : signals.toggle}
                     unread={signals.unread}
                   >
-                    {!covered && (projectRef ? (
-                      <Breadcrumb levels={[
-                        { label: 'Home', onOpen: () => void orbit.select(BOARD) },
-                        { label: selectedProject?.project?.name ?? 'Project chat', onOpen: () => openProject(null) },
-                        ...(projectRef.threadId ? [{ label: selectedProject?.thread?.title ?? 'Thread' }] : []),
-                      ]} />
-                    ) : view.kind === 'session' && <div ref={setSessionCrumbs} className={styles.strip} />)}
+                    {view.kind === 'session' && !covered && <div ref={setSessionCrumbs} className={styles.strip} />}
                   </HistoryButtons>
                 }
                 pins={pins}
@@ -1010,15 +985,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       onOpenSession={(run, item) => item.runId !== null && openShiftSession(run.id, item.runId)}
                       onOpenSettings={() => setSettingsSection('shifts')}
                     />
-                  ) : projectRef && projectBridge && selectedProject ? (
-                    <ProjectView visit={currentVisit} key={JSON.stringify([projects.generation, projectRef.projectId])} bridge={projectBridge} projects={projects} selection={selectedProject} conversation={projectRef}
-                      localRows={localRows} now={now} open={openProject} openLocal={viewRow} openExternal={orbit.openExternal} />
                   ) : view.kind === 'session' ? (
                     sessionPane
                   ) : (
                     <StartDock key="board" visit={currentVisit} backdrop={homeSky} mode={startMode} draft={homeDraft} voice={bridge}>
                       <Board
-                        notice={projectBridge && <ClaudeProjectsNotice status={projects.status} onRetry={projects.retry} />}
                         families={families}
                         now={now}
                         onOpenOutside={orbit.openOutside}

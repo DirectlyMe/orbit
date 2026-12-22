@@ -2,7 +2,7 @@ import type { Visit } from '../state/history'
 import { BoardVisit } from './boardVisit'
 import type { SessionExtensions } from '../plugins/SessionExtensions'
 import { Text } from '@orbit/design-system'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { arrangeBoard, EMPTY_LAYOUT, groupCardKey, steadyOrder } from '../../shared/board'
 import type { BoardCard } from '../../shared/board'
 import type { SessionFamily } from '../../shared/outside'
@@ -67,8 +67,6 @@ export interface BoardProps {
    */
   hostFilter?: HostFilterState
   visit?: Visit
-  /** A line over the columns about where a source of cards stands (ClaudeProjectsNotice); nothing when absent. */
-  notice?: ReactNode
 }
 
 export interface BoardFocus {
@@ -159,7 +157,6 @@ export function Board({
   now = Date.now(),
   visit,
   hostFilter,
-  notice,
 }: BoardProps) {
   const pageRef = useRef<HTMLDivElement>(null)
   const grid = useRef<HTMLDivElement>(null)
@@ -250,7 +247,6 @@ export function Board({
   return (
     <div ref={pageRef} className={styles.page} data-home-board="">
       {fold?.error && <SettingsError error={fold.error} />}
-      {notice}
       {error && (
         <Text variant="body-sm" tone="system-destructive" role="alert">
           {error}
@@ -304,8 +300,8 @@ export function Board({
                   }
                   const { row, children, waitingOn, ownPlacement } = c.family
                   // The dot's card (it leads its column) is on its own: it never drags into a group, and nothing
-                  // groups onto it; nor does a card Orbit only shows (a Claude Project's, `remote`).
-                  const target = c.lead || row.remote ? null : drag.target({ kind: 'session', row })
+                  // groups onto it.
+                  const target = c.lead ? null : drag.target({ kind: 'session', row })
                   return (
                     <SessionCard
                       key={c.key}
