@@ -83,17 +83,17 @@ describe('Agents', () => {
     } finally { elapsed.mockRestore() }
   })
 
-  it('shows Provider schedules, In the cloud and Running now, each in the order given', () => {
+  it('shows 3rd Party Agents, In the cloud and Running now, each in the order given', () => {
     renderAgents({
       standing: sampleStanding(NOW),
       running: [job({ key: 'a', label: 'Gate review workflow', kind: 'workflow' }), job({ key: 'b', label: 'codex review', session: 'Harbor: review gate' })],
     })
     expect(screen.getByRole('heading', { name: 'Agents' })).toBeInTheDocument()
-    expect(rowNames('Provider schedules')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep'])
+    expect(rowNames('3rd Party Agents')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep'])
     expect(rowNames('In the cloud')).toEqual(['Fix the flaky retry test', 'Bump the lint config'])
     expect(rowNames('Running now')).toEqual(['Gate review workflow in Orbit: agents tab gate', 'codex review in Harbor: review gate'])
     // Each head counts its rows, as a board column's does.
-    expect(within(region('Provider schedules')).getByText('3')).toBeInTheDocument()
+    expect(within(region('3rd Party Agents')).getByText('3')).toBeInTheDocument()
     expect(within(region('Running now')).getByText('2')).toBeInTheDocument()
   })
 
@@ -107,7 +107,7 @@ describe('Agents', () => {
     expect(card.getByRole('button', { name: 'Open ' + name })).toBeEnabled()
   })
 
-  it('places a row by its source, so a one-time desktop task, which has no schedule, shows under Provider schedules', () => {
+  it('places a row by its source, so a one-time desktop task, which has no schedule, shows under 3rd Party Agents', () => {
     const standing: StandingList = {
       agents: [
         agent({ key: 'claude-desktop:once', name: 'Once at five', schedule: null, nextRunAt: '2026-12-04T17:00:00' }),
@@ -116,7 +116,7 @@ describe('Agents', () => {
       problems: [],
     }
     renderAgents({ standing })
-    expect(rowNames('Provider schedules')).toEqual(['Once at five'])
+    expect(rowNames('3rd Party Agents')).toEqual(['Once at five'])
     expect(rowNames('In the cloud')).toEqual(['Cloud task'])
   })
 
@@ -139,7 +139,7 @@ describe('Agents', () => {
       problems: [],
     }
     renderAgents({ standing })
-    const row = (name: string) => within(region('Provider schedules')).getByRole('listitem', { name })
+    const row = (name: string) => within(region('3rd Party Agents')).getByRole('listitem', { name })
     expect(row('Morning brief')).toHaveTextContent('Weekdays 6:30')
     expect(row('Morning brief')).toHaveTextContent('On')
     expect(row('Morning brief')).toHaveTextContent('1h ago')
@@ -167,8 +167,8 @@ describe('Agents', () => {
       problems: [],
     }
     renderAgents({ standing })
-    expect(rowNames('Provider schedules')).toEqual(['Waiting one', 'Failed one', 'Fine one'])
-    const waiting = within(region('Provider schedules')).getByRole('listitem', { name: 'Waiting one' })
+    expect(rowNames('3rd Party Agents')).toEqual(['Waiting one', 'Failed one', 'Fine one'])
+    const waiting = within(region('3rd Party Agents')).getByRole('listitem', { name: 'Waiting one' })
     expect(within(waiting).getByText('Needs you').closest('[data-color]')).toHaveAttribute('data-color', 'warning')
   })
 
@@ -177,7 +177,7 @@ describe('Agents', () => {
     const first = render(
       <Agents standing={cloudOnly} errors={[]} running={[]} now={NOW} onRefresh={vi.fn()} onOpen={vi.fn()} onGoTo={vi.fn()} />,
     )
-    expect(screen.queryByRole('region', { name: 'Provider schedules' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '3rd Party Agents' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Running now' })).not.toBeInTheDocument()
     expect(region('In the cloud')).toHaveTextContent('Cloud task')
     // A cloud run has no schedule and no switch: neither cell says anything.
@@ -207,14 +207,14 @@ describe('Agents', () => {
         ],
       },
     })
-    expect(region('Provider schedules')).toHaveTextContent("Couldn't read Codex automations: the automations table has no rrule column")
+    expect(region('3rd Party Agents')).toHaveTextContent("Couldn't read Codex automations: the automations table has no rrule column")
     expect(region('In the cloud')).toHaveTextContent("Couldn't read Codex Cloud: codex cloud list exited 1")
     expect(screen.queryByText('Nothing is scheduled or running.')).not.toBeInTheDocument()
   })
 
   it('unfolds a row’s runs on click, each with its result, and Open only on runs that open', () => {
     const props = renderAgents({ standing: sampleStanding(NOW) })
-    const brief = within(region('Provider schedules')).getByRole('listitem', { name: 'Morning brief' })
+    const brief = within(region('3rd Party Agents')).getByRole('listitem', { name: 'Morning brief' })
     const toggle = within(brief).getByRole('button', { name: 'Runs of Morning brief' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('list', { name: 'Recent runs of Morning brief' })).not.toBeInTheDocument()
@@ -246,7 +246,7 @@ describe('Agents', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Opens fine' }))
     expect(onOpen).toHaveBeenCalledWith('a')
     fireEvent.click(screen.getByRole('button', { name: 'Open Will fail' }))
-    const failed = within(region('Provider schedules')).getByRole('listitem', { name: 'Will fail' })
+    const failed = within(region('3rd Party Agents')).getByRole('listitem', { name: 'Will fail' })
     expect(await within(failed).findByRole('alert')).toHaveTextContent('No link for this routine')
     expect(screen.queryByRole('button', { name: 'Open Opens nothing' })).not.toBeInTheDocument()
     // A row with no runs has nothing to unfold.
@@ -344,15 +344,15 @@ describe('Agents', () => {
       },
     })
     const row = (section: string, name: string) => within(region(section)).getByRole('listitem', { name })
-    expect(row('Provider schedules', 'Live task')).toHaveTextContent('Running 12m')
+    expect(row('3rd Party Agents', 'Live task')).toHaveTextContent('Running 12m')
     // Its run time is when it was last seen, not when it started: no elapsed time to give.
-    expect(row('Provider schedules', 'Routine')).toHaveTextContent(/Running(?! \d)/)
-    expect(row('Provider schedules', 'Routine')).not.toHaveTextContent('Running 12m')
+    expect(row('3rd Party Agents', 'Routine')).toHaveTextContent(/Running(?! \d)/)
+    expect(row('3rd Party Agents', 'Routine')).not.toHaveTextContent('Running 12m')
     expect(row('In the cloud', 'Cloud task')).toHaveTextContent(/Running(?! \d)/)
     expect(row('In the cloud', 'Cloud task')).not.toHaveTextContent('Running 12m')
   })
 
-  it('sorts In the cloud newest first by its last run, whatever main’s order, and leaves Provider schedules in main’s', () => {
+  it('sorts In the cloud newest first by its last run, whatever main’s order, and leaves 3rd Party Agents in main’s', () => {
     const cloud = (id: string, min: number | null, state: StandingAgent['state'] = 'done') =>
       agent({
         key: `codex-cloud:${id}`,
@@ -379,7 +379,7 @@ describe('Agents', () => {
       },
     })
     expect(rowNames('In the cloud')).toEqual(['Newest', 'Older', 'Failed long ago', 'Never ran'])
-    expect(rowNames('Provider schedules')).toEqual(['Waiting one', 'Fine one'])
+    expect(rowNames('3rd Party Agents')).toEqual(['Waiting one', 'Fine one'])
   })
 })
 
@@ -602,8 +602,8 @@ describe('the Agents tab in the app', () => {
     render(<App bridge={bridge} />)
     fireEvent.click(await screen.findByRole('tab', { name: /^Agents/ }))
     expect(await screen.findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
-    await waitFor(() => expect(rowNames('Provider schedules')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
-    expect(region('Provider schedules')).toHaveTextContent("Couldn't read Claude scheduled tasks")
+    await waitFor(() => expect(rowNames('3rd Party Agents')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
+    expect(region('3rd Party Agents')).toHaveTextContent("Couldn't read Claude scheduled tasks")
     expect(rowNames('In the cloud')).toEqual(['Fix the flaky retry test', 'Bump the lint config'])
     const running = rowNames('Running now')
     expect(running).toContain('Gate review workflow in Orbit: agents tab gate')
@@ -645,7 +645,7 @@ describe('the Agents tab in the app', () => {
     expect(await screen.findByText('standing store unreadable')).toBeInTheDocument()
     unreadable = false
     fireEvent.click(screen.getByRole('button', { name: 'Refresh agents' }))
-    await waitFor(() => expect(rowNames('Provider schedules')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
+    await waitFor(() => expect(rowNames('3rd Party Agents')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
     expect(screen.queryByText('standing store unreadable')).not.toBeInTheDocument()
   })
 
@@ -655,7 +655,7 @@ describe('the Agents tab in the app', () => {
     const shifts = vi.spyOn(bridge.shifts, 'state')
     render(<App bridge={bridge} />)
     fireEvent.click(await screen.findByRole('tab', { name: /^Agents/ }))
-    await screen.findByRole('region', { name: 'Provider schedules' })
+    await screen.findByRole('region', { name: '3rd Party Agents' })
     expect(refresh.mock.calls).toEqual([[false]])
     const scanned = deferred()
     const scan = vi.spyOn(bridge.outside, 'scan').mockReturnValueOnce(scanned.promise)

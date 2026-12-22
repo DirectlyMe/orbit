@@ -169,6 +169,44 @@ it('opens the provider card independently of its app link and closes its detail 
   expect(screen.queryByRole('complementary')).toBeNull()
 })
 
+it('keeps assumptions closed on entry to ROI until explicitly opened', async () => {
+  mount()
+  await screen.findByText('Reviewer')
+  const view = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
+  const panel = () => screen.queryByRole('complementary', { name: 'Assumptions' })
+  view('ROI')
+  expect(panel()).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show assumptions' }))
+  expect(panel()).toBeVisible()
+  view('Overview')
+  view('ROI')
+  expect(panel()).toBeNull()
+})
+
+it('opens the agent panel from both a metric and the name button in the ROI row', async () => {
+  mount()
+  await screen.findByText('Reviewer')
+  fireEvent.click(screen.getByRole('radio', { name: 'ROI' }))
+  const row = within(screen.getByRole('row', { name: /Reviewer/ }))
+  fireEvent.click(row.getByRole('cell', { name: '2m' }))
+  expect(screen.getByRole('complementary', { name: 'Reviewer' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Close panel' }))
+  fireEvent.click(row.getByRole('button', { name: 'Reviewer' }))
+  expect(screen.getByRole('complementary', { name: 'Reviewer' })).toBeVisible()
+})
+
+it('opens the panel from the activity cell of an unconfigured ROI draft', async () => {
+  const { data, emit } = mount()
+  await screen.findByText('Reviewer')
+  delete data.portfolio!.a
+  await emit({ kind: 'portable' })
+  fireEvent.click(screen.getByRole('radio', { name: 'ROI' }))
+  fireEvent.click(screen.getByRole('cell', { name: 'No attempts this week' }))
+  const panel = within(screen.getByRole('complementary', { name: 'Reviewer' }))
+  expect(panel.getByText('Review new work.')).toBeVisible()
+  expect(panel.getByRole('button', { name: 'Manage agent' })).toBeEnabled()
+})
+
 it('groups ROI by manager and keeps activity-only provider rows out of the return calculation', async () => {
   mount()
   await screen.findByText('Reviewer')
@@ -176,7 +214,7 @@ it('groups ROI by manager and keeps activity-only provider rows out of the retur
   const managed = within(screen.getByRole('region', { name: 'Orbit Managed' }))
   expect(managed.getByRole('table')).toHaveTextContent('Reviewer')
   expect(managed.getByRole('table')).not.toHaveTextContent('Brief')
-  const provider = within(screen.getByRole('region', { name: 'Provider schedules' }))
+  const provider = within(screen.getByRole('region', { name: '3rd Party Agents' }))
   expect(provider.getByText('Activity only')).toBeVisible()
   fireEvent.click(provider.getByRole('button', { name: /Brief.*1 attempt/ }))
   expect(screen.getByRole('complementary', { name: 'Brief' })).toHaveTextContent('Provider history includes activity only')

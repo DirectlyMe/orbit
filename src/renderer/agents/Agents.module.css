@@ -273,6 +273,7 @@
 .unpriced { color: var(--fg-tertiary); }
 .report { font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; }
 .report tr { border-bottom: 1px solid var(--border-primary); }
+.report tbody tr { cursor: pointer; }
 .report :is(td,th) { padding-inline: var(--padding-md); white-space: nowrap; }
 .report th:first-child { min-width: 10rem; white-space: normal; overflow-wrap: anywhere; }
 .report button {

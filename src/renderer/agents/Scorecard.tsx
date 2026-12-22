@@ -52,9 +52,9 @@ export function Scorecard({ rows, select }: { rows: Summary[]; select(row: Summa
         })}
       </Table.Row></Table.Head>
       <Table.Body>{ordered.map(row =>
-        <Table.Row key={row.id}>
+        <Table.Row key={row.id} onClick={() => select(row)}>
           <Table.HeaderCell scope="row">
-            <button className={styles.agentName} onClick={() => select(row)}>
+            <button className={styles.agentName}>
               {row.snapshot && <span style={{ color: HOST_COLOR[row.snapshot.provider] }} title={HOST[row.snapshot.provider]}>
                 <HostMark provider={row.snapshot.provider} size={15} />
               </span>}

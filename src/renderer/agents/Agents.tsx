@@ -62,7 +62,7 @@ const lastRunAt = (a: StandingAgent): number => (a.lastRun ? Date.parse(a.lastRu
  * (needs you, then failed, then next run), then the cloud runs newest first by their last run, as a list of runs reads.
  */
 const STANDING_SECTIONS = [
-  { label: 'Provider schedules', icon: <CalendarClock size={14} aria-hidden color="var(--status-recent)" />, cloud: false, order: (rows: StandingAgent[]) => rows },
+  { label: '3rd Party Agents', icon: <CalendarClock size={14} aria-hidden color="var(--status-recent)" />, cloud: false, order: (rows: StandingAgent[]) => rows },
   {
     label: 'In the cloud',
     icon: <Cloud size={14} aria-hidden color="var(--fg-accent-blue)" />,
@@ -157,7 +157,7 @@ export function Agents({ bridge, onDraft, timeZone = Intl.DateTimeFormat().resol
   const changeView = (v: string) => {
     select(null)
     setROI(v === 'roi')
-    showAssumptions(v === 'roi' && window.innerWidth >= 860)
+    showAssumptions(false)
   }
   const empty = standing && !rows.length && !problems.length && (showingROI || !jobs.length)
   const result = editing && agents.find(a => a.key === (focus?.key ?? editorResult))
@@ -197,7 +197,7 @@ export function Agents({ bridge, onDraft, timeZone = Intl.DateTimeFormat().resol
             {empty && (host || native ? <Button hierarchy="ghost" onClick={reset}>No matching agents. Clear filters</Button>
               : <Text variant="body-sm" tone="tertiary">{showingROI ? 'No agents to measure this week.' : 'Nothing is scheduled or running.'}</Text>)}
             {bridge?.portable && <Section label="Orbit Managed" icon={orbitMark} count={drafts.length}>
-              {showingROI && drafts.length > 0 ? <Scorecard rows={drafts} select={openCard} /> :
+              {showingROI && drafts.length > 0 ? <Scorecard rows={drafts} select={choose} /> :
                 <ul className={styles.rows}>
                   {drafts.map(row => <ManagedCard key={row.id} now={cardNow} row={row} controls={controls} timeZone={timeZone} selected={row === current}
                     schedule={scheduleLabel(list.localSchedules?.[row.id])} paused={list.localSchedules?.[row.id] === null}
