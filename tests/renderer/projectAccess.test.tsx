@@ -41,7 +41,7 @@ it.each([{ accountId: 'one', organizationId: 'B' }, { accountId: 'two', organiza
     expect(renew).toHaveBeenCalledOnce()
     expect(change.mock.calls).toEqual([[{ kind: 'claudeProjects', accessEnded: true }]])
     expect(await api.status()).toEqual({ state: 'off' })
-    await expect(api.conversation(ref, null)).rejects.toThrow()
+    await expect(api.conversation(ref, null)).rejects.toThrow('The Projects preview is off.')
   },
 )
 
