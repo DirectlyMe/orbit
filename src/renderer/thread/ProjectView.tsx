@@ -1,5 +1,5 @@
 import { Text } from '@orbit/design-system'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { claudeProjectRowId, claudeProjectUrl, type ClaudeProjectConversationRef, type ClaudeProjectThreadRef, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import type { OrbitBridge, OutsideRow } from '../../shared/types'
 import type { Visit } from '../state/history'
@@ -58,12 +58,24 @@ export function ProjectView({ visit, bridge, projects, selection, conversation, 
     writable: canChangeSettings,
     matches: (status: ClaudeProjectsStatus) => writableSession(status, { projectId, threadId }) === sessionId,
   }), [canChangeSettings, generation, projectId, threadId, sessionId])
+  // A failed listing can replace the entire panel, including the action's own notice.
+  const [unconfirmed, setUnconfirmed] = useState(false)
+  if (available && unconfirmed) setUnconfirmed(false)
   const resolve = useThreadResolve(bridge, (ref: ClaudeProjectThreadRef, status) => {
     if (ref.projectId !== projectId) return undefined
     const id = writableSession(status ?? read, ref)
     return id === undefined ? undefined : JSON.stringify([generation, id])
+  }, async () => {
+    const latest = await projects.readBack()
+    if (!latest || latest.state === 'error' || (latest.state === 'ready' && latest.projects.some((p) => p.id === projectId && p.threadReadFailed))) {
+      setUnconfirmed(true)
+    }
+    return latest
   })
-  const warning = <ClaudeProjectsNotice status={projects.status} projectId={projectId} onRetry={projects.retry} />
+  const warning = <>
+    {unconfirmed && <Text role="alert">Could not confirm the thread change.</Text>}
+    <ClaudeProjectsNotice status={projects.status} projectId={projectId} onRetry={projects.retry} />
+  </>
   if (!read) return <Text role="status">Loading project…</Text>
   if (!project || (threadId !== null && !thread)) {
     if (read.state === 'error' || project?.threadReadFailed) return warning

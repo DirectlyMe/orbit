@@ -301,8 +301,8 @@
 
 /* Pickers sit at the bottom of the window, so their menus open upward. */
 .menu {
-  top: auto;
-  bottom: calc(100% + var(--gap-sm));
+  top: var(--run-menu-top, auto);
+  bottom: var(--run-menu-bottom, calc(100% + var(--gap-sm)));
   min-width: 200px;
 }
 

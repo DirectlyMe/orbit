@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ClaudeProjectsStatus, ClaudeProjectThreadRef } from '../../shared/claudeProjects'
+import { isProjectRefusal, type ClaudeProjectResolveResult, type ClaudeProjectsStatus, type ClaudeProjectThreadRef } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
+import { trimmedText } from '../../shared/guards'
 import type { OrbitBridge } from '../../shared/types'
 
 /** What the last Resolve, Reopen or Undo says, with Undo while the action can still be reversed. */
@@ -13,10 +14,17 @@ type Binding = (ref: ClaudeProjectThreadRef, status?: ClaudeProjectsStatus) => s
 type ProjectsApi = NonNullable<OrbitBridge['claudeProjects']>
 type Action = { ref: ClaudeProjectThreadRef; binding: string; api: ProjectsApi; notice?: ResolveNotice }
 
+function confirms(status: ClaudeProjectsStatus | undefined, ref: ClaudeProjectThreadRef, resolved: boolean) {
+  if (status?.state !== 'ready' || !Array.isArray(status.threads)) return false
+  const state = status.threads.find((t) => t.projectId === ref.projectId && t.id === ref.threadId)?.status
+  return resolved ? state === 'resolved' : state === 'idle' || state === 'working' || state === 'needs_input' || state === 'failed'
+}
+
 /** Keep each action and its Undo tied to the writable thread session it was made for. */
 export function useThreadResolve(
   { claudeProjects }: Required<Pick<OrbitBridge, 'claudeProjects'>>,
   binding: Binding,
+  readBack: () => Promise<ClaudeProjectsStatus | undefined> = claudeProjects.status,
 ) {
   const [action, setAction] = useState<Action | null>(null)
   const current = useRef<Action | null>(null)
@@ -64,32 +72,45 @@ export function useThreadResolve(
           // With no current listing there is no safe target for Undo.
         }
         if (!stillCurrent()) return
-        if (!status || access.current?.binding(ref, status) !== bound) {
+        if (!confirms(status, ref, !resolved) || access.current?.binding(ref, status) !== bound) {
           settle('Undo was skipped because the thread could no longer be verified.', true)
           return
         }
       }
 
+      let result: ClaudeProjectResolveResult | undefined
+      let detail = ''
       try {
-        const result = await claudeProjects.resolve(ref, resolved)
-        if (!stillCurrent()) return
-        if (!result.ok) {
-          settle(result.error, true)
-        } else if (undoneText !== undefined || !result.notice) {
-          if (undoneText) settle(undoneText, false)
-          else update(null)
-        } else {
-          const { text, undoLabel, undoneText } = result.notice
-          const settled = settle(text, false, {
-            label: undoLabel,
-            run: () => {
-              if (current.current === settled && access.current?.binding(ref) === bound) void send(!resolved, undoneText)
-            },
-          })
-        }
-      } catch (err) {
-        if (stillCurrent()) settle(`Could not confirm the thread change. ${errorMessage(err)}`, true)
+        result = await claudeProjects.resolve(ref, resolved)
+      } catch (error) {
+        detail = ' ' + errorMessage(error)
       }
+      if (!stillCurrent()) return
+      if (isProjectRefusal(result)) {
+        settle(result.error, true)
+        return
+      }
+
+      // A notice cannot prove which thread changed. Use the listing that wins over pre-write reads.
+      const latest = await readBack().catch(() => undefined)
+      if (!stillCurrent()) return
+      if (!confirms(latest, ref, resolved) || access.current?.binding(ref, latest) !== bound) {
+        settle('Could not confirm the thread change.' + detail, true)
+        return
+      }
+      const notice = result?.ok === true ? result.notice : null
+      const confirmed = resolved ? 'Thread resolved' : 'Thread reopened'
+      if (undoneText !== undefined || !notice || !trimmedText(notice.text) || !trimmedText(notice.undoLabel)
+        || (notice.undoneText !== null && !trimmedText(notice.undoneText))) {
+        settle(undoneText || confirmed, false)
+        return
+      }
+      const settled = settle(notice.text, false, {
+        label: notice.undoLabel,
+        run: () => {
+          if (current.current === settled && access.current?.binding(ref) === bound) void send(!resolved, notice.undoneText)
+        },
+      })
     }
     void send(resolved)
   }

@@ -3,6 +3,7 @@
  * local transcript directory (~/.claude/projects) is separate from this feature.
  */
 import { sessionCardKey } from './board'
+import { isRecord, trimmedText } from './guards'
 import { mergeById } from './pages'
 import { msFromIso } from './dates'
 import { offUnlessOn } from './onOff'
@@ -160,8 +161,16 @@ export interface ClaudeProjectUndoNotice {
   undoneText: string | null
 }
 
-/** How resolving or reopening a thread went: done (with claude.ai's notice, when it sent one), or not, with why. */
-export type ClaudeProjectResolveResult = { ok: true; notice: ClaudeProjectUndoNotice | null } | { ok: false; error: string }
+type ProjectChangeFailure = { ok: false; error: string; statusCode?: number; unsure?: boolean }
+
+/** Only a definite refusal can skip readback. An unreadable response can follow a successful write. */
+export function isProjectRefusal(result: unknown): result is { ok: false; error: string } {
+  if (!isRecord(result) || result.ok !== false || !trimmedText(result.error) || result.unsure) return false
+  const code = result.statusCode
+  return code === undefined || (typeof code === 'number' && Number.isInteger(code) && code >= 400 && code < 500 && code !== 408)
+}
+
+export type ClaudeProjectResolveResult = { ok: true; notice: ClaudeProjectUndoNotice | null } | ProjectChangeFailure
 
 /**
  * The model and effort of the claude.ai session behind a conversation (the project chat's coordinator, or a thread's own
@@ -182,7 +191,7 @@ export type ClaudeProjectSessionChange = { model: string } | { effort: string }
  * How changing a session's model or effort went: claude.ai took it (`settings` as read just after, null when that read
  * failed), or not, with one sentence why.
  */
-export type ClaudeProjectSessionChangeResult = { ok: true; settings: ClaudeProjectSessionSettings | null } | { ok: false; error: string }
+export type ClaudeProjectSessionChangeResult = { ok: true; settings: ClaudeProjectSessionSettings | null } | ProjectChangeFailure
 
 /** A page of a conversation, oldest first: the most recent messages, or those before `cursor`; `earlier` reads further back. */
 export interface ClaudeProjectConversation {

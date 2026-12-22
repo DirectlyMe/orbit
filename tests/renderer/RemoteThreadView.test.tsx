@@ -9,10 +9,12 @@ import {
   CLAUDE_PROJECTS_RETRY_MS,
   type ClaudeProjectConversation,
   type ClaudeProjectMessage,
+  type ClaudeProjectSessionSettings,
 } from '../../src/shared/claudeProjects'
 import { Covered } from '../../src/renderer/state/covered'
 import { RemoteThreadView } from '../../src/renderer/thread/RemoteThreadView'
 import type { OrbitBridge } from '../../src/shared/types'
+import { deferred } from '../deferred'
 
 const msg = (id: string, minute: number, from: ClaudeProjectMessage['from'] = 'claude'): ClaudeProjectMessage => ({
   id,
@@ -614,7 +616,8 @@ describe("RemoteThreadView's model and effort", () => {
     render(<RemoteThreadView bridge={b} conversation={{ projectId: 'chan_a', threadId: 'cmsg_t' }} title="Fix login" url="https://claude.ai/code/project/chan_a?thread=cmsg_t" needsYou={false} archived={archived} onOpenExternal={vi.fn()} />)
   const pick = async (menu: RegExp, option: string) => {
     fireEvent.click(await screen.findByRole('button', { name: menu }))
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^${option}`) }))
+    const item = await screen.findByRole('menuitemradio', { name: new RegExp(`^${option}`) })
+    await act(async () => { fireEvent.click(item) })
   }
 
   it("shows the model and effort the thread's session runs on, and says when a change applies", async () => {
@@ -628,21 +631,51 @@ describe("RemoteThreadView's model and effort", () => {
 
   it("changes the model or effort on a person's pick, showing it at once, and sends nothing for what is already in force", async () => {
     const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    const sonnet = { model: 'claude-sonnet-5-5', effort: 'low', answeredBy: 'claude-opus-5-5' }
     let land: (r: Awaited<ReturnType<NonNullable<OrbitBridge['claudeProjects']>['changeSession']>>) => void = () => {}
     b.claudeProjects.changeSession.mockImplementation(() => new Promise((r) => (land = r)))
     open(b)
     await pick(/^Model: /, 'Sonnet 5.5')
     expect(screen.getByRole('button', { name: 'Model: Sonnet 5.5' })).toBeInTheDocument()
-    await act(async () => land({ ok: true, settings: { model: 'claude-sonnet-5-5', effort: 'low', answeredBy: 'claude-opus-5-5' } }))
+    await act(async () => land({ ok: true, settings: sonnet }))
     expect(screen.getByText('Last answer: Opus 5.5 · Changes apply from the next message')).toBeInTheDocument()
+    const readBack = deferred<ClaudeProjectSessionSettings>()
+    b.claudeProjects.sessionSettings.mockReturnValueOnce(readBack.promise)
     b.claudeProjects.changeSession.mockResolvedValue({ ok: true, settings: null })
     await pick(/^Effort: /, 'High')
     expect(screen.getByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(b.claudeProjects.sessionSettings).toHaveBeenCalledTimes(2)
+    await act(async () => readBack.resolve({ ...sonnet, effort: 'high' }))
+    expect(screen.getByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await pick(/^Effort: /, 'High')
     expect(b.claudeProjects.changeSession.mock.calls).toEqual([
       [{ projectId: 'chan_a', threadId: 'cmsg_t' }, { model: 'claude-sonnet-5-5' }],
       [{ projectId: 'chan_a', threadId: 'cmsg_t' }, { effort: 'high' }],
     ])
+    expect(b.claudeProjects.sessionSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows another pick after the readback reports a different effort', async () => {
+    const b = bridge({ newest: { messages: [msg('a', 1)], earlier: null } })
+    b.claudeProjects.changeSession
+      .mockResolvedValueOnce({ ok: false, statusCode: 502, error: 'Bad gateway.' })
+      .mockResolvedValueOnce({ ok: true, settings: { model: 'claude-opus-5-5[1m]', effort: 'high', answeredBy: 'claude-opus-5-5' } })
+    open(b)
+    await pick(/^Effort: /, 'High')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The session reported a different setting than the one selected.')
+    expect(screen.getByRole('button', { name: 'Effort: Low' })).toBeInTheDocument()
+    expect(b.claudeProjects.sessionSettings).toHaveBeenCalledTimes(2)
+    expect(b.claudeProjects.changeSession).toHaveBeenCalledTimes(1)
+
+    await pick(/^Effort: /, 'High')
+    expect(screen.getByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(b.claudeProjects.changeSession.mock.calls).toEqual([
+      [{ projectId: 'chan_a', threadId: 'cmsg_t' }, { effort: 'high' }],
+      [{ projectId: 'chan_a', threadId: 'cmsg_t' }, { effort: 'high' }],
+    ])
+    expect(b.claudeProjects.sessionSettings).toHaveBeenCalledTimes(2)
   })
 
   it('puts the last value back when claude.ai refuses, saying why, and sends it once', async () => {
