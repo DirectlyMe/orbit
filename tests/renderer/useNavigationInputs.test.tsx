@@ -59,10 +59,10 @@ it('guards empty history and dialogs, including a dialog closing on press', () =
   expect(forward).not.toHaveBeenCalled()
 })
 
-it('checks dialogs at event time and lets the first eligible swipe through immediately', () => {
+it.each(['dialog', 'alertdialog'])('checks %s at event time without consuming the next eligible swipe', role => {
   const { props, back, forward, rerender, swipe } = setup()
   const dialog = document.createElement('div')
-  dialog.setAttribute('role', 'dialog')
+  dialog.setAttribute('role', role)
   document.body.append(dialog)
   try {
     press(3)
