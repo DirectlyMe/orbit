@@ -1,3 +1,4 @@
+import type { OrbitBridge } from '../../shared/types'
 import { useSyncExternalStore } from 'react'
 import type { ClaudeProjectConversationRef, ClaudeProjectMessage, ClaudeProjectRefusal } from '../../shared/claudeProjects'
 
@@ -15,37 +16,46 @@ export type Outgoing = { id: string; text: string } & (
   | { state: 'sent'; message: ClaudeProjectMessage }
 )
 
-const NONE: readonly Outgoing[] = []
-/** By conversation, for this window's life: leaving a conversation keeps what is still going out or was not sent. */
-const byConversation = new Map<string, readonly Outgoing[]>()
-const listeners = new Set<() => void>()
+type Projects = NonNullable<OrbitBridge['claudeProjects']>
+type Messages = readonly Outgoing[]
 
-const keyOf = ({ projectId, threadId }: ClaudeProjectConversationRef): string => `${projectId}:${threadId ?? ''}`
-
-/** Changes one conversation's outgoing messages. */
-export function updateOutgoing(ref: ClaudeProjectConversationRef, change: (list: readonly Outgoing[]) => readonly Outgoing[]): void {
-  const key = keyOf(ref)
-  const next = change(byConversation.get(key) ?? NONE)
-  if (next.length === 0) byConversation.delete(key)
-  else byConversation.set(key, next)
-  for (const l of listeners) l()
+function conversationStore() {
+  const listeners = new Set<() => void>()
+  let messages: Messages = []
+  const update = (change: (list: Messages) => Messages) => {
+    messages = change(messages)
+    for (const listener of listeners) listener()
+  }
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    snapshot: () => messages,
+    update,
+    put: (message: Outgoing) => update((list) => list.some((o) => o.id === message.id)
+      ? list.map((o) => o.id === message.id ? message : o)
+      : [...list, message]),
+  }
 }
 
-/** Puts `o` in place of the message with its id, or after the rest. */
-export const putOutgoing = (ref: ClaudeProjectConversationRef, o: Outgoing): void =>
-  updateOutgoing(ref, (list) => (list.some((x) => x.id === o.id) ? list.map((x) => (x.id === o.id ? o : x)) : [...list, o]))
+// A completion holds only the store it started in. After access ends it cannot repopulate a new store.
+const stores = new WeakMap<Projects, Map<string, ReturnType<typeof conversationStore>>>()
 
-/** One conversation's outgoing messages, oldest first. */
-export function useOutgoing(ref: ClaudeProjectConversationRef): readonly Outgoing[] {
-  const key = keyOf(ref)
-  return useSyncExternalStore(
-    (l) => (listeners.add(l), () => void listeners.delete(l)),
-    () => byConversation.get(key) ?? NONE,
-  )
+export const projectKey = ({ projectId, threadId }: ClaudeProjectConversationRef) => JSON.stringify([projectId, threadId])
+
+export function retainOutgoing(api: Projects, keys: Set<string>) {
+  const conversations = stores.get(api)
+  if (!conversations) return
+  for (const key of conversations.keys()) if (!keys.has(key)) conversations.delete(key)
 }
 
-/** Forgets every conversation's (tests). */
-export function resetOutgoing(): void {
-  byConversation.clear()
-  for (const l of listeners) l()
+export function useOutgoing(api: Projects, ref: ClaudeProjectConversationRef) {
+  let conversations = stores.get(api)
+  if (!conversations) stores.set(api, conversations = new Map())
+  const key = projectKey(ref)
+  let store = conversations.get(key)
+  if (!store) conversations.set(key, store = conversationStore())
+  const outgoing = useSyncExternalStore(store.subscribe, store.snapshot)
+  return { outgoing, put: store.put, update: store.update }
 }

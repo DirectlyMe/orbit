@@ -1010,7 +1010,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       onOpenSettings={() => setSettingsSection('shifts')}
                     />
                   ) : projectRef && projectBridge && selectedProject ? (
-                    <ProjectView key={projectRef.projectId} bridge={projectBridge} projects={projects} selection={selectedProject} conversation={projectRef}
+                    <ProjectView key={JSON.stringify([projects.generation, projectRef.projectId])} bridge={projectBridge} projects={projects} selection={selectedProject} conversation={projectRef}
                       localRows={localRows} now={now} open={openProject} openLocal={viewRow} openExternal={orbit.openExternal} />
                   ) : view.kind === 'session' ? (
                     sessionPane

@@ -167,3 +167,31 @@ describe("ProjectPanel's Resolve and Reopen", () => {
     expect(screen.getByRole('alert')).toHaveTextContent('claude.ai did not allow it.')
   })
 })
+
+it('distinguishes unavailable artifacts from an empty listing and recovers on retry', async () => {
+  const readArtifacts = vi.fn(async () => []).mockRejectedValueOnce(new Error('offline'))
+  panel(null, undefined, { readArtifacts })
+  await screen.findByText('Artifacts are unavailable.')
+  await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Retry artifacts' })))
+  expect(readArtifacts).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('Artifacts are unavailable.')).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Artifacts' })).toBeNull()
+})
+
+it('labels a stale artifact listing until a successful refresh replaces it', async () => {
+  vi.useFakeTimers()
+  try {
+    const artifact = { title: 'Invoice preview', url: 'https://claude.ai/artifact/preview', updatedAt: null }
+    const readArtifacts = vi.fn(async () => [artifact]).mockResolvedValueOnce([artifact]).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+    panel(null, undefined, { readArtifacts })
+    await act(async () => {})
+    await act(async () => void await vi.advanceTimersByTimeAsync(60_000))
+    expect(screen.getByText('Invoice preview')).toBeInTheDocument()
+    expect(screen.getByText('Artifacts may be out of date.')).toBeInTheDocument()
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Retry artifacts' })))
+    expect(screen.queryByText('Invoice preview')).toBeNull()
+    expect(screen.queryByText('Artifacts may be out of date.')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})

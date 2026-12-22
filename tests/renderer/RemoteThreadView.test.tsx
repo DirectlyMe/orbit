@@ -12,7 +12,6 @@ import {
 } from '../../src/shared/claudeProjects'
 import { Covered } from '../../src/renderer/state/covered'
 import { RemoteThreadView } from '../../src/renderer/thread/RemoteThreadView'
-import { resetOutgoing } from '../../src/renderer/state/projectOutgoing'
 import type { OrbitBridge } from '../../src/shared/types'
 
 const msg = (id: string, minute: number, from: ClaudeProjectMessage['from'] = 'claude'): ClaudeProjectMessage => ({
@@ -60,7 +59,6 @@ const shown = () =>
 
 afterEach(() => {
   vi.useRealTimers()
-  resetOutgoing()
 })
 
 /** Fake timers the poll runs on, moving on with real time too so a find's own wait still ends. */

@@ -3,6 +3,7 @@ import { claudeProjectRowId, claudeProjectUrl, type ClaudeProjectConversationRef
 import type { OrbitBridge, OutsideRow } from '../../shared/types'
 import type { useClaudeProjects } from '../state/useClaudeProjects'
 import { useThreadResolve } from '../state/useThreadResolve'
+import { projectKey } from '../state/projectOutgoing'
 import { draftFor } from '../composer/drafts'
 import { ProjectPanel } from './ProjectPanel'
 import { RemoteThreadView } from './RemoteThreadView'
@@ -51,7 +52,7 @@ export function ProjectView({ bridge, projects, selection, conversation, localRo
       <div className={styles.projectConversation}>
         <RemoteThreadView
           key={claudeProjectRowId(conversation)}
-          draft={draftFor(projects.drafts, JSON.stringify([projectId, threadId]))}
+          draft={draftFor(projects.drafts, projectKey(conversation))}
           bridge={bridge}
           conversation={conversation}
           title={thread?.title ?? project.name}

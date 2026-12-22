@@ -22,7 +22,7 @@ import { useSessionSettings } from '../state/useSessionSettings'
 import { RunSettings, type RunAgent } from '../composer/RunSettings'
 import { PendingUserMessage } from './ThreadView'
 import { ConversationView, OpenElsewhere, useConversationPages } from './ConversationView'
-import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
+import { useOutgoing, type Outgoing } from '../state/projectOutgoing'
 import { DeliveryActions } from './DeliveryActions'
 import { LiveStatus } from './LiveStatus'
 import type { Draft } from '../composer/drafts'
@@ -117,7 +117,7 @@ export function RemoteThreadView({
     onRead,
   })
   const { pages: read, readNow } = pages
-  const outgoing = useOutgoing(conversation)
+  const { outgoing, put, update } = useOutgoing(bridge.claudeProjects, conversation)
   const session = useSessionSettings(bridge, conversation)
   const { shown: modelsShown } = useModels()
   /** claude.ai answered a send that the project is archived: the box goes, as it does for one read as archived. */
@@ -134,8 +134,8 @@ export function RemoteThreadView({
     if (!readMessages || outgoing.length === 0) return
     const ids = new Set(readMessages.map((m) => m.id))
     const shown = (o: Outgoing) => o.state === 'sent' && ids.has(o.message.id)
-    if (outgoing.some(shown)) updateOutgoing({ projectId, threadId }, (list) => list.filter((o) => !shown(o)))
-  }, [readMessages, outgoing, projectId, threadId])
+    if (outgoing.some(shown)) update((list) => list.filter((o) => !shown(o)))
+  }, [readMessages, outgoing, update])
 
   const working = read?.working === true
   // Answered: Claude wrote after the person's newest message. A message sent from here shows as theirs at once, so an
@@ -176,8 +176,7 @@ export function RemoteThreadView({
   const deliver = useCallback(
     async ({ id, text }: Pick<Outgoing, 'id' | 'text'>) => {
       const ref = { projectId, threadId }
-      const update = (o: Outgoing) => putOutgoing(ref, o)
-      update({ id, text, state: 'sending' })
+      put({ id, text, state: 'sending' })
       let result: ClaudeProjectSendResult
       try {
         result = await bridge.claudeProjects.send(ref, id, text)
@@ -186,16 +185,16 @@ export function RemoteThreadView({
       }
       if (!result.ok) {
         const { ok: _, unsure, ...why } = result
-        update({ id, text, state: 'failed', ...why, unsure: unsure === true })
+        put({ id, text, state: 'failed', ...why, unsure: unsure === true })
         if (!result.unsure) return
       } else {
-        update({ id, text, state: 'sent', message: result.message })
+        put({ id, text, state: 'sent', message: result.message })
       }
       if (!active.current) return
       expect()
       void readNow().catch(() => {})
     },
-    [bridge, projectId, threadId, readNow, expect],
+    [bridge, projectId, threadId, readNow, expect, put],
   )
   const shownArchived = archived === true || refusedArchived
   const canSend = archived === false && !refusedArchived
@@ -267,7 +266,7 @@ export function RemoteThreadView({
                 // A refused message cannot go, and a stray one already exists where it went.
                 canResend={canSend && !o.refusal && !o.strayed}
                 whyNot={null}
-                onResolve={async (action) => (action === 'resend' ? deliver(o) : updateOutgoing(conversation, (list) => list.filter((x) => x.id !== o.id)))}
+                onResolve={async (action) => (action === 'resend' ? deliver(o) : update((list) => list.filter((x) => x.id !== o.id)))}
               />
             )}
           </PendingUserMessage>
