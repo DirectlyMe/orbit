@@ -1,18 +1,18 @@
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
-import { ArrowUpRight, FolderOpen } from 'lucide-react'
+import { ArrowUpRight, FolderOpen, Play } from 'lucide-react'
 import { useState } from 'react'
 import { hasManagedSchedule, managedModelError, type ManagedBridge, type ManagedConfig, type ManagedDraft, type ManagedProject, type ManagedState } from '../../shared/managedRuns'
 import { PROVIDER_NAME } from '../../shared/providerNames'
 import { folderName } from '../board/folders'
-import type { useAction } from '../state/useAction'
+import { useAction } from '../state/useAction'
 import { ManagedRunHistory } from '../agents/ManagedRunHistory'
-import { MANAGED_SESSION_CHANGE, SlackFields, ManagedCron, scheduleEdit, timingForm, ManagedDays, ManagedEffort, ManagedRepeat } from '../agents/ManagedScheduleFields'
-import { ManagedInstructions, ManagedScheduleReview } from './ManagedScheduleReview'
+import { MANAGED_SESSION_CHANGE, SlackFields, managedDate, ManagedCron, scheduleEdit, timingForm, ManagedDays, ManagedEffort, ManagedRepeat } from '../agents/ManagedScheduleFields'
+import { ManagedInstructions, ManagedScheduleReview, scheduleLabel } from './ManagedScheduleReview'
 import styles from './ManagedScheduleCard.module.css'
 
 const modelKey = ({ provider, id }: Pick<ManagedState['models'][number], 'provider' | 'id'>) => `${provider}/${id}`
 
-export function ManagedScheduleEditor({ api, draft, state, readError, close, openRun, action, agents, onSelectAgent }: {
+export function ManagedScheduleEditor({ api, draft, state, readError, close, openRun, action }: {
   api: ManagedBridge
   draft: ManagedDraft
   state: ManagedState
@@ -20,10 +20,11 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
   close(): void
   openRun(id: string): void
   action: ReturnType<typeof useAction>
-  agents: { value: string; label: string }[]
-  onSelectAgent(id: string): void
 }) {
+  // A slow handoff must not lock the dialog and block access to Stop.
+  const launch = useAction()
   const saved = state.binding
+  const status = !saved?.approved ? 'Draft' : saved.enabled ? 'Active' : hasManagedSchedule(saved) ? 'Paused' : 'Manual'
   const token = saved?.token ?? null
   const savedModel = saved ? modelKey({ provider: saved.provider, id: saved.model }) : ''
   const savedEffort = saved?.effort ?? null
@@ -44,8 +45,8 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
   if (saved && form.model === savedModel && !selected)
     options.push({ value: savedModel, label: `${PROVIDER_NAME[saved.provider]} · ${saved.model} (unavailable)` })
   const modelError = form.model ? managedModelError(selected, form.effort) : null
-  const error = readError ?? action.error ?? (stale ? 'Run settings changed. Close and reopen to use the latest settings.' : modelError)
-  const unavailable = !!readError || stale || action.busy
+  const error = readError ?? action.error ?? launch.error ?? (stale ? 'Run settings changed. Close and reopen to use the latest settings.' : modelError)
+  const unavailable = !!readError || stale || action.busy || launch.busy
   const apply = (work: () => Promise<void>) => void action.run(async () => {
     await work()
     close()
@@ -81,10 +82,20 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
 
   return (
     <>
-      {agents.length > 1 && (
-        <DropdownSelect name="Managed agent" options={agents} hierarchy="secondary" value={draft.id}
-          onValueChange={onSelectAgent} disabled={action.busy} />
-      )}
+      <div className={styles.actions}>
+        <Text variant="body-sm" tone="secondary">
+          <strong>{status}</strong>
+          {saved && <> · {scheduleLabel(saved)}</>}
+          {saved?.enabled && state.nextAt != null && <> · Next run {managedDate(state.nextAt, state.timeZone)}</>}
+        </Text>
+        {saved?.approved && (
+          <Button hierarchy="secondary" size="sm" startIcon={<Play />} disabled={unavailable || dirty || !state.canRun}
+            onClick={() => void launch.run(() => api.runNow(draft, saved.token))}>
+            {launch.busy ? 'Starting…' : 'Run now'}
+          </Button>
+        )}
+      </div>
+      {(error ?? state.error) && <Text variant="body-sm" tone="system-destructive" role="alert">{error ?? state.error}</Text>}
       <div className={styles.fields}>
         <div className={styles.field}>
           <Text variant="body-emphasis-sm" as="span">Project folder</Text>
@@ -145,7 +156,6 @@ export function ManagedScheduleEditor({ api, draft, state, readError, close, ope
       )}
       <ManagedRunHistory state={state} openRun={openRun} />
       {newSession && state.runId && <Text variant="body-sm" tone="secondary">{MANAGED_SESSION_CHANGE}</Text>}
-      {(error ?? state.error) && <Text variant="body-sm" tone="system-destructive" role="alert">{error ?? state.error}</Text>}
       <div className={styles.footer}>
         <Button hierarchy="ghost" disabled={action.busy} onClick={close}>{dirty ? 'Cancel' : 'Close'}</Button>
         {saved && hasManagedSchedule(saved) && !dirty && (saved.enabled || saved.approved) &&

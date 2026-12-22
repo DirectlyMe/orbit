@@ -104,7 +104,7 @@ Open the agent in **Agents › Orbit Managed**, choose **Archive**, then confirm
 
 ## Choose a managed agent’s reasoning effort
 
-Open a plan in **Agents › Orbit Managed** or choose **Edit schedule** in its conversation. Pick a model, then choose **Reasoning effort** if the model supports it. **Provider default** leaves the choice to the provider. To use High from the first run, select **High** before approving the settings.
+Open a plan in **Agents › Orbit Managed** or click the agent count in the session action bar. The count includes agents configured for the project and drafts created in this session. If several agents appear, select the one you want. Pick a model, then choose **Reasoning effort** if the model supports it. **Provider default** leaves the choice to the provider. To use High from the first run, select **High** before approving the settings.
 
 Changing the model or effort starts a new session on the next run. Review the settings and enable the schedule after approval. Scheduled runs follow the Mac’s local time. If Orbit was closed, it can catch up once later that same day.
 
