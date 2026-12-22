@@ -3,9 +3,11 @@ import { FoldHorizontal, MoveHorizontal, PanelLeft, PanelTop, Shapes, Type } fro
 import { SettingsError } from './HousekeepingPicker'
 import type { useOrbit } from './state/useOrbit'
 import type { Layout, NavLabels, ThreadWidth } from './views'
+import { HistorySettings } from './tabs/HistorySettings'
 import styles from './Settings.module.css'
 
 export type NavigationPreferences = Pick<ReturnType<typeof useOrbit>,
+  | 'historyInputs' | 'historyError' | 'setHistoryInputs'
   | 'layout' | 'layoutError' | 'setLayout'
   | 'topLabels' | 'topLabelsError' | 'setTopLabels'
   | 'railLabels' | 'setRailLabels'
@@ -28,7 +30,7 @@ const THREAD_WIDTHS = [
 ] as const
 
 export function NavigationSettings({
-  preferences: { layout, layoutError, setLayout, topLabels, topLabelsError, setTopLabels,
+  preferences: { historyInputs, historyError, setHistoryInputs, layout, layoutError, setLayout, topLabels, topLabelsError, setTopLabels,
     railLabels, setRailLabels, threadWidth, threadWidthError, setThreadWidth },
   activeNavOnly = false,
 }: {
@@ -92,6 +94,8 @@ export function NavigationSettings({
         />
       </div>
       {threadWidthError && <SettingsError error={threadWidthError} />}
+      {!activeNavOnly && <HistorySettings value={historyInputs} save={setHistoryInputs} />}
+      {!activeNavOnly && historyError && <SettingsError error={historyError} />}
     </>
   )
 }

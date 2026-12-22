@@ -1,3 +1,4 @@
+import { defaults, historyKey, readHistory, type HistoryPreferences } from '../tabs/historyShortcuts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BoardLayout, NewTodo, OrbitBridge, OutsideRow, SendRequest, TaskGroup, TaskPassRate, Todo, TodoKind, TodoPatch, TodoSuggestion, KeptWorktree, RowRef,
@@ -103,6 +104,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   const topLabels = useSettingsChoice<NavLabels>(bridge.settings, 'text', readTopLabels)
   const railLabels = useSettingsChoice<NavLabels>(bridge.settings, 'text', readRailLabels)
   const railWidth = useSettingsChoice<number>(bridge.settings, RAIL_DEFAULT, readRailWidth)
+  const historyInputs = useSettingsChoice(bridge.settings, defaults, readHistory)
   const threadWidth = useSettingsChoice<ThreadWidth>(bridge.settings, 'standard', readThreadWidth)
   /** The stored view key ('board', 'for-you', a session's); see views.ts. */
   const [history, setHistory] = useState(() => initialHistory('board'))
@@ -503,7 +505,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   return {
     // Ready once the stored layout, labels, rail width and thread width are applied too, so the shell never shows its
     // defaults first.
-    ready: ready && layout.ready && topLabels.ready && railLabels.ready && railWidth.ready && threadWidth.ready,
+    ready: ready && layout.ready && topLabels.ready && railLabels.ready && railWidth.ready && threadWidth.ready && historyInputs.ready,
     /** Main's launch has finished; until then a session's thread is not read. */
     launched,
     /** The view on screen still waits on main's launch, behind the checking line: a session until the launch has finished. */
@@ -534,7 +536,10 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** How wide a session's thread opens, until its own toggle says otherwise; a failed save puts the stored one back. */
     threadWidth: threadWidth.value,
     threadWidthError: threadWidth.error,
-    savingNavigation: layout.saving || topLabels.saving || railLabels.saving || threadWidth.saving,
+    historyInputs: historyInputs.value,
+    historyError: historyInputs.error,
+    setHistoryInputs: (next: HistoryPreferences) => historyInputs.write(next, [[historyKey, JSON.stringify(next)]]),
+    savingNavigation: historyInputs.saving || layout.saving || topLabels.saving || railLabels.saving || threadWidth.saving,
     /** What the content area shows. */
     view,
     /** The one-shot intent of the last navigation, while its view shows and until consumeIntent clears it. */

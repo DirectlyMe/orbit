@@ -1,11 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { attachmentUrl } from '../shared/attachments'
-import { HISTORY_SWIPE_CHANNEL, type HistorySwipe, NAVIGATE_CHANNEL, NAVIGATE_PENDING_CHANNEL } from '../shared/navigate'
+import {
+  HISTORY_AVAILABILITY_CHANNEL, HISTORY_COMMAND_CHANNEL, type HistoryDirection,
+  HISTORY_SWIPE_CHANNEL, type HistorySwipe, NAVIGATE_CHANNEL, NAVIGATE_PENDING_CHANNEL,
+} from '../shared/navigate'
 import { TERMINAL_ACTION_CHANNEL, TERMINAL_DATA_CHANNEL, type TerminalMenuAction } from '../shared/terminal'
 import type { ChangeEvent, OrbitBridge } from '../shared/types'
 import type { VoiceEvent } from '../shared/voice'
 
 const orbit: OrbitBridge = {
+  historyMenu: {
+    update: (back, forward) => ipcRenderer.send(HISTORY_AVAILABILITY_CHANNEL, back, forward),
+    subscribe(callback) {
+      const listener = (_: unknown, direction: HistoryDirection) => callback(direction)
+      ipcRenderer.on(HISTORY_COMMAND_CHANNEL, listener)
+      return () => { ipcRenderer.removeListener(HISTORY_COMMAND_CHANNEL, listener) }
+    },
+  },
   screenshots: {
     hasClipboardImage: () => ipcRenderer.invoke('orbit:screenshots:hasClipboardImage'),
     read: () => ipcRenderer.invoke('orbit:screenshots:read'),

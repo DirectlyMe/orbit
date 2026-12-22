@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, shell, Tray } from 'electron'
+import { attachHistoryMenu } from './historyMenu'
 import { savedGround, startThemes, watchThemes } from './themes'
 import { DEFAULT_SIZE, keepPlace, savedPlace, savePlace } from './windowBounds'
 import type { DatabaseSync } from 'node:sqlite'
@@ -1043,6 +1044,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     usage?.resume()
     models?.resume()
   })
+  attachHistoryMenu()
   createWindow()
   // After the window is on its way, so reading the history never holds it up.
   notifications.noteLaunch()

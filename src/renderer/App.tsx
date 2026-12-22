@@ -430,7 +430,8 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Command K (Control K off the Mac) focuses search from anywhere in the window.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && e.metaKey !== e.ctrlKey &&
+          !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         // Another dialog (a rename, a preview) keeps the keyboard; search waits for it to close.
         if (document.querySelector('[role="dialog"]')) return
         e.preventDefault()
@@ -550,6 +551,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                 start={
                   <>
                     <HistoryButtons
+                      menu={bridge.historyMenu} preferences={orbit.historyInputs}
                       back={settingsOpen ? dismissSettings : orbit.navigate(-1)}
                       forward={settingsOpen ? null : orbit.navigate(1)}
                       blocked={asking}

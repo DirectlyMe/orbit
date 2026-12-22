@@ -11,3 +11,7 @@ export const RELEASE_NOTES_PLACE = 'settings:releases'
 
 export const HISTORY_SWIPE_CHANNEL = 'orbit:history-swipe'
 export type HistorySwipe = 'right' | 'left'
+
+export const HISTORY_COMMAND_CHANNEL = 'orbit:history'
+export const HISTORY_AVAILABILITY_CHANNEL = 'orbit:historyAvailability'
+export type HistoryDirection = 'back' | 'forward'
