@@ -374,7 +374,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   }, [families, viewedId, joining, retained, boardRows, orbit.boardLayout, now]))
   // The open session's title for the breadcrumb: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
-  const viewedRow = useMemo(() => (viewedId ? boardRows.find((r) => r.id === viewedId) : undefined), [boardRows, viewedId])
+  const viewedRow = useMemo(() => (viewedId ? trackedRows.find((r) => r.id === viewedId) : undefined), [trackedRows, viewedId])
   const sessionTitle = viewedRow ? rowTitle(viewedRow) : joining && joining.id === viewedId ? joining.title : undefined
   // Costs follow the board family. Reviews also reach an older parent reopened from history.
   const sideCosts = useMemo(() => (family && viewedId ? sideSessionsUnder(family, viewedId).map((r) => r.cost) : undefined), [family, viewedId])
