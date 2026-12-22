@@ -13,6 +13,7 @@ import { CHROME_KEYS, isChromeProvider } from '../shared/chrome'
 import { chromeFor, chromeInstalled } from './chrome'
 import type { CliProvider, OutsideRow, Provider } from '../shared/types'
 import { errorMessage } from '../shared/errors'
+import { HISTORY_SWIPE_CHANNEL } from '../shared/navigate'
 import { sessionKey } from '../shared/thread'
 import { forYouRunHooks } from './foryou/queue'
 import { ForYouRunner } from './foryou/runner'
@@ -336,6 +337,10 @@ function createWindow(): void {
   }
   win.webContents.on('render-process-gone', pageGone)
   win.on('closed', pageGone)
+  // Native macOS page gestures only. Wheel deltas also represent ordinary horizontal scrolling.
+  win.on('swipe', (_event, direction) => {
+    if (direction === 'right' || direction === 'left') win.webContents.send(HISTORY_SWIPE_CHANNEL, direction)
+  })
   if (place?.maximized) win.maximize()
   // A launch right after quitting from full screen (an update's restart) can open windowed while macOS still removes
   // the last full screen Space (measured 2026-12-04: 1 in 4 such restarts). Once the page has loaded it is asked again,
