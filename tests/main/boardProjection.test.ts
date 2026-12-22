@@ -71,7 +71,7 @@ it('shares one named patch across the menu, dot, Home and alerts, whichever read
     expect(runs).toHaveLength(1)
     expect(runs[0]).toContain('WHERE r.id IN')
     // A rebuilt eligible list can also use an IN query, with every eligible id.
-    expect(sql.some(q => /FROM runs WHERE origin/i.test(q))).toBe(false)
+    expect(sql.some(q => /FROM runs(?: r)? WHERE (?:r\.)?origin/i.test(q))).toBe(false)
     expect(sql.filter(q => /UNION ALL SELECT provider, native_ref|WHERE es.state = \?/i.test(q))).toEqual([])
   }
 })
@@ -244,4 +244,44 @@ it('keeps dot children and desktop approvals out of phone placement and checks a
   expect(await home('phone', { action: 'pin', session: card.session, generation: card.pin.generation, pinned: true })).toEqual({ status: 'unavailable' })
   expect(await home('phone', { action: 'read', session: card.session })).toEqual({ status: 'unavailable' })
   expect(boardLayout(db).pinned).toEqual([])
+})
+
+it('reads only the changed row when a completed phone session moves on Home', async () => {
+  const h = await pilot()
+  onTestFinished(h.dispose)
+  const { db } = h.deps
+  for (let i = 1; i <= 50; i++) insert(db, i)
+  setPinned(db, 'codex:ref1', true)
+  const projection = boardProjection(db, () => ({}))
+  const write = vi.fn<NonNullable<Parameters<typeof mobileHome>[0]['saveSessionDone']>>((refs, done) => {
+    const ids = refs.map(ref => ref.id)
+    for (const id of ids) setRunDone(db, id, done)
+    projection.changed({ kind: 'sessions', runIds: ids })
+  })
+  const home = mobileHome({ ...h.deps, interactive: () => true, claude: { currentRequest: () => undefined },
+    displayBoard: projection, saveSessionDone: write }, 'phone', () => true)
+  const page = await home('phone', { action: 'read', includeDone: true, pinnedOnly: true }) as {
+    status: string; cards: { session: string; completion: { generation: string } }[]
+  }
+  const card = page.cards.find(row => row.session.startsWith('r1:'))!
+  const read = () => home('phone', { action: 'read', pinnedOnly: true, includeDone: true, trackBoard: true })
+  const before = await read()
+  db.prepare("UPDATE runs SET last_event_at=started_at+1 WHERE id='r1'").run()
+  projection.changed({ kind: 'sessions', runIds: ['r1'] })
+  expect(await read()).toEqual(before)
+  expect(await home('phone', { action: 'sessionDone', session: card.session, generation: card.completion.generation,
+    completionChoice: 'mark' })).toEqual({ status: 'ok' })
+  expect(write).toHaveBeenCalledExactlyOnceWith([{ type: 'run', id: 'r1' }], true)
+  const projected = vi.spyOn(projection, 'home')
+  const finish = reads()
+  await home('phone', { action: 'read', includeDone: true })
+  const { sql } = finish()
+  expect(sql.filter(q => q.includes('approval.id AS approval_id'))).toEqual([expect.stringContaining('WHERE r.id IN')])
+  expect(sql.some(q => /FROM runs(?: r)? WHERE (?:r\.)?origin/i.test(q))).toBe(false)
+  expect(projected).toHaveBeenCalledTimes(1)
+  projected.mockClear()
+  const finishThread = reads()
+  expect(await home('phone', { action: 'read', includeDone: true, session: card.session })).toMatchObject({ completion: { done: true } })
+  expect(finishThread().sql.filter(q => q.includes('approval.id AS approval_id'))).toEqual([])
+  expect(projected).not.toHaveBeenCalled()
 })

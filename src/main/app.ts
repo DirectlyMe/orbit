@@ -1175,7 +1175,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     shown: () => getSetting(db, UPDATE_SHOWN_KEY),
     markShown: (version) => setSetting(db, UPDATE_SHOWN_KEY, version),
   })
-  const managed = registerIpc(db, supervisor, jobs, {
+  const { managed, saveSessionDone } = registerIpc(db, supervisor, jobs, {
     onTrackerTickets: (refs) => { rowData.send(refs) },
     quitting: () => quitGuard.quitting,
     agents,
@@ -1306,6 +1306,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
           mobile = mobileMenu({ db, displayBoard: board, supervisor, startingChoice: () => defaultAgentChoice(db, agents.current()), claude: claudeAdapter, home: homedir(), sources, folderChecks,
             held: heldReplies, providerShown: providerShown(db, agents), ...replies,
             boardChanged: () => broadcast({ kind: 'board' }),
+            saveSessionDone,
             work: { managed, todosChanged: notifyTodos },
             codex: codexAdapter, gemini: geminiAdapter,
             steer: {

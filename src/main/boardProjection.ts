@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { markHolds } from '../shared/outside'
 import { compareBoardRows } from '../shared/board'
 import type { ChangeEvent, OutsideRow } from '../shared/types'
 import { boardRowsByRef, outsideRows, parentKeyOf, parentRows, runRows, type BoardRowOptions } from './outside/file'
@@ -8,18 +9,20 @@ import { externalSessionsOfRuns, listExternalSessions, type ExternalSession } fr
 import { listBoardRuns, type BoardRun } from './store/runs'
 
 type Desktop = Pick<BoardRowOptions, 'approvalFor' | 'dot' | 'dotTaskIds'>
-type HomeEntry = Pick<BoardRun, 'run' | 'parentRef' | 'waitingReason'> & { row: OutsideRow; own: ExternalSession | null }
+type HomeEntry = Pick<BoardRun, 'run' | 'parentRef' | 'waitingReason' | 'doneAt' | 'doneRevision'> & { row: OutsideRow; own: ExternalSession | null }
 
-const homeCandidate = ({ run, doneAt }: BoardRun) => run.origin === 'orbit' && run.nativeRef !== null && !doneAt
+const homeCandidate = ({ run }: BoardRun) => run.origin === 'orbit' && run.nativeRef !== null
 
 /** One lazy read per batch, whoever asks first. Only display data lives here. */
 export function boardProjection(db: DatabaseSync, desktop: () => Desktop) {
   const candidates = new Map<string, HomeEntry>()
+  const completed = new Map<string, HomeEntry>()
   // Home never included desktop hook approvals or the dot's connected room.
   // Share the common rows and keep a plain version only where those inputs differ.
   const plain = new WeakMap<OutsideRow, OutsideRow>()
   const homeRow = (row: OutsideRow) => plain.get(row) ?? row
   let ordered: HomeEntry[] | undefined
+  let orderedWithDone: HomeEntry[] | undefined
   let pinned = new Map<string, string>()
   let revision: string | undefined
   let layout: ReturnType<typeof boardLayout> | undefined
@@ -42,12 +45,19 @@ export function boardProjection(db: DatabaseSync, desktop: () => Desktop) {
     if (ids && layout && patch.some(({ cardKey }) => pinned.has(cardKey) && pinned.get(cardKey) !== pinKey(db, cardKey))) {
       layout = undefined
     }
-    if (only !== 'outside') ordered = undefined
+    if (only !== 'outside') {
+      ordered = undefined
+      orderedWithDone = undefined
+    }
     if (!ids) {
       candidates.clear()
+      completed.clear()
       layout = undefined
     } else if (only === 'runs') {
-      for (const id of ids) candidates.delete(id)
+      for (const id of ids) {
+        candidates.delete(id)
+        completed.delete(id)
+      }
     }
     for (const [i, row] of outside.entries()) {
       const session = sessions[i]!
@@ -57,13 +67,14 @@ export function boardProjection(db: DatabaseSync, desktop: () => Desktop) {
     const own = available.length ? externalSessionsOfRuns(db, available.map(r => r.run.id)) : undefined
     for (const [i, row] of rows.entries()) {
       const entry = runs[i]!
-      const { run, parentRef, waitingReason } = entry
+      const { run, parentRef, waitingReason, doneAt, doneRevision } = entry
       const session = own?.get(run.id) ?? null
       if (row.dotTask || row.provider === 'dot' || row.waitingReason === 'approval') {
         plain.set(row, runRows(db, '', [], base, [entry])[0]!)
       }
       if (homeCandidate(entry)) {
-        candidates.set(run.id, { run, parentRef, waitingReason, own: session, row: homeRow(row) })
+        const into = markHolds(doneAt, row) ? completed : candidates
+        into.set(run.id, { run, parentRef, waitingReason, doneAt, doneRevision, own: session, row: homeRow(row) })
       }
     }
     return patch
@@ -85,11 +96,14 @@ export function boardProjection(db: DatabaseSync, desktop: () => Desktop) {
       }
       return layout
     },
-    home() {
+    home(includeDone = false) {
       const rows = reader.read()
-      ordered ??= [...candidates.values()].sort((a, b) => compareBoardRows(a.row, b.row))
+      const byRow = (a: HomeEntry, b: HomeEntry) => compareBoardRows(a.row, b.row)
+      const entries = includeDone
+        ? orderedWithDone ??= [...candidates.values(), ...completed.values()].sort(byRow)
+        : ordered ??= [...candidates.values()].sort(byRow)
       return {
-        entries: ordered,
+        entries,
         allRows: () => rows.map(homeRow),
       }
     },

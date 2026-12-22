@@ -6,10 +6,13 @@ import * as reviews from '../../../src/main/managedRequests'
 import { setSetting } from '../../../src/main/store/settings'
 import { APPEARANCE_KEY, mobileColors, WINDOW_GROUND_KEY } from '../../../src/shared/themes'
 import { mobileAlerts } from '../../../src/main/mobile/alerts'
+import { boardProjection } from '../../../src/main/boardProjection'
 import { boardRows } from '../../../src/main/outside/file'
-import { mobileHome } from '../../../src/main/mobile/home'
+import { mobileHome, mobileSummary } from '../../../src/main/mobile/home'
 import { boardLayout, makeGroup, setPinned, ungroup } from '../../../src/main/store/board'
-import { createRun, getRun, listBoardRuns, markOutputSeen, setNativeRef, setRunDone } from '../../../src/main/store/runs'
+import { transaction } from '../../../src/main/store/db'
+import { createTodo, setSessionDone } from '../../../src/main/store/todos'
+import { createRun, getRun, listBoardRuns, markOutputSeen, runDoneMark, setNativeRef, setRunDone } from '../../../src/main/store/runs'
 import { renameInOrbit } from '../../../src/main/store/sessionTitles'
 import { choiceForModel, listedModels } from '../../../src/shared/models'
 import { arrangeBoard, boardFamilies, childPinKey, groupCardKey, sessionRefKey } from '../../../src/shared/board'
@@ -27,6 +30,7 @@ type Board = {
     session: string
     title: string
     pinned: boolean
+    completion?: { generation: string; done: boolean; family?: { generation: string; sideCount: number } }
     pin?: { generation: string; pinned: boolean; group?: string }
     group?: string
     parent?: string
@@ -606,4 +610,199 @@ it('resolves and marks viewing only for a card still eligible for Home', async (
   setRunDone(h.deps.db, h.runId, false)
   setNativeRef(h.deps.db, h.runId, 'replacement')
   expectUnavailable()
+})
+
+async function completionSetup() {
+  const h = await setup()
+  const { db } = h.deps
+  const projection = boardProjection(db, () => ({}))
+  const save = vi.fn<NonNullable<Parameters<typeof mobileHome>[0]['saveSessionDone']>>((refs, done) => {
+    transaction(db, () => {
+      for (const ref of refs) {
+        if (setSessionDone(db, ref, done) === null) throw new Error('Unknown session')
+      }
+    })
+    projection.changed({ kind: 'sessions', runIds: refs.map(ref => ref.id) })
+  })
+  const deps = { ...h.deps, displayBoard: projection, saveSessionDone: save }
+  const connect = () => mobileHome(deps, 'phone', () => active)
+  let active = true
+  const handle = connect()
+  const send = (input: object) => handle('phone', input)
+  const card = async (id: string, pinnedOnly = false) => (await send({ action: 'read', includeDone: true, pinnedOnly }) as Board)
+    .cards.find(card => card.session.startsWith(id + ':'))!
+  const state = (id: string) => runDoneMark(db, id)
+  return { ...h, db, deps, connect, handle, send, card, state, save, projection, revoke: () => { active = false } }
+}
+
+function completionRequest(card: Board['cards'][number], choice: 'mark' | 'reopen' | 'family') {
+  const completion = card.completion!
+  return { action: 'sessionDone', session: card.session, completionChoice: choice,
+    generation: choice === 'family' ? completion.family!.generation : completion.generation }
+}
+
+it('keeps a done pinned session and its transcript reachable, then reopens its linked checks', async () => {
+  const h = await completionSetup()
+  const run = getRun(h.db, h.runId)!
+  const key = sessionRefKey(run.provider, run.nativeRef!)
+  setPinned(h.db, key, true)
+  const check = createTodo(h.db, { text: 'Review totals', by: 'for_you', origin: 'session', kind: 'check',
+    source: { provider: run.provider, nativeRef: run.nativeRef! } })
+  const checkState = () => h.db.prepare('SELECT state FROM todos WHERE id = ?').get(check.id)?.state
+  expect((await h.card(run.id, true)).completion).toBeUndefined()
+  h.controls(true)
+  const card = await h.card(run.id, true)
+  const read = { action: 'read', includeDone: true, session: card.session }
+  const thread = await h.send(read)
+  expect(thread).toMatchObject({ status: 'ok', completion: card.completion, messages: expect.any(Array) })
+  const before = h.state(run.id)!.doneRevision
+  const mark = completionRequest(card, 'mark')
+  expect(await h.send(mark)).toEqual({ status: 'ok' })
+  const done = await h.card(run.id, true)
+  expect(done).toMatchObject({ session: card.session, pinned: true, section: 'Recent · Idle', completion: { done: true } })
+  expect(checkState()).toBe('done')
+  const legacy = await h.send({ action: 'read', pinnedOnly: true }) as Board
+  expect(legacy.cards).toEqual([])
+  expect(await h.send({ action: 'read', session: card.session })).toEqual({ status: 'unavailable' })
+  const oldSearch = await h.send({ action: 'search', text: 'Check the checkout totals' }) as { status: string; explore: string }
+  expect(oldSearch.status).toBe('ok')
+  expect(JSON.parse(oldSearch.explore).items).toEqual([])
+  expect(mobileSummary(h.deps)).toEqual([])
+  const search = await h.send({ action: 'search', includeDone: true, text: 'Check the checkout totals' }) as { status: string; explore: string }
+  expect(JSON.parse(search.explore).items).toContainEqual(expect.objectContaining({ kind: 'session', session: card.session }))
+  expect(await h.send({ action: 'explore', includeDone: true, session: card.session, text: 'history' })).toMatchObject({ status: 'ok' })
+  expect(await h.send(read)).toMatchObject({ status: 'ok', completion: done.completion, blocked: expect.stringContaining('Reopen') })
+  expect((await h.send(read))).not.toHaveProperty('controls')
+  expect((await h.send(read))).not.toHaveProperty('command')
+  expect(await h.send({ action: 'reply', session: card.session, id: 'message', text: 'Review again' })).toEqual({ status: 'unavailable' })
+  expect(await h.send(completionRequest(done, 'reopen'))).toEqual({ status: 'ok' })
+  expect(checkState()).toBe('open')
+  expect(h.state(run.id)).toEqual({ doneAt: null, doneRevision: before + 2 })
+  expect(await h.send(mark)).toEqual({ status: 'stale' })
+  expect(h.save).toHaveBeenCalledTimes(2)
+  expect(boardLayout(h.db).pinned).toEqual([key])
+})
+
+it('rejects an old phone confirmation after a new turn returns to idle', async () => {
+  const h = await completionSetup()
+  h.controls(true)
+  const mark = completionRequest(await h.card(h.runId), 'mark')
+  h.agent.emit(h.runId, { type: 'turn.started' })
+  h.agent.emit(h.runId, { type: 'turn.completed' })
+  const run = getRun(h.db, h.runId)!
+  expect(run.status).toBe('idle')
+  const check = createTodo(h.db, { text: 'Check the new result', by: 'for_you', origin: 'session', kind: 'check',
+    source: { provider: run.provider, nativeRef: run.nativeRef! } })
+  expect(await h.send(mark)).toEqual({ status: 'stale' })
+  expect(h.save).not.toHaveBeenCalled()
+  expect(h.db.prepare('SELECT state FROM todos WHERE id = ?').get(check.id)?.state).toBe('open')
+  h.projection.changed({ kind: 'sessions', runIds: [h.runId] })
+  expect(await h.send(completionRequest(await h.card(h.runId), 'mark'))).toEqual({ status: 'ok' })
+})
+
+it('rejects malformed, foreign, replayed, stale, disabled and revoked completion requests without writing', async () => {
+  const h = await completionSetup()
+  h.controls(true)
+  const card = await h.card(h.runId)
+  const mark = completionRequest(card, 'mark')
+  expect(await h.handle('other', mark)).toEqual({ status: 'denied' })
+  for (const patch of [{ id: 'extra' }, { generation: 'fake' }, { generation: '/'.repeat(43) }, { session: 'path' },
+    { completionChoice: 'toggle' }, { completionChoice: null }, { refs: [{ type: 'run', id: h.runId }] }]) {
+    expect(await h.send({ ...mark, ...patch })).toEqual({ status: 'denied' })
+  }
+  expect(await h.connect()('phone', mark)).toEqual({ status: 'stale' })
+  h.hidden.add('claude')
+  expect(await h.send(mark)).toEqual({ status: 'unavailable' })
+  h.hidden.clear()
+  setRunDone(h.db, h.runId, true)
+  setRunDone(h.db, h.runId, false)
+  expect(await h.send(mark)).toEqual({ status: 'stale' })
+  const run = getRun(h.db, h.runId)!
+  const fresh = { ...mark, generation: (await h.send({ action: 'read', includeDone: true, session: card.session }) as
+    { completion: { generation: string } }).completion.generation }
+  h.controls(false)
+  expect(await h.send(fresh)).toEqual({ status: 'denied' })
+  expect(await h.send({ action: 'sessionDoneOptions', session: card.session })).toEqual({ status: 'denied' })
+  h.controls(true)
+  expect(await h.send(fresh)).toEqual({ status: 'stale' })
+  setNativeRef(h.db, run.id, 'replacement')
+  expect(await h.send(fresh)).toEqual({ status: 'unavailable' })
+  h.revoke()
+  expect(await h.send(fresh)).toEqual({ status: 'denied' })
+  expect(h.save).not.toHaveBeenCalled()
+})
+
+it('supports parent-only, side-only and exact family completion without stopping live work or changing unrelated sessions', async () => {
+  const h = await completionSetup()
+  h.controls(true)
+  const parent = getRun(h.db, h.runId)!
+  const parentRef = sessionRefKey(parent.provider, parent.nativeRef!)
+  const add = (nativeRef: string, provider: CliProvider, family = true) => createRun(h.db, {
+    instruction: nativeRef, nativeRef, provider, folder: h.root, status: 'running', permissionProfile: 'auto',
+    model: 'fixture', effort: null, parentRef: family ? parentRef : null,
+  })
+  const side = await h.deps.supervisor.startRun('codex', { text: 'Running side session', images: [] }, { folder: h.root, parentRef })
+  const hidden = add('hidden-side', 'gemini')
+  const other = add('group-neighbor', 'codex', false)
+  setPinned(h.db, childPinKey(sessionRefKey(side.provider, side.nativeRef!)), true)
+  const group = makeGroup(h.db, [parentRef, sessionRefKey(other.provider, other.nativeRef!)], 'Fixture group')
+  setPinned(h.db, groupCardKey(group.id), true)
+  h.hidden.add('gemini')
+  const parentCard = await h.card(parent.id, true)
+  expect(await h.send({ action: 'sessionDoneOptions', session: parentCard.session })).toEqual({
+    status: 'ok', completion: parentCard.completion,
+  })
+  expect(parentCard.completion?.family?.sideCount).toBe(1)
+  expect(await h.send(completionRequest(parentCard, 'mark'))).toEqual({ status: 'ok' })
+  expect(h.state(parent.id)?.doneAt).not.toBeNull()
+  expect(h.state(side.id)?.doneAt).toBeNull()
+  expect((await h.card(side.id, true)).parent).toBe(parentCard.session)
+  expect(await h.send(completionRequest(parentCard, 'family'))).toEqual({ status: 'stale' })
+
+  const doneParent = await h.card(parent.id, true)
+  const pinnedSide = await h.card(side.id, true)
+  expect(pinnedSide.completion?.family).toBeUndefined()
+  expect(await h.send(completionRequest(pinnedSide, 'mark'))).toEqual({ status: 'ok' })
+  expect(getRun(h.db, side.id)?.status).toBe('running')
+  expect(await h.send(completionRequest(doneParent, 'family'))).toEqual({ status: 'stale' })
+  expect(await h.send(completionRequest(await h.card(side.id, true), 'reopen'))).toEqual({ status: 'ok' })
+  const review = completionRequest(await h.card(parent.id, true), 'family')
+  const arrival = add('arriving-side', 'codex')
+  h.projection.changed({ kind: 'sessions', runIds: [arrival.id] })
+  expect(await h.send(review)).toEqual({ status: 'stale' })
+  expect(h.state(side.id)?.doneAt).toBeNull()
+
+  const updated = await h.card(parent.id, true)
+  expect(updated.completion?.family?.sideCount).toBe(2)
+  expect(await h.send(completionRequest(updated, 'family'))).toEqual({ status: 'ok' })
+  expect(h.save.mock.lastCall?.[0].map(ref => ref.id).sort()).toEqual([side.id, arrival.id].sort())
+  expect(h.save.mock.lastCall?.[1]).toBe(true)
+  expect(h.state(hidden.id)?.doneAt).toBeNull()
+  expect(h.state(other.id)?.doneAt).toBeNull()
+  expect(getRun(h.db, arrival.id)?.status).toBe('running')
+  expect(h.codex.callsOf('interrupt')).toEqual([])
+  expect(h.codex.callsOf('stop')).toEqual([])
+
+  h.controls(false)
+  const remaining = await h.send({ action: 'read' }) as Board
+  expect(remaining.cards.map(card => card.session.split(':')[0])).toEqual([other.id])
+  expect(await h.send({ action: 'read', includeDone: true, session: parentCard.session })).toEqual({ status: 'unavailable' })
+})
+
+it('lets a new turn outlive a done mark, just like the desktop board', async () => {
+  const h = await completionSetup()
+  h.controls(true)
+  const run = getRun(h.db, h.runId)!
+  setRunDone(h.db, run.id, true, Date.parse(run.startedAt) - 1)
+  h.projection.changed({ kind: 'sessions', runIds: [run.id] })
+  const card = await h.card(run.id)
+  expect(card.completion?.done).toBe(false)
+  expect(mobileSummary(h.deps).map(item => item.session)).toContain(card.session)
+  const board = await h.send({ action: 'read', includeDone: true }) as Board
+  expect(board.projects).toEqual(h.page.projects)
+  expect(await h.send({ action: 'read' })).toMatchObject({ projects: h.page.projects })
+  const thread = await h.send({ action: 'read', includeDone: true, session: card.session })
+  expect(thread).toMatchObject({ status: 'ok', completion: { done: false } })
+  expect(await h.send(completionRequest(card, 'mark'))).toEqual({ status: 'ok' })
+  expect((await h.card(run.id)).completion?.done).toBe(true)
 })

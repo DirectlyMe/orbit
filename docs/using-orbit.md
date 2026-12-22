@@ -22,9 +22,17 @@ Use **←** and **→** beside Pins to go back and forward across pages and sess
 
 ## Connect an iPhone
 
-With Orbit installed on your iPhone, open **Settings → Mobile → Pair iPhone** on your Mac. Review what the phone can do and choose **Show QR code**. On your iPhone, open Orbit and tap **Scan QR code**. Enter the phone’s six digits on your Mac and choose **Allow access**. Unlock the phone to open Orbit Home.
+Install [Orbit for iPhone from the App Store](https://apps.apple.com/us/app/orbit-ai-workspace/id6849366180) on iOS 17 or later and update Orbit on your Apple silicon Mac running macOS 26 or later. Keep your Mac awake, connected to the network and running Orbit while you use the companion. Pairing works without an Orbit account.
 
-Keep Orbit open and the Mac awake. Go back to **Settings → Mobile** to reconnect or revoke access. To share just one eligible Claude session, use **Orbit for iPhone** in the Mac menu bar instead.
+1. On your Mac, open **Settings → Mobile → Pair iPhone**. Review the access and choose **Show QR code**.
+2. On your iPhone, open Orbit and tap **Scan QR code**. Scan the code displayed on your Mac.
+3. Enter the six digits shown on your iPhone on the Mac and choose **Allow access**. Unlock Orbit on your iPhone to open Home.
+
+Home shows eligible single-folder Auto sessions started in Orbit with Claude, Codex and Gemini. Open a card to read, listen to or reply to a conversation, or start an Auto session in an eligible project or Scratch. For pinning, Work and supported session controls, choose **Enable controls** in **Settings → Mobile** on the Mac. Work shows shift results and lets you capture tasks or run eligible agents you’ve already approved on the Mac. You can also share a single eligible Claude session from **Orbit for iPhone** in the Mac menu bar.
+
+With the latest versions and controls enabled (including **Enable Work** if offered), tap the checkmark on a session card or open **Session details** to mark it done or reopen it. You can finish a parent alone or include its available side sessions. Linked checks follow the change. Running sessions keep working.
+
+If a saved pairing is temporarily offline, check that your Mac is awake and online, then try **Reconnect**. If the iPhone loses its saved pairing, for example after switching from an older development build, choose **Settings → Mobile → Revoke access** on the Mac before pairing again. If Orbit still shows a saved Mac on your iPhone, clear it with **Settings → Forget Mac**. Revoking blocks the old pairing and clears its delivery records for mobile sends and session starts. Session history and project files stay on the Mac. Check the Mac for the result of an unconfirmed send or start before submitting it again.
 
 ## Share a Codex session with a terminal
 

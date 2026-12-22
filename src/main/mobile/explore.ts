@@ -16,6 +16,7 @@ const unavailable = { status: 'unavailable' }
 
 export function exploreRequest(raw: Record<string, unknown>) {
   return Object.entries(raw).every(([field, value]) =>
+    field === 'includeDone' ? value === true :
     ['action', 'session', 'text', 'generation', 'project'].includes(field) &&
     typeof value === 'string' && value.length <= 1024) &&
     Buffer.byteLength(JSON.stringify(raw)) <= 8192

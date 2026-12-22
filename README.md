@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://section4-ed.github.io/orbit/"><strong>Website</strong></a> ·
   <a href="https://github.com/section4-ed/orbit/releases/latest/download/Orbit.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://apps.apple.com/us/app/orbit-ai-workspace/id6849366180"><strong>Get Orbit for iPhone</strong></a> ·
   <a href="https://section4-ed.github.io/orbit/features.html">Features</a> ·
   <a href="docs/using-orbit.md">User guide</a> ·
   <a href="https://section4-ed.github.io/orbit/themes.html">Themes</a> ·
@@ -113,9 +114,11 @@ goes through each agent's own tool, under your plan. The website lists
 [every connection Orbit makes and every file it changes](https://section4-ed.github.io/orbit/#privacy). To report a
 vulnerability, see [SECURITY.md](SECURITY.md).
 
-### Orbit for iPhone
+## Orbit for iPhone
 
-A development-signed [iPhone companion](tests/main/mobile/README.md) can browse eligible Claude, Codex and Gemini cards, reply and start Auto sessions from a project or Scratch. You can also limit access to a single Claude session. Choose **Orbit for iPhone** from Orbit’s Mac menu bar icon. Pairing is optional. The Mac uses [Tailcat](https://github.com/tailscale/tailcat) for encrypted connections, including its public relay when a direct connection is unavailable. You can revoke the phone in the same menu.
+[Get Orbit for iPhone on the App Store](https://apps.apple.com/us/app/orbit-ai-workspace/id6849366180). Check eligible Claude, Codex and Gemini sessions, reply by typing or dictation, listen to responses and start Auto sessions in an eligible project or Scratch. With controls enabled on your Mac, you can also pin sessions, review shift results, capture tasks and run eligible agents you’ve already approved.
+
+The companion requires iOS 17 or later and Orbit on an Apple silicon Mac running macOS 26 or later. Keep the Mac awake, connected and running Orbit. On the Mac, open **Settings → Mobile → Pair iPhone** to start QR pairing. For setup or to replace a lost pairing, see [Connect an iPhone](docs/using-orbit.md#connect-an-iphone).
 
 ## Build from source
 
@@ -132,6 +135,8 @@ pnpm package:local   # build dist/mac-arm64/Orbit.app, ad hoc signed, no certifi
 A build from source uses the same data folder as an installed Orbit, and only one Orbit runs at a time. To try a build
 on a throwaway data folder, run `ORBIT_HOME=$(mktemp -d) pnpm dev`; with `ORBIT_HOME` set, Orbit leaves the approval
 hooks and the `orbit://` link handler alone.
+
+To build or test the iPhone app from source, see the [iPhone development guide](tests/main/mobile/README.md#build-and-run).
 
 ### Signed builds from a fork
 

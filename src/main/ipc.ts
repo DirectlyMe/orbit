@@ -472,7 +472,7 @@ export function registerIpc(
       throw new Error('Orbit cannot open sessions from links here')
     },
   }: IpcOptions,
-): ManagedRuns {
+) {
   // A session with a tool approval open in Orbit shows Needs you on the board.
   const approvalFor = approvals ? (provider: Provider, ref: string) => approvals.forSession(provider, ref)[0] : undefined
   // Every board read: open approvals, the dot's tasks while it is connected, and every task id it named this launch, the
@@ -985,14 +985,12 @@ export function registerIpc(
     if (keys.size) void terminals?.closeIdle(keys)
     if (changed) broadcast({ kind: 'notifications' })
   }
-  // One transaction and one refresh per affected list, even for a card with hundreds of side sessions.
-  handle('orbit:board:markDone', (_e, input: unknown) => {
-    if (!Array.isArray(input) || !input.length) throw new Error('Invalid sessions')
-    const refs = input.map(parseSessionRef)
+  // Desktop and phone marks share a transaction, linked checks, named updates and idle terminal cleanup.
+  const saveSessionDone = (refs: SessionRef[], done: boolean) => {
     const checks = transaction(db, () => {
       let count = 0
       for (const ref of refs) {
-        const closed = setSessionDone(db, ref, true)
+        const closed = setSessionDone(db, ref, done)
         if (closed === null) throw new Error('A session is no longer on the board. Try again.')
         count += closed
       }
@@ -1003,7 +1001,11 @@ export function registerIpc(
     const runIds = refs.filter(r => r.type === 'run').map(r => r.id)
     if (outsideIds.length) broadcast({ kind: 'outside', outsideIds })
     if (runIds.length) broadcast({ kind: 'sessions', runIds })
-    onSessionsDone(refs)
+    if (done) onSessionsDone(refs)
+  }
+  handle('orbit:board:markDone', (_e, input: unknown) => {
+    if (!Array.isArray(input) || !input.length) throw new Error('Invalid sessions')
+    saveSessionDone(input.map(parseSessionRef), true)
   })
   // Board sessions: runs and the thread view. Starting and replying go through the supervisor, which
   // broadcasts the run's changes itself; a reply that files an outside session also tells the outside list.
@@ -1315,11 +1317,9 @@ export function registerIpc(
   })
   handle('orbit:sessions:setDone', (_e, runId: unknown, done: unknown) => {
     if (typeof done !== 'boolean') throw new Error('Invalid done')
-    const checks = setSessionDone(db, { type: 'run', id: id(runId, 'run') }, done)
-    if (checks === null) throw new Error('Unknown run')
-    if (checks > 0) notifyTodos()
-    broadcast({ kind: 'sessions', runIds: [runId as string] })
-    if (done) onSessionsDone([{ type: 'run', id: runId as string }])
+    const ref = { type: 'run' as const, id: id(runId, 'run') }
+    if (!getRun(db, ref.id)) throw new Error('Unknown run')
+    saveSessionDone([ref], done)
   })
   handle('orbit:sessions:folders', () => recentFolders(db, 'background'))
   handle('orbit:sessions:checkFolder', (_e, folder: unknown, text: unknown) => {
@@ -1554,7 +1554,7 @@ export function registerIpc(
     onClaudeVersion?.(version)
     return version
   })
-  return managed
+  return { managed, saveSessionDone }
 }
 
 /**

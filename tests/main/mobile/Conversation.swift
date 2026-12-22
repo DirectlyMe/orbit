@@ -461,31 +461,13 @@ struct Conversation: View {
                     .textSelection(.enabled)
             }
             if let controls = page.controls {
-                let flow = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                    : AnyLayout(HStackLayout(spacing: 16))
-                flow {
-                    Label(controls.queued ? "Follow-up queued" : "Working",
-                          systemImage: controls.queued ? "clock" : "waveform")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(theme.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if showsComposer && controls.steer && session.composer.hasContent {
-                        dockAction("Send now") { submit("steer", target) }
-                            .disabled(!session.composer.canSend || !session.composer.items.isEmpty)
-                            .accessibilityHint("Sends your message into the current turn instead of queuing it.")
+                let canSteer = showsComposer && controls.steer && session.composer.hasContent
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        workingActions(controls, canSteer: canSteer, target: target)
                     }
-                    if controls.stop {
-                        Button {
-                            stopTarget = target
-                            confirmStop = true
-                        } label: {
-                            Label("Stop", systemImage: "stop.circle")
-                                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                        }
-                        .accessibilityLabel("Stop turn")
-                        .tint(.red)
-                        .disabled(controlsDisabled || session.pending != nil || session.refreshNeeded)
+                    VStack(alignment: .leading, spacing: 0) {
+                        workingActions(controls, canSteer: canSteer, target: target)
                     }
                 }
             }
@@ -516,6 +498,7 @@ struct Conversation: View {
                 }
             } else if showsComposer {
                 composer(page, target: target)
+                    .layoutPriority(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -524,6 +507,34 @@ struct Conversation: View {
         .background(alignment: .top) { Divider() }
         .onChange(of: showsComposer) { _, visible in
             if !visible { composing = false }
+        }
+    }
+
+    @ViewBuilder private func workingActions(_ controls: TurnControls, canSteer: Bool, target: WriteTarget) -> some View {
+        Label(controls.queued ? "Follow-up queued" : "Working",
+              systemImage: controls.queued ? "clock" : "waveform")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(theme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if canSteer {
+            dockAction("Send now") { submit("steer", target) }
+                .disabled(!session.composer.canSend || !session.composer.items.isEmpty)
+                .accessibilityHint("Sends your message into the current turn instead of queuing it.")
+        }
+        if controls.stop {
+            Button {
+                stopTarget = target
+                confirmStop = true
+            } label: {
+                Label("Stop", systemImage: "stop.circle")
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Stop turn")
+            .tint(.red)
+            .disabled(controlsDisabled || session.pending != nil || session.refreshNeeded)
         }
     }
 
@@ -754,7 +765,7 @@ struct Conversation: View {
         }
         if prompt.allow == true {
             Button("Allow once") { submit("allowOnce", target) }.buttonStyle(.borderedProminent)
-                .controlSize(.large).tint(theme.accent)
+                .controlSize(.large).tint(theme.accent).foregroundStyle(theme.canvas)
         }
     }
 
@@ -861,7 +872,7 @@ private struct MobileQuestionForm: View {
                 }
             }
             Button("Send answers") { submit(answers) }
-                .buttonStyle(.borderedProminent).controlSize(.large).tint(theme.accent)
+                .buttonStyle(.borderedProminent).controlSize(.large).tint(theme.accent).foregroundStyle(theme.canvas)
                 .disabled(answers.contains { $0.text.utf16.count > 500 ||
                     ($0.choices.isEmpty && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) })
         }.disabled(!available)

@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS runs (
   -- completed yet. Null until the run is first seen. Only completed turns after it are queued (todo_inputs).
   followups_through TEXT,
   done_at INTEGER,
+  -- A mobile confirmation expires on a mark, reopen or status change, even if the run returns to idle.
+  done_revision INTEGER NOT NULL DEFAULT 0,
   -- The session a run was started under from Orbit's thread view, as provider:native_ref (the shape of
   -- external_sessions.parent_ref); null for a session of its own.
   parent_ref TEXT,

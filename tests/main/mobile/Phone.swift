@@ -16,10 +16,12 @@ struct Request: Codable, Sendable {
     var images: [MobileAttachment]?
     var answers: [MobileChoice]?
     var confirmed: Bool?
+    var completionChoice: SessionCompletionChoice?
     var pinned: Bool?
     var pinnedOnly: Bool?
     var workSection: String?
     var workTarget: String?
+    var includeDone: Bool?
 
     var needsAIConsent: Bool {
         ["start", "reply", "queue", "steer", "answer", "allow", "allowOnce", "workAgentRun"].contains(action)
@@ -94,6 +96,35 @@ struct HomePin: Codable, Equatable, Sendable {
     }
 }
 
+enum SessionCompletionChoice: String, Codable, Sendable {
+    case mark, reopen, family
+}
+
+struct SessionCompletion: Codable, Equatable, Sendable {
+    struct Family: Codable, Equatable, Sendable {
+        let generation: String
+        let sideCount: Int
+    }
+
+    let generation: String
+    let done: Bool
+    let family: Family?
+
+    var label: String { done ? "Reopen session" : "Mark session done" }
+
+    func request(session: String, choice: SessionCompletionChoice) -> Request? {
+        let token: String
+        switch choice {
+        case .mark where !done, .reopen where done: token = generation
+        case .family:
+            guard let family, family.sideCount > 0 else { return nil }
+            token = family.generation
+        default: return nil
+        }
+        return Request(action: "sessionDone", session: session, generation: token, completionChoice: choice)
+    }
+}
+
 struct HomeCard: Codable, Equatable, Identifiable, Sendable {
     let session: String
     let title: String
@@ -107,6 +138,7 @@ struct HomeCard: Codable, Equatable, Identifiable, Sendable {
     let sideSession: Bool?
     let differentFolder: Bool?
     var pin: HomePin?
+    var completion: SessionCompletion?
     var provider: String?
     var priorityRequest: Bool?
     var unseen: Bool?
@@ -329,6 +361,7 @@ struct ResultPage: Codable, Sendable {
     var code: String?
     var address: String?
     var cards: [HomeCard]?
+    var completion: SessionCompletion?
     var projects: [HomeProject]?
     var models: [HomeModel]?
     var permissions: String?

@@ -1053,13 +1053,16 @@ td {
   .menu[open] .menu-list {
     display: flex;
   }
+  :not(pre) > code {
+    overflow-wrap: anywhere;
+  }
   .menu-list {
     display: none;
     position: absolute;
     right: 0;
     top: 44px;
     flex-direction: column;
-    min-width: 180px;
+    min-width: min(218px, 85vw);
     padding: 8px;
     border: 1px solid var(--line-strong);
     border-radius: 12px;

@@ -652,7 +652,7 @@ export function setRunStatus(
   return transaction(db, () => {
     const res = stmt(
         db,
-        `UPDATE runs SET status = ?,
+        `UPDATE runs SET status = ?, done_revision = done_revision + (status IS NOT ?),
            error = CASE WHEN ? THEN ? ELSE error END,
            has_output = CASE WHEN ? THEN 1 ELSE has_output END,
            output_seen_at = CASE WHEN ? THEN NULL ELSE output_seen_at END,
@@ -660,7 +660,7 @@ export function setRunStatus(
          WHERE id = ? AND (? OR status NOT IN (${sqlList(TERMINAL_STATUSES)}))`,
       )
       .run(
-        status,
+        status, status,
         opts.error !== undefined ? 1 : 0,
         opts.error ?? null,
         opts.hasOutput ? 1 : 0,
@@ -963,6 +963,8 @@ export interface BoardRun extends TurnStep {
   instruction: string
   /** When Chad marked it done (ISO); null when he has not. */
   doneAt: string | null
+  /** Invalidates a pending phone confirmation after a mark, reopen or turn transition. */
+  doneRevision: number
   /** Why it needs Chad (runWaitingReason): an open approval or question, or a question written as text; absent when it does not. */
   waitingReason?: NeedsYouReason
   /** The oldest open approval's id when it accepts a one-time approval in Orbit. */
@@ -1074,6 +1076,7 @@ export function listBoardRuns(db: DatabaseSync, runIds?: string[]): BoardRun[] {
      ORDER BY COALESCE(r.last_event_at, r.started_at) DESC, r.id`,
   ).all(...(runIds ? [JSON.stringify(runIds)] : [])) as unknown as (RunRow & TurnStepRow & {
     done_at: number | null
+    done_revision: number
     approval_id: string | null
     approval_prompt: string | null
     open_question: number
@@ -1095,6 +1098,7 @@ export function listBoardRuns(db: DatabaseSync, runIds?: string[]): BoardRun[] {
       run,
       instruction: r.instruction,
       doneAt: iso(r.done_at),
+      doneRevision: r.done_revision,
       ...(waitingReason ? { waitingReason } : {}),
       ...(id && canApprove ? { approvalId: id } : {}),
       parentRef: r.parent_ref,
@@ -1104,9 +1108,16 @@ export function listBoardRuns(db: DatabaseSync, runIds?: string[]): BoardRun[] {
 }
 
 
+/** Read only the completion state and revision for a single phone action. */
+export function runDoneMark(db: DatabaseSync, runId: string) {
+  const row = stmt(db, 'SELECT done_at, done_revision FROM runs WHERE id = ?').get(runId)
+  return row ? { doneAt: iso(row.done_at as number | null), doneRevision: Number(row.done_revision) } : undefined
+}
+
 /** Chad is done with a run (it moves to Previous work unless pinned), or not after all; false when there is no such run. */
 export function setRunDone(db: DatabaseSync, runId: string, done: boolean, at = Date.now()): boolean {
-  return Number(stmt(db, 'UPDATE runs SET done_at = ? WHERE id = ?').run(done ? at : null, runId).changes) === 1
+  return Number(stmt(db, 'UPDATE runs SET done_at = ?1, done_revision = done_revision + (done_at IS NOT ?1) WHERE id = ?2')
+    .run(done ? at : null, runId).changes) === 1
 }
 
 /**

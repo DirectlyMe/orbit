@@ -223,6 +223,22 @@ struct ExploreThread: View {
                 Picker("Session details", selection: $tab) {
                     ForEach(Tab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
                 }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 8)
+                if current, let completion = device.session.page?.completion {
+                    HStack {
+                        Text(completion.done ? "Session done" : "Session completion")
+                        Spacer()
+                        SessionCompletionButton(completion: completion, title: device.session.page?.title ?? "Session",
+                                                 identifier: "thread.sessionCompletion", load: {
+                            await device.threadCompletion(for: route.session)
+                        }) { value, choice in
+                            Task { await device.setSessionCompletion(value, choice: choice, id: route.session, fromThread: true) }
+                        }.disabled(device.navigating || device.session.pending != nil || device.session.refreshNeeded)
+                    }.padding(.horizontal, 16)
+                }
+                if current, !device.session.notice.isEmpty {
+                    Text(verbatim: device.session.notice)
+                        .font(.footnote).foregroundStyle(theme.warning).padding(.horizontal, 16)
+                }
                 details
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

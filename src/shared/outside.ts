@@ -115,7 +115,11 @@ export function continueBlock(run: Pick<Run, 'outside'>, now: number): ContinueB
 export const activityAt = (row: Pick<OutsideRow, 'recordActivityAt' | 'lastActivityAt'>): string => row.recordActivityAt ?? row.lastActivityAt
 
 /** When a session last did anything, recorded or listed (epoch ms): a done mark holds until this passes it. */
-export const workedAt = (row: OutsideRow): number => Math.max(Date.parse(activityAt(row)), Date.parse(row.lastActivityAt))
+export const workedAt = (row: Parameters<typeof activityAt>[0]): number => Math.max(Date.parse(activityAt(row)), Date.parse(row.lastActivityAt))
+
+/** A new event brings a completed session back to the board. */
+export const markHolds = (at: string | null | undefined, row: Parameters<typeof workedAt>[0]) =>
+  !!at && Date.parse(at) >= workedAt(row)
 
 /** A session as a line names it: its title, else its first message. */
 export const rowTitle = (row: Pick<OutsideRow, 'title' | 'firstMessage'>): string => row.title ?? row.firstMessage
@@ -182,7 +186,7 @@ const needsYouPlacement = (
  */
 export function sessionPlacement(row: OutsideRow, now: number, pinned = false): Placement | null {
   // A live composer request still needs a decision. Keep a saved Done check reversible.
-  const done = !!row.markedDoneAt && Date.parse(row.markedDoneAt) >= workedAt(row)
+  const done = markHolds(row.markedDoneAt, row)
   if (row.managedReview) return { ...needsYouPlacement('approval'), done }
   const at = Date.parse(activityAt(row))
   const quiet = now - at

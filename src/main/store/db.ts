@@ -105,6 +105,7 @@ const ADDED_RUN_COLUMNS: { column: string; decl: string }[] = [
   { column: 'recovery_checked_at', decl: 'INTEGER' },
   { column: 'followups_through', decl: 'TEXT' },
   { column: 'done_at', decl: 'INTEGER' },
+  { column: 'done_revision', decl: 'INTEGER NOT NULL DEFAULT 0' },
   { column: 'parent_ref', decl: 'TEXT' },
   { column: 'agent_started', decl: 'INTEGER NOT NULL DEFAULT 0' },
   { column: 'waits_on_you_at', decl: 'INTEGER' },

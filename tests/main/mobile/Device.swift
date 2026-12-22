@@ -307,6 +307,8 @@ struct StartSubmission {
             let saved = try Credential.load()
             pendingPairing = saved?.mode.isLive == true ? nil : try Credential.load(pending: true)
             credential = saved
+            // Preferences can survive a signing change that leaves the old Keychain inaccessible.
+            if saved == nil && pendingPairing == nil { OrbitAlerts.shared.resetIfUnpaired() }
             loadingFailed = false
             error = ""
             reconnectOnActive = credential?.mode.isLive == true
@@ -404,7 +406,7 @@ struct StartSubmission {
             // The Mac may save the grant even if we lose the reply or lock mid-read.
             try value.stage()
             pendingPairing = value
-            let result = try await phone.send(Request(action: "read")) { [weak self] in
+            let result = try await phone.send(Request(action: "read", includeDone: value.mode == .home ? true : nil)) { [weak self] in
                 self?.phase == .active && self?.foreground == attempt
             }
             guard result.status == "ok" else { throw PilotError.missingResponse }
@@ -495,7 +497,7 @@ struct StartSubmission {
             return
         }
         if let threadID {
-            let result = try await send(Request(action: "read", session: threadID), via: phone)
+            let result = try await send(Request(action: "read", session: threadID, includeDone: true), via: phone)
             // Home can cancel a background read while its response is in flight.
             try Task.checkCancellation()
             if result.status != "unavailable" {
@@ -528,6 +530,12 @@ struct StartSubmission {
         guard ["explore", "search", "summary", "unsubscribe", "work", "workTaskDraft"].contains(request.action),
               request.images == nil, request.answers == nil, request.confirmed == nil,
               mode == .home, online, let phone = session.phone, permits(phone) else { throw PilotError.inactive }
+        var request = request
+        // Older Macs validate search, details and pin fields strictly.
+        if (request.action == "search" || request.action == "explore"),
+           home?.cards.first?.completion != nil || session.page?.completion != nil {
+            request.includeDone = true
+        }
         let result = try await phone.send(request) { [weak self] in
             guard let self else { return false }
             return current() && self.mode == .home && self.online && self.permits(phone)
@@ -601,7 +609,7 @@ struct StartSubmission {
 
     private func readHomeBatch(at offset: Int, via phone: Phone, pinnedOnly: Bool) async throws -> HomePage {
         let result = try await send(Request(action: "read", offset: offset == 0 ? nil : offset,
-                                            trackBoard: true, pinnedOnly: pinnedOnly ? true : nil), via: phone)
+                                            trackBoard: true, pinnedOnly: pinnedOnly ? true : nil, includeDone: true), via: phone)
         try Task.checkCancellation()
         return try HomePage(result)
     }
@@ -885,7 +893,9 @@ struct StartSubmission {
 
         // An interrupted acknowledgement may have followed a committed write.
         // Read current Mac state before offering another action.
-        let result = try? await send(pin.request(session: card.session), via: phone)
+        var request = pin.request(session: card.session)
+        if card.completion != nil { request.includeDone = true }
+        let result = try? await send(request, via: phone)
         guard permits(phone) else { return }
         do {
             try await readHome(via: phone)
@@ -901,6 +911,63 @@ struct StartSubmission {
             guard permits(phone) else { return }
             disconnect()
             self.error = "Reconnect to check pins on your Mac."
+        }
+    }
+
+    func threadCompletion(for id: String) async -> SessionCompletion? {
+        guard mode == .home, online, !navigating, threadID == id,
+              let shown = session.page?.completion, let phone = session.phone, permits(phone) else { return nil }
+        do {
+            let result = try await send(Request(action: "sessionDoneOptions", session: id), via: phone)
+            guard threadID == id, session.page?.completion == shown, !Task.isCancelled else { return nil }
+            switch result.status {
+            case "ok": return result.completion
+            case "unavailable":
+                session.notice = "This session is unavailable."
+                return nil
+            default:
+                session.notice = "Session controls are unavailable. Check Mobile settings on your Mac."
+                return nil
+            }
+        } catch {
+            if permits(phone), threadID == id, !Task.isCancelled {
+                session.notice = "Couldn’t load session actions. Try again."
+            }
+            return nil
+        }
+    }
+
+    func setSessionCompletion(_ completion: SessionCompletion, choice: SessionCompletionChoice,
+                              id: String, fromThread: Bool) async {
+        guard mode == .home, online, !navigating, pendingStart == nil,
+              fromThread ? (threadID == id && session.pending == nil && !session.refreshNeeded) : threadID == nil,
+              let request = completion.request(session: id, choice: choice),
+              let phone = session.phone, permits(phone) else { return }
+        session.busy = true
+        defer { session.busy = false }
+        poll?.cancel()
+        await poll?.value
+        guard online, permits(phone), !Task.isCancelled else { return }
+
+        // A lost response can follow a committed change. Refresh both views before offering another action.
+        let result = try? await send(request, via: phone)
+        guard permits(phone) else { return }
+        do {
+            if fromThread { try await refresh(phone) }
+            if !fromThread || threadID == id { try await readHome(via: phone) }
+            let notice: String
+            switch result?.status {
+            case "ok": notice = ""
+            case "stale": notice = "This session changed. Review its current state before trying again."
+            case "denied": notice = "Enable interactive controls in Orbit’s Mobile settings on your Mac."
+            case "unavailable": notice = "This session is unavailable."
+            case nil: notice = "Couldn’t confirm the change. Session state was refreshed from your Mac."
+            default: notice = "Couldn’t update the session. Try again."
+            }
+            if fromThread, threadID == id { session.notice = notice }
+            else if !notice.isEmpty || !fromThread { homeNotice = notice }
+        } catch {
+            connectionLost(phone)
         }
     }
 

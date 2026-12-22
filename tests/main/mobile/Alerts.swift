@@ -334,6 +334,10 @@ import UserNotifications
         }
     }
 
+    func resetIfUnpaired() {
+        if settings.owner != nil { reset() }
+    }
+
     func reset() {
         invalidate()
         notificationChoice = UUID()

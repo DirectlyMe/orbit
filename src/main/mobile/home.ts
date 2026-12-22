@@ -1,25 +1,25 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { arrangeBoard, boardFamilies, childPinKey, sessionToOpen } from '../../shared/board'
 import { isRecord } from '../../shared/guards'
 import { defaultEffort, effectiveModelVisibility, effortsFor, listedModels, MODELS_SHOWN_KEY, parseShown, visibleChoice } from '../../shared/models'
-import { familyMembers, isLive, rowTitle } from '../../shared/outside'
+import { familyMembers, isLive, markHolds, rowTitle } from '../../shared/outside'
 import { isActive, runWaitingReason } from '../../shared/status'
 import { isScratchName, SCRATCH } from '../../shared/thread'
 import { CLI_PROVIDERS, type Provider, type Run } from '../../shared/types'
-import { boardRows, boardRunTitle, firstLine, runRows } from '../outside/file'
+import { boardRows, boardRunTitle, firstLine, runActivity, runRows } from '../outside/file'
 import { heldOnBoard, startSession } from '../sessions'
 import { boardLayout, boardRevision, setPinned } from '../store/board'
 import { stmt } from '../store/db'
-import { externalSessionsOfRuns, type ExternalSession } from '../store/external'
-import { getRun, listBoardRuns, listOpenPendingForRun, type BoardRun } from '../store/runs'
+import { externalSessionsOfRuns, RUN_SESSION_JOIN, type ExternalSession } from '../store/external'
+import { getRun, listBoardRuns, listOpenPendingForRun, runDoneMark, type BoardRun } from '../store/runs'
 import { getSetting } from '../store/settings'
 import { exploreLocked, exploreRequest, mobileExplore, mobileSearch, type MobileState } from './explore'
 import { excerpt, recordedText } from './exploreArtifacts'
 import { attachmentHashInput, mobileAttachmentSupport, mobileMessage } from './message'
 import { mobileTheme } from './theme'
-import { type MobileDeps, mobileHomeReceipt, mobileRun, selected, targetOf } from './run'
+import { type MobileDeps, mobileHomeReceipt, mobileRun, selected, targetOf, type SessionCompletion } from './run'
 import { mobileWork } from './work'
 
 const sections = { needs_you: 'Needs you', working: 'Working', recent: 'Recent · Idle', previous: 'Previous work' }
@@ -84,17 +84,17 @@ function canShow(deps: MobileDeps) {
 
 // Recheck provider visibility and live ownership on every display read, before grouping or counting.
 // Actions (including pin generations and project selection) always go through eligible below.
-function display(deps: MobileDeps) {
+function display(deps: MobileDeps, includeDone = false) {
   const board = deps.displayBoard
-  if (!board) return freshView(deps)
-  const snapshot = board.home()
+  if (!board) return freshView(deps, includeDone)
+  const snapshot = board.home(includeDone)
   const show = canShow(deps)
   const runs = snapshot.entries.filter(({ run, own }) => show(run, own))
   return { runs, rows: () => runs.map(entry => entry.row), layout: board.layout, allRows: snapshot.allRows }
 }
 
-function freshView(deps: MobileDeps) {
-  const runs = eligible(deps)
+function freshView(deps: MobileDeps, includeDone = false) {
+  const runs = eligible(deps, undefined, includeDone)
   return {
     runs,
     rows: () => runRows(deps.db, deps.home, deps.sources, { placementOnly: true }, runs),
@@ -103,11 +103,13 @@ function freshView(deps: MobileDeps) {
   }
 }
 
-function eligible(deps: MobileDeps, folder?: string) {
+function eligible(deps: MobileDeps, folder?: string, includeDone = false) {
   const { db } = deps
   const show = canShow(deps)
-  const ids = stmt(db, `SELECT id FROM runs WHERE origin='orbit' AND done_at IS NULL
-    AND native_ref IS NOT NULL AND (? IS NULL OR folder=?)`).all(folder ?? null, folder ?? null).map(r => String(r.id))
+  const ids = stmt(db, `SELECT r.id FROM runs r WHERE r.origin='orbit'
+    AND r.native_ref IS NOT NULL AND (? OR r.done_at IS NULL OR r.done_at < coalesce(r.last_event_at, r.started_at)
+      OR r.done_at < (SELECT es.record_activity_at FROM external_sessions es WHERE ${RUN_SESSION_JOIN}))
+    AND (? IS NULL OR r.folder=?)`).all(Number(includeDone), folder ?? null, folder ?? null).map(r => String(r.id))
   if (!ids.length) return []
   const sessions = externalSessionsOfRuns(db, ids)
   return listBoardRuns(db, ids).filter(({ run }) => show(run, sessions.get(run.id) ?? null))
@@ -170,7 +172,9 @@ function searchSessions(entries: BoardRun[]) {
   })
 }
 
-function homeCards(deps: MobileDeps, view: ReturnType<typeof display>) {
+type CompletionFor = (run: Run, mark: Pick<BoardRun, 'doneAt' | 'doneRevision'>) => SessionCompletion
+
+function homeCards(deps: MobileDeps, view: ReturnType<typeof display>, completionFor?: CompletionFor) {
   const byId = new Map(view.runs.map(entry => [entry.run.id, entry]))
   const layout = view.layout()
   const rows = view.rows()
@@ -200,13 +204,27 @@ function homeCards(deps: MobileDeps, view: ReturnType<typeof display>) {
         const familyPinned = !foldedGroup && pins.has(card.key)
         const rootId = cardId(root)
         const rootTitle = boardLabel(rowTitle(family.row), 140)
-        return familyMembers(family).map(member => ({
+        const members = familyMembers(family)
+        const completions = completionFor && members.map(({ row }) => {
+          const entry = byId.get(row.id)!
+          return { id: entry.run.id, wire: completionFor(entry.run, entry) }
+        })
+        const [rootCompletion, ...sides] = completions ?? []
+        const openSides = sides.filter(member => !member.wire.done)
+        const batch = rootCompletion && openSides.length ? {
+          generation: digest([rootCompletion.wire.generation, openSides.map(member => member.wire.generation).sort()]),
+          sideCount: openSides.length,
+        } : undefined
+        const sideIds = batch ? openSides.map(member => member.id) : undefined
+        return members.map((member, i) => ({
           ...member, root, rootId, rootTitle, group, familyPinned,
+          completion: i === 0 && rootCompletion && batch ? { ...rootCompletion.wire, family: batch } : completions?.[i]?.wire,
+          sideIds: i === 0 ? sideIds : undefined,
           // Preserve desktop priority across mobile pin sorting and pagination.
           priorityRequest: member.placement.column === 'needs_you' ? member.row === (family.waitingOn ?? family.row) : undefined,
         }))
       }).sort((a, b) => Number(b.row === first) - Number(a.row === first))
-        .map(({ row, placement, root, rootId, rootTitle, group, familyPinned, priorityRequest }) => {
+        .map(({ row, placement, root, rootId, rootTitle, group, familyPinned, priorityRequest, completion, sideIds }) => {
           const { run, parentRef } = byId.get(row.id)!
           const isRoot = run === root
           const parentTitle = isRoot ? undefined : rootTitle
@@ -226,7 +244,7 @@ function homeCards(deps: MobileDeps, view: ReturnType<typeof display>) {
             session, parent: isRoot ? undefined : rootId,
             parentTitle, sideSession: parentRef ? true : undefined,
             differentFolder: run.folder !== root.folder ? true : undefined,
-            section: sections[placement.column], pinned: familyPinned || pins.has(direct), pin,
+            section: sections[placement.column], pinned: familyPinned || pins.has(direct), pin, completion,
             provider: row.route ?? row.provider, priorityRequest,
             unseen: placement.column === 'recent' && placement.unseen ? true : undefined,
             workingSince: Number.isFinite(startedAt) ? startedAt : undefined,
@@ -235,18 +253,19 @@ function homeCards(deps: MobileDeps, view: ReturnType<typeof display>) {
             group: label === undefined ? undefined : boardLabel(label, 80),
             detail: row.managedReview ? 'Review on Mac' : placement.reason ? (placement.reason === 'approval' ? 'Approval' : 'Question') : '',
           }
-          return { key, wire, includedInPins: (isRoot && familyPinned) || pins.has(direct) }
+          return { key, wire, sideIds, includedInPins: (isRoot && familyPinned) || pins.has(direct) }
         })
     })
     .sort((a, b) => lanes.indexOf(a.wire.section) - lanes.indexOf(b.wire.section) || Number(b.wire.pinned) - Number(a.wire.pinned))
 }
 
-function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false, pinnedOnly = false) {
+function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false, pinnedOnly = false, completionFor?: CompletionFor) {
   if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return denied
-  const view = display(deps)
-  const cards = homeCards(deps, view).filter(card => !pinnedOnly || card.includedInPins).map(card => card.wire)
+  const view = display(deps, !!completionFor)
+  const cards = homeCards(deps, view, completionFor).filter(card => !pinnedOnly || card.includedInPins).map(card => card.wire)
   const { models, revision } = choices(deps)
-  const available = projects(deps, view.runs.map(({ run }) => run)).map(({ id, label }) => ({ id, label }))
+  const open = view.runs.filter(({ doneAt, run }) => !markHolds(doneAt, runActivity(run)))
+  const available = projects(deps, open.map(({ run }) => run)).map(({ id, label }) => ({ id, label }))
   const page = { status: 'ok', ...mobileAttachmentSupport, theme: mobileTheme(deps.db), projects: available, models, revision,
     permissions, pinnedOnly, cards: cards.slice(offset, offset + 30), more: false, boardDigest: trackBoard ? digest(cards) : undefined }
   while (Buffer.byteLength(JSON.stringify(page)) > 64_000) {
@@ -258,14 +277,15 @@ function board(deps: MobileDeps, offset: unknown = 0, trackBoard = false, pinned
 }
 
 // Compare and write synchronously against the same projection used by Home reads.
-function pin(deps: MobileDeps, raw: Record<string, unknown>) {
+function pin(deps: MobileDeps, raw: Record<string, unknown>, includeDone: boolean) {
   if (!deps.interactive?.()) return denied
   const { session, generation, pinned } = raw
   if (typeof session !== 'string' || session.length > 256 ||
       typeof generation !== 'string' || generation.length !== 43 || typeof pinned !== 'boolean' ||
-      Object.keys(raw).some(key => !['action', 'session', 'generation', 'pinned'].includes(key))) return denied
+      (raw.includeDone !== undefined && !includeDone) ||
+      Object.keys(raw).some(key => !['action', 'session', 'generation', 'pinned', 'includeDone'].includes(key))) return denied
   try {
-    const card = homeCards(deps, freshView(deps)).find(card => card.wire.session === session)
+    const card = homeCards(deps, freshView(deps, includeDone)).find(card => card.wire.session === session)
     if (!card) return unavailable
     if (!card.wire.pin || generation !== card.wire.pin.generation) return { status: 'stale' }
     if (card.wire.pin.pinned !== pinned) {
@@ -358,25 +378,76 @@ function workStartScope(deps: MobileDeps) {
   }
 }
 
+const completionSession = /^[^:\s]{1,80}:[A-Za-z0-9_-]{43}$/
+
+function completionAction(
+  deps: MobileDeps, raw: Record<string, unknown>, completionFor: CompletionFor, save: NonNullable<MobileDeps['saveSessionDone']>,
+) {
+  const { session, generation, completionChoice } = raw
+  if (typeof session !== 'string' || !completionSession.test(session) ||
+      typeof generation !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(generation) ||
+      (completionChoice !== 'mark' && completionChoice !== 'reopen' && completionChoice !== 'family') ||
+      Object.keys(raw).some(key => !['action', 'session', 'generation', 'completionChoice'].includes(key))) return denied
+  const run = getRun(deps.db, session.split(':')[0]!)
+  const target = run && targetOf(run, true)
+  if (!run || !target || cardId(run) !== session || !selected(deps, target, run, true, true)) return unavailable
+  const mark = runDoneMark(deps.db, run.id)
+  if (!mark) return unavailable
+  const completion = completionFor(run, mark)
+  const runIds = []
+  if (completionChoice === 'family') {
+    // Rebuild the exact eligible scope on this explicit write. A changed member rejects the entire batch.
+    const card = homeCards(deps, freshView(deps, true), completionFor).find(card => card.wire.session === session)
+    if (!card?.sideIds || card.wire.completion?.family?.generation !== generation) return { status: 'stale' }
+    if (!completion.done) runIds.push(run.id)
+    runIds.push(...card.sideIds)
+  } else {
+    if (completion.generation !== generation || completion.done !== (completionChoice === 'reopen')) return { status: 'stale' }
+    runIds.push(run.id)
+  }
+  try {
+    save(runIds.map(id => ({ type: 'run', id })), completionChoice !== 'reopen')
+    return { status: 'ok' }
+  } catch {
+    return { status: 'failed' }
+  }
+}
+
 export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean) {
+  // The grant's revision changes on consent changes. The connection nonce also fences a previous host or pairing.
+  const connection = randomUUID()
+  const completionFor: CompletionFor = (run, mark) => {
+    // A heartbeat alone must not invalidate every loaded page of the board.
+    const done = markHolds(mark.doneAt, runActivity(run))
+    return {
+      generation: digest([connection, deps.controlRevision?.(), cardId(run), mark.doneRevision, done, run.status]),
+      done,
+    }
+  }
   const work = mobileWork(deps, active, cardId, () => workStartScope(deps))
   return async (sender: string, raw: unknown) => {
     if (!active() || sender !== peer || !isRecord(raw)) return denied
     const { action, session, id } = raw
     if (typeof action === 'string' && action.startsWith('work')) return work(raw)
-    if (action === 'pin') return pin(deps, raw)
+    const save = deps.saveSessionDone && deps.interactive?.() ? deps.saveSessionDone : undefined
+    // Older phones have no way to distinguish a completed card or reopen it.
+    const completion = save && (raw.includeDone === true || action === 'sessionDoneOptions') ? completionFor : undefined
+    if (action === 'pin') return pin(deps, raw, !!completion)
+    if (action === 'sessionDone') return save ? completionAction(deps, raw, completionFor, save) : denied
+    if (action === 'sessionDoneOptions' &&
+        (!completion || typeof session !== 'string' || !completionSession.test(session) || Object.keys(raw).length !== 2)) return denied
     if (action === 'search' || action === 'explore') {
       if (!exploreRequest(raw) || (action === 'search' ? session !== undefined : typeof session !== 'string')) return denied
       if (!deps.interactive?.()) return exploreLocked
       if (!active()) return denied
       let response
       if (action === 'search') {
-        response = mobileSearch(deps, searchSessions(eligible(deps)), raw)
+        response = mobileSearch(deps, searchSessions(eligible(deps, undefined, !!completion)), raw)
       } else {
         const card = session as string
         const run = getRun(deps.db, card.split(':')[0]!)
         const target = run && targetOf(run, true)
-        if (!run || !target || cardId(run) !== card || !selected(deps, target, run, true)) return unavailable
+        if (!run || !target || cardId(run) !== card || !selected(deps, target, run, true, !!completion)) return unavailable
         const waiting = runWaitingReason(run, listOpenPendingForRun(deps.db, run.id).map(request => request.kind))
         response = mobileExplore(deps, run, card, mobileState(run, !!waiting), raw)
       }
@@ -384,7 +455,7 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
       return !active() ? denied : interactive ? response : exploreLocked
     }
     if (session === undefined) {
-      if (action === 'read') return board(deps, raw.offset, raw.trackBoard === true, raw.pinnedOnly === true)
+      if (action === 'read') return board(deps, raw.offset, raw.trackBoard === true, raw.pinnedOnly === true, completion)
       if (typeof id !== 'string' || !id || id.length > 80) return denied
       if (action === 'start') return start(deps, raw, id, active)
       if (action === 'receipt') return startReceipt(deps, id) ?? { status: 'missing' }
@@ -394,7 +465,15 @@ export function mobileHome(deps: MobileDeps, peer: string, active: () => boolean
     if (action === 'receipt') return mobileHomeReceipt(deps.db, session, id)
     const run = getRun(deps.db, session.split(':')[0]!)
     const target = run && targetOf(run, true)
-    if (!target || !run || cardId(run) !== session || !selected(deps, target, run, true)) return unavailable
-    return mobileRun(deps, target, peer, active, session)(sender, raw)
+    const wantsCompletion = action === 'read' || action === 'sessionDoneOptions'
+    const completionMark = wantsCompletion && completion && run ? runDoneMark(deps.db, run.id) : undefined
+    const threadCompletion = completion && completionMark && run ? completion(run, completionMark) : undefined
+    if (!target || !run || cardId(run) !== session || !selected(deps, target, run, true, threadCompletion?.done)) return unavailable
+    if (action === 'sessionDoneOptions' && completion && threadCompletion) {
+      const card = homeCards(deps, display(deps, true), completion).find(card => card.wire.session === session)
+      const offered = card?.wire.completion
+      return { status: 'ok', completion: offered?.generation === threadCompletion.generation ? offered : threadCompletion }
+    }
+    return mobileRun(deps, target, peer, active, session, threadCompletion)(sender, raw)
   }
 }

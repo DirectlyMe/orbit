@@ -278,7 +278,12 @@ export class MobileHost {
 
     const serve = async (pipe: Pipe, grant: Grant, onRead?: () => Promise<void>) => {
       this.grant = grant
-      const deps = { ...this.deps, interactive: () => active() && this.interactive, controlRevision: () => this.revision }
+      // Completion also changes linked checks. Older grants exclude Work until the Mac enables it.
+      const completion = () => active() && this.workEnabled ? this.deps.saveSessionDone : undefined
+      const deps = {
+        ...this.deps, interactive: () => active() && this.interactive, controlRevision: () => this.revision,
+        get saveSessionDone() { return completion() },
+      }
       void pipe.closed.then(fail)
       const alerts = grant.target === 'home' ? mobileAlerts(deps, grant.peer) : undefined
       const handle = grant.target === 'home' ? mobileHome(deps, grant.peer, active) : mobileRun(this.deps, grant.target, grant.peer, active)

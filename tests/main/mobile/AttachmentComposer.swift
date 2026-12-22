@@ -247,6 +247,15 @@ struct MessageComposer: View {
         VStack(alignment: .leading, spacing: 4) {
             if !draft.items.isEmpty { previews }
             dictationStatus
+            if draft.loading { ProgressView("Reading attachments…").font(.footnote) }
+            if let problem = draft.problem {
+                Text(verbatim: problem).font(.footnote).foregroundStyle(theme.warning)
+            }
+            // A validation change while typing should resize the space above the field.
+            if let warning = !macTakesAttachments && !draft.items.isEmpty
+                ? "Update Orbit on your Mac to send attachments." : draft.textWarning {
+                Text(verbatim: warning).font(.footnote).foregroundStyle(theme.warning)
+            }
             HStack(alignment: .bottom, spacing: 2) {
                 if supportsAttachments {
                     Button {
@@ -262,6 +271,7 @@ struct MessageComposer: View {
                 TextField(type.isAccessibilitySize ? "Message" : prompt,
                           text: Binding(get: { draft.text }, set: { draft.text = $0 }), axis: .vertical)
                     .lineLimit(1...(type.isAccessibilitySize || height == .compact ? 2 : 4))
+                    .fixedSize(horizontal: false, vertical: true)
                     .textFieldStyle(.plain)
                     .foregroundStyle(theme.primary)
                     .focused(editing)
@@ -289,14 +299,7 @@ struct MessageComposer: View {
                     .strokeBorder(editing.wrappedValue ? theme.accent.opacity(0.55) : theme.border)
                     .allowsHitTesting(false)
             }
-            if draft.loading { ProgressView("Reading attachments…").font(.footnote) }
-            if let problem = draft.problem {
-                Text(verbatim: problem).font(.footnote).foregroundStyle(theme.warning)
-            }
-            if let warning = !macTakesAttachments && !draft.items.isEmpty
-                ? "Update Orbit on your Mac to send attachments." : draft.textWarning {
-                Text(verbatim: warning).font(.footnote).foregroundStyle(theme.warning)
-            }
+            .layoutPriority(1)
         }
         .buttonStyle(.plain)
         .onDisappear { dictation.cancel() }

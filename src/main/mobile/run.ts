@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isRecord } from '../../shared/guards'
-import { isObserved } from '../../shared/outside'
+import { isObserved, markHolds } from '../../shared/outside'
+import type { SessionRef } from '../../shared/thread'
 import { isCliProvider, type AgentChoice, type Run } from '../../shared/types'
 import { isRecorded, saveAttachments, sendOrDiscard } from '../attachments'
 import type { BoardProjection } from '../boardProjection'
@@ -11,8 +12,9 @@ import { userInput } from '../providers/codex/adapter'
 import type { TurnSteerParams } from '../providers/codex/protocol/v2/TurnSteerParams'
 import type { TurnSteerResponse } from '../providers/codex/protocol/v2/TurnSteerResponse'
 import { heldElsewhere, sendInOrbit, type SessionsDeps } from '../sessions'
+import { runActivity } from '../outside/file'
 import { stmt, transaction } from '../store/db'
-import { appendEvent, getRun, listOpenPendingForRun, openDelivery } from '../store/runs'
+import { appendEvent, getRun, listOpenPendingForRun, openDelivery, runDoneMark } from '../store/runs'
 import type { RunSupervisor } from '../supervisor'
 import { controlActions, dropQueuedFollowUp, mobileAnswer, mobilePrompt, mobileTurn, queuedFor, queueFollowUp, type MobilePrompt } from './controls'
 import { attachmentHashInput, messageDetail, messageExcerpt, mobileAttachmentSupport, mobileMessage, type MessageDetail } from './message'
@@ -38,6 +40,7 @@ export interface MobileDeps extends SessionsDeps {
   gemini?: MobileRequestSource
   interactive?: () => boolean
   controlRevision?: () => number
+  saveSessionDone?: (refs: SessionRef[], done: boolean) => void
   work?: {
     managed: Pick<ManagedRuns, 'mobileList' | 'mobileDraft' | 'state' | 'runNow'>
     todosChanged(): void
@@ -56,10 +59,14 @@ export function targetOf(run: Run, home = false): Target | undefined {
   return { id: run.id, nativeRef: run.nativeRef, folder: run.folder }
 }
 
-export function selected(deps: MobileDeps, target: Target, run = getRun(deps.db, target.id), home = false) {
+export function selected(deps: MobileDeps, target: Target, run = getRun(deps.db, target.id), home = false, allowDone = false) {
   const { db } = deps
   if (!run || targetOf(run, home)?.nativeRef !== target.nativeRef || run.folder !== target.folder ||
-      heldElsewhere(deps, run) || deps.providerShown?.(run.provider) === false || !stmt(db, 'SELECT 1 FROM runs WHERE id = ? AND done_at IS NULL').get(run.id)) return
+      heldElsewhere(deps, run) || deps.providerShown?.(run.provider) === false) return
+  if (!allowDone) {
+    const mark = runDoneMark(db, run.id)
+    if (!mark || (home ? markHolds(mark.doneAt, runActivity(run)) : mark.doneAt !== null)) return
+  }
   return run
 }
 
@@ -86,8 +93,14 @@ function approval({ db, claude }: MobileDeps, run: Run) {
   return { id: pending.id, generation: live.generation, command, path }
 }
 
+export interface SessionCompletion {
+  generation: string
+  done: boolean
+  family?: { generation: string; sideCount: number }
+}
+
 function snapshot(db: DatabaseSync, run: Run, session: string, ask: ReturnType<typeof approval>, busy: boolean,
-  controls?: NonNullable<ReturnType<typeof mobileTurn>>['wire'], prompt?: MobilePrompt) {
+  controls?: NonNullable<ReturnType<typeof mobileTurn>>['wire'], prompt?: MobilePrompt, completion?: SessionCompletion) {
   const messages: string[] = []
   const roles: string[] = []
   const details: (MessageDetail | null)[] = []
@@ -96,8 +109,10 @@ function snapshot(db: DatabaseSync, run: Run, session: string, ask: ReturnType<t
     lastMessage: null as string | null, ...mobileAttachmentSupport, theme: mobileTheme(db),
     folder: ask?.path ? run.folder + '\nRequested path: ' + ask.path : run.folder,
     ...(controls ? { controls } : {}),
+    ...(completion ? { completion } : {}),
     ...(prompt ? { prompt } : {}),
-    ...(ask ? { command: ask.command, generation: ask.generation }
+    ...(completion?.done ? { blocked: 'Reopen this session to send a message.' }
+      : ask ? { command: ask.command, generation: ask.generation }
       : ask === undefined ? { blocked: 'Review this request on your Mac.' }
       : busy ? { blocked: 'Waiting for the Mac to finish.' } : {}),
   }
@@ -139,7 +154,7 @@ export function mobileHomeReceipt(db: DatabaseSync, card: string, operation: unk
 
 // Reserve the id before dispatch. If Orbit quits or loses a receipt in the
 // middle of a write, the phone can look it up but never dispatch it again.
-export function mobileRun(deps: MobileDeps, target: Target, peer: string, active: () => boolean, card?: string) {
+export function mobileRun(deps: MobileDeps, target: Target, peer: string, active: () => boolean, card?: string, completion?: SessionCompletion) {
   const { db, supervisor } = deps
   const current = () => active() ? selected(deps, target, undefined, !!card) : undefined
   const interactive = () => !!card && deps.interactive?.() === true
@@ -147,15 +162,17 @@ export function mobileRun(deps: MobileDeps, target: Target, peer: string, active
   const denied = { status: 'denied' }
   return async (sender: string, raw: unknown): Promise<ReturnType<typeof snapshot> | { status: string }> => {
     if (sender !== peer || !isRecord(raw)) return denied
-    const run = current()
-    if (!run) return denied
     const { action, id: operation, text, generation } = raw
+    const completedRead = action === 'read' && completion?.done && interactive()
+    const run = completedRead && active() ? selected(deps, target, undefined, true, true) : current()
+    if (!run) return denied
     const busy = run.status !== 'idle' || !!supervisor.folderChangeBusy(run.id) || !!openDelivery(db, run.id)
-    const ask = approval(deps, run)
+    const ask = completedRead ? null : approval(deps, run)
     const session = card ?? run.id
     if (action === 'read') return snapshot(db, run, session, ask, busy,
-      interactive() ? controlledTurn(run)?.wire : undefined,
-      interactive() && ask === undefined ? mobilePrompt(deps, run)?.wire : undefined)
+      interactive() && !completedRead ? controlledTurn(run)?.wire : undefined,
+      interactive() && !completedRead && ask === undefined ? mobilePrompt(deps, run)?.wire : undefined,
+      completion)
     if (raw.session !== session || typeof operation !== 'string' || !operation || operation.length > 80) return denied
     const id = card ? card + ':' + operation : operation
     const prior = stmt(db, 'SELECT hash, status FROM mobile_receipts WHERE id = ?').get(id)

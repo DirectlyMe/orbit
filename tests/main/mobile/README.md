@@ -1,10 +1,14 @@
 # Orbit for iPhone
 
+## Install
+
+Install [Orbit for iPhone from the App Store](https://apps.apple.com/us/app/orbit-ai-workspace/id6849366180) on iOS 17 or later. Use the latest Orbit release on an Apple silicon Mac running macOS 26 or later. Keep your Mac awake, connected and running Orbit. No Orbit account is required. For source builds and development signing, see [Build and run](#build-and-run).
+
 ## Connect to Orbit Home
 
-Build the iPhone project below and sign it with your development team. In a source checkout run `pnpm build:mobile` before launching Orbit. Choose **Settings → Mobile → Pair iPhone** on the Mac, or **Orbit for iPhone → Pair iPhone with Orbit Home** in the menu bar. Read the access summary, then show the code. Scan it with Orbit on your iPhone, enter the phone’s six digits on your Mac and unlock on the phone. Keep both codes private.
+Choose **Settings → Mobile → Pair iPhone** on the Mac, or **Orbit for iPhone → Pair iPhone with Orbit Home** in the menu bar. Review the access summary and choose **Show QR code**. Open Orbit on the iPhone and tap **Scan QR code**. Enter the six digits shown on the phone on your Mac, choose **Allow access**, then unlock Orbit on the iPhone. Keep both codes private.
 
-Home shows active and recent single-folder Auto sessions started in Orbit with Claude, Codex and Gemini. It includes future sessions too. Scroll near the bottom to load more sessions. Tap **Retry loading sessions** if a load fails. Tap a card to read recent messages and reply while idle. Side sessions appear in an expandable list on their parent’s card once both have loaded. Tap the stack count to see all loaded side sessions. Tap a colored count to filter by requests, working sessions or new output. Tap the same count again to collapse the list. **Review** opens the priority side session without answering its request. Drafts and replies needing a delivery check stay visible when their rows are hidden. Update Orbit on your Mac for provider names, live turn times and new output counts. Tap a side session to open its own conversation. Until its parent loads, a side session stays visible as a compact row. Siblings share a list when Orbit can identify their parent. Named group membership is shown separately. To start a session, tap the bar at the bottom of the board. The project, model, effort and Auto permissions appear above it. Swipe sideways on the options row to see the full labels when space is tight. You can choose Scratch or an eligible recent project. Orbit uses your Mac’s default model when available. Tap the up arrow to start, or close the options with the down chevron when the draft is empty. Agents can act automatically under Auto permissions. With standard access, only supported one-time Claude Bash requests can be answered from the phone. Review other requests on the Mac.
+Home shows active and recent single-folder Auto sessions started in Orbit with Claude, Codex and Gemini. It includes future sessions too. Scroll near the bottom to load more sessions. Tap **Retry loading sessions** if a load fails. Tap a card to read recent messages and reply while idle. Side sessions appear in an expandable list on their parent’s card once both have loaded. Tap the stack count to see all loaded side sessions. Tap a colored count to filter by requests, working sessions or new output. Tap the same count again to collapse the list. **Review** opens the priority side session without answering its request. Drafts and replies needing a delivery check stay visible when their rows are hidden. Update Orbit on your Mac for provider names, live turn times and new output counts. Tap a side session to open its own conversation. Until its parent loads, a side session stays visible as a compact row. Siblings share a list when Orbit can identify their parent. Named group membership is shown separately. To start a session, tap the bar at the bottom of the board. The project, model, effort and Auto permissions appear above it. Long project and model names wrap above the message field. Scroll the options if the keyboard leaves little space. You can choose Scratch or an eligible recent project. Orbit uses your Mac’s default model when available. Tap the up arrow to start, or close the options with the down chevron when the draft is empty. Agents can act automatically under Auto permissions. With standard access, only supported one-time Claude Bash requests can be answered from the phone. Review other requests on the Mac.
 
 With standard access, tap **Search** in the bottom row to search Home by title, project, group or status. Search loads more sessions automatically and shows matches as they arrive. Matching side sessions appear with the list open. Searching for an eligible parent’s title also finds its side sessions. Tap **Close search** or **Home** to clear the filter. The bottom row reappears when you dismiss the keyboard. Tap a section heading to collapse it. Pull down to refresh. From a conversation, tap **Latest** to catch up after scrolling back. Swipe left or right across the conversation to return to the cards. Code blocks and tables still scroll sideways. Board drafts stay in the bar across refreshes and when you return from a conversation. When a draft has a message or attachments, tap the trash button by its options to discard it. A start awaiting a delivery check keeps its recovery controls.
 
@@ -17,6 +21,12 @@ Before the first send to an agent, Orbit explains what the configured AI service
 Tap **Pinned** beside **Home** to find pinned sessions, including side sessions, across all pages of the mobile board. The same eligibility rules apply as on Home. Update Orbit on your Mac if the tab is missing.
 
 To change pins on iPhone, enable controls on the Mac as described below. Tap the pin beside a card to pin or unpin it on both devices. A group pin applies to its desktop group. Expand a card to pin an individual side session. Changes from the Mac appear on refresh. Pull down to check immediately.
+
+### Finish or reopen a session
+
+Update Orbit on both devices and enable controls on the Mac. For an older pairing, choose **Enable Work** if offered. Tap the checkmark beside a session on **Home** or **Pinned**, or open **Session details** in a conversation. Confirm the change. For a parent, **Parent only** leaves its side sessions open. **Mark all done** also includes the available open side sessions shown in the confirmation.
+
+Marking a session done also completes its open linked checks. Running turns keep working. New activity brings a session back to the board. Find a completed session in **Previous work**, **Pinned** or **Search** and tap the filled checkmark to reopen it before replying. Reopening restores the checks closed by that mark.
 
 ### Dictate a draft
 
@@ -54,19 +64,25 @@ In a reply or new session, tap **+** to choose Photos (including screenshots), F
 
 If a start is unconfirmed, tap **Check delivery**. Orbit opens the new conversation when the Mac confirms it. **Retry same request** appears when the Mac has no receipt and the original options are still valid. If the Mac cannot determine the outcome, check Home on the Mac before choosing **I checked the Mac. Edit draft**. Pending request IDs and drafts on the phone last while the app remains open. The Mac keeps receipts across restarts. The phone authenticates after backgrounding and before a decision.
 
-A saved test pairing offers **Scan QR code** on launch. Scan a live code from Orbit and confirm on the Mac to replace the test connection. Canceling the scan or entering an invalid code keeps the test pairing. If the first read is interrupted after approval, **Finish pairing** retries the saved candidate after unlocking. Tap **Reconnect to test session** to return to a running trial, or use **Settings → Forget Mac** to remove the test pairing.
+## Reconnect or replace a pairing
 
-Existing single-session pairings stay limited to that Claude session. To switch access, choose **Revoke access** in **Settings → Mobile**, **Forget Mac** on the phone, then pair again. You can still select just one eligible Claude session instead of Home.
+If the phone still has its pairing, check the network and choose **Reconnect**. If it loses the saved pairing, choose **Settings → Mobile → Revoke access** on the Mac to remove the old grant before pairing again. If the phone still shows a saved Mac, use **Settings → Forget Mac** on the phone before scanning the new code. Follow the same steps to move between Home and a pairing limited to one eligible Claude session.
 
-The Mac saves the device grant encrypted with Electron safeStorage. The phone holds its credential in the device Keychain. Orbit starts the helper again when it reopens, and when the helper stops on its own, waiting longer between tries (up to five minutes) until it connects or you cancel or revoke. If disconnected, choose Reconnect on the phone. In **Settings → Mobile** use **Revoke access** to stop both reads and writes, including after restart. **Forget Mac** deletes only the local phone credential.
+Revocation ends the old phone’s reads and writes, including after restart. It clears the Mac’s mobile delivery receipts and pending start records. Session history and project files stay on the Mac. Check the Mac for any unconfirmed send or start before submitting it again. **Forget Mac** clears only the pairing stored on the phone.
 
-Keep Orbit open and the Mac awake. [Tailcat](https://github.com/tailscale/tailcat) picks a public relay for discovery and fallback over the internet, including cellular. These relays are rate limited and best effort. Session traffic is end-to-end encrypted. Expect the relay to see endpoint addresses and timing. No public port or account is needed. There is no push delivery. The synthetic test relay described below is never used for real sessions.
+The Mac saves the grant encrypted with Electron safeStorage. The phone stores its credential in the device Keychain. Orbit restores the saved grant when it reopens and retries if the helper stops on its own, waiting progressively longer between attempts, up to five minutes.
+
+[Tailcat](https://github.com/tailscale/tailcat) uses public relays for discovery and fallback over the internet, including cellular. These relays are rate limited and best effort. Session traffic is end-to-end encrypted. The relay can see endpoint addresses and timing. Pairing requires no public port. Optional status updates rely on iOS background checks. The simulated trial below uses a separate test relay.
 
 ## Simulated trial
 
 The two standalone Mac windows and the version 1 test QR use a separate pilot. The windows use a temporary Orbit database and simulated provider. Use only test text. Closing either local window or revoking on the Mac ends the trial. On iPhone, forgetting the Mac deletes the local credential. Use **Revoke access** on the Mac to end access at the host.
 
+A saved test pairing offers **Scan QR code** on launch. Scan a live code from Orbit and confirm on the Mac to replace the test connection. Canceling the scan or entering an invalid code keeps the test pairing. If the first read is interrupted after approval, **Finish pairing** retries the saved candidate after unlocking. Tap **Reconnect to test session** to return to a running trial, or use **Settings → Forget Mac** to remove the test pairing.
+
 ## Build and run
+
+These steps are for development and testing. Run `pnpm build:mobile` before launching a source-built Mac app that needs pairing. Packaged Mac releases include the mobile helpers.
 
 On Apple Silicon use Xcode 26 or later with its iPhone SDK, Node 24 (24.15.0 or later), installed repo dependencies and a Go installation that supports toolchain selection. The script uses Go 1.27.5 by default, verifies [Tailcat v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0), stages an independent iPhone project and checks the unsigned Release build. Use a fresh build directory each time.
 
@@ -90,7 +106,11 @@ export MOBILE_BUILD="$(mktemp -d)"
 bash tests/main/mobile/build.sh --stage-only "$MOBILE_BUILD"
 ```
 
-Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj` and use the shared **OrbitMobile** scheme. Run uses Debug and Archive uses Release. Choose your signing team for both targets in the generated project. For a command-line archive, pass `DEVELOPMENT_TEAM`, `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` as Xcode build-setting overrides. Both bundles inherit the same version and build number from `iPhone/Config/Project.xcconfig`, which also contains the local defaults.
+Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj` and use the shared **OrbitMobile** scheme. Run uses Debug and Archive uses Release. In the generated project, set the signing team for both the app and its Live Activity extension. For an App Store archive, use the current team that owns the App Store Connect record. For a command-line archive, pass `DEVELOPMENT_TEAM`, `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` as Xcode build-setting overrides. Both bundles inherit the same version and build number from `iPhone/Config/Project.xcconfig`, which also contains the local defaults.
+
+Use the maintainer’s iOS release workflow to validate and upload the archive, optionally test the build through TestFlight, and submit it for review in App Store Connect. The automatic GitHub release workflow distributes the Mac app separately.
+
+If the signing team changes, verify the signed app and extension use the expected team and test an upgrade from the previous distributed build. A change to the app identifier prefix can leave the legacy Keychain pairing unreadable, even when the bundle ID stays the same. If pairing is lost after updating or moving from a development build to the App Store build, follow [Reconnect or replace a pairing](#reconnect-or-replace-a-pairing). See [Apple’s app transfer guidance](https://developer.apple.com/help/app-store-connect/transfer-an-app/overview-of-app-transfer/).
 
 The staged app includes the Orbit and Tailcat license notices. Its privacy manifest declares `CA92.1` for app-local preferences, `35F9.1` for Go’s monotonic in-app timing, and `3B52.1` for file type and regular-file checks on attachments selected through Files. [Apple’s required reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
 
@@ -98,7 +118,7 @@ The Go 1.27.5 iOS library also links `stat`, `fstat`, `fstatat` and `lstat` for 
 
 ## Physical iPhone trial
 
-Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj`, select your development team for both targets and run on an iOS 17+ iPhone with camera scanning support. Keep the existing bundle IDs and signing team when upgrading an installed copy. Pairing requires no Orbit account.
+Open `$MOBILE_BUILD/iPhone/OrbitMobile.xcodeproj`, select your development team for both targets and run on an iOS 17+ iPhone with camera scanning support. Use the same bundle IDs and team for in-place updates of a development install. If you switch teams, use a separate test install with bundle IDs registered to that team or follow the pairing recovery steps after replacing the development copy.
 
 For an isolated, trusted Wi-Fi test, set `ORBIT_PILOT_RELAY` to the Mac’s private IPv4 address for this invocation only. This explicitly starts a temporary DERP test fixture on that interface. Its test TLS certificate is unverified and the STUN helper binds wildcard UDP. Keep it off shared or public networks. Tailcat still encrypts the session. For cellular use the DNS name of an operator-controlled DERP node with a valid TLS certificate on TCP 443 and separate relay access controls. No public node, relay entitlement or deployment is supplied. The hostname mode disables STUN. Verify the actual route separately.
 

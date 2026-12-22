@@ -166,8 +166,15 @@ struct MobileRoot: View {
                 Text("Your iPhone is paired with a test session. Scan a new code to switch to your Orbit cards.")
                     .foregroundStyle(theme.secondary)
             }
-            Text("On your Mac, open Orbit and go to **Settings** → **Mobile**. Choose **Pair iPhone**, then **Show QR code**.")
+            Text("On your Mac, open Orbit → **Settings** → **Mobile**. Choose **Pair iPhone**, then **Show QR code**.")
                 .foregroundStyle(theme.secondary)
+            if !test {
+                DisclosureGroup("Mac still shows a paired iPhone?") {
+                    Text("If you want to replace that connection, choose **Revoke access** on your Mac. This disconnects the paired iPhone. Then choose **Pair iPhone** to get a new code.")
+                        .foregroundStyle(theme.secondary).padding(.top, 8)
+                }
+                .multilineTextAlignment(.leading)
+            }
         }
         if !device.error.isEmpty { Text(verbatim: device.error).foregroundStyle(theme.warning) }
         if !device.startNotice.isEmpty {
@@ -475,6 +482,8 @@ private struct Board: View {
             Task { await device.openThread(card.session) }
         }, toggle: { sideFilters[stack.id] = $0 }, setPin: { card in
             Task { await device.setPin(card) }
+        }, setCompletion: { card, completion, choice in
+            Task { await device.setSessionCompletion(completion, choice: choice, id: card.session, fromThread: false) }
         })
     }
 
@@ -571,10 +580,10 @@ private struct Board: View {
 
 private struct StartComposer: View {
     @Environment(\.orbitTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var type
     let device: Device
     let draft: StartDraft
     @FocusState.Binding var editing: Bool
-    @State private var contentHeight: CGFloat?
     @State private var reviewingTarget = false
     @State private var projectsOpen = false
     @State private var projectSearch = ""
@@ -586,14 +595,26 @@ private struct StartComposer: View {
     }
 
     var body: some View {
-        // Keep the field in reach above a landscape keyboard. Let the board
-        // use all remaining space when the composer fits.
-        ScrollView {
-            composer.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        let revision = draft.choices.revision
+        let locked = device.session.busy || device.pendingStart != nil
+        VStack(alignment: .leading, spacing: 4) {
+            if needsTarget || editing || reviewingTarget {
+                // Limit scrolling to the options when the keyboard leaves little room.
+                ViewThatFits(in: .vertical) {
+                    details.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { details }
+                        .scrollDismissesKeyboard(.never)
+                }
+            }
+            MessageComposer(draft: draft.message, prompt: "Start a session", sendLabel: "Start session",
+                            editing: $editing, locked: locked, supportsAttachments: draft.choices.attachments,
+                            macTakesAttachments: draft.choices.attachments,
+                            sendAllowed: draft.hasApprovedSelection) {
+                Task { await device.startSession(draft, revision: revision, retryID: nil) }
+            }
+            .layoutPriority(1)
         }
-        .defaultScrollAnchor(.bottom)
-        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-        .frame(maxHeight: contentHeight)
+        .padding(.horizontal, 14).padding(.vertical, 8)
         .background { theme.canvas.ignoresSafeArea(.container, edges: .bottom) }
         .onChange(of: editing) { _, focused in
             // Native menus and sheets can take focus during target review.
@@ -607,13 +628,9 @@ private struct StartComposer: View {
         }
     }
 
-    private var composer: some View {
-        let locked = device.session.busy || device.pendingStart != nil
-        let revision = draft.choices.revision
-        return VStack(alignment: .leading, spacing: 4) {
-            if needsTarget || editing || reviewingTarget {
-                targetDetails
-            }
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            targetDetails
             if !device.startNotice.isEmpty {
                 Text(verbatim: device.startNotice).font(.footnote).foregroundStyle(theme.warning)
             }
@@ -625,35 +642,37 @@ private struct StartComposer: View {
                      : "Review the project, model and effort before starting.")
                     .font(.footnote).foregroundStyle(theme.warning)
             }
-            MessageComposer(draft: draft.message, prompt: "Start a session", sendLabel: "Start session",
-                            editing: $editing, locked: locked, supportsAttachments: draft.choices.attachments,
-                            macTakesAttachments: draft.choices.attachments,
-                            sendAllowed: draft.hasApprovedSelection) {
-                Task { await device.startSession(draft, revision: revision, retryID: nil) }
-            }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
     private var targetDetails: some View {
         let pending = device.pendingStart
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 16) {
-                        if let pending {
-                            targetLabel("Project", symbol: "folder", value: pending.project)
-                            targetLabel("Model", symbol: "cpu", value: pending.model)
-                            targetLabel("Effort", symbol: "gauge.with.dots.needle.50percent", value: effortName(pending.effort))
-                        } else {
-                            projectControl
-                            modelControl
-                            effortControl
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(device.session.busy && pending == nil)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    projectTarget(pending)
+                    modelAndEffort(pending)
                 }
+                    .fixedSize(horizontal: true, vertical: false)
+                // Give a long project path the full row before wrapping its components.
+                VStack(alignment: .leading, spacing: 0) {
+                    projectTarget(pending)
+                    let layout = type.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                    layout { modelAndEffort(pending) }
+                }
+            }
+            .disabled(device.session.busy && pending == nil)
+            HStack(spacing: 4) {
+                Label {
+                    Text(verbatim: pending?.permissions ?? draft.choices.permissions)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "shield.lefthalf.filled")
+                }
+                .font(.caption).foregroundStyle(theme.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if pending == nil && draft.message.hasContent {
                     Button(role: .destructive) { confirmingDiscard = true } label: {
                         Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -672,18 +691,38 @@ private struct StartComposer: View {
                     .accessibilityLabel(editing ? "Dismiss keyboard" : "Close start options")
                 }
             }
-            Label {
-                Text(verbatim: pending?.permissions ?? draft.choices.permissions)
-            } icon: {
-                Image(systemName: "shield.lefthalf.filled")
-            }.font(.caption).foregroundStyle(theme.secondary)
+        }
+    }
+
+    @ViewBuilder private func projectTarget(_ pending: StartSubmission?) -> some View {
+        if let pending {
+            targetLabel("Project", symbol: "folder", value: pending.project)
+        } else {
+            projectControl
+        }
+    }
+
+    @ViewBuilder private func modelAndEffort(_ pending: StartSubmission?) -> some View {
+        if let pending {
+            targetLabel("Model", symbol: "cpu", value: pending.model)
+            targetLabel("Effort", symbol: "gauge.with.dots.needle.50percent", value: effortName(pending.effort))
+        } else {
+            modelControl
+            effortControl
         }
     }
 
     private func targetLabel(_ name: String, symbol: String, value: String) -> some View {
-        Label(value, systemImage: symbol)
-            .font(.subheadline).foregroundStyle(theme.secondary)
-            .accessibilityLabel(name).accessibilityValue(value)
+        Label {
+            Text(verbatim: value)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(.subheadline).foregroundStyle(theme.secondary)
+        .frame(minHeight: 44)
+        .accessibilityLabel(name).accessibilityValue(value)
     }
 
     private var projectControl: some View {
@@ -780,7 +819,9 @@ private struct StartComposer: View {
         HStack(spacing: 5) {
             Image(systemName: symbol).accessibilityHidden(true)
             Text(verbatim: value ?? fallback)
-                .lineLimit(1)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
             Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
         }
         .font(.subheadline).foregroundStyle(theme.accent)
@@ -839,6 +880,7 @@ struct HomeFamilyCard: View {
     let toggle: (SideFilter?) -> Void
     @Environment(\.dynamicTypeSize) private var type
     var setPin: ((HomeCard) -> Void)? = nil
+    var setCompletion: ((HomeCard, SessionCompletion, SessionCompletionChoice) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
 
     private struct Appearance: Hashable {
@@ -996,6 +1038,7 @@ struct HomeFamilyCard: View {
                     .contentShape(Rectangle()).accessibilityElement(children: .combine)
             }.buttonStyle(.plain).disabled(openDisabled)
             pinControl(card)
+            completionControl(card)
         }
     }
 
@@ -1022,6 +1065,14 @@ struct HomeFamilyCard: View {
         }
     }
 
+    @ViewBuilder private func completionControl(_ card: HomeCard) -> some View {
+        if let completion = card.completion, let setCompletion {
+            SessionCompletionButton(completion: completion, title: card.title, identifier: "home.sessionCompletion") { value, choice in
+                setCompletion(card, value, choice)
+            }.disabled(openDisabled)
+        }
+    }
+
     private func header(_ card: HomeCard) -> some View {
         let style = homeLaneStyle(stack.section, theme: theme)
         return HStack(spacing: 0) {
@@ -1041,6 +1092,7 @@ struct HomeFamilyCard: View {
                     .frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(openDisabled)
             pinControl(card)
+            completionControl(card)
         }.foregroundStyle(theme.primary).background(theme.tinted(style.tint))
     }
 
@@ -1085,6 +1137,64 @@ struct HomeFamilyCard: View {
             .padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(openDisabled)
+    }
+}
+
+struct SessionCompletionButton: View {
+    let completion: SessionCompletion
+    let title: String
+    let identifier: String
+    var load: (() async -> SessionCompletion?)? = nil
+    let apply: (SessionCompletion, SessionCompletionChoice) -> Void
+    @State private var shown: SessionCompletion?
+    @State private var presenting = false
+    @State private var loading = false
+
+    private var dialogTitle: String {
+        guard let shown else { return completion.label }
+        if shown.family != nil { return shown.done ? "Finish the side sessions?" : "Mark side sessions done too?" }
+        return shown.label
+    }
+
+    var body: some View {
+        Button {
+            if let load {
+                loading = true
+                Task {
+                    defer { loading = false }
+                    if let value = await load() { present(value) }
+                }
+            } else {
+                present(completion)
+            }
+        } label: {
+            Image(systemName: completion.done ? "checkmark.circle.fill" : "checkmark.circle")
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .accessibilityLabel("\(completion.label) · \(title)")
+        .accessibilityIdentifier(identifier)
+        .confirmationDialog(dialogTitle, isPresented: $presenting, titleVisibility: .visible, presenting: shown) { value in
+            let individual = value.family == nil ? value.label : value.done ? "Reopen parent" : "Parent only"
+            Button(individual) { apply(value, value.done ? .reopen : .mark) }
+            if value.family != nil {
+                Button("Mark all done") { apply(value, .family) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { value in
+            if let family = value.family {
+                let count = family.sideCount == 1 ? "1 open side session" : "\(family.sideCount) open side sessions"
+                Text("This includes \(count) available on this iPhone. Running sessions keep working.")
+            } else if !value.done {
+                Text("Running sessions keep working.")
+            }
+        }
+    }
+
+    private func present(_ value: SessionCompletion) {
+        shown = value
+        presenting = true
     }
 }
 

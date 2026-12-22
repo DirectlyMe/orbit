@@ -48,5 +48,24 @@ import Foundation
         precondition(answer.target == WriteTarget(page, answers: [.init(choices: [0])]))
         page.prompt = MobilePrompt(generation: "q-b", kind: "question", questions: page.prompt?.questions)
         precondition(!answer.matches(page, mode: .home))
+
+        let open = SessionCompletion(generation: "open", done: false, family: .init(generation: "family", sideCount: 2))
+        precondition(open.request(session: "opaque-card", choice: .mark)?.generation == "open")
+        precondition(open.request(session: "opaque-card", choice: .family)?.generation == "family")
+        precondition(open.request(session: "opaque-card", choice: .reopen) == nil)
+        let complete = SessionCompletion(generation: "done", done: true, family: nil)
+        precondition(complete.request(session: "opaque-card", choice: .mark) == nil)
+        precondition(complete.request(session: "opaque-card", choice: .family) == nil)
+        let reopen = complete.request(session: "opaque-card", choice: .reopen)!
+        let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(reopen)) as? [String: String]
+        precondition(wire == ["action": "sessionDone", "session": "opaque-card", "generation": "done", "completionChoice": "reopen"])
+        precondition(!reopen.needsAIConsent)
+        session.pending = nil
+        page.controls = nil
+        page.prompt = nil
+        page.completion = complete
+        page.blocked = "Reopen this session to send a message."
+        try session.apply(page, mode: .home, requestedSession: "opaque-card")
+        precondition(session.draft == "Follow up" && session.page?.completion?.done == true)
     }
 }

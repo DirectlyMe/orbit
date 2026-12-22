@@ -183,6 +183,10 @@ generated runs; `ORBIT_BENCH_RUNS` sets the size) for the main process, and
 Orbit ships as a signed, notarized Mac app (`com.jinkxed.orbit`, config in `electron-builder.yml`) that updates
 itself from `section4-ed/orbit`'s own GitHub Releases (`publish` in `electron-builder.yml`).
 
+The iPhone companion releases separately through App Store Connect. Use the maintainer’s iOS release workflow
+and the [iPhone archive guide](tests/main/mobile/README.md#stage-for-an-archive) when preparing an iOS release.
+The automatic release tick below ships the Mac app only.
+
 - `pnpm release [patch|minor|major]` (default patch) refuses unless `origin/main`'s tree is local `main`'s (main is
   published), then starts `.github/workflows/release.yml` on origin's repo (read from origin's URL, so a fork releases
   to itself) with that bump. It tags nothing and cannot name the version: the run does both. Once it has a runner it
