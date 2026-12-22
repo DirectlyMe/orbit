@@ -5,26 +5,16 @@ import { useAction } from '../state/useAction'
 
 /**
  * Send again and Dismiss on a message Orbit cannot confirm was delivered, as a session's thread offers them:
- * `onResolve` handles the user's choice (absent: only the note). Without `canResend`, only Dismiss, and why (`whyNot`: a run's
- * own words by default; null when the message's note already says). A failed choice says why under the buttons.
+ * `onResolve` is Chad's choice (absent: only the note). Without `canResend`, only Dismiss, and why. A failed choice says
+ * why under the buttons.
  */
-export function DeliveryActions({
-  canResend,
-  inTerminal,
-  whyNot = START_NEW_RUN,
-  onResolve,
-}: {
-  canResend: boolean
-  inTerminal?: boolean
-  whyNot?: string | null
-  onResolve?: (action: DeliveryAction) => Promise<unknown>
-}) {
+export function DeliveryActions({ canResend, inTerminal, onResolve }: { canResend: boolean; inTerminal?: boolean; onResolve?: (action: DeliveryAction) => Promise<unknown> }) {
   const { run, busy, error } = useAction()
   return (
     <>
-      {!canResend && whyNot && (
+      {!canResend && (
         <Text variant="body-sm" tone="secondary">
-          {whyNot}
+          {START_NEW_RUN}
         </Text>
       )}
       {onResolve && (

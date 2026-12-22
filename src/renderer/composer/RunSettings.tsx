@@ -24,8 +24,7 @@ export interface RunAgent {
   fast: boolean
   effort: string | null
   models: readonly string[]
-  /** Turns fast mode on or off; absent where speed cannot change (a Claude Project's session): no Fast toggle then. */
-  onFast?(fast: boolean): Promise<unknown>
+  onFast(fast: boolean): Promise<unknown>
   onEffort(effort: string): Promise<unknown>
   onModel(model: string): Promise<unknown>
 }
@@ -102,7 +101,7 @@ export function RunSettings({ agent, disabled }: { agent: RunAgent; disabled?: b
     <>
       <RunModelPicker model={model} provider={provider} models={models} disabled={disabled} onPick={(m) => run(() => onModel(m))} />
       <EffortPicker compact model={model} provider={provider} effort={effort} disabled={disabled} onPick={(e) => run(() => onEffort(e))} />
-      {onFast && (offersFast || blocked || fast) && (
+      {(offersFast || blocked || fast) && (
         <span
           className={styles.slot}
           // A model that needs a recent Claude Code reads it again as the toggle is reached for (on the slot: a disabled

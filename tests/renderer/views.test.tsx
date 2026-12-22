@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { createFixtureBridge } from '../../src/renderer/fixtures/orbit.fixture'
 import { useOrbit } from '../../src/renderer/state/useOrbit'
-import { AGENTS, BOARD, claudeProjectView, FOR_YOU, hasComposer, sessionView, shiftRunView, SHIFTS, SITES, viewFromKey, viewKey } from '../../src/renderer/views'
+import { AGENTS, BOARD, FOR_YOU, hasComposer, sessionView, shiftRunView, SHIFTS, SITES, viewFromKey, viewKey } from '../../src/renderer/views'
 import type { ChangeEvent, OrbitBridge } from '../../src/shared/types'
 import type { StandingList } from '../../src/shared/standing'
 import { deferred } from '../deferred'
@@ -24,8 +24,8 @@ describe('views', () => {
     for (const key of ['g1', 'old-view-7f3a', 'pricing-model', 'Board', 'session']) expect(viewFromKey(key)).toEqual(BOARD)
   })
 
-  it('useOrbit opens the board when the stored view names no view', async () => {
-    const bridge = createFixtureBridge({ settings: { 'ui.selected': 'g1' } })
+  it.each(['g1', 'claude-project:chan_a', 'claude-project:chan_a:thread_b'])('opens Home for the obsolete saved view %s', async (key) => {
+    const bridge = createFixtureBridge({ settings: { 'ui.selected': key } })
     const { result } = renderHook(() => useOrbit(bridge))
     await waitFor(() => expect(result.current.ready).toBe(true))
     expect(result.current.view).toEqual(BOARD)
@@ -39,17 +39,6 @@ describe('views', () => {
     expect(viewKey(run)).toBe('session:run:r-9')
     for (const v of [outside, run]) expect(viewFromKey(viewKey(v))).toEqual(v)
     expect(viewFromKey('session:nope:1')).toEqual(BOARD)
-  })
-
-  it("a Claude Project's conversation round trips as claude-project:<project>[:<thread>], with no composer", () => {
-    const chat = claudeProjectView({ projectId: 'chan_a', threadId: null })
-    const thread = claudeProjectView({ projectId: 'chan_a', threadId: 'cmsg_b' })
-    expect(viewKey(thread)).toBe('claude-project:chan_a:cmsg_b')
-    for (const v of [chat, thread]) {
-      expect(viewFromKey(viewKey(v))).toEqual(v)
-      expect(hasComposer(v)).toBe(false)
-    }
-    for (const key of ['claude-project:', 'claude-project:a:b:c']) expect(viewFromKey(key)).toEqual(BOARD)
   })
 
   it('useOrbit exposes the view, persists its key, and carries an intent once', async () => {

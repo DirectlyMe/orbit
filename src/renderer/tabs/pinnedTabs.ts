@@ -3,7 +3,7 @@ import type { BoardCard } from '../../shared/board'
 import { familyMembers, rowTitle } from '../../shared/outside'
 import type { Placement, SessionFamily } from '../../shared/outside'
 import type { BoardLayout, OutsideRow } from '../../shared/types'
-import { rowView, viewKey } from '../views'
+import { sessionView, viewKey } from '../views'
 import type { View } from '../views'
 
 /**
@@ -19,6 +19,8 @@ export interface PinnedTab {
   /** The view keys that select this tab: the pinned child's thread, or the card's sessions and their side sessions. */
   selects: string[]
 }
+
+const rowView = (row: OutsideRow): View => sessionView({ type: row.kind, id: row.id })
 
 function tabOf(card: BoardCard): PinnedTab {
   const opens = sessionToOpen(card)

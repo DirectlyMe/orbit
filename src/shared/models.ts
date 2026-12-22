@@ -284,9 +284,6 @@ export function withModelShown(shown: Record<string, boolean>, id: string, on: b
   return next
 }
 
-/** A model id without its bracketed context suffix (`claude-opus-5-5[1m]` → `claude-opus-5-5`), as Orbit's catalog keys it. */
-export const baseModelId = (id: string): string => id.replace(/\[[^\]]*\]$/, '')
-
 /** The provider's models pickers list, and its own current choice when it is a running session. */
 export function listedModels(provider: Provider, shown: Record<string, boolean>, keep?: string): ModelInfo[] {
   return listedIn(providerCatalog(provider), shown, findModel(keep, provider))
