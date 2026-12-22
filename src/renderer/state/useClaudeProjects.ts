@@ -18,10 +18,8 @@ const sameRead = (a: Snapshot, b: Snapshot) => a.generation === b.generation && 
 const unavailable: ClaudeProjectsStatus = { state: 'error', projects: [], threads: [], error: 'Could not load Projects.' }
 
 /**
- * Claude Projects as the board's rows (claudeProjectRows) and where they stand. While `shown` (the board or a conversation
- * is in view) and the window can be seen, this window watches them, so main reads them again every minute; it stops when
- * either ends. markSeen(id, upTo) says a row's conversation showed in Orbit, read at `upTo`: its card reads as seen while
- * its activity is no newer, as opening it on claude.ai would have marked it (kept in this window only).
+ * Watch the optional Projects bridge while Home or a project is visible. Read markers stay in
+ * this window and expire when the conversation has newer activity or access ends.
  */
 export function useClaudeProjects(
   bridge: ClaudeProjectsBridge,
@@ -32,15 +30,19 @@ export function useClaudeProjects(
   const [seen, setSeen] = useState<ReadonlyMap<string, number>>(new Map())
   // Disable and re-enable can arrive together, with no intervening render of the off state.
   const generation = useRef(0)
-  const subscribe = useCallback<OrbitBridge['onChange']>((notify) => bridge.onChange((event) => {
-    if (event.kind === 'claudeProjects' && event.accessEnded && bridge.claudeProjects) {
-      generation.current++
-      retainOutgoing(bridge.claudeProjects, new Set())
-      drafts.clear()
-      setSeen(new Map())
-    }
-    notify(event)
-  }), [bridge, drafts])
+  const subscribe = useCallback<OrbitBridge['onChange']>((notify) => {
+    const api = bridge.claudeProjects
+    if (!api) return () => {}
+    return bridge.onChange((event) => {
+      if (event.kind === 'claudeProjects' && event.accessEnded) {
+        generation.current++
+        retainOutgoing(api, new Set())
+        drafts.clear()
+        setSeen(new Map())
+      }
+      notify(event)
+    })
+  }, [bridge, drafts])
   const readStatus = useCallback(async (): Promise<Snapshot> => {
     const current = generation.current
     const status = await bridge.claudeProjects?.status() ?? { state: 'off' as const }

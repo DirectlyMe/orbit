@@ -44,6 +44,14 @@ function bridge(first: ClaudeProjectsStatus) {
 }
 
 describe('useClaudeProjects', () => {
+  it('stays off without subscribing on a desktop bridge that has no Projects capability', async () => {
+    const desktop = { onChange: vi.fn() }
+    const { result } = renderHook(() => useClaudeProjects(desktop, true))
+    await waitFor(() => expect(result.current.status).toEqual({ state: 'off' }))
+    expect(result.current.rows).toEqual([])
+    expect(desktop.onChange).not.toHaveBeenCalled()
+  })
+
   it('reads a conversation shown in Orbit as seen on its card up to when it was read, until something newer comes', async () => {
     const b = bridge({ state: 'ready', projects: [project({})], threads: [] })
     const { result } = renderHook(() => useClaudeProjects(b, true))
