@@ -34,6 +34,8 @@ it('keeps fixture messages and thread changes isolated and validates the destina
   expect(await first.send(destination, 'id', 'Hello')).toMatchObject({ ok: true, deduplicated: false })
   expect(await first.send(destination, 'id', 'Hello')).toMatchObject({ ok: true, deduplicated: true })
   expect(await first.send({ projectId, threadId: null }, 'id', 'Hello')).toMatchObject({ ok: false })
+  expect(await first.send({ projectId } as typeof destination, 'missing', 'Hello')).toMatchObject({ ok: false })
+  expect(await first.send({ projectId, threadId: null }, 'explicit', 'Hello')).toMatchObject({ ok: true })
   expect(await first.send(wrong, 'new', 'Hello')).toMatchObject({ ok: false })
   expect(await first.resolve(wrong, true)).toMatchObject({ ok: false })
   expect(await first.changeSession(wrong, { effort: 'low' })).toMatchObject({ ok: false })

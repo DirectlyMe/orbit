@@ -147,7 +147,7 @@ export type ClaudeProjectRefusal = 'archived' | 'plan' | 'unavailable'
  */
 export type ClaudeProjectSendResult =
   | { ok: true; message: ClaudeProjectMessage; deduplicated: boolean }
-  | { ok: false; error: string; refusal?: ClaudeProjectRefusal; unsure?: boolean; strayed?: ClaudeProjectConversationRef }
+  | { ok: false; error: string; refusal?: ClaudeProjectRefusal; statusCode?: number; unsure?: boolean; strayed?: ClaudeProjectConversationRef }
 
 /**
  * claude.ai's notice after a thread is resolved or reopened, in its own words (`undo_notice`: "Thread resolved", "Undo",
