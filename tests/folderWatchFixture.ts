@@ -3,11 +3,18 @@ import { expect, vi } from 'vitest'
 import { watchFixture } from './watchFixture'
 
 // Import before the module under test so the spy sees its subscription.
-// Keep the native subscription and Orbit's actual listener. Drive the notification from a real
-// file change too, since macOS may queue folder events for longer than the entire test.
+// Observe real fixture writes with watchFixture. Native folder watches can fail with EMFILE
+// before the first write. Keep the subscription options, listener and close path under test.
 vi.mock('node:fs', async (actual) => {
   const fs = await actual<typeof import('node:fs')>()
-  return { ...fs, watch: vi.fn(fs.watch) }
+  const { EventEmitter } = await import('node:events')
+  const watch = vi.fn((dir: string, _options: unknown, listener: (event: string, name: string) => void) => {
+    fs.statSync(dir) // Preserve the missing-folder error.
+    const folder = new EventEmitter()
+    folder.on('change', listener)
+    return Object.assign(folder, { close: () => { folder.emit('close') } })
+  })
+  return { ...fs, watch }
 })
 
 export function observeFixture(dir: string, relativePath: string, recursive = false) {
