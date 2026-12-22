@@ -123,3 +123,16 @@ it('keeps the unread alias and sends a side press to the current visit after the
   expect(old).not.toHaveBeenCalled()
   expect(next).toHaveBeenCalledOnce()
 })
+
+it('lets a customized Control-Command-K navigate without focusing search', async () => {
+  const saved = { ...defaults, back: ['⌃⌘K'] }
+  const bridge = createFixtureBridge({ settings: { [historyKey]: JSON.stringify(saved) } })
+  render(<App bridge={bridge} />)
+  const panel = await openSettingsSection('General')
+  const search = screen.getByRole('combobox', { name: /search/i })
+  fireEvent.keyDown(window, { metaKey: true, ctrlKey: true, key: 'k' })
+  await waitFor(() => expect(panel).not.toBeInTheDocument())
+  expect(search).not.toHaveFocus()
+  fireEvent.keyDown(window, { metaKey: true, key: 'k' })
+  expect(search).toHaveFocus()
+})

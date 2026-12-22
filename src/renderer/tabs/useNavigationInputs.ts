@@ -11,6 +11,9 @@ function scrollsHorizontally(event: WheelEvent): boolean {
     node.scrollWidth > node.clientWidth && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowX))
 }
 
+export const navigationBlocker = 'dialog[open], [role="dialog"], [role="alertdialog"], [data-record-shortcut]'
+export const navigationCovered = () => document.querySelector(navigationBlocker) !== null
+
 const mouseEvents = ['mousedown', 'mouseup', 'auxclick'] as const
 
 interface NavigationInputs {
@@ -28,7 +31,7 @@ export function useNavigationInputs({ back, forward, blocked, mouseEnabled, trac
   const gesture = useRef({ last: -Infinity, started: 0, momentumEndedContact: false, x: 0, y: 0, done: false })
 
   useLayoutEffect(() => {
-    const isBlocked = () => blocked || !!document.querySelector('[role="dialog"], dialog[open]')
+    const isBlocked = () => blocked || navigationCovered()
 
     // macOS delivers side buttons through Chromium. Consume the whole sequence, including when
     // history is empty or a dialog owns input, so the browser can't navigate the document.
