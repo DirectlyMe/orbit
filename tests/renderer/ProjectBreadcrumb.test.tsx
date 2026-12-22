@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { deferred } from '../deferred'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed, withClaudeProjectsPreview } from '../../src/renderer/fixtures/orbit.fixture'
+import { findFamilyPanel, queryFamilyPanel, sideRow } from './familyPanel'
 
 /** The app opened on a stored view, over the Claude Projects preview (project "Ship the billing page" and its threads). */
 function preview(selected: string, state = 'ready') {
@@ -117,6 +118,45 @@ it('returns from a linked local session and keeps the next project separate', as
   expect(crumbs(await breadcrumb())).toEqual(['Home', 'Refresh the help center'])
   expect(screen.queryByText('Wire the Stripe webhook')).toBeNull()
   expect(screen.queryByText('Invoice layouts')).toBeNull()
+})
+
+it('restores the project visit and draft through history after opening a subagent in a side session', async () => {
+  renderAt('board')
+  const project = 'Ship the billing page'
+  const parent = 'Harbor: review gate'
+  const side = 'Harbor: integration suite'
+  const draft = 'Please finish the billing page.'
+  const message = () => screen.findByRole('textbox', { name: 'Message' })
+
+  fireEvent.click(await screen.findByRole('button', { name: `Open ${project}` }))
+  fireEvent.change(await message(), { target: { value: draft } })
+  fireEvent.click(within(await breadcrumb()).getByRole('button', { name: 'Home' }))
+  const working = await screen.findByRole('region', { name: 'Working' })
+  fireEvent.click(await within(working).findByRole('button', { name: `Open ${parent}` }))
+  fireEvent.click(sideRow(await findFamilyPanel(), side))
+
+  const family = await screen.findByRole('complementary', { name: 'Side sessions and subagents' })
+  expect(crumbs(await breadcrumb())).toEqual(['Home', parent, side])
+  fireEvent.click(await within(family).findByRole('button', { name: /^Build approval box/ }))
+  await screen.findByRole('region', { name: 'Subagent Build approval box' })
+  const nav = await breadcrumb()
+  expect(crumbs(nav)).toEqual(['Home', parent, side, 'Build approval box'])
+  expect(screen.queryByRole('complementary', { name: 'Project' })).toBeNull()
+
+  fireEvent.click(within(nav).getByRole('button', { name: side }))
+  expect(crumbs(await breadcrumb())).toEqual(['Home', parent, side])
+  expect(screen.queryByRole('region', { name: 'Subagent Build approval box' })).toBeNull()
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Navigate back' }))
+  const history = await screen.findByRole('menu', { name: 'Navigate back' })
+  fireEvent.click(within(history).getByRole('menuitem', { name: project }))
+
+  expect(await message()).toHaveValue(draft)
+  const restored = await breadcrumb()
+  expect(crumbs(restored)).toEqual(['Home', project])
+  expect(within(restored).getByText(project)).toHaveAttribute('aria-current', 'page')
+  const panel = await screen.findByRole('complementary', { name: 'Project' })
+  expect(await within(panel).findByText('Wire the Stripe webhook')).toBeInTheDocument()
+  expect(queryFamilyPanel()).toBeNull()
 })
 
 it('replaces a stored project with Home when the desktop bridge has no Projects capability', async () => {

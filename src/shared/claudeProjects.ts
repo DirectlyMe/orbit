@@ -54,6 +54,9 @@ export interface ClaudeProject {
   coordinatorSessionId: string | null
   /** This project's thread read failed. Any rows returned are from its last successful read. */
   threadReadFailed?: boolean
+  threadWarning?: string
+  /** Earliest allowed retry in milliseconds since the epoch. */
+  threadRetryAt?: number
   /** The native ref of the Claude Code session on this Mac that runs its coordinator; absent when none does. */
   localRef?: string
 }
@@ -103,7 +106,7 @@ export type ClaudeProjectsStatus =
   | { state: 'off' }
   | { state: 'loading' }
   | { state: 'ready'; projects: ClaudeProject[]; threads: ClaudeProjectThread[]; warning?: string }
-  | { state: 'error'; error: string; projects: ClaudeProject[]; threads: ClaudeProjectThread[] }
+  | { state: 'error'; error: string; retryAt?: number; projects: ClaudeProject[]; threads: ClaudeProjectThread[] }
 
 /** A Claude Project's conversation: its project chat (the coordinator's, `threadId` null) or one of its threads. */
 export interface ClaudeProjectConversationRef {
@@ -261,6 +264,16 @@ function threadState(t: ClaudeProjectThread, at: string): ThreadState {
 /** A thread's status as Orbit shows it, on the board and in its project's panel: an idle one whose session is at work is working. */
 const effectiveStatus = (t: ClaudeProjectThread): ClaudeProjectThreadStatus => ((t.status === 'idle' || t.status === 'unknown') && t.working ? 'working' : t.status)
 
+export function threadsByProject(threads: ClaudeProjectThread[]) {
+  const groups = new Map<string, ClaudeProjectThread[]>()
+  for (const thread of threads) {
+    const existing = groups.get(thread.projectId)
+    if (existing) existing.push(thread)
+    else groups.set(thread.projectId, [thread])
+  }
+  return groups
+}
+
 /**
  * The read Claude Projects as board rows, which the board places as it places any session: each live project is its
  * coordinator's card (named for the project), with its threads as side sessions. A thread that failed or needs input
@@ -271,8 +284,7 @@ const effectiveStatus = (t: ClaudeProjectThread): ClaudeProjectThreadStatus => (
  */
 export function claudeProjectRows(status: ClaudeProjectsStatus): OutsideRow[] {
   if (status.state !== 'ready' && status.state !== 'error') return []
-  const threadsOf = new Map<string, ClaudeProjectThread[]>()
-  for (const t of status.threads) threadsOf.set(t.projectId, [...(threadsOf.get(t.projectId) ?? []), t])
+  const threadsOf = threadsByProject(status.threads)
   const base = {
     kind: 'outside' as const,
     provider: 'claude' as const,
