@@ -151,12 +151,11 @@ function groupPlacement(members: SessionFamily[], waiting: SessionFamily | undef
 /**
  * The board's rows with one row per card, for sessionFamilies. Rows share a card when they have one card key, or when
  * one is a Claude Project's row that a session here runs (`remote.local`, that session's key). An outside session and
- * the run it became share a key until the next reload: the run's row stays. A Claude Project's row stays over the outside
- * session that runs it, so its thread shows once; a run Orbit drives of it stays over both, keeping its controls. A side session whose parent was a dropped row names the kept row
- * instead, so it stays on that card.
+ * the run it became share a key until the next reload. Keep the run first, then a local outside session, so linking
+ * a project preserves controls, pins and plugin labels. Reparent children to the surviving row.
  */
 export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKey' | 'parentId' | 'remote'>>(rows: T[]): T[] {
-  const rank = (row: T): number => (row.kind === 'run' ? 2 : row.remote ? 1 : 0)
+  const rank = (row: T): number => (row.kind === 'run' ? 2 : row.remote ? 0 : 1)
   const card = (row: T): string => row.remote?.local ?? row.cardKey
   const kept = new Map<string, T>()
   for (const row of rows) {
@@ -167,7 +166,13 @@ export function oneRowPerCard<T extends Pick<OutsideRow, 'id' | 'kind' | 'cardKe
   const keptRows = new Set(kept.values())
   // A dropped row's id, to the id of the row kept in its place.
   const movedTo = new Map(rows.filter((r) => !keptRows.has(r)).map((r) => [r.id, kept.get(card(r))!.id]))
-  return rows.filter((r) => keptRows.has(r)).map((r) => (r.parentId && movedTo.has(r.parentId) ? { ...r, parentId: movedTo.get(r.parentId)! } : r))
+  const links = new Map(rows.filter((r) => r.remote?.local && !keptRows.has(r)).map((r) => [card(r), r]))
+  return rows.filter((r) => keptRows.has(r)).map((row) => {
+    const parentId = row.parentId && movedTo.get(row.parentId)
+    const linkedProject = !row.remote && links.get(row.cardKey)
+    if (!parentId && !linkedProject) return row
+    return { ...row, ...(parentId && { parentId }), ...(linkedProject && { linkedProject }) }
+  })
 }
 
 /**

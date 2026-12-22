@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectRows, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { msFromIso } from '../../shared/dates'
-import type { ChangeEvent, OrbitBridge, OutsideRow } from '../../shared/types'
+import type { ChangeEvent, OrbitBridge } from '../../shared/types'
+import { useDrafts } from '../composer/drafts'
 import { useDocumentVisible } from './attended'
 import { useBridgeRead } from './useBridgeRead'
 
@@ -12,11 +13,7 @@ const changed = (e: ChangeEvent) => e.kind === 'claudeProjects' || (e.kind === '
 /** Two reads say the same: a poll that changed nothing keeps the last, so the board stays. */
 const sameRead = (a: ClaudeProjectsStatus, b: ClaudeProjectsStatus): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-/** Where Claude Projects stand, kept current by their change events (and their setting's); null until first read. */
-export function useClaudeProjectsStatus(bridge: ClaudeProjectsBridge): ClaudeProjectsStatus | null {
-  const read = useCallback((): Promise<ClaudeProjectsStatus> => bridge.claudeProjects?.status() ?? Promise.resolve({ state: 'off' }), [bridge])
-  return useBridgeRead(bridge.onChange, read, changed, { same: sameRead })
-}
+const unavailable: ClaudeProjectsStatus = { state: 'error', projects: [], threads: [], error: 'Could not load Projects.' }
 
 /**
  * Claude Projects as the board's rows (claudeProjectRows) and where they stand. While `shown` (the board or a conversation
@@ -27,8 +24,18 @@ export function useClaudeProjectsStatus(bridge: ClaudeProjectsBridge): ClaudePro
 export function useClaudeProjects(
   bridge: ClaudeProjectsBridge,
   shown: boolean,
-): { status: ClaudeProjectsStatus | null; rows: OutsideRow[]; markSeen(id: string, upTo: string): void } {
-  const status = useClaudeProjectsStatus(bridge)
+) {
+  const refreshRef = useRef<() => Promise<void>>(null)
+  const readStatus = useCallback((): Promise<ClaudeProjectsStatus> => bridge.claudeProjects?.status() ?? Promise.resolve({ state: 'off' }), [bridge])
+  const status = useBridgeRead(bridge.onChange, readStatus, changed, { same: sameRead, retryFallback: unavailable, refreshRef })
+  const retry = useCallback(async () => {
+    await bridge.claudeProjects?.refresh()
+    await refreshRef.current?.()
+  }, [bridge])
+  const drafts = useDrafts()
+  useEffect(() => {
+    if (status?.state === 'off') drafts.clear()
+  }, [status, drafts])
   const visible = useDocumentVisible()
   const watching = shown && visible
   useEffect(() => {
@@ -53,5 +60,5 @@ export function useClaudeProjects(
       }),
     [read, seen],
   )
-  return { status, rows, markSeen }
+  return { status, rows, markSeen, retry, drafts }
 }

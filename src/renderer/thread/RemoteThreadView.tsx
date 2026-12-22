@@ -25,11 +25,13 @@ import { ConversationView, OpenElsewhere, useConversationPages } from './Convers
 import { putOutgoing, updateOutgoing, useOutgoing, type Outgoing } from '../state/projectOutgoing'
 import { DeliveryActions } from './DeliveryActions'
 import { LiveStatus } from './LiveStatus'
+import type { Draft } from '../composer/drafts'
 import { ProjectComposer } from './ProjectComposer'
 import shared from '../shared.module.css'
 import styles from './ThreadView.module.css'
 
 export interface RemoteThreadViewProps {
+  draft?: Draft
   bridge: Required<Pick<OrbitBridge, 'claudeProjects' | 'openLink'>>
   conversation: ClaudeProjectConversationRef
   /** The project's name or the thread's title, as its card shows it; null until the board has read it. */
@@ -82,6 +84,7 @@ function outgoingNote(o: Exclude<Outgoing, { state: 'sent' }>): string {
  * as the answer comes, so the side panel follows. Everything else is done on claude.ai.
  */
 export function RemoteThreadView({
+  draft,
   bridge,
   conversation,
   title,
@@ -99,8 +102,8 @@ export function RemoteThreadView({
 }: RemoteThreadViewProps) {
   const { projectId, threadId } = conversation
   const readPage = useCallback((cursor: string | null) => bridge.claudeProjects.conversation({ projectId, threadId }, cursor), [bridge, projectId, threadId])
-  // A thread's page always opens with the thread's first message, which does not count toward joining.
-  const rules = useMemo(() => ({ merge: mergeMessages, gapBetween: (shown: ClaudeProjectConversation, page: ClaudeProjectConversation) => pageGap(shown, page, threadId ? 1 : 0) }), [threadId])
+  // Only a repeated thread root can be ignored when checking page overlap.
+  const rules = useMemo(() => ({ merge: mergeMessages, gapBetween: (shown: ClaudeProjectConversation, page: ClaudeProjectConversation) => pageGap(shown, page, page.messages[0]?.id === threadId ? 1 : 0) }), [threadId])
   /**
    * When a send that went (or may have) was made: an answer is expected. Cleared once it is in and nothing works on it,
    * or CLAUDE_PROJECTS_QUICK_FOR_MS after the send.
@@ -278,7 +281,7 @@ export function RemoteThreadView({
           </Text>
         )
       }
-      dock={canSend && <ProjectComposer placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />}
+      dock={canSend && <ProjectComposer draft={draft} placeholder={threadId ? 'Reply in this thread' : 'Message the project'} onSend={(text) => void deliver({ id: crypto.randomUUID(), text })} />}
     />
   )
 }

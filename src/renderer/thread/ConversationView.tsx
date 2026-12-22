@@ -40,6 +40,8 @@ export function useConversationPages<P extends ConversationPage<unknown>>(
     seq.current++
     setState({ read, pages: null, joins: 0, loadError: null })
   }
+  // A read that completes after leaving a conversation cannot mark its new output as seen.
+  useLayoutEffect(() => () => { seq.current++ }, [])
   const older = useAction()
   const onRead = useRef(options.onRead)
   onRead.current = options.onRead

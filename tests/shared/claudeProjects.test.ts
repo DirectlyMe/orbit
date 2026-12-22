@@ -152,16 +152,16 @@ describe('a Claude Project conversation', () => {
     ])
   })
 
-  it('folds the local session that runs a thread into that thread: one row, its side sessions moved to the thread', () => {
+  it('keeps the local card key, controls and side sessions when a thread links to an outside session', () => {
     const rows = claudeProjectRows(ready([project()], [thread('cmsg_1', 'idle', { localRef: 'ref-1' }), thread('cmsg_2', 'idle')]))
     expect(rows.map((r) => r.remote?.local)).toEqual([undefined, 'claude:ref-1', undefined])
     const local = (id: string, cardKey: string, parentId: string | null, kind: OutsideRow['kind'] = 'outside') => ({ ...rows[0]!, remote: undefined, id, cardKey, parentId, kind })
     const all = [local('o1', 'claude:ref-1', null), local('o2', 'claude:side', 'o1'), local('o3', 'claude:other', null), ...rows]
     expect(oneRowPerCard(all).map((r) => [r.id, r.parentId])).toEqual([
-      ['o2', 'claudeai:cmsg_1'],
+      ['o1', null],
+      ['o2', 'o1'],
       ['o3', null],
       ['claudeai:chan_a', null],
-      ['claudeai:cmsg_1', 'claudeai:chan_a'],
       ['claudeai:cmsg_2', 'claudeai:chan_a'],
     ])
     // A run Orbit drives of it keeps its own row, with its controls, in the thread's place.

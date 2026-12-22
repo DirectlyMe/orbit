@@ -17,8 +17,9 @@ type Prompt = { cardKey: string; onMarked?: OnMarked }
 export function useFamilyDone(families: SessionFamily[], save: Save) {
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const setDone = async (row: OutsideRow, done: boolean, onMarked?: OnMarked) => {
+    if (row.remote) return
     const top = families.find((f) => f.row.id === row.id)
-    if (top?.children.some((c) => !c.placement.done)) setPrompt({ cardKey: row.cardKey, onMarked })
+    if (top?.children.some((c) => !c.row.remote && !c.placement.done)) setPrompt({ cardKey: row.cardKey, onMarked })
     else await save({ row, done }, done ? onMarked : undefined)
   }
 
@@ -35,7 +36,7 @@ function FamilyDoneConfirm({ family, save, close, onMarked }: { family: SessionF
   const { busy, error, run } = useAction()
   const opener = useRef(document.activeElement)
   const { row, ownPlacement } = family
-  const open = family.children.filter((c) => !c.placement.done)
+  const open = family.children.filter((c) => !c.row.remote && !c.placement.done)
   const working = ownPlacement.column === 'working' || open.some((c) => c.placement.column === 'working')
   const marked: OnMarked = (rows) => {
     close()

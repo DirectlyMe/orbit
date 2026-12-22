@@ -334,6 +334,7 @@ const CardView = memo(function CardView({
           )}
         </div>
       </div>
+      {row.linkedProject && <LinkedProject project={row.linkedProject} onView={onView} />}
       {!row.remote && sessionExtensions?.labels(row)}
       <CardSignals rows={[row, ...sideSessions.map((c) => c.row)]} onView={onView} />
       {row.shift && onViewShift && <ShiftLine link={row.shift} onView={onViewShift} />}
@@ -596,13 +597,21 @@ export function SessionRow({
           out
         )}
       </div>
+      {row.linkedProject && <LinkedProject project={row.linkedProject} onView={onView} />}
       {!row.remote && sessionExtensions?.labels(row)}
       {below}
     </li>
   )
 }
 
-/** Only the priority request gets its own line. Reviewing it and approving it are separate actions. */
+function LinkedProject({ project, onView }: { project: OutsideRow; onView(row: OutsideRow): void }) {
+  return (
+    <Button hierarchy="link" size="xs" onClick={() => onView(project)}>
+      {project.remote?.conversation.threadId ? 'Open project thread' : 'Open project chat'}
+    </Button>
+  )
+}
+
 function ProjectLink({ row }: { row: OutsideRow }) {
   const open = useContext(OpenExternal)
   if (!row.remote) return null
@@ -614,6 +623,7 @@ function ProjectLink({ row }: { row: OutsideRow }) {
   )
 }
 
+/** Only the priority request gets its own line. Reviewing it and approving it are separate actions. */
 function ReviewRow({ row, reason, onOpen, onApprove }: {
   row: OutsideRow
   reason?: NeedsYouReason

@@ -1,7 +1,8 @@
 import { Button, HStack, Text } from '@orbit/design-system'
 import { ArrowUp } from 'lucide-react'
-import { useState, type KeyboardEvent } from 'react'
+import type { KeyboardEvent } from 'react'
 import { CLAUDE_PROJECT_MESSAGE_MAX, CLAUDE_PROJECT_MESSAGE_TOO_LONG } from '../../shared/claudeProjects'
+import { useDraft, useDraftHolder, type Draft } from '../composer/drafts'
 import { composing } from '../composer/keys'
 import styles from '../composer/SessionComposer.module.css'
 
@@ -11,8 +12,8 @@ import styles from '../composer/SessionComposer.module.css'
  * and Enter while an input method composes never sends. Only the person's own key press or click reaches `onSend`:
  * nothing else in Orbit can make this box send.
  */
-export function ProjectComposer({ placeholder, onSend }: { placeholder: string; onSend(text: string): void }) {
-  const [text, setText] = useState('')
+export function ProjectComposer({ draft, placeholder, onSend }: { draft?: Draft; placeholder: string; onSend(text: string): void }) {
+  const [text, setText] = useDraft(useDraftHolder(draft))
   const message = text.trim()
   const tooLong = message.length > CLAUDE_PROJECT_MESSAGE_MAX
   const canSend = message.length > 0 && !tooLong

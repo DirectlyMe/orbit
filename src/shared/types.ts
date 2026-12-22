@@ -501,13 +501,9 @@ export interface OutsideRow {
   cost?: SessionCost
   /** Its shift: on an item's own session, that item; on the thread an item was added from, that item; absent when none. */
   shift?: ShiftLink
-  /**
-   * A session Orbit only shows, read from claude.ai (a Claude Project's coordinator or thread): nothing on its card acts
-   * on it. It opens in Orbit's read-only view of its `conversation`, and its out-arrow at that conversation's page on
-   * claude.ai (claudeProjectUrl). `projectName` is its Claude Project's name; `local` is the card key of the Claude Code
-   * session on this Mac that runs it, when one does, which the board shows as this row (oneRowPerCard). Absent on
-   * every session Orbit tracks itself.
-   */
+  /** Board-only shortcut from a local card to the project conversation it runs. */
+  linkedProject?: OutsideRow
+  /** A project conversation. Its optional local key identifies the actual session that runs it on this Mac. */
   remote?: { conversation: ClaudeProjectConversationRef; projectName: string; local?: string }
 }
 

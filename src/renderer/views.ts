@@ -1,4 +1,5 @@
 import { sessionFromKey, sessionKey } from '../shared/thread'
+import type { OutsideRow } from '../shared/types'
 import type { SessionRef } from '../shared/thread'
 import type { ClaudeProjectConversationRef } from '../shared/claudeProjects'
 
@@ -54,6 +55,10 @@ export function hasComposer(view: View): boolean {
 }
 export const sessionView = (ref: SessionRef): View => ({ kind: 'session', ref })
 export const claudeProjectView = (ref: ClaudeProjectConversationRef): View => ({ kind: 'claude-project', ref })
+
+export function rowView(row: Pick<OutsideRow, 'kind' | 'id' | 'remote'>) {
+  return row.remote ? claudeProjectView(row.remote.conversation) : sessionView({ type: row.kind, id: row.id })
+}
 
 const PLUGIN_PREFIX = 'plugin:'
 const SESSION_PREFIX = 'session:'
