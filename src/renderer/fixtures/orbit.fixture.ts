@@ -31,6 +31,7 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchFolderPath, searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF, SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../../shared/housekeeping'
+import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectConversationRef, type ClaudeProjectSessionChange, type ClaudeProjectSessionChangeResult, type ClaudeProjectSessionSettings, type ClaudeProjectThreadRef, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
 import {
@@ -263,6 +264,12 @@ export interface FixtureSeed {
   remoteControlDevices?: RemoteControlDevices | null
   /** Where the ChatGPT dot stands while its setting is not off. Absent: off (no dot). */
   dot?: DotStatus
+  /** Where Claude Projects stand once turned on. */
+  claudeProjects?: ClaudeProjectsStatus
+  /** Each project's artifacts, newest first, by project id; none: no artifacts. */
+  claudeProjectArtifacts?: Record<string, ClaudeProjectArtifact[]>
+  /** Each conversation's messages, oldest first, by `projectId` or `projectId:threadId`; none: empty. Read 3 at a time. */
+  claudeProjectConversations?: Record<string, ClaudeProjectMessage[]>
   /** OpenRouter's key and spend; none seeded: no key. */
   openrouter?: OpenRouterStatus
   /** Shifts as main keeps them; none seeded: an empty Night shift and nothing else. */
@@ -1573,6 +1580,65 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         return { code: 'K7QM-4XPD', expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() }
       },
     },
+    // Like main: off unless turned on, else the seed's state (none seeded: no projects).
+    claudeProjects: (() => {
+      const status = async (): Promise<ClaudeProjectsStatus> =>
+        settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(seed.claudeProjects ?? { state: 'ready', projects: [], threads: [] })
+      // Watching changes nothing here: nothing is read again on a timer.
+      // A conversation pages back 3 messages at a time, its cursor the index the page before it ends at.
+      const conversation = async (ref: { projectId: string; threadId: string | null }, cursor: string | null) => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        const all = seed.claudeProjectConversations?.[ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId] ?? []
+        const end = cursor === null ? all.length : Number(cursor)
+        const start = Math.max(0, end - 3)
+        return { messages: clone(all.slice(start, end)), earlier: start > 0 ? String(start) : null }
+      }
+      const artifacts = async (projectId: string) => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        return clone(seed.claudeProjectArtifacts?.[projectId] ?? [])
+      }
+      // Like claude.ai: a sent message joins its conversation, and the same client id again changes nothing.
+      const sentIds = new Map<string, string>()
+      const send = async (ref: { projectId: string; threadId: string | null }, clientMessageId: string, text: string): Promise<ClaudeProjectSendResult> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
+        const key = ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId
+        const all = ((seed.claudeProjectConversations ??= {})[key] ??= [])
+        const had = sentIds.get(clientMessageId)
+        const message = all.find((m) => m.id === had) ?? { id: `cmsg_sent${sentIds.size + 1}`, from: 'person' as const, text: text.trim(), at: new Date().toISOString(), links: [], files: [] }
+        if (!had) {
+          sentIds.set(clientMessageId, message.id)
+          all.push(message)
+        }
+        return { ok: true, message: clone(message), deduplicated: !!had }
+      }
+      // Like claude.ai: the thread moves at once, with its notice and Undo.
+      const resolve = async (ref: ClaudeProjectThreadRef, resolved: boolean): Promise<ClaudeProjectResolveResult> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
+        const read = seed.claudeProjects
+        const thread = read && read.state !== 'off' && read.state !== 'loading' ? read.threads.find((t) => t.id === ref.threadId) : undefined
+        if (!thread) return { ok: false, error: 'claude.ai no longer has this thread.' }
+        thread.status = resolved ? 'resolved' : 'idle'
+        emit({ kind: 'claudeProjects' })
+        return { ok: true, notice: resolved ? { text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' } : { text: 'Thread reopened', undoLabel: 'Undo', undoneText: 'Thread resolved' } }
+      }
+      // Like claude.ai: each conversation's session runs on its model and effort, and a change applies from the next turn.
+      const sessions = new Map<string, ClaudeProjectSessionSettings>()
+      const sessionOf = (ref: ClaudeProjectConversationRef) => {
+        const key = ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId
+        if (!sessions.has(key)) sessions.set(key, { model: 'claude-opus-5-5[1m]', effort: ref.threadId ? 'medium' : 'low', answeredBy: 'claude-opus-5-5' })
+        return sessions.get(key)!
+      }
+      const sessionSettings = async (ref: ClaudeProjectConversationRef) => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        return clone(sessionOf(ref))
+      }
+      const changeSession = async (ref: ClaudeProjectConversationRef, change: ClaudeProjectSessionChange): Promise<ClaudeProjectSessionChangeResult> => {
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return { ok: false, error: CLAUDE_PROJECTS_OFF }
+        Object.assign(sessionOf(ref), 'model' in change ? { model: change.model } : { effort: change.effort })
+        return { ok: true, settings: clone(sessionOf(ref)) }
+      }
+      return { status, refresh: status, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send, resolve, sessionSettings, changeSession }
+    })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
       const status = async (): Promise<DotStatus> => (settings.get(DOT_ENABLED_KEY) === 'off' ? { state: 'off' } : clone(seed.dot ?? { state: 'off' }))
@@ -2422,6 +2488,78 @@ export function withDotPreview(seed: FixtureSeed, name: string | null, now = Dat
   const dot = name ? (DOT_PREVIEWS[name] ?? (name in DOT_RUN_PREVIEWS ? DOT_PREVIEWS['ready'] : undefined)) : undefined
   if (!dot || !name) return seed
   return dot.state === 'ready' ? dotRun({ ...seed, dot }, dot, now, DOT_RUN_PREVIEWS[name] ?? 'confirm') : { ...seed, dot }
+}
+
+/**
+ * Claude Projects' previews over the sample (`?claudeProjects=` in the fixture preview), each turning them on.
+ * `ready`: a project whose coordinator has threads in five states (needs input, failed, working, idle, resolved) and a
+ * quiet second project. `error`: the same, last read before a read that failed. Unchanged for any other name.
+ */
+export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null, now = Date.now()): FixtureSeed {
+  if (name !== 'ready' && name !== 'error') return seed
+  const ago = (min: number) => new Date(now - min * 60_000).toISOString()
+  const project = (id: string, name: string, min: number, hasUnread: boolean): ClaudeProject => ({
+    id, name, topic: null, archivedAt: null, lastActivityAt: ago(min), hasUnread, coordinatorSessionId: `cse_${id}`,
+  })
+  const prs = (...ns: number[]) => ns.map((n) => ({ number: n, url: `https://github.com/fixture/billing/pull/${n}` }))
+  const thread = (id: string, title: string, status: ClaudeProjectThread['status'], min: number, over: Partial<ClaudeProjectThread> = {}): ClaudeProjectThread => ({
+    id, projectId: 'chan_fixture_app', title, status, replyCount: 4, lastActivityAt: ago(min), hasUnread: false, working: status === 'working', sessionId: `cse_${id}`,
+    latestLine: null, pullRequests: [], ...over,
+  })
+  const projects = [project('chan_fixture_app', 'Ship the billing page', 3, true), project('chan_fixture_docs', 'Refresh the help center', 60 * 30, false)]
+  const threads = [
+    thread('cmsg_fixture_1', 'Pick the invoice PDF layout', 'needs_input', 6, { hasUnread: true }),
+    thread('cmsg_fixture_2', 'Migrate the tax table', 'failed', 20, { hasUnread: true }),
+    // The Claude app runs this one on this Mac: its session (webhookHere) folds into it on the board.
+    thread('cmsg_fixture_3', 'Wire the Stripe webhook', 'working', 2, { localRef: 'fixture-webhook', latestLine: 'Running the webhook tests against the Stripe test account', pullRequests: prs(412) }),
+    thread('cmsg_fixture_4', 'Draft the pricing copy', 'idle', 90, { latestLine: 'Drafted three versions of the pricing page copy' }),
+    thread('cmsg_fixture_5', 'Audit the old invoices', 'resolved', 60 * 5, { pullRequests: prs(398, 401) }),
+  ]
+  const claudeProjects: ClaudeProjectsStatus =
+    name === 'ready'
+      ? { state: 'ready', projects, threads }
+      : { state: 'error', error: 'The project list could not be refreshed. Try again.', projects, threads }
+  const message = (id: string, from: ClaudeProjectMessage['from'], min: number, text: string, links: ClaudeProjectMessage['links'] = []): ClaudeProjectMessage => ({
+    id, from, text, at: ago(min), links, files: [],
+  })
+  const claudeProjectConversations: Record<string, ClaudeProjectMessage[]> = {
+    chan_fixture_app: [
+      message('cmsg_fixture_c1', 'person', 300, 'Ship the new billing page this week: invoices as PDF, the tax table moved, Stripe webhooks wired.'),
+      message('cmsg_fixture_c2', 'claude', 299, "I'll split it into five threads and start them now."),
+      message('cmsg_fixture_c3', 'claude', 20, 'The tax table migration failed on the staging copy: two rows have no region. See the thread.'),
+      message('cmsg_fixture_c4', 'person', 8, 'How are the invoices coming along?'),
+      message('cmsg_fixture_c5', 'claude', 6, 'The layout is ready for your pick in **Pick the invoice PDF layout**.'),
+    ],
+    'chan_fixture_app:cmsg_fixture_1': [
+      message('cmsg_fixture_1', 'person', 60, 'Pick a layout for the invoice PDF.'),
+      message('cmsg_fixture_1a', 'claude', 40, 'I drafted two layouts: one with the logo on top, one with it in the footer.', [
+        { title: 'Invoice layouts', url: 'https://claude.ai/code/artifact/fixture-invoice-layouts' },
+      ]),
+      message('cmsg_fixture_1b', 'claude', 6, 'Which one should ship? Answer on claude.ai and I will finish the PDF.'),
+    ],
+  }
+  const artifact = (slug: string, title: string, min: number): ClaudeProjectArtifact => ({ title, url: `https://claude.ai/artifact/${slug}`, updatedAt: ago(min) })
+  const claudeProjectArtifacts = {
+    chan_fixture_app: [
+      artifact('fixture-invoice-layouts', 'Invoice layouts', 40),
+      artifact('fixture-tax-migration', 'Tax table migration plan', 60 * 3),
+      artifact('fixture-pricing', 'Pricing page draft', 60 * 30),
+    ],
+  }
+  const webhookHere: OutsideRow = {
+    id: 'fixture-webhook', kind: 'outside', provider: 'claude', title: 'Wire the Stripe webhook', sync: null, firstMessage: 'Wire the Stripe webhook',
+    folder: '~/work/billing', extraFolders: [], lastActivityAt: ago(2), lastTurn: 'in_progress', recordActivityAt: ago(2), processRunning: null,
+    opensIn: 'claude', resumeCommand: resumeCommand({ provider: 'claude' }, 'fixture-webhook'), needsYou: false, seenAt: null, markedDoneAt: null,
+    parentId: null, cardKey: sessionCardKey('claude', 'fixture-webhook'),
+  }
+  return {
+    ...seed,
+    outside: [...(seed.outside ?? []), webhookHere],
+    claudeProjects,
+    claudeProjectConversations,
+    claudeProjectArtifacts,
+    settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' },
+  }
 }
 
 /** The OpenRouter run `?openrouter=key` adds: a Codex session on Auto Code, billed by OpenRouter. */

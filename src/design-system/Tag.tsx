@@ -5,7 +5,7 @@ import { cx } from './internal'
 import styles from './Tag.module.css'
 
 /** A tint with its text in the tint's own hue, or a hairline (`outline`). */
-export type TagColor = 'default' | 'warning' | 'lilac' | 'outline'
+export type TagColor = 'default' | 'warning' | 'destructive' | 'lilac' | 'outline'
 
 interface TagBaseProps extends HTMLAttributes<HTMLSpanElement> {
   children: ReactNode

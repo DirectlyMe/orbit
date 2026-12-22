@@ -15,7 +15,7 @@ const fresh = (read: Read): PollState => ({ read, settledAt: -Infinity, failed: 
  * started sets when the next is due. `read` should be stable: a new one starts over; null polls nothing. `everyMs` changes the pace from the
  * next read on (a quicker one reads at once when that much has passed since the last).
  */
-export function usePollWhileShown(read: Read, everyMs: number): () => Promise<void> {
+export function usePollWhileShown(read: Read, everyMs = 60_000): () => Promise<void> {
   // A new read starts over: nothing of the last one's timing or answer carries to it. Kept in a ref (a memo may be
   // dropped), made again when `read` changes.
   const held = useRef<PollState>(fresh(read))

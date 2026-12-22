@@ -27,15 +27,20 @@ export interface MarkdownProps {
   onRunCommand?: ((command: string, watched?: boolean) => void) | undefined
   /** A step's interim note: smaller and quieter than an answer. */
   compact?: boolean
+  /**
+   * Text from elsewhere (a Claude Project's message from claude.ai), not from an agent on this Mac: only its web links
+   * open, and it shows nothing from this Mac's disk (no local image thumbnails, no file links).
+   */
+  webOnly?: boolean
 }
 
 /** An agent's message as formatted text: its Markdown rendered as elements, never as HTML. */
-export const Markdown = memo(function Markdown({ text, onOpenLink, folder = null, onRunCommand, compact = false }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, onOpenLink, folder = null, onRunCommand, compact = false, webOnly = false }: MarkdownProps) {
   const blocks = useMemo(() => parseMarkdown(text), [text])
   const shellOpen = useContext(OpenLink)
   return (
     <div className={compact ? `${styles.markdown} ${styles.compact}` : styles.markdown}>
-      {renderBlocks(blocks, { links: { open: onOpenLink ?? shellOpen, folder }, run: onRunCommand })}
+      {renderBlocks(blocks, { links: { open: onOpenLink ?? shellOpen, folder: webOnly ? null : folder, webOnly }, run: onRunCommand })}
     </div>
   )
 })
@@ -44,7 +49,15 @@ export const Markdown = memo(function Markdown({ text, onOpenLink, folder = null
 interface Links {
   open: (href: string, folder: string | null) => void
   folder: string | null
+  /** Only web links open and no local image shows (MarkdownProps.webOnly). */
+  webOnly: boolean
 }
+
+/** The local image a link or embed shows (localImageRef), or null; never one in text from elsewhere (webOnly). */
+const localImage = (src: string, links: Links): LocalImageRef | null => (links.webOnly ? null : localImageRef(src, links.folder))
+
+/** Whether a link opens: in text from elsewhere, a web page only. */
+const openable = (href: string, links: Links): boolean => (links.webOnly ? /^https?:\/\//i.test(href) : isOpenableHref(href, links.folder !== null))
 
 interface Ctx {
   links: Links
@@ -76,12 +89,12 @@ function renderBlock(b: Block, key: number, ctx: Ctx): ReactNode {
     case 'p': {
       // A paragraph's local images (embedded, or linked by path) show as thumbnails under its words; an embedded one
       // leaves its place in the words, so a paragraph of images alone is the row.
-      const images = localImages(b.c, links.folder)
+      const images = localImages(b.c, links)
       const words = renderInline(b.c, links, true)
       if (images.length === 0) return <p key={key}>{words}</p>
       return (
         <div key={key} className={styles.withImages}>
-          {hasWords(b.c, links.folder) && <p>{words}</p>}
+          {hasWords(b.c, links) && <p>{words}</p>}
           <LocalImageRow images={images} onOpenLink={links.open} />
         </div>
       )
@@ -191,20 +204,20 @@ function CodeBlock({ code, lang, onRun }: { code: string; lang: string; onRun: (
  * The local images a paragraph embeds or links (localImageRef), in order, inside emphasis too. A link's label holds no
  * image or link (parseInline), so a link is one entry.
  */
-function localImages(nodes: Inline[], folder: string | null, out: LocalImageRef[] = []): LocalImageRef[] {
+function localImages(nodes: Inline[], links: Links, out: LocalImageRef[] = []): LocalImageRef[] {
   for (const n of nodes) {
-    const ref = n.t === 'image' ? localImageRef(n.src, folder) : n.t === 'link' ? localImageRef(n.href, folder) : null
+    const ref = n.t === 'image' ? localImage(n.src, links) : n.t === 'link' ? localImage(n.href, links) : null
     // An embedded image's words leave the paragraph for its thumbnail, so they go with it (LocalImageRef.label).
     if (ref) out.push(n.t === 'image' ? { ...ref, label: n.alt || basename(n.src) } : ref)
-    if (n.t === 'strong' || n.t === 'em' || n.t === 'del') localImages(n.c, folder, out)
+    if (n.t === 'strong' || n.t === 'em' || n.t === 'del') localImages(n.c, links, out)
   }
   return out
 }
 
 /** Whether a paragraph has words once its row takes its embedded local images: `*![a](/a.png)*` has none. */
-function hasWords(nodes: Inline[], folder: string | null): boolean {
+function hasWords(nodes: Inline[], links: Links): boolean {
   return nodes.some((n) =>
-    n.t === 'text' ? n.v.trim() !== '' : n.t === 'image' ? localImageRef(n.src, folder) === null : n.t === 'strong' || n.t === 'em' || n.t === 'del' ? hasWords(n.c, folder) : n.t !== 'br',
+    n.t === 'text' ? n.v.trim() !== '' : n.t === 'image' ? localImage(n.src, links) === null : n.t === 'strong' || n.t === 'em' || n.t === 'del' ? hasWords(n.c, links) : n.t !== 'br',
   )
 }
 
@@ -216,7 +229,7 @@ function renderInline(nodes: Inline[], links: Links, rowed = false): ReactNode[]
   return nodes.map((n, i) => {
     switch (n.t) {
       case 'image':
-        if (rowed && localImageRef(n.src, links.folder)) return null
+        if (rowed && localImage(n.src, links)) return null
         return <Fragment key={i}>{renderInline([{ t: 'link', href: n.src, c: [{ t: 'text', v: n.alt || basename(n.src) }] }], links)}</Fragment>
 
       case 'text':
@@ -237,7 +250,7 @@ function renderInline(nodes: Inline[], links: Links, rowed = false): ReactNode[]
       }
       case 'link':
         // A custom scheme, an in-page anchor or a relative path with no folder has nowhere to open: its text shows.
-        return isOpenableHref(n.href, links.folder !== null) ? (
+        return openable(n.href, links) ? (
           <a
             key={i}
             href={n.href}
