@@ -24,7 +24,6 @@ export interface PinnedRowProps {
   /** Unpins a pinned tab's card, which removes the tab. */
   onUnpin(key: string): void
   start?: ReactNode
-  trail?: ReactNode
   end?: ReactNode
   blocked?: boolean
 }
@@ -33,7 +32,7 @@ const keyAt = (target: EventTarget): string | null =>
   (target as Element).closest?.('[role="tab"][data-pin]')?.getAttribute('data-pin') ?? null
 
 /** Pins stay in their own dropdown so the path can use the whole row. */
-export function PinnedRow({ start, trail, end, blocked, ...props }: PinnedRowProps) {
+export function PinnedRow({ start, end, blocked, ...props }: PinnedRowProps) {
   const { open, setOpen, close, rootRef, triggerRef, onMenuKeyDown } = useDropdown()
   const waiting = props.pins.filter(({ card }) => card.column === 'needs_you').length
   useEffect(() => {
@@ -67,7 +66,6 @@ export function PinnedRow({ start, trail, end, blocked, ...props }: PinnedRowPro
         {open && <PinList {...props} close={close} />}
       </div>
       {start}
-      {trail}
       {end && <div className={styles.end}>{end}</div>}
     </div>
   )

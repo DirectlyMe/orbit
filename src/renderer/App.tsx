@@ -813,11 +813,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                     blocked={asking}
                     toggle={covered ? null : signals.toggle}
                     unread={signals.unread}
-                  />
+                  >
+                    {view.kind === 'session' && !covered && <div ref={setSessionCrumbs} className={styles.strip} />}
+                  </HistoryButtons>
                 }
                 pins={pins}
                 blocked={asking}
-                trail={view.kind === 'session' && !covered && <div ref={setSessionCrumbs} className={styles.strip} />}
                 selected={settingsOpen ? null : pinnedSelected}
                 onOpen={openPinned}
                 onMove={(key, beforeKey) => void orbit.movePin(key, beforeKey)}

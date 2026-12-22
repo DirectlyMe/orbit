@@ -1,7 +1,7 @@
 import { HistoryArrow, type HistoryItem } from './HistoryArrow'
 import { Button } from '@orbit/design-system'
 import { ArrowLeft, ArrowRight, Mail, MailOpen } from 'lucide-react'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { OrbitBridge } from '../../shared/types'
 import { unreadShortcut, directions, shortcut, type HistoryPreferences } from './historyShortcuts'
 import { navigationBlocker, navigationCovered, useNavigationInputs } from './useNavigationInputs'
@@ -17,6 +17,7 @@ interface Props {
   blocked: boolean
   preferences: HistoryPreferences
   menu: OrbitBridge['historyMenu']
+  children?: ReactNode
 }
 
 const containsBlocker = (node: Node) => node instanceof Element &&
@@ -54,7 +55,7 @@ function useHistoryBlocked() {
   return blocked
 }
 
-export function HistoryButtons({ back, forward, toggle, unread, blocked, preferences, menu, backItems, forwardItems }: Props) {
+export function HistoryButtons({ back, forward, toggle, unread, blocked, preferences, menu, backItems, forwardItems, children }: Props) {
   const inactive = useHistoryBlocked() || blocked
   // A visit changes the destination even when availability stays the same. Keep the listeners
   // stable across those changes and dispatch to the latest committed destination.
@@ -111,6 +112,7 @@ export function HistoryButtons({ back, forward, toggle, unread, blocked, prefere
         <HistoryArrow items={forwardItems} blocked={inactive} iconOnly size="sm" hierarchy="ghost" startIcon={<ArrowRight />} aria-label="Navigate forward"
           title={`Forward (${preferences.forward.join(', ')})`} disabled={!canForward} onClick={commands.forward ?? undefined} />
       </div>
+      {children}
       {toggle && <Button iconOnly size="sm" hierarchy="ghost" startIcon={unread ? <MailOpen /> : <Mail />}
         aria-label={label} title={label + ' (' + unreadShortcut + ')'} disabled={!commands.toggle} onClick={commands.toggle ?? undefined} />}
     </>

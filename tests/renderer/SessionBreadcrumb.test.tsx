@@ -22,7 +22,16 @@ describe('the session view’s breadcrumb', () => {
     expect(current()).toBe('Orbit: card tools')
     // Right after the back and forward buttons, in the row that holds them.
     const history = screen.getByRole('group', { name: 'Visit history' })
-    expect(history.nextElementSibling!.firstElementChild).toBe(nav())
+    expect(within(history).getAllByRole('button')).toEqual([
+      screen.getByRole('button', { name: 'Navigate back' }),
+      screen.getByRole('button', { name: 'Navigate forward' }),
+    ])
+    const trail = history.nextElementSibling
+    expect(trail?.firstElementChild).toBe(nav())
+    const unread = await screen.findByRole('button', { name: 'Mark as unread' })
+    expect(trail?.nextElementSibling).toBe(unread)
+    fireEvent.click(unread)
+    expect(await screen.findByRole('button', { name: 'Mark as read' })).toBe(unread)
     expect(screen.queryByRole('button', { name: 'Shift' })).toBeNull()
     expect(within(nav()).getAllByRole('button')).toHaveLength(1)
   })
