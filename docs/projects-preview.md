@@ -7,6 +7,7 @@ Run `node docs/site-tools/serve.mjs "$PWD" 5199` from the repository root after 
 3. Open **Wire the Stripe webhook**, choose **Open the session**, then use Back to return to the thread. Check the history menu and Forward.
 4. Return to Home and open **Refresh the help center**. Its conversation and search should start independently.
 5. Try the [error fixture](http://127.0.0.1:5199/?claudeProjects=error) to see the warning and retry action. Open the [ordinary fixture](http://127.0.0.1:5199/) to check Home without project cards.
+6. In the [partial failure fixture](http://127.0.0.1:5199/?claudeProjects=partial), open **Ship the billing page**. Its last known threads are read-only. Choose **Retry threads** to refresh that project. **Refresh the help center** remains writable throughout.
 
 ## Integration boundary
 
@@ -29,6 +30,8 @@ The preview needs no account or provider permissions. Open the linked project th
 Project data stays in memory in the browser fixture. No Projects request goes to a provider endpoint. The preview does not use the desktop data root, Keychain or a live account. External links point to the provider or GitHub and are separate from the fixture. Use the provider's own app to work with real projects or view real artifacts.
 
 A visible conversation normally polls every 60 seconds. A failed poll retries after 15 seconds. After a send, the interval can drop to 2 seconds for up to 120 seconds. These reads use the in-memory bridge. Covering the view with Settings or hiding the document pauses scheduled polling.
+
+Back and Forward restore earlier pages by reading them again. History holds the page count and scroll position. If an earlier page fails, use **Show earlier messages** to retry. A change in access resets the saved position.
 
 Unsent drafts, pending replies and read markers survive navigation. Disabling Projects or removing a conversation from a successful listing discards its local state. A late send result cannot restore it. Reloading the fixture starts a new in-memory session. There is no live sign-in, account switching or persistent message history in this preview.
 

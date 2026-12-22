@@ -6,7 +6,7 @@ import { CLAUDE_PROJECTS_POLL_MS, CLAUDE_PROJECTS_QUICK_FOR_MS, CLAUDE_PROJECTS_
 const guide = readFileSync(join(__dirname, '../../docs/projects-preview.md'), 'utf8')
 
 it('documents the fixture boundary and offline recovery controls', () => {
-  for (const term of ['?claudeProjects=ready', '?claudeProjects=error', 'no account', 'in memory', 'no project operations',
+  for (const term of ['?claudeProjects=ready', '?claudeProjects=error', '?claudeProjects=partial', 'Retry threads', 'Show earlier messages', 'no account', 'in memory', 'no project operations',
     'Send again', 'Dismiss', 'Resolve', 'Reopen', 'Undo', 'Retry artifacts', 'Open the session', 'Disabling Projects']) {
     expect(guide).toContain(term)
   }

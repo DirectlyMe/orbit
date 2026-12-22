@@ -1,7 +1,6 @@
 /**
- * Claude Projects (experimental): the user's claude.ai Projects, each a coordinator session and its threads, read from
- * claude.ai's unpublished API on Claude Code's sign-in. Always "Claude Project" in names: `claudeProjectsDir` and its
- * friends mean `~/.claude/projects`, which is something else.
+ * Claude Projects preview. Only the in-memory fixture supplies these conversations. The CLI's
+ * local transcript directory (~/.claude/projects) is separate from this feature.
  */
 import { sessionCardKey } from './board'
 import { mergeById } from './pages'
@@ -52,6 +51,8 @@ export interface ClaudeProject {
   hasUnread: boolean
   /** The project's coordinator session (`cse_…`), or null when claude.ai names none. */
   coordinatorSessionId: string | null
+  /** This project's thread read failed. Any rows returned are from its last successful read. */
+  threadReadFailed?: boolean
   /** The native ref of the Claude Code session on this Mac that runs its coordinator; absent when none does. */
   localRef?: string
 }

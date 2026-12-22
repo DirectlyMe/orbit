@@ -49,8 +49,8 @@ export function useClaudeProjects(
   const fallback = useMemo(() => ({ generation: -1, status: unavailable }), [])
   const snapshot = useBridgeRead(subscribe, readStatus, changed, { same: sameRead, retryFallback: fallback, refreshRef })
   const status = snapshot === fallback || snapshot?.generation === generation.current ? snapshot.status : null
-  const retry = useCallback(async () => {
-    await bridge.claudeProjects?.refresh()
+  const retry = useCallback(async (projectId?: string) => {
+    await bridge.claudeProjects?.refresh(projectId)
     await refreshRef.current?.()
   }, [bridge])
   const visible = useDocumentVisible()

@@ -27,7 +27,7 @@ export function projectSelection({ status, rows }: Projects, ref: ClaudeProjectC
 function writableSession(status: ClaudeProjectsStatus | null, { projectId, threadId }: ClaudeProjectConversationRef) {
   if (status?.state !== 'ready') return undefined
   const project = status.projects.find((project) => project.id === projectId)
-  if (!project || project.archivedAt) return undefined
+  if (!project || project.threadReadFailed || project.archivedAt) return undefined
   if (threadId === null) return project.coordinatorSessionId
   const thread = status.threads.find((thread) => thread.projectId === projectId && thread.id === threadId)
   if (!thread || thread.status === 'archived') return undefined
@@ -51,7 +51,8 @@ export function ProjectView({ visit, bridge, projects, selection, conversation, 
   const { read, project, thread, row } = selection
   const { generation } = projects
   const sessionId = threadId === null ? project?.coordinatorSessionId : thread?.sessionId
-  const writable = read?.state === 'ready' && !!project && !project.archivedAt
+  const available = read?.state === 'ready' && !!project && !project.threadReadFailed
+  const writable = available && !project.archivedAt
   const canChangeSettings = writable && thread?.status !== 'archived' && sessionId != null
   const access = useMemo(() => ({
     writable: canChangeSettings,
@@ -62,15 +63,15 @@ export function ProjectView({ visit, bridge, projects, selection, conversation, 
     const id = writableSession(status ?? read, ref)
     return id === undefined ? undefined : JSON.stringify([generation, id])
   })
-  const warning = <ClaudeProjectsNotice status={projects.status} onRetry={projects.retry} />
+  const warning = <ClaudeProjectsNotice status={projects.status} projectId={projectId} onRetry={projects.retry} />
   if (!read) return <Text role="status">Loading project…</Text>
   if (!project || (threadId !== null && !thread)) {
-    if (read.state === 'error') return warning
+    if (read.state === 'error' || project?.threadReadFailed) return warning
     return <Text role="status">{project ? 'This thread is unavailable.' : 'This project is unavailable.'}</Text>
   }
   const localKey = row?.remote?.local
   const local = localKey && localRows.find((r) => r.cardKey === localKey)
-  const archived = read.state === 'ready' ? !!project.archivedAt || thread?.status === 'archived' : null
+  const archived = available ? !!project.archivedAt || thread?.status === 'archived' : null
   const unseen = new Set(projects.rows.filter((r) => r.seenAt === null).map((r) => r.id))
   const change = (id: string, resolved: boolean) => resolve.change({ projectId, threadId: id }, resolved)
   return (
