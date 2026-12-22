@@ -69,7 +69,7 @@ describe('readThemeFiles', () => {
 describe('watchThemes', () => {
   it('creates the folder and reports an added, edited and removed file live', async () => {
     const onChange = vi.fn()
-    const watcher = watchThemes(themesDir(), onChange, 20, watchFixture('ink.json'))
+    const stop = watchThemes(themesDir(), onChange, 20, watchFixture('ink.json'))
     try {
       const step = async (change: () => void) => {
         onChange.mockClear()
@@ -83,7 +83,7 @@ describe('watchThemes', () => {
       await step(() => unlinkSync(join(themesDir(), 'ink.json')))
       expect(readThemeFiles(themesDir()).themes).toEqual([])
     } finally {
-      watcher.close()
+      stop()
     }
   }, 30_000)
 })

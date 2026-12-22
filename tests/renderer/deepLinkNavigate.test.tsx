@@ -96,6 +96,10 @@ describe('orbit:// links in the renderer', () => {
     await fire('run:l1')
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Release notes' })).toBeNull())
     expect(screen.getByRole('heading', { name: 'Rename the billing webhook handlers' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+    expect(await screen.findByRole('tab', { name: 'Release notes' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate forward' }))
+    expect(screen.getByRole('heading', { name: 'Rename the billing webhook handlers' })).toBeInTheDocument()
   })
 
   it("a sending notice's place opens Settings on the page that turns it off; one naming no page opens nothing", async () => {

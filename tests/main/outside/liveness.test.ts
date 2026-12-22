@@ -308,6 +308,29 @@ describe('ClaudeLiveness', () => {
     }
   })
 
+  it('recovers when the registry watch cannot start, preserving holders through a read error', async () => {
+    rmSync(registry, { recursive: true })
+    let unreadable = false
+    const read = vi.fn((dir: string) => unreadable ? Promise.reject(new Error('registry unreadable')) : readRegistry(dir))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { liveness, changes } = make({ readRegistry: read })
+    try {
+      liveness.start()
+      mkdirSync(registry)
+      record(11, REF(1))
+      await vi.waitFor(() => expect(liveness.holder(REF(1))).not.toBeNull())
+      unreadable = true
+      unlinkSync(join(registry, '11.json'))
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('registry unreadable')))
+      expect(liveness.holder(REF(1))).not.toBeNull()
+      unreadable = false
+      await vi.waitFor(() => expect(changes.at(-1)).toEqual([[], [REF(1)]]))
+    } finally {
+      liveness.stop()
+      warn.mockRestore()
+    }
+  })
+
   it('moves the board within seconds of a real process exiting that leaves its record behind (a sleep child this test owns)', async () => {
     const id = claudeSession(6, 1)
     expect(getExternalSession(db, id)).toMatchObject({ processRunning: true, jobs: fakeJobs(1) })

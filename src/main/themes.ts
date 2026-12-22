@@ -7,22 +7,24 @@ import { AGENT_PREFERRED_KEY, ONBOARDED_KEY, ONBOARDING_PENDING_KEY, wasOnboarde
 import { APPEARANCE_KEY, checkThemeFile, checkWindowGround, GROUNDS, SYSTEM_COLOR, themeFileLevels, type ThemeFiles, type ThemeKind, WINDOW_GROUND_KEY, type WindowGround } from '../shared/themes'
 import { isMissing } from './fsErrors'
 import { getSetting, setSetting } from './store/settings'
-import { throttle } from './throttle'
+import { pollFiles, watchOrFallback } from './watchFallback'
+
+function themeNames(dir: string): string[] {
+  try {
+    return readdirSync(dir).filter(name => name.endsWith('.json')).sort()
+  } catch (error) {
+    if (isMissing(error)) return []
+    throw error
+  }
+}
 
 /**
  * The theme files in `dir`, checked: every `*.json` file's themes, or why the file was rejected. A rejected file is
  * logged and listed, never skipped silently. A folder that does not exist yet holds none.
  */
 export function readThemeFiles(dir: string): ThemeFiles {
-  let names: string[]
-  try {
-    names = readdirSync(dir).filter((n) => n.endsWith('.json')).sort()
-  } catch (err) {
-    if (isMissing(err)) return { themes: [], errors: [] }
-    throw err
-  }
   const result: ThemeFiles = { themes: [], errors: [] }
-  for (const file of names) {
+  for (const file of themeNames(dir)) {
     let text = ''
     try {
       text = readFileSync(join(dir, file), 'utf8')
@@ -36,18 +38,38 @@ export function readThemeFiles(dir: string): ThemeFiles {
   return result
 }
 
-const watchFolder = (dir: string, changed: () => void) =>
-  watch(dir, { persistent: false }, changed).on('error', (err) => console.warn(`[themes] watching ${dir} stopped: ${errorMessage(err)}`))
+type ObserveThemes = (dir: string, change: () => void, fail: (error: unknown) => void) => { close(): void }
+
+const watchFolder: ObserveThemes = (dir, change, fail) =>
+  watch(dir, { persistent: false }, change).on('error', fail)
 
 /** Calls onChange once per burst whenever a file in `dir` is added, edited or removed. Creates the folder. */
 export function watchThemes(
   dir: string,
   onChange: () => void,
   burstMs = 100,
-  observe: (dir: string, changed: () => void) => { close(): void } = watchFolder,
-) {
+  observe = watchFolder,
+): () => void {
   mkdirSync(dir, { recursive: true })
-  return observe(dir, throttle(onChange, burstMs))
+  let pending: NodeJS.Timeout | undefined
+  const watcher = watchOrFallback(
+    (change, fail) => observe(dir, change, fail),
+    () => {
+      if (pending) return
+      pending = setTimeout(() => {
+        pending = undefined
+        onChange()
+      }, burstMs)
+      pending.unref()
+    },
+    (change, error, wasWatching) => {
+      console.warn(`[themes] watching ${dir} failed, polling: ${errorMessage(error)}`)
+      if (wasWatching) change()
+      return pollFiles(() => themeNames(dir).map(name => join(dir, name)),
+        change, err => console.warn(`[themes] polling ${dir} failed: ${errorMessage(err)}`))
+    },
+  )
+  return () => { watcher.close(); clearTimeout(pending) }
 }
 
 /** The ground the renderer last drew, for a new window; the default dark before any was saved or when unreadable. */

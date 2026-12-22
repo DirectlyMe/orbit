@@ -13,3 +13,11 @@ export const settingsPlace = (section: string): string => `${SETTINGS_PREFIX}${s
 
 /** The Settings section a pending place opens; null when it names a session. */
 export const settingsSectionOf = (place: string): string | null => (place.startsWith(SETTINGS_PREFIX) ? place.slice(SETTINGS_PREFIX.length) : null)
+
+export const HISTORY_SWIPE_CHANNEL = 'orbit:history-swipe'
+export type HistorySwipe = 'right' | 'left'
+
+export const HISTORY_COMMAND_CHANNEL = 'orbit:history'
+export const HISTORY_AVAILABILITY_CHANNEL = 'orbit:historyAvailability'
+export type HistoryDirection = 'back' | 'forward'
+export type HistoryMenuState = Record<HistoryDirection, { enabled: boolean; shortcut: string }>

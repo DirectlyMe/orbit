@@ -93,6 +93,7 @@ const SECTIONS = [
   },
 ] as const
 
+export const settingsLabel = (section: SettingsSection) => SECTIONS.find(item => item.value === section)!.label
 export type SettingsSection = (typeof SECTIONS)[number]['value']
 
 /** Whether `value` names a Settings section (a pending place from main names one as text). */

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { observeFixture } from '../folderWatchFixture'
+import { watchFixture } from '../watchFixture'
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -51,13 +51,18 @@ describe('watchFiles', () => {
     expect(sqlite.closed).toBe(true)
   })
 
-  it('tells a write to a watched file in a real folder, and tolerates a folder that does not exist', async () => {
+  it.each(['native notification', 'polling fallback'])('reports a replacement in a real folder through %s', async (mode) => {
     const db = join(dir, 'codex.db')
     writeFileSync(db, '')
     const onChange = vi.fn()
-    const stop = watchFiles([db, `${db}-wal`, join(dir, 'missing', 'codex.db')], onChange)
+    const watch: WatchFolder = (folder, notify) => {
+      if (folder !== dir) throw Object.assign(new Error('Missing watch folder'), { code: 'ENOENT' })
+      if (mode === 'polling fallback') throw Object.assign(new Error('Cannot watch folder'), { code: 'EMFILE' })
+      const fixture = watchFixture('codex.db-wal')(folder, () => notify('codex.db-wal'))
+      return { close: fixture.close, on: () => undefined as never }
+    }
+    const stop = watchFiles([db, `${db}-wal`, join(dir, 'missing', 'codex.db')], onChange, watch)
     try {
-      observeFixture(dir, 'codex.db-wal')
       writeFileSync(`${db}-next`, 'frame\n', { flush: true })
       renameSync(`${db}-next`, `${db}-wal`)
       await waitUntil(() => expect(onChange).toHaveBeenCalled())

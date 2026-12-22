@@ -74,6 +74,7 @@ const KEYS = {
   'ui.navLabels': main(),
   'ui.railWidth': win('number'),
   'ui.threadWidth': win('text'),
+  'ui.historyInputs': win('json'),
   'ui.selected': win('text'),
   'ui.markedUnread': win('json'),
   'ui.board.previousCollapsed': win('flag'),

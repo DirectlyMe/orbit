@@ -3,8 +3,10 @@
  * tab's stores (app.ts) and Orbit's Codex server log (codex/remoteControl.ts). Electron-free.
  */
 import { watch, type FSWatcher } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { errorMessage } from '../shared/errors'
+import { isMissing } from './fsErrors'
+import { pollFiles, watchOrFallback } from './watchFallback'
 
 /** A folder watch: calls back with the changed file's name (null when the platform does not say). */
 export type WatchFolder = (folder: string, onEvent: (name: string | null) => void) => Pick<FSWatcher, 'close' | 'on'>
@@ -19,28 +21,29 @@ const watchFolder: WatchFolder = (folder, onEvent) =>
  * installed, the log not written yet). Returns what stops every watch; nothing is told after it. `watch` is for tests.
  */
 export function watchFiles(paths: string[], onChange: () => void, watch: WatchFolder = watchFolder): () => void {
-  let closed = false
   const byFolder = new Map<string, Set<string>>()
   for (const path of paths) {
     const names = byFolder.get(dirname(path)) ?? new Set<string>()
     names.add(basename(path))
     byFolder.set(dirname(path), names)
   }
-  const watchers: Pick<FSWatcher, 'close'>[] = []
-  for (const [folder, names] of byFolder) {
-    try {
-      const watcher = watch(folder, (name) => {
-        // No name (a platform that does not say which file) counts: a missed change would leave its reader stale.
-        if (!closed && (name === null || names.has(name))) onChange()
+  const watchers = [...byFolder].map(([folder, names]) => watchOrFallback(
+    (change, fail) => {
+      const watcher = watch(folder, name => {
+        // An unnamed event still counts: a missed change would leave the reader stale.
+        if (name === null || names.has(name)) change()
       })
-      watcher.on('error', (err: unknown) => console.warn(`[orbit] watching ${folder} stopped: ${errorMessage(err)}`))
-      watchers.push(watcher)
-    } catch {
-      // The folder does not exist: nothing there to read yet.
-    }
-  }
-  return () => {
-    closed = true
-    for (const watcher of watchers) watcher.close()
-  }
+      watcher.on('error', fail)
+      return watcher
+    },
+    onChange,
+    (change, error, wasWatching) => {
+      if (isMissing(error)) return
+      console.warn(`[orbit] watching ${folder} failed: ${errorMessage(error)}`)
+      if (wasWatching) change()
+      return pollFiles(() => [...names].map(name => join(folder, name)), change,
+        err => console.warn(`[orbit] polling ${folder} failed: ${errorMessage(err)}`))
+    },
+  ))
+  return () => { for (const watcher of watchers) watcher.close() }
 }

@@ -1689,6 +1689,30 @@ describe('ThreadView', () => {
       expect(laterLookup).not.toHaveBeenCalled()
     })
 
+    it('restores each position when history jumps between visits to the mounted thread', async () => {
+      const t = thread({ thread: { items: replies(500) }, pending: [approval('p1', 'rm -rf build')] })
+      const { bridge } = fakeBridge(t)
+      const onShow = vi.fn()
+      const earlier: Visit = { key: 'session:run:r1', scroll: 420, threadStart: { id: 'id340', index: 340 } }
+      const later: Visit = { key: earlier.key }
+      const contents = (visit: Visit) => <ThreadView bridge={bridge} sessionRef={t.ref} onShow={onShow} visit={visit} />
+      const view = render(contents(earlier))
+      const { size, scrollTo } = layout(view)
+      await screen.findByText('rm -rf build')
+      expect(size.scrollTop).toBe(420)
+      expect(screen.getByText('Reply 340')).toBeInTheDocument()
+      view.rerender(contents(later))
+      expect(size.scrollTop).toBe(2000)
+      expect(screen.queryByText('Reply 340')).toBeNull()
+      scrollTo(1100)
+      view.rerender(contents(earlier))
+      expect(size.scrollTop).toBe(420)
+      expect(screen.getByText('Reply 340')).toBeInTheDocument()
+      view.rerender(contents(later))
+      expect(size.scrollTop).toBe(1100)
+      expect(screen.queryByText('Reply 340')).toBeNull()
+    })
+
     it('with approvals waiting, opens on the first one, not the end, and keeps it there until Chad scrolls', async () => {
       const t = thread({ pending: [approval('p1', 'rm -rf build'), approval('p2', 'git push')] })
       const { view, emit, set } = show(t)

@@ -357,6 +357,7 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
   // them below the view. The browser's scroll anchoring does not cover it: at the end, it holds what is at the top of the
   // view, and what grows below that pushes the approval down.
   const pendingRef = useRef<HTMLElement>(null)
+  const placedVisit = useRef(visit)
   // Null until the first read places the view.
   const holdFirst = useRef<boolean | null>(null)
   // Where the hold last put the view: a scroll that lands anywhere else is Chad's (a wheel, keys, find, VoiceOver).
@@ -381,8 +382,19 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
     }
   }, [])
   useLayoutEffect(() => {
+    if (!data) return
+    // A history menu jump can keep this session mounted while switching visits.
+    if (placedVisit.current !== visit) {
+      placedVisit.current = visit
+      holdFirst.current = null
+      heldAt.current = null
+      followedAt.current = null
+      replyPosition.current = null
+      scrollRef.current?.removeAttribute('data-follow-end')
+      atBottom.current = true
+    }
     // The observer follows ordinary size changes. Opening and holding an approval need a placement even without one.
-    if (!data || holdFirst.current === false) return
+    if (holdFirst.current === false) return
     if (holdFirst.current === null && visit?.scroll !== undefined && scrollRef.current) {
       holdFirst.current = false
       atBottom.current = false

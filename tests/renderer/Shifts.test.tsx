@@ -543,7 +543,11 @@ describe('the Shifts tab in Orbit', () => {
     fireEvent.click(within(stream).getByRole('button', { name: 'Open session' }))
     const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' })
     await waitFor(() => expect(within(crumbs).getByText('Stream the CSV export')).toHaveAttribute('aria-current', 'page'))
-    fireEvent.click(within(crumbs).getByRole('button', { name: 'Night shift' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+    await screen.findByRole('article', { name: brief.getAttribute('aria-label')! })
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate forward' }))
+    const revisited = await screen.findByRole('navigation', { name: 'Breadcrumb' })
+    fireEvent.click(within(revisited).getByRole('button', { name: 'Night shift' }))
     expect(await screen.findByRole('article', { name: brief.getAttribute('aria-label')! })).toBeInTheDocument()
   })
 

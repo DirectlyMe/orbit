@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, dialog, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, protocol, session, shell, Tray } from 'electron'
 import { refreshVortexIcon } from './dockIcon'
 import { mobileMenu } from './mobile/menu'
+import { attachHistoryMenu } from './historyMenu'
 import { savedGround, startThemes, watchThemes } from './themes'
 import { DEFAULT_SIZE, keepPlace, savedPlace, savePlace } from './windowBounds'
 import type { DatabaseSync } from 'node:sqlite'
@@ -15,6 +16,7 @@ import { CHROME_KEYS, isChromeProvider } from '../shared/chrome'
 import { chromeFor, chromeInstalled } from './chrome'
 import { PROVIDERS, type CliProvider, type Provider } from '../shared/types'
 import { errorMessage } from '../shared/errors'
+import { HISTORY_SWIPE_CHANNEL } from '../shared/navigate'
 import { sessionKey } from '../shared/thread'
 import { forYouRunHooks } from './foryou/queue'
 import { ForYouRunner } from './foryou/runner'
@@ -240,6 +242,7 @@ let ticketRefresher: TicketRefresher | undefined
 /** The Agents tab's hub, and the watch on the Codex app's database; both end with Orbit. */
 let standing: StandingHub | undefined
 let sites: SitesHub | undefined
+let stopThemeWatch: (() => void) | undefined
 let stopStandingWatch: (() => void) | undefined
 let gitProgress: GitProgressPoller | undefined
 let liveness: ClaudeLiveness | undefined
@@ -425,6 +428,10 @@ function createWindow(): void {
   win.on('closed', pageGone)
   win.on('show', resumeReads)
   win.on('restore', resumeReads)
+  // Native macOS page gestures only. Wheel deltas also represent ordinary horizontal scrolling.
+  win.on('swipe', (_event, direction) => {
+    if (direction === 'right' || direction === 'left') win.webContents.send(HISTORY_SWIPE_CHANNEL, direction)
+  })
   if (place?.maximized) win.maximize()
   // A launch right after quitting from full screen (an update's restart) can open windowed while macOS still removes
   // the last full screen Space (measured 2026-12-04: 1 in 4 such restarts). Once the page has loaded it is asked again,
@@ -610,7 +617,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   startThemes(db)
   // Theme files added, edited or removed show up live.
   try {
-    watchThemes(themesDir(), () => broadcast({ kind: 'themes' }))
+    stopThemeWatch = watchThemes(themesDir(), () => broadcast({ kind: 'themes' }))
   } catch (err) {
     console.warn(`[themes] ${themesDir()} not watched, theme file edits need a restart: ${errorMessage(err)}`)
   }
@@ -1284,6 +1291,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
     resumeReads()
     models?.resume()
   })
+  attachHistoryMenu()
   createWindow()
   // After the window is on its way, so reading the history never holds it up.
   const release = notifications.noteLaunch()
@@ -1652,6 +1660,7 @@ app.on('before-quit', (event) => {
   ])
   watcher?.dispose()
   ticketRefresher?.dispose()
+  stopThemeWatch?.()
   stopStandingWatch?.()
   gitProgress?.dispose()
   stopCodexLimits?.()

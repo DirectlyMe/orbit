@@ -13,12 +13,17 @@ export function useThreadHistory(
   scrollRef: RefObject<HTMLElement>,
 ) {
   const [start, setStart] = useState<Visit['threadStart'] | null>()
+  const [shownVisit, setShownVisit] = useState(visit)
+  const changedVisit = shownVisit !== visit
+  if (changedVisit) setShownVisit(visit)
   const committed = useRef<{ items: ThreadItem[]; from: number }>()
   const historyRef = useRef<Visit['threadStart']>()
   const controlsRef = useRef<HTMLDivElement>(null)
-  const from = items ? historyStart(items, start, committed.current, visit) : 0
-  if (items && (start === undefined || from !== (start?.index ?? 0) || (start && start.id !== items[from]?.id))) {
+  const from = items ? historyStart(items, changedVisit ? undefined : start, changedVisit ? undefined : committed.current, visit) : 0
+  if (items && (changedVisit || start === undefined || from !== (start?.index ?? 0) || (start && start.id !== items[from]?.id))) {
     setStart(from ? { id: items[from]!.id, index: from } : null)
+  } else if (changedVisit) {
+    setStart(undefined)
   }
   useLayoutEffect(() => {
     if (!items) return
