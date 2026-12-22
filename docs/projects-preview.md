@@ -15,3 +15,21 @@ The renderer uses the optional `OrbitBridge.claudeProjects` interface. Only the 
 The preview reuses the board's card grouping, visit history, breadcrumbs and subagent conversation components. Project-specific selection and local session links live in `ProjectView`. Remote markdown can open web links only. Delivery reconciliation requires a confirmed message ID. Matching text alone leaves the uncertain send available for review.
 
 Live discovery, transcripts, artifacts, sending, thread changes and session settings are excluded until a supported authorization path covers each operation. The port contains no Claude Code credential reader or project network client. Before enabling any real adapter, verify account isolation, cancellation during sign-out, retry safety and incomplete reads. This preview models Claude Projects. It does not define a cross-provider project store.
+
+## Actions and recovery
+
+The preview needs no account or provider permissions. Open the linked project thread from the local card, or choose **Open the session** from a thread that runs locally. Local pins, plugin actions and completion controls stay with the local session. Marking the family done skips Project threads. Use **Resolve** or **Reopen** in the project panel for those threads. A successful change can offer **Undo**.
+
+**Send** posts to the open synthetic conversation. Model and effort picks affect its simulated settings. If delivery is uncertain, check the transcript before choosing **Send again**. An explicit retry reuses the original message ID. **Dismiss** removes the pending row. Neither choice runs automatically. Archived or unavailable conversations cannot send.
+
+**Try again** refreshes the project list. Cached conversations are read-only during a listing failure. **Retry artifacts** refreshes only the open project's artifacts. A failed read keeps the last successful list with a warning. With no previous result, the panel reports that artifacts are unavailable.
+
+## Data and verification
+
+Project data stays in memory in the browser fixture. No Projects request goes to a provider endpoint. The preview does not use the desktop data root, Keychain or a live account. External links point to the provider or GitHub and are separate from the fixture. Use the provider's own app to work with real projects or view real artifacts.
+
+A visible conversation normally polls every 60 seconds. A failed poll retries after 15 seconds. After a send, the interval can drop to 2 seconds for up to 120 seconds. These reads use the in-memory bridge. Covering the view with Settings or hiding the document pauses scheduled polling.
+
+Unsent drafts, pending replies and read markers survive navigation. Disabling Projects or removing a conversation from a successful listing discards its local state. A late send result cannot restore it. Reloading the fixture starts a new in-memory session. There is no live sign-in, account switching or persistent message history in this preview.
+
+Run `node --run test -- tests/renderer/ProjectIntegration.test.tsx tests/renderer/ProjectBreadcrumb.test.tsx tests/renderer/ProjectPanel.test.tsx tests/renderer/RemoteThreadView.test.tsx` to exercise delivery, access changes, navigation and read failures offline.
