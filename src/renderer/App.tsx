@@ -629,7 +629,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
             visit={orbit.openedVisit}
             breadcrumb={{ levels: sessionLevels(), into: sessionCrumbs }}
             topSession={family}
-            sides={family?.children}
+            sides={family?.children.filter(({ row }) => !row.remote)}
             pending={pending}
             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
             onShowSession={(id) => {

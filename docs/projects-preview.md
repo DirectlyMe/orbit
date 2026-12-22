@@ -40,6 +40,8 @@ A visible conversation normally polls every 60 seconds. A failed poll retries af
 
 Back and Forward restore earlier pages by reading them again. History holds the page count and scroll position. If an earlier page fails, use **Show earlier messages** to retry. A change in access resets the saved position.
 
-Unsent drafts, pending replies and read markers survive navigation. Disabling Projects or removing a conversation from a successful listing discards its local state. A late send result cannot restore it. Reloading the fixture starts a new in-memory session. There is no live sign-in, account switching or persistent message history in this preview.
+Unsent drafts, pending replies and read markers survive navigation. Disabling Projects or removing a conversation from a successful listing discards its local state. A late send result cannot restore it. Reloading the fixture starts a new in-memory session.
 
-Run `node --run test -- tests/shared/projectReadQueue.test.ts tests/renderer/projectListing.test.tsx tests/renderer/ProjectIntegration.test.tsx tests/renderer/ProjectBreadcrumb.test.tsx tests/renderer/ProjectPanel.test.tsx tests/renderer/RemoteThreadView.test.tsx` to exercise delivery, access changes, navigation and read failures offline.
+Tests simulate account and organization changes during a delayed read or write. A synthetic 401 allows one renewal before dispatch for the same account and organization. If access changes, the preview discards the pending action and clears local state. There is no live sign-in, account switching or persistent message history in this preview.
+
+Run `node --run test -- tests/shared/projectReadQueue.test.ts tests/renderer/projectListing.test.tsx tests/renderer/projectAccess.test.tsx tests/renderer/ProjectIntegration.test.tsx tests/renderer/ProjectBreadcrumb.test.tsx tests/renderer/ProjectPanel.test.tsx tests/renderer/RemoteThreadView.test.tsx` to exercise delivery, access changes, navigation and read failures offline.
