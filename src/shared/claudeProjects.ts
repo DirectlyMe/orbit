@@ -6,20 +6,15 @@ import { sessionCardKey } from './board'
 import { isRecord, trimmedText } from './guards'
 import { mergeById } from './pages'
 import { msFromIso } from './dates'
-import { offUnlessOn } from './onOff'
 import { joinParagraphs } from './text'
 import { withFiles, type ThreadItem } from './thread'
 import type { OutsideRow, StatusKind } from './types'
 
-/** How often what Orbit shows of Claude Projects is read again while it shows: a minute, well under claude.ai's own app. */
+/** Normal polling interval while a project is visible. */
 export const CLAUDE_PROJECTS_POLL_MS = 60_000
 /** How soon a read that failed is tried again while what it reads shows. */
 export const CLAUDE_PROJECTS_RETRY_MS = 15_000
-/**
- * How often a conversation is read while an answer to what the person sent there is expected: Claude answered 1.5 to 3.6
- * seconds after a send in the live checks (2026-12-17), so a 2 second pace shows an answer within about 2 seconds of
- * claude.ai having it. No faster: one read every 2 seconds for one conversation stays well under claude.ai's own app.
- */
+/** Poll the visible conversation more often while waiting for a reply. */
 export const CLAUDE_PROJECTS_QUICK_MS = 2_000
 /**
  * The longest a conversation is read at the quick pace after one send: an answer that takes longer shows at the usual
@@ -27,14 +22,10 @@ export const CLAUDE_PROJECTS_QUICK_MS = 2_000
  */
 export const CLAUDE_PROJECTS_QUICK_FOR_MS = 120_000
 
-/** The setting that turns Claude Projects on. Off unless turned on: with it off Orbit sends nothing and reads no credential. */
+/** Only the browser fixture sets this flag. */
 export const CLAUDE_PROJECTS_ENABLED_KEY = 'claudeProjects.enabled'
 
-/** What a read of claude.ai answers while Claude Projects is off. */
-export const CLAUDE_PROJECTS_OFF = 'Claude Projects is off. Turn it on in Settings › Experimental.'
-
-/** Whether the stored setting turns Claude Projects on. */
-export const claudeProjectsOn = offUnlessOn
+export const CLAUDE_PROJECTS_OFF = 'The Projects preview is off.'
 
 /** A thread's status as claude.ai names it; one Orbit does not know is kept as 'unknown'. */
 export const CLAUDE_PROJECT_THREAD_STATUSES = ['needs_input', 'failed', 'working', 'idle', 'resolved', 'archived'] as const
