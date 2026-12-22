@@ -27,7 +27,11 @@ export function watchProjectListing(
   current: () => ClaudeProjectsStatus | undefined,
   publish: (next: ClaudeProjectsStatus, accessEnded?: boolean) => void,
 ) {
-  const reader = createProjectListingReader(source, current, publish)
+  // A queued read can start after the identity that requested the listing has gone away.
+  const reader = createProjectListingReader({
+    projects: async () => enabled() ? source.projects() : { rows: [] },
+    threads: async (id) => enabled() ? source.threads(id) : { rows: [] },
+  }, current, publish)
   let timer: ReturnType<typeof setTimeout> | undefined
   let watching = false
   let next = 0

@@ -387,6 +387,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     if (own || !joining || joining.id !== viewedId) return { family: own, pending: null }
     return { family: familyOf(families, joining.top), pending: { id: joining.id, title: joining.title } }
   }, [families, viewedId, joining, retained, boardRows, orbit.boardLayout, now]))
+  const nativeSides = useMemo(() => family?.children.filter(({ row }) => !row.remote), [family])
   // The open session's title for the breadcrumb: from every tracked session (one gone quiet off the
   // board too), or the prompt of one just started that is not listed yet.
   const viewedRow = useMemo(() => (viewedId ? localRows.find((r) => r.id === viewedId) : undefined), [localRows, viewedId])
@@ -629,11 +630,11 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
             visit={orbit.openedVisit}
             breadcrumb={{ levels: sessionLevels(), into: sessionCrumbs }}
             topSession={family}
-            sides={family?.children}
+            sides={nativeSides}
             pending={pending}
             activeSideId={family && viewedId !== family.row.id ? (viewedId ?? null) : null}
             onShowSession={(id) => {
-              const row = family && (id === null ? family.row : family.children.find((c) => c.row.id === id)?.row)
+              const row = family && (id === null ? family.row : nativeSides?.find((c) => c.row.id === id)?.row)
               if (row) viewRow(row, backToShift)
             }}
           >
@@ -704,7 +705,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   ), [
     bridge, view, select, viewSession, orbit.intent, orbit.consumeIntent, orbit.openedVisit, orbit.currentVisit,
     orbit.opened, orbit.threadWidth, orbit.board, orbit.boardLayout, voiceBar, sessionCrumbs, threadDrafts,
-    family, pending, viewedRow, sessionTitle, backToSource, backToShift, shiftTitle, sideCosts, sideReviews, pinKey, pinGroup,
+    family, nativeSides, pending, viewedRow, sessionTitle, backToSource, backToShift, shiftTitle, sideCosts, sideReviews, pinKey, pinGroup,
   ])
   const footer = !hasComposer(view) && !(view.kind === 'agents' && interview)
   const usageCorner = useMemo(() => <UsageCorner hidden={covered} footer={footer} onSchedule={() => setSettingsSection('schedule')} />, [covered, footer, setSettingsSection])
