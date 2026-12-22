@@ -1655,9 +1655,9 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         return { ok: true, settings: clone(sessionOf(ref)) }
       }
       const refresh = async (): Promise<ClaudeProjectsStatus> => {
-        const current = await status()
-        if (current.state !== 'error') return current
-        projectStatus = { state: 'ready', projects: current.projects, threads: current.threads }
+        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' || projectStatus?.state !== 'error') return status()
+        // Apply the simulated recovery before yielding so it cannot overwrite a newer listing.
+        projectStatus = { state: 'ready', projects: projectStatus.projects, threads: projectStatus.threads }
         emit({ kind: 'claudeProjects' })
         return status()
       }

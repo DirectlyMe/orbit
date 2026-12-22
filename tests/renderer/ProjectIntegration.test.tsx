@@ -12,6 +12,17 @@ const threadId = 'cmsg_fixture_3'
 const destination = { projectId, threadId }
 const seed = (selected = 'board') => withClaudeProjectsPreview({ settings: { 'agent.preferred': 'claude', 'ui.selected': selected } }, 'ready')
 
+it('never restores access to a removed project when a retry is overtaken by a newer list', async () => {
+  const bridge = createFixtureBridge(withClaudeProjectsPreview({}, 'error'))
+  const api = bridge.claudeProjects!
+  const retry = api.refresh()
+  const removed = { state: 'ready' as const, projects: [], threads: [] }
+  bridge.setClaudeProjects(removed)
+  await retry
+  expect(await api.status()).toEqual(removed)
+  expect(await api.send(destination, 'late', 'Hello')).toMatchObject({ ok: false })
+})
+
 it('keeps fixture messages and thread changes isolated and validates the destination on writes', async () => {
   const source = seed()
   const first = createFixtureBridge(source).claudeProjects!
