@@ -131,7 +131,7 @@ export type ChangeEvent =
   /** The ChatGPT dot's state changed (found, lost, live or polling, failed); dot.status() reads it. */
   | { kind: 'dot' }
   /** Where Claude Projects stand changed (turned on or off, read, failed); claudeProjects.status() reads it. */
-  | { kind: 'claudeProjects' }
+  | { kind: 'claudeProjects'; accessEnded?: boolean }
   /** OpenRouter's key was saved or removed, or its spend read again; openrouter.status() reads it. */
   | { kind: 'openrouter' }
   /** A shift group, item or run changed (added, moved, started, an item's state, a stop); shifts.state() reads them. */

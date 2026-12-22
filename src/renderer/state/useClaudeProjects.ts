@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CLAUDE_PROJECTS_ENABLED_KEY, claudeProjectRows, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { msFromIso } from '../../shared/dates'
 import type { ChangeEvent, OrbitBridge } from '../../shared/types'
+import { projectKey, retainOutgoing } from './projectOutgoing'
 import { useDrafts } from '../composer/drafts'
 import { useDocumentVisible } from './attended'
 import { useBridgeRead } from './useBridgeRead'
@@ -11,7 +12,8 @@ type ClaudeProjectsBridge = Pick<OrbitBridge, 'claudeProjects' | 'onChange'>
 const changed = (e: ChangeEvent) => e.kind === 'claudeProjects' || (e.kind === 'settings' && e.key === CLAUDE_PROJECTS_ENABLED_KEY)
 
 /** Two reads say the same: a poll that changed nothing keeps the last, so the board stays. */
-const sameRead = (a: ClaudeProjectsStatus, b: ClaudeProjectsStatus): boolean => JSON.stringify(a) === JSON.stringify(b)
+type Snapshot = { generation: number; status: ClaudeProjectsStatus }
+const sameRead = (a: Snapshot, b: Snapshot) => a.generation === b.generation && JSON.stringify(a.status) === JSON.stringify(b.status)
 
 const unavailable: ClaudeProjectsStatus = { state: 'error', projects: [], threads: [], error: 'Could not load Projects.' }
 
@@ -26,16 +28,31 @@ export function useClaudeProjects(
   shown: boolean,
 ) {
   const refreshRef = useRef<() => Promise<void>>(null)
-  const readStatus = useCallback((): Promise<ClaudeProjectsStatus> => bridge.claudeProjects?.status() ?? Promise.resolve({ state: 'off' }), [bridge])
-  const status = useBridgeRead(bridge.onChange, readStatus, changed, { same: sameRead, retryFallback: unavailable, refreshRef })
+  const drafts = useDrafts()
+  const [seen, setSeen] = useState<ReadonlyMap<string, number>>(new Map())
+  // Disable and re-enable can arrive together, with no intervening render of the off state.
+  const generation = useRef(0)
+  const subscribe = useCallback<OrbitBridge['onChange']>((notify) => bridge.onChange((event) => {
+    if (event.kind === 'claudeProjects' && event.accessEnded && bridge.claudeProjects) {
+      generation.current++
+      retainOutgoing(bridge.claudeProjects, new Set())
+      drafts.clear()
+      setSeen(new Map())
+    }
+    notify(event)
+  }), [bridge, drafts])
+  const readStatus = useCallback(async (): Promise<Snapshot> => {
+    const current = generation.current
+    const status = await bridge.claudeProjects?.status() ?? { state: 'off' as const }
+    return { generation: current, status }
+  }, [bridge])
+  const fallback = useMemo(() => ({ generation: -1, status: unavailable }), [])
+  const snapshot = useBridgeRead(subscribe, readStatus, changed, { same: sameRead, retryFallback: fallback, refreshRef })
+  const status = snapshot === fallback || snapshot?.generation === generation.current ? snapshot.status : null
   const retry = useCallback(async () => {
     await bridge.claudeProjects?.refresh()
     await refreshRef.current?.()
   }, [bridge])
-  const drafts = useDrafts()
-  useEffect(() => {
-    if (status?.state === 'off') drafts.clear()
-  }, [status, drafts])
   const visible = useDocumentVisible()
   const watching = shown && visible
   useEffect(() => {
@@ -45,8 +62,17 @@ export function useClaudeProjects(
     return () => void api.unwatch().catch(() => {})
   }, [bridge, watching])
   const read = useMemo(() => (status ? claudeProjectRows(status) : []), [status])
-  // Each row read in Orbit, and when (ms) its newest read was sent.
-  const [seen, setSeen] = useState<ReadonlyMap<string, number>>(new Map())
+  useEffect(() => {
+    const api = bridge.claudeProjects
+    if (!api || !status || status.state === 'loading' || status.state === 'error') return
+    const keys = new Set(read.flatMap(({ remote }) => remote ? [projectKey(remote.conversation)] : []))
+    retainOutgoing(api, keys)
+    for (const key of drafts.keys()) if (!keys.has(key)) drafts.delete(key)
+    const ids = new Set(read.map((row) => row.id))
+    setSeen((old) => old.size && [...old.keys()].some((id) => !ids.has(id))
+      ? new Map([...old].filter(([id]) => ids.has(id)))
+      : old)
+  }, [bridge, drafts, read, status])
   const markSeen = useCallback((id: string, upTo: string) => {
     const ms = msFromIso(upTo)
     if (ms !== null) setSeen((s) => ((s.get(id) ?? -Infinity) >= ms ? s : new Map(s).set(id, ms)))
@@ -60,5 +86,5 @@ export function useClaudeProjects(
       }),
     [read, seen],
   )
-  return { status, rows, markSeen, retry, drafts }
+  return { status, rows, markSeen, retry, drafts, generation: generation.current }
 }

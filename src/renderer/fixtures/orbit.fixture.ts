@@ -1081,7 +1081,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     setClaudeProjects: (status) => {
       settings.set(CLAUDE_PROJECTS_ENABLED_KEY, status.state === 'off' ? 'off' : 'on')
       projectStatus = clone(status)
-      emit({ kind: 'claudeProjects' })
+      emit({ kind: 'claudeProjects', accessEnded: status.state === 'off' })
     },
     inApplications: true,
     // Every word as a case-insensitive substring, like the real index; dismissed decisions are left out.

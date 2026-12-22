@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
+import { deferred } from '../deferred'
+import type { ClaudeProjectSendResult } from '../../src/shared/claudeProjects'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, withClaudeProjectsPreview } from '../../src/renderer/fixtures/orbit.fixture'
 import { pinnedTabs } from '../../src/renderer/tabs/pinnedTabs'
@@ -97,4 +99,34 @@ it('marks only local sessions done when a family includes Project children', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Mark all done' }))
   await waitFor(() => expect(mark).toHaveBeenCalledWith([{ type: 'outside', id: 'local' }, { type: 'outside', id: 'child' }]))
+})
+
+it.each([true, false])('discards drafts and ignores late sends across disable and re-enable (batched %s)', async (batched) => {
+  const bridge = createFixtureBridge(seed('claude-project:chan_fixture_app'))
+  const api = bridge.claudeProjects!
+  const original = await api.status()
+  const pending = deferred<ClaudeProjectSendResult>()
+  const send = vi.spyOn(api, 'send').mockReturnValueOnce(pending.promise)
+  render(<App bridge={bridge} />)
+  const message = () => screen.findByRole('textbox', { name: 'Message' })
+  fireEvent.change(await message(), { target: { value: 'old message' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  expect(send).toHaveBeenCalledOnce()
+  fireEvent.change(await message(), { target: { value: 'old draft' } })
+  if (batched) {
+    await act(async () => {
+      bridge.setClaudeProjects({ state: 'off' })
+      bridge.setClaudeProjects(original)
+    })
+  } else {
+    await act(async () => bridge.setClaudeProjects({ state: 'off' }))
+    await screen.findByRole('region', { name: 'Needs you' })
+    await act(async () => bridge.setClaudeProjects(original))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Ship the billing page' }))
+  }
+  expect(await message()).toHaveValue('')
+  await act(async () => pending.resolve({ ok: false, unsure: true, error: 'old failure' }))
+  expect(screen.queryByText(/old message|old failure/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull()
+  expect(send).toHaveBeenCalledOnce()
 })
