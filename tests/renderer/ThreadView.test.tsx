@@ -15,6 +15,7 @@ import type { ChangeEvent, OrbitBridge, PendingRequest, RenameReach } from '../.
 import type { NewShiftItem, ShiftItem, ShiftLink } from '../../src/shared/shifts'
 import { attachedFiles } from './attached'
 import { pasteFiles, run } from './helpers'
+import type { Visit } from '../../src/renderer/state/history'
 import { Covered } from '../../src/renderer/state/covered'
 import { markBefore, readLeftOff, saveLeftOff } from '../../src/renderer/thread/leftOff'
 
@@ -886,6 +887,26 @@ describe('ThreadView', () => {
       act(() => emit({ kind: 'thread', key: 'run:r1' }))
       return screen.findByText(text)
     }
+
+    it('restores each position when history jumps between visits to the mounted thread', async () => {
+      const t = thread({ pending: [approval('p1', 'rm -rf build')] })
+      const { bridge } = fakeBridge(t)
+      const onShow = vi.fn()
+      const earlier: Visit = { key: 'session:run:r1', scroll: 420 }
+      const later: Visit = { key: earlier.key }
+      const contents = (visit: Visit) => <ThreadView bridge={bridge} sessionRef={t.ref} onShow={onShow} visit={visit} />
+      const view = render(contents(earlier))
+      const { size, scrollTo } = layout(view)
+      await screen.findByText('rm -rf build')
+      expect(size.scrollTop).toBe(420)
+      view.rerender(contents(later))
+      expect(size.scrollTop).toBe(2000)
+      scrollTo(1100)
+      view.rerender(contents(earlier))
+      expect(size.scrollTop).toBe(420)
+      view.rerender(contents(later))
+      expect(size.scrollTop).toBe(1100)
+    })
 
     it('with approvals waiting, opens on the first one, not the end, and keeps it there until Chad scrolls', async () => {
       const t = thread({ pending: [approval('p1', 'rm -rf build'), approval('p2', 'git push')] })
