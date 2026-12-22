@@ -8,6 +8,7 @@ import { pinnedTabs } from '../../src/renderer/tabs/pinnedTabs'
 import { boardFamilies, oneRowPerCard } from '../../src/shared/board'
 import { claudeProjectRows } from '../../src/shared/claudeProjects'
 import { outsideRow } from './helpers'
+import { findFamilyPanel, sideCount, sideRow } from './familyPanel'
 
 const projectId = 'chan_fixture_app'
 const threadId = 'cmsg_fixture_3'
@@ -164,7 +165,7 @@ it('keeps a linked session pinned and opens a waiting Project child via its proj
   expect(pins[1].opens).toMatchObject({ kind: 'claude-project', ref: { projectId } })
 })
 
-it('marks only local sessions done when a family includes Project children', async () => {
+it('opens a Project child from its board card and keeps native sides and Mark all done local', async () => {
   const source = seed('session:outside:local')
   const listing = source.claudeProjects!
   if (listing.state !== 'ready') throw Error('Missing sample projects')
@@ -177,11 +178,21 @@ it('marks only local sessions done when a family includes Project children', asy
   const mark = vi.spyOn(bridge.board, 'markDone')
   render(<App bridge={bridge} />)
   await screen.findByRole('heading', { name: 'Local parent' })
-  const panel = await screen.findByRole('complementary', { name: /^Side sessions/ })
-  fireEvent.click(within(panel).getByText('Pick the invoice PDF layout'))
+  const panel = await findFamilyPanel()
+  expect(sideCount(panel)).toBe(1)
+  expect(sideRow(panel, 'Local child')).toBeVisible()
+  expect(within(panel).queryByText('Pick the invoice PDF layout')).toBeNull()
+
+  const trail = await screen.findByRole('navigation', { name: 'Breadcrumb' })
+  fireEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+  const card = await screen.findByRole('listitem', { name: 'Local parent' })
+  fireEvent.click(await within(card).findByRole('button', { name: 'Review Pick the invoice PDF layout' }))
   await screen.findByRole('heading', { name: 'Pick the invoice PDF layout' })
   fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }))
+  await screen.findByRole('region', { name: 'Needs you' })
+  fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+  await screen.findByRole('heading', { name: 'Local parent' })
+  fireEvent.click(screen.getByRole('button', { name: 'Mark done' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Mark all done' }))
   await waitFor(() => expect(mark).toHaveBeenCalledWith([{ type: 'outside', id: 'local' }, { type: 'outside', id: 'child' }]))
 })
