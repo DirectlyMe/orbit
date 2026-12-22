@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ClaudeProjectConversationRef, ClaudeProjectSessionChange, ClaudeProjectSessionChangeResult, ClaudeProjectSessionSettings, ClaudeProjectsStatus } from '../../shared/claudeProjects'
+import { isProjectRefusal, type ClaudeProjectConversationRef, type ClaudeProjectSessionChange, type ClaudeProjectSessionSettings, type ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
+import { isRecord, trimmedText } from '../../shared/guards'
 import { baseModelId } from '../../shared/models'
 import type { OrbitBridge } from '../../shared/types'
 import { usePollWhileShown } from './usePollWhileShown'
@@ -12,6 +13,7 @@ export const ProjectSessionAccess = createContext<{
 } | null>(null)
 
 const SKIPPED = 'The settings change was skipped because the session could no longer be verified.'
+const UNCONFIRMED = 'Could not confirm the settings change.'
 
 function newScope() {
   return {
@@ -21,6 +23,11 @@ function newScope() {
     invalidThrough: 0,
     tail: Promise.resolve(),
   }
+}
+
+function validSettings(settings: unknown): settings is ClaudeProjectSessionSettings {
+  return isRecord(settings) && [settings.model, settings.effort, settings.answeredBy]
+    .every((value) => value === null || trimmedText(value) !== null)
 }
 
 function confirmed(settings: ClaudeProjectSessionSettings, change: ClaudeProjectSessionChange) {
@@ -56,10 +63,21 @@ export function useSessionSettings(
     const settings = await claudeProjects.sessionSettings(ref)
     // A poll overlapping any pick can predate its result, including a failed pick's rollback.
     if (active.current !== scope || writing || revision !== scope.revision) return
+    if (!validSettings(settings)) throw new Error('Could not read session settings.')
     scope.known = settings
     show()
   }, [claudeProjects, ref, scope, show])
   usePollWhileShown(read)
+
+  const matchesSession = useCallback(async () => {
+    if (!access) return true
+    try {
+      const status = await claudeProjects.status()
+      return !!status && access.matches(status)
+    } catch {
+      return false
+    }
+  }, [access, claudeProjects])
 
   const change = useCallback(async (pick: ClaudeProjectSessionChange) => {
     if (active.current !== scope) return
@@ -75,35 +93,51 @@ export function useSessionSettings(
         if (revision <= scope.invalidThrough) throw new Error(SKIPPED)
         if (access) {
           // The listing can change before its next render. Check it again before sending a waiting pick.
-          let status: ClaudeProjectsStatus | undefined
-          try {
-            status = await claudeProjects.status()
-          } catch {
-            // A failed read cannot establish the current binding.
-          }
+          const matches = await matchesSession()
           if (active.current !== scope) return
-          if (!status || !access.matches(status)) {
+          if (!matches) {
             scope.invalidThrough = scope.revision
             throw new Error(SKIPPED)
           }
         }
 
-        let result: ClaudeProjectSessionChangeResult
+        let result: unknown
+        let detail = ''
         try {
           result = await claudeProjects.changeSession(ref, entry)
         } catch (err) {
-          if (active.current !== scope) return
-          throw new Error(`Could not confirm the settings change. ${errorMessage(err)}`)
+          detail = ' ' + errorMessage(err)
         }
         if (active.current !== scope) return
-        if (!result.ok) throw new Error(result.error)
-        if (!result.settings) {
-          // The bridge accepted the pick. Show it provisionally until the next read supplies actual settings.
-          if (scope.known) scope.known = { ...scope.known, ...entry }
-          throw new Error('The change was accepted with unconfirmed session settings.')
+        if (isProjectRefusal(result)) throw new Error(result.error)
+        if (isRecord(result) && result.ok === true && !result.unsure && result.statusCode === undefined
+          && validSettings(result.settings) && result.settings.model && confirmed(result.settings, entry)) {
+          scope.known = result.settings
+          return
         }
-        scope.known = result.settings
-        if (!confirmed(result.settings, entry)) throw new Error('The session reported a different setting than the one selected.')
+
+        let settings: unknown
+        try {
+          settings = await claudeProjects.sessionSettings(ref)
+        } catch {
+          // The last verified settings are all we have.
+        }
+        if (active.current !== scope) return
+        if (access) {
+          // The read can finish after the conversation has been rebound while the old listing still renders.
+          const matches = await matchesSession()
+          if (active.current !== scope) return
+          if (!matches) {
+            scope.invalidThrough = scope.revision
+            throw new Error(UNCONFIRMED + ' The session could no longer be verified.')
+          }
+        }
+        // Losing the model here would also remove the control that displays the error.
+        if (!validSettings(settings) || !settings.model) throw new Error(UNCONFIRMED + detail)
+        scope.known = settings
+        if (!confirmed(settings, entry)) {
+          throw new Error(UNCONFIRMED + ' The session reported a different setting than the one selected.')
+        }
       } finally {
         scope.pending.delete(entry)
         if (active.current === scope) show()
@@ -113,7 +147,7 @@ export function useSessionSettings(
     const done = scope.tail.then(write)
     scope.tail = done.catch(() => {})
     await done
-  }, [access, claudeProjects, ref, scope, show])
+  }, [access, claudeProjects, matchesSession, ref, scope, show])
 
   return { settings: shown?.scope === scope ? shown.settings : null, change }
 }

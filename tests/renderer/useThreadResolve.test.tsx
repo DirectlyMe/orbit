@@ -8,10 +8,14 @@ import type { OrbitBridge } from '../../src/shared/types'
 const REF = { projectId: 'chan_a', threadId: 'cmsg_t' }
 const RESOLVED = { text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' }
 
+const listing = (status: string, projectId = REF.projectId) => ({
+  state: 'ready', threads: [{ id: REF.threadId, projectId, status }],
+})
+
 function bridge() {
   const resolve = vi.fn<NonNullable<OrbitBridge['claudeProjects']>['resolve']>()
-  const status = vi.fn().mockResolvedValue({ state: 'ready' })
-  return { resolve, claudeProjects: { resolve, status } as unknown as NonNullable<OrbitBridge['claudeProjects']> }
+  const status = vi.fn().mockImplementation(async () => listing(resolve.mock.calls.at(-1)?.[1] ? 'resolved' : 'idle'))
+  return { resolve, status, claudeProjects: { resolve, status } as unknown as NonNullable<OrbitBridge['claudeProjects']> }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -39,6 +43,7 @@ describe('useThreadResolve', () => {
     const { result } = renderHook(() => useThreadResolve(b, () => 'session-a'))
     await act(async () => result.current.change(REF, true))
     expect(result.current.notice).toEqual({ projectId: 'chan_a', text: 'claude.ai did not allow it.', failed: true })
+    expect(b.status).not.toHaveBeenCalled()
     await act(async () => void vi.advanceTimersByTime(RESOLVE_NOTICE_MS * 2))
     expect(result.current.notice).not.toBeNull()
   })
@@ -87,9 +92,76 @@ describe('useThreadResolve', () => {
     expect(result.current.notice).toMatchObject({ text: 'Thread unavailable.', failed: true })
   })
 
+  it.each([
+    ['request timeout', { ok: false, error: 'No confirmation', statusCode: 408 }],
+    ['server error', { ok: false, error: 'Timeout', statusCode: 502 }],
+    ['ambiguous response', { ok: false, error: 'No reply', unsure: true }],
+    ['malformed success', { ok: true, notice: { text: 'Done' } }],
+    ['missing acknowledgement', null],
+  ] as const)('confirms a %s only through a fresh read, without replay or Undo', async (_, response) => {
+    const b = bridge()
+    b.resolve.mockResolvedValue(response as ClaudeProjectResolveResult)
+    const later = deferred()
+    b.status.mockImplementationOnce(async () => { await later.promise; return listing('resolved') })
+    const { result } = renderHook(() => useThreadResolve(b, () => 'session-a'))
+    await act(async () => result.current.change(REF, true))
+    expect(result.current.busy).toBe(true)
+    expect(result.current.notice).toBeNull()
+    act(() => result.current.change(REF, false))
+    await act(async () => later.resolve())
+    expect(result.current.notice).toEqual({ projectId: REF.projectId, text: 'Thread resolved', failed: false })
+    expect(b.resolve).toHaveBeenCalledOnce()
+    expect(b.status).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['contradictory', listing('idle'), true],
+    ['another project', listing('resolved', 'chan_b'), true],
+    ['unreadable', undefined, true],
+    ['missing', { state: 'ready', threads: [] }, false],
+    ['archived', listing('archived'), false],
+    ['unknown', listing('unknown'), false],
+  ] as const)('withholds success and Undo for a %s readback', async (_, status, resolved) => {
+    const b = bridge()
+    b.resolve.mockResolvedValue({ ok: true, notice: RESOLVED })
+    b.status.mockResolvedValue(status)
+    const { result } = renderHook(() => useThreadResolve(b, () => 'session-a'))
+    await act(async () => result.current.change(REF, resolved))
+    expect(result.current.notice).toEqual({ projectId: REF.projectId, text: 'Could not confirm the thread change.', failed: true })
+    expect(b.resolve).toHaveBeenCalledOnce()
+  })
+
+  it('skips Undo when the thread has already been reopened elsewhere', async () => {
+    const b = bridge()
+    b.resolve.mockResolvedValue({ ok: true, notice: RESOLVED })
+    const { result } = renderHook(() => useThreadResolve(b, () => 'session-a'))
+    await act(async () => result.current.change(REF, true))
+    b.status.mockResolvedValueOnce(listing('idle'))
+    await act(async () => result.current.notice!.undo!.run())
+    expect(result.current.notice?.text).toContain('Undo was skipped')
+    expect(b.resolve).toHaveBeenCalledOnce()
+  })
+
+  it('drops a delayed readback if access changes before it settles', async () => {
+    const b = bridge()
+    const pending = deferred<ReturnType<typeof listing>>()
+    b.resolve.mockResolvedValue({ ok: true, notice: RESOLVED })
+    b.status.mockReturnValueOnce(pending.promise)
+    const { result, rerender } = renderHook(({ session }) => useThreadResolve(b, () => session), {
+      initialProps: { session: 'session-a' },
+    })
+    await act(async () => result.current.change(REF, true))
+    expect(b.status).toHaveBeenCalledOnce()
+    rerender({ session: 'session-b' })
+    await act(async () => pending.resolve(listing('resolved')))
+    expect(result.current.notice).toBeNull()
+    expect(result.current.busy).toBe(false)
+  })
+
   it('reports an unknown outcome if the bridge rejects and offers no Undo', async () => {
     const b = bridge()
     b.resolve.mockRejectedValue(new Error('Bridge disconnected.'))
+    b.status.mockRejectedValue(new Error('Listing unavailable.'))
     const { result } = renderHook(() => useThreadResolve(b, () => 'session-a'))
     await act(async () => result.current.change(REF, true))
     expect(result.current.notice).toEqual({

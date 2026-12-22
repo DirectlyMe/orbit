@@ -470,6 +470,9 @@
 
 /* A Claude Project conversation's model and effort, with when a change applies. */
 .sessionRow {
+  /* Project controls sit at the top of a scrolling transcript. Open into the space below. */
+  --run-menu-top: calc(100% + var(--gap-sm));
+  --run-menu-bottom: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

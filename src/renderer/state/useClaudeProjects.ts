@@ -27,7 +27,7 @@ export function useClaudeProjects(
   bridge: ClaudeProjectsBridge,
   shown: boolean,
 ) {
-  const refreshRef = useRef<() => Promise<void>>(null)
+  const readBackRef = useRef<() => Promise<Snapshot | undefined>>(null)
   const drafts = useDrafts()
   const [seen, setSeen] = useState<ReadonlyMap<string, number>>(new Map())
   // Disable and re-enable can arrive together, with no intervening render of the off state.
@@ -47,11 +47,16 @@ export function useClaudeProjects(
     return { generation: current, status }
   }, [bridge])
   const fallback = useMemo(() => ({ generation: -1, status: unavailable }), [])
-  const snapshot = useBridgeRead(subscribe, readStatus, changed, { same: sameRead, retryFallback: fallback, refreshRef })
+  const snapshot = useBridgeRead(subscribe, readStatus, changed, { same: sameRead, retryFallback: fallback, readBackRef })
   const status = snapshot === fallback || snapshot?.generation === generation.current ? snapshot.status : null
+  const readBack = useCallback(async () => {
+    const started = generation.current
+    const latest = await readBackRef.current?.()
+    return started === generation.current && latest?.generation === started ? latest.status : undefined
+  }, [])
   const retry = useCallback(async (projectId?: string) => {
     await bridge.claudeProjects?.refresh(projectId)
-    await refreshRef.current?.()
+    await readBackRef.current?.()
   }, [bridge])
   const visible = useDocumentVisible()
   const watching = shown && visible
@@ -86,5 +91,5 @@ export function useClaudeProjects(
       }),
     [read, seen],
   )
-  return { status, rows, markSeen, retry, drafts, generation: generation.current }
+  return { status, rows, markSeen, retry, readBack, drafts, generation: generation.current }
 }

@@ -14,6 +14,44 @@ const threadId = 'cmsg_fixture_3'
 const destination = { projectId, threadId }
 const seed = (selected = 'board') => withClaudeProjectsPreview({ settings: { 'agent.preferred': 'claude', 'ui.selected': selected } }, 'ready')
 
+it('confirms a lost Resolve reply from the new listing and ignores a delayed pre-write listing', async () => {
+  const bridge = createFixtureBridge(seed('claude-project:chan_fixture_app:cmsg_fixture_3'))
+  const api = bridge.claudeProjects!
+  const previous = await api.status()
+  if (previous.state !== 'ready') throw new Error('Expected the ready fixture')
+  render(<App bridge={bridge} />)
+  const button = await screen.findByRole('button', { name: 'Resolve' })
+  const slow = deferred<typeof previous>()
+  const status = vi.spyOn(api, 'status').mockReturnValueOnce(slow.promise)
+  act(() => bridge.setClaudeProjects(previous))
+  expect(status).toHaveBeenCalledOnce()
+  // Simulate a commit without a change broadcast. Only a fresh read can discover it.
+  const updated = { ...previous, threads: previous.threads.map((t) => t.id === threadId ? { ...t, status: 'resolved' as const } : t) }
+  status.mockResolvedValue(updated)
+  const change = vi.spyOn(api, 'resolve').mockResolvedValue({ ok: false, error: 'Lost response', statusCode: 502 })
+  fireEvent.click(button)
+  await screen.findByRole('button', { name: 'Reopen' })
+  await act(async () => slow.resolve(previous))
+  expect(screen.getByRole('button', { name: 'Reopen' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  expect(change.mock.calls).toEqual([[destination, true]])
+})
+
+it('offers a listing retry without repeating a write if the confirmation read fails', async () => {
+  const bridge = createFixtureBridge(seed('claude-project:chan_fixture_app:cmsg_fixture_3'))
+  const api = bridge.claudeProjects!
+  render(<App bridge={bridge} />)
+  const button = await screen.findByRole('button', { name: 'Resolve' })
+  const change = vi.spyOn(api, 'resolve').mockResolvedValue({ ok: true, notice: null })
+  vi.spyOn(api, 'status').mockRejectedValueOnce(new Error('Disconnected'))
+  fireEvent.click(button)
+  await screen.findByText('Could not confirm the thread change.')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByRole('button', { name: 'Resolve' })
+  expect(screen.queryByText('Could not confirm the thread change.')).toBeNull()
+  expect(change).toHaveBeenCalledOnce()
+})
+
 it('keeps stale rows read-only and retries only the failed project against the latest listing', async () => {
   const bridge = createFixtureBridge(seed('claude-project:chan_fixture_app:cmsg_fixture_3'))
   const api = bridge.claudeProjects!

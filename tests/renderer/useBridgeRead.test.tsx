@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useBridgeRead } from '../../src/renderer/state/useBridgeRead'
+import { deferred } from '../deferred'
+import { latestRead, useBridgeRead } from '../../src/renderer/state/useBridgeRead'
 import { WeekHoursProvider, useWeekHours } from '../../src/renderer/usage/useWeekHours'
 import { defaultSchedule, SCHEDULE_KEY, type WeekHours } from '../../src/shared/schedule'
 import { AGENT_PREFERRED_KEY, HIDDEN_KEY } from '../../src/shared/agents'
@@ -40,6 +41,32 @@ afterEach(() => {
 })
 
 describe('useBridgeRead', () => {
+  it('returns only the accepted value when a broadcast overtakes a verification read', async () => {
+    const slow = deferred<number>()
+    const accept = vi.fn()
+    const reads = latestRead(vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(2), accept)
+    const checking = reads.readBack()
+    await reads.reread()
+    expect(await checking).toBe(2)
+    slow.resolve(1)
+    await slow.promise
+    expect(accept.mock.calls).toEqual([[2]])
+  })
+
+  it('does not confirm with a stale value after disposal or a superseding manual read', async () => {
+    const pending = deferred<number>()
+    const accept = vi.fn()
+    const reads = latestRead(() => pending.promise, accept)
+    const first = reads.readBack()
+    const second = reads.readBack()
+    expect(await first).toBeUndefined()
+    reads.dispose()
+    expect(await second).toBeUndefined()
+    pending.resolve(3)
+    await pending.promise
+    expect(accept).not.toHaveBeenCalled()
+  })
+
   it('reads at once and on each picked change; only the newest read lands, and a failed read keeps what showed', async () => {
     const { onChange, emit } = channel()
     const answers: { resolve: (v: number) => void; reject: (e: Error) => void }[] = []

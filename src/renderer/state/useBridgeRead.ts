@@ -5,14 +5,14 @@ import type { ChangeEvent, OrbitBridge } from '../../shared/types'
  * the toolbar, even if the original request is still pending. */
 export function latestRead<T, A = void>(read: (arg?: A) => Promise<T>, accept: (next: T) => void, failed?: (err: unknown) => void) {
   let latest = 0
-  let manual: { resolve(): void; reject(err: unknown): void } | undefined
+  let manual: { resolve(value?: T): void; reject(err: unknown): void } | undefined
   const reread = async (arg?: A) => {
     const seq = ++latest
     try {
       const next = await read(arg)
       if (seq !== latest) return
       accept(next)
-      manual?.resolve()
+      manual?.resolve(next)
     } catch (err) {
       if (seq !== latest) return
       if (failed) {
@@ -22,13 +22,16 @@ export function latestRead<T, A = void>(read: (arg?: A) => Promise<T>, accept: (
     }
     manual = undefined
   }
+  // Verification must see the same winning response as the UI, even if a broadcast overtakes the request.
+  const readBack = () => new Promise<T | undefined>((resolve, reject) => {
+    manual?.resolve()
+    manual = { resolve, reject }
+    void reread()
+  })
   return {
     reread,
-    refresh: () => new Promise<void>((resolve, reject) => {
-      manual?.resolve()
-      manual = { resolve, reject }
-      void reread()
-    }),
+    readBack,
+    refresh: async () => { await readBack() },
     dispose() {
       latest++
       manual?.resolve()
@@ -47,16 +50,19 @@ export function useBridgeRead<T>(
   onChange: OrbitBridge['onChange'],
   read: () => Promise<T>,
   rereads: (e: ChangeEvent) => boolean,
-  { intervalMs, same, refreshRef, retryFallback }: {
+  { intervalMs, same, refreshRef, readBackRef, retryFallback }: {
     /** Replace stale data on failure and retry when the window next shows. */
     retryFallback?: T
     intervalMs?: number
     same?: (a: T, b: T) => boolean
     refreshRef?: Ref<() => Promise<void>>
+    /** Returns undefined on disposal, supersession by another manual read or a fallback. */
+    readBackRef?: Ref<() => Promise<T | undefined>>
   } = {},
 ): T | null {
   const [value, setValue] = useState<T | null>(null)
-  const manualRead = useRef<() => Promise<void>>()
+  const manualRead = useRef<() => Promise<T | undefined>>()
+  useImperativeHandle(readBackRef, () => async () => manualRead.current?.(), [])
   useImperativeHandle(refreshRef, () => async () => { await manualRead.current?.() }, [])
   useEffect(() => {
     let dirty = false
@@ -64,10 +70,10 @@ export function useBridgeRead<T>(
       dirty = true
       setValue(() => retryFallback)
     }
-    const { reread, refresh, dispose } = latestRead(() => read(), (next) => {
+    const { reread, readBack, dispose } = latestRead(() => read(), (next) => {
       setValue((prev) => (prev !== null && same?.(prev, next) ? prev : next))
     }, failed)
-    manualRead.current = refresh
+    manualRead.current = readBack
     // Subscribed first, so a change while the first read is on its way is read too.
     const off = onChange((e) => {
       if (!rereads(e)) return

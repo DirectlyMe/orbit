@@ -27,11 +27,12 @@ async function setup() {
   const bridge = { ...fixture, claudeProjects: fixture.claudeProjects! }
   const ready = await bridge.claudeProjects.status()
   if (ready.state !== 'ready') throw new Error('Expected a ready Projects fixture')
+  const readBack = bridge.claudeProjects.status
   const status = vi.spyOn(bridge.claudeProjects, 'status')
   const retry = vi.fn(async () => {})
   const drafts = new Map()
   const view = (status: ClaudeProjectsStatus, generation = 0) => {
-    const projects = { status, generation, rows: [], retry, drafts, markSeen: vi.fn() }
+    const projects = { status, generation, rows: [], retry, readBack, drafts, markSeen: vi.fn() }
     return <ProjectView bridge={bridge} projects={projects} selection={projectSelection(projects, REF)}
       conversation={REF} localRows={[]} now={0} open={vi.fn()} openLocal={vi.fn()} openExternal={vi.fn()} />
   }
@@ -86,12 +87,12 @@ describe('Project controls', () => {
     expect(status).toHaveBeenCalledTimes(2)
   })
 
-  it('shows an unconfirmed settings pick in the controls without sending it again', async () => {
+  it('shows the readback settings when a pick is unconfirmed', async () => {
     const { api } = await setup()
     const change = vi.spyOn(api, 'changeSession').mockResolvedValue({ ok: true, settings: null })
     await pick(/^Effort:/, /^High/)
-    expect(await screen.findByRole('alert')).toHaveTextContent('unconfirmed session settings')
-    expect(screen.getByRole('button', { name: 'Effort: High' })).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the settings change.')
+    expect(screen.getByRole('button', { name: 'Effort: Medium' })).toBeInTheDocument()
     expect(change).toHaveBeenCalledTimes(1)
   })
 
