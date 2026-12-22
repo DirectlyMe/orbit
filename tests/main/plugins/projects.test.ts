@@ -6,13 +6,16 @@ import { openDb } from '../../../src/main/store/db'
 import { homePublications } from '../../../src/main/plugins/homeReferences'
 import { projectActivation, type ProjectHost, type ProjectNavigation } from '../../../src/main/plugins/projects'
 import { redeemDraft } from '../../../src/main/plugins/drafts'
+import { createViewCache } from '../../../src/main/plugins/viewCache'
 import { parseConnector } from '../../../src/shared/plugins/connector'
 import type { ProjectNotice } from '../../../src/shared/plugins/projects'
+import type { SessionRef } from '../../../src/shared/thread'
+import type { Connection } from '../../../examples/orbit-projects-v0.0.2'
 import { outsideRow } from '../../renderer/helpers'
 import { connector } from './sampleConnector'
 
 vi.mock('electron', () => ({ shell: {} }))
-vi.mock('../../../src/main/plugins/repositoryTrust', () => ({ requireApproval: () => 'revision' }))
+vi.mock('../../../src/main/plugins/repositoryTrust', () => ({ requireApproval: () => approval() }))
 vi.mock('../../../src/main/sites/chatgptSites', () => ({ CODEX_APPS_SERVER: 'apps', configuredMcpServers: async () => [] }))
 vi.mock('../../../src/main/providers/codex/appServer', () => ({
   startEphemeralThread: async () => 'thread',
@@ -33,14 +36,17 @@ const tools = Object.fromEntries(profile.operations.map(op => {
     annotations: { readOnlyHint: true, destructiveHint: false } }]
 }))
 const item = randomUUID()
-const account = { workspaceId: randomUUID(), userId: randomUUID() }
+const account = { workspaceId: randomUUID(), userId: randomUUID(), workspaceSlug: 'harbor' }
 let identity = account
+let approval: () => string
 let delayMatch = false
 let businessCursor = 'initial'
-async function rpc(method: string, { tool, arguments: args }: { tool: string; arguments?: { batch: string } }) {
+const rpc = vi.fn(async (method: string, { tool, arguments: args }: { tool: string; arguments?: { batch: string } }) => {
   if (method === 'mcpServerStatus/list') return { data: [{ name: 'apps', tools }] }
   switch (tool) {
-    case 'sample.get_workspace': return { structuredContent: { id: identity.workspaceId } }
+    case 'sample.get_workspace': return { structuredContent: {
+      id: identity.workspaceId, url: profile.origin + '/' + identity.workspaceSlug,
+    } }
     case 'sample.get_user': return { structuredContent: { id: identity.userId } }
     case 'sample.get_name': return { structuredContent: { name: 'Harbor' } }
     case 'sample.list_names': {
@@ -57,23 +63,32 @@ async function rpc(method: string, { tool, arguments: args }: { tool: string; ar
       return { structuredContent: { uuid: item, cursor: businessCursor } }
     default: throw new Error('Unexpected tool')
   }
-}
+})
 
+const source = '1:2:sample'
 function fixture(claude?: ProjectHost['claude']) {
   identity = account
+  approval = () => 'revision'
   businessCursor = 'initial'
+  rpc.mockClear()
   const db = openDb(':memory:')
-  db.exec("INSERT INTO plugin_installations VALUES ('1:2:sample', '{}')")
+  const install = (key: string) => db.prepare('INSERT INTO plugin_installations VALUES (?, ?)').run(key, '{}')
+  install(source)
   const owner = {} as WebContents
   const reload = vi.fn()
   const choose = vi.fn(async () => 0)
-  const host = { db, claude, rows: () => [outsideRow({ id: 'conversation' })], binary: async () => 'fixture' }
+  const rows = vi.fn(() => [outsideRow({ id: 'conversation' })])
+  const binary = vi.fn(async (): Promise<string | null> => 'fixture')
+  const host = { db, claude, rows, binary }
   const navigation: ProjectNavigation = new Map()
   const home = homePublications(undefined, () => true, () => {})
   const notices: ProjectNotice[] = []
-  const activate = () => projectActivation(host, '1:2:sample', null, notice => notices.push(notice),
-    navigation, home.activate(owner, () => true), profile, owner, () => true, { choose, reload })
-  return { db, activate, notices, owner, choose, reload }
+  const viewCache = createViewCache()
+  const activate = ({ action = null, current = () => true, key = source, window = owner }: {
+    action?: SessionRef | null; current?: () => boolean; key?: string; window?: WebContents
+  } = {}) => projectActivation(host, key, action, notice => notices.push(notice),
+    navigation, home.activate(window, current), profile, window, current, { choose, reload }, viewCache)
+  return { db, activate, install, notices, owner, choose, reload, rows, binary }
 }
 
 it.each(['userId', 'workspaceId', 'unchanged'])('returns a navigation key once, scoped to the verified account (%s)', async change => {
@@ -198,14 +213,144 @@ it('replaces a connected tab on confirmed change and invalidates the previous vi
   }))
   try {
     const first = activate()
-    expect(await first.call('connect', undefined)).toMatchObject({ provider: 'codex', capabilities: ['connections.change'] })
+    expect(await first.call('connect', undefined)).toMatchObject({ provider: 'codex', capabilities: ['connections.change', 'view.cache'] })
+    expect(await first.call('cache', { key: 'catalog', value: 'before change' })).toBe(true)
     choose.mockResolvedValueOnce(1)
     expect(await first.call('changeConnection', undefined)).toBe('changed')
     expect(reload).toHaveBeenCalledWith('revision')
     await expect(first.call('snapshot', undefined)).rejects.toThrow('denied')
     const second = activate()
-    expect(await second.call('connect', undefined)).toMatchObject({ provider: 'claude', identity: other })
+    const next = await second.call('connect', undefined)
+    expect(next).toMatchObject({ provider: 'claude', identity: other })
+    expect(next).toHaveProperty('viewCache', {})
+    await expect(first.call('cache', { key: 'catalog', value: 'late write' })).rejects.toThrow('denied')
     expect(choose).toHaveBeenCalledTimes(2)
     second.dispose()
+  } finally { db.close() }
+})
+
+it('restores opaque tab data without provider or session reads on writes and never exposes it to a Home action', async () => {
+  const { db, activate, rows } = fixture()
+  const write = { key: 'catalog', value: '{"cursor":"opaque","url":"https://example.test/item"}' }
+  const first = activate()
+  try {
+    expect(await first.call('cache', write)).toBe(false)
+    expect(rpc).not.toHaveBeenCalled()
+    const connected = await first.call('connect', undefined)
+    expect(connected).toMatchObject({ capabilities: expect.arrayContaining(['view.cache']) })
+    expect(connected).toHaveProperty('viewCache', {})
+    const reads = rpc.mock.calls.length
+    const snapshots = rows.mock.calls.length
+    expect(await first.call('cache', write)).toBe(true)
+    expect(await first.call('cache', { key: 'temporary', value: '' })).toBe(true)
+    expect(await first.call('cache', { key: 'temporary', value: null })).toBe(true)
+    expect(rpc).toHaveBeenCalledTimes(reads)
+    expect(rows).toHaveBeenCalledTimes(snapshots)
+    first.dispose()
+
+    const home = activate({ action: { type: 'outside', id: 'conversation' } })
+    const action = await home.call('connect', undefined) as Connection
+    expect(action.capabilities).not.toContain('view.cache')
+    expect(action).not.toHaveProperty('viewCache')
+    expect(await home.call('cache', { ...write, value: 'home write' })).toBe(false)
+    home.dispose()
+
+    const tab = activate()
+    expect(await tab.call('connect', undefined)).toMatchObject({ viewCache: { catalog: write.value } })
+    await expect(tab.call('external', { url: 'https://example.test/item' })).rejects.toThrow('missing')
+    tab.dispose()
+  } finally { first.dispose(); db.close() }
+})
+
+it.each(['workspaceId', 'userId', 'workspaceSlug'] as const)('drops tab data when verified %s changes', async field => {
+  const { db, activate } = fixture()
+  try {
+    const first = activate()
+    await first.call('connect', undefined)
+    await first.call('cache', { key: 'catalog', value: 'old account' })
+    first.dispose()
+    identity = { ...account, [field]: field === 'workspaceSlug' ? 'other-harbor' : randomUUID() }
+    const second = activate()
+    expect(await second.call('connect', undefined)).toHaveProperty('viewCache', {})
+    second.dispose()
+    identity = account
+    const back = activate()
+    expect(await back.call('connect', undefined)).toHaveProperty('viewCache', {})
+    back.dispose()
+  } finally { db.close() }
+})
+
+it('scopes tab data to the source and approval and rejects writes from a retired renderer', async () => {
+  const { db, activate, install } = fixture()
+  const otherSource = '1:2:sibling'
+  install(otherSource)
+  let current = true
+  const first = activate({ current: () => current })
+  try {
+    await first.call('connect', undefined)
+    await first.call('cache', { key: 'catalog', value: 'private catalog' })
+    const other = activate({ key: otherSource, window: {} as WebContents })
+    expect(await other.call('connect', undefined)).toHaveProperty('viewCache', {})
+    other.dispose()
+    current = false
+    await expect(first.call('cache', { key: 'catalog', value: 'late write' })).rejects.toThrow('denied')
+    const same = activate()
+    expect(await same.call('connect', undefined)).toMatchObject({ viewCache: { catalog: 'private catalog' } })
+    same.dispose()
+    approval = () => 'new revision'
+    const changed = activate()
+    expect(await changed.call('connect', undefined)).toHaveProperty('viewCache', {})
+    changed.dispose()
+  } finally { first.dispose(); db.close() }
+})
+
+it.each(['provider', 'approval'])('clears the cache when %s access is revoked', async kind => {
+  const { db, activate } = fixture()
+  const first = activate()
+  try {
+    await first.call('connect', undefined)
+    await first.call('cache', { key: 'catalog', value: 'old data' })
+    if (kind === 'provider') identity = { ...account, userId: randomUUID() }
+    else approval = () => { throw new Error('denied') }
+    await expect(first.call('read', names(1))).rejects.toThrow('denied')
+    identity = account
+    approval = () => 'revision'
+    const next = activate()
+    expect(await next.call('connect', undefined)).toHaveProperty('viewCache', {})
+    next.dispose()
+  } finally { first.dispose(); db.close() }
+})
+
+it('refuses writes from an old connection revision without erasing the newer revision', async () => {
+  const { db, activate } = fixture()
+  const first = activate()
+  const second = activate({ window: {} as WebContents })
+  try {
+    await first.call('connect', undefined)
+    await first.call('cache', { key: 'catalog', value: 'old data' })
+    db.prepare('UPDATE plugin_connections SET revision=? WHERE source=?').run(randomUUID(), source)
+    expect(await second.call('connect', undefined)).toHaveProperty('viewCache', {})
+    await second.call('cache', { key: 'catalog', value: 'new data' })
+    const reads = rpc.mock.calls.length
+    await expect(first.call('cache', { key: 'catalog', value: 'late write' })).rejects.toThrow('denied')
+    expect(rpc).toHaveBeenCalledTimes(reads)
+    expect(await second.call('connect', undefined)).toHaveProperty('viewCache', { catalog: 'new data' })
+  } finally { first.dispose(); second.dispose(); db.close() }
+})
+
+it('discards cached pages after an unavailable connection even if the same account returns', async () => {
+  const { db, activate, binary } = fixture()
+  try {
+    const first = activate()
+    await first.call('connect', undefined)
+    await first.call('cache', { key: 'catalog', value: 'private' })
+    first.dispose()
+    binary.mockResolvedValueOnce(null)
+    const offline = activate()
+    await expect(offline.call('connect', undefined)).rejects.toThrow('unavailable')
+    offline.dispose()
+    const restored = activate()
+    expect(await restored.call('connect', undefined)).toHaveProperty('viewCache', {})
+    restored.dispose()
   } finally { db.close() }
 })

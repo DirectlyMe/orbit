@@ -196,6 +196,9 @@ it('closes matching project guests in every window and drops a pending guest rep
     calls.push({ invoke: view.handlers.get('orbit-plugin:projects')!, event })
   }
   const { invoke, event } = calls[0]!
+  const write = { key: 'catalog', value: 'data' }
+  await expect(invoke({ ...event, senderFrame: { ...event.senderFrame } }, 'cache', write)).rejects.toThrow('denied')
+  expect(channels[0]!.call).not.toHaveBeenCalled()
   const reply = expect(invoke(event, 'read', {})).rejects.toThrow('denied')
   invalidatePluginViews(source)
   response.resolve()
@@ -204,6 +207,8 @@ it('closes matching project guests in every window and drops a pending guest rep
     expect(guest.alive()).toBe(false)
     expect(channels[index]!.dispose).toHaveBeenCalledOnce()
     await expect(calls[index]!.invoke(calls[index]!.event, 'read', {})).rejects.toThrow('denied')
+    await expect(calls[index]!.invoke(calls[index]!.event, 'cache', write)).rejects.toThrow('denied')
+    expect(channels[index]!.call).toHaveBeenCalledTimes(index === 0 ? 1 : 0)
   }
   expect(unrelated.alive()).toBe(true)
   unrelated.dispose()

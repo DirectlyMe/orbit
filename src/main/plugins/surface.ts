@@ -14,6 +14,7 @@ import type { PluginInstaller } from './install'
 import { projectActivation, type ProjectHost, type ProjectNavigation } from './projects'
 import { requireApproval } from './repositoryTrust'
 import { openPluginView } from './runtime'
+import { createViewCache } from './viewCache'
 
 export const RETURN_LIFETIME_MS = 5 * 60_000
 type SessionExists = (session: SessionRef) => boolean
@@ -57,6 +58,7 @@ type Activation = {
 
 export function registerPluginSurfaces(installer: PluginInstaller, exists: SessionExists, host?: ProjectHost) {
   const navigation: ProjectNavigation = new Map()
+  const viewCache = createViewCache()
   const references = new Map<string, ReturnType<typeof homePublications>>()
   const observed = new WeakSet<WebContents>()
   function publisher(profile: ConnectorProfile, source: string, sender: WebContents, current: () => boolean) {
@@ -113,7 +115,10 @@ export function registerPluginSurfaces(installer: PluginInstaller, exists: Sessi
     const activation: Activation = { requestId, window, current: captureTrustedRenderer(event) }
     active.set(sender, activation)
     try {
-      const bundle = await installer.view(plugin)
+      const bundle = await installer.view(plugin).catch(error => {
+        if (find(sender, requestId) === activation) viewCache.clear(plugin)
+        throw error
+      })
       if (find(sender, requestId) !== activation || pluginKey(bundle.source) !== plugin) {
         throw new Error('The plugin selection changed')
       }
@@ -140,7 +145,7 @@ export function registerPluginSurfaces(installer: PluginInstaller, exists: Sessi
             sendToTrustedRenderer(sender, 'orbit:projects', { kind:'connectionChanged', requestId, source: plugin, approvalRevision })
           }
         },
-      }) : undefined
+      }, viewCache) : undefined
       const guest = openPluginView(window, bundle, channel)
       activation.view = guest
       if (session) activation.back = conversationReturn(session, exists)
@@ -180,6 +185,7 @@ export function registerPluginSurfaces(installer: PluginInstaller, exists: Sessi
   })
 
   return (source: string) => {
+    viewCache.clear(source)
     navigation.delete(source)
     references.get(source)?.revoke()
     references.delete(source)

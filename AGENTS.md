@@ -153,6 +153,8 @@ back; never weaken or delete one to land a branch. Fix the branch, or take the r
   `tests/renderer/RatioChip.test.tsx`).
   Reopening a plugin checks its saved provider first. Count probes and closed sessions in
   `tests/main/plugins/connections.test.ts`.
+  Plugin tab cache writes read neither providers nor session rows and schedule no expiry timer.
+  `tests/main/plugins/projects.test.ts`, `tests/main/plugins/viewCache.test.ts`.
   Managed connector discovery suspends status reads while hidden (`tests/main/plugins/claudeSession.test.ts`).
   Plugin update checks pause while hidden and share one release listing per repository and access mode.
   `tests/main/plugins/updates.test.ts`, `tests/renderer/quietUpdates.test.tsx`, `tests/main/tickets/refresh.test.ts`, `tests/main/usage/service.test.ts`,

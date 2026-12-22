@@ -28,9 +28,13 @@ function saved(db: DatabaseSync, source: string) {
   return { provider: provider as Provider, hash: account_hash, revision }
 }
 
+export function savedConnectionRevision(db: DatabaseSync, source: string) {
+  return saved(db, source)?.revision
+}
+
 function guard(db: DatabaseSync, source: string, revision: string | undefined) {
   return () => {
-    if (saved(db, source)?.revision !== revision) throw new ReadDenied()
+    if (savedConnectionRevision(db, source) !== revision) throw new ReadDenied()
   }
 }
 

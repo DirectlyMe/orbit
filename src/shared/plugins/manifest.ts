@@ -37,7 +37,7 @@ export type PluginViewEntry =
   | { kind: 'action'; theme: PluginTheme; token: string }
 
 export type ProjectMethod = 'connect' | 'changeConnection' | 'read' | 'snapshot' | 'save' | 'open' | 'external'
-  | 'beginContext' | 'contextRead' | 'labels' | 'compose' | 'close'
+  | 'beginContext' | 'contextRead' | 'labels' | 'compose' | 'close' | 'cache'
 
 export interface PluginApi {
   projects?: { call(method: ProjectMethod, input?: unknown): Promise<unknown> }

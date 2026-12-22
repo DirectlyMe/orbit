@@ -596,13 +596,13 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const transport = pluginAcceptance && process.env['ORBIT_PLUGIN_ACCEPTANCE_FIXTURES'] === '1'
     ? pluginAcceptanceTransport(pluginAcceptance.root)
     : undefined
-  let invalidateReferences: ((key: string) => void) | undefined
+  let invalidateSurfaceData: ((key: string) => void) | undefined
   const pluginStore = new PluginStore(db, join(orbitHome(), 'plugins'))
   const github = new GitHubPlugins(transport)
   const plugins = new PluginInstaller(pluginStore, github, (source) => {
     pluginUpdates?.installationChanged(pluginKey(source))
     invalidatePluginViews(source)
-    invalidateReferences?.(pluginKey(source))
+    invalidateSurfaceData?.(pluginKey(source))
     broadcast({ kind: 'plugins', source: pluginKey(source) })
   })
 
@@ -1031,7 +1031,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   const pluginRows = boardReader((only, ids) => boardRows(db, sources, {
     ...desktopRows(), only, runIds: only === 'runs' ? ids : undefined, outsideIds: only === 'outside' ? ids : undefined,
   }))
-  invalidateReferences = registerPluginSurfaces(plugins, (session) => !!(session.type === 'run' ? getRun(db, session.id) : getExternalSession(db, session.id)),
+  invalidateSurfaceData = registerPluginSurfaces(plugins, (session) => !!(session.type === 'run' ? getRun(db, session.id) : getExternalSession(db, session.id)),
     { db, rows: pluginRows.read, binary: codexBinary, claude: claudeConnector(() => installedClaudeBin(claudeChildEnv()), waitForView) })
   // The dot's service: refreshed at the start (below), on its setting and on Check again; it broadcasts its status.
   // Its updates watch the board's rows and hear every broadcast change; its Agents entry is read again

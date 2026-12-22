@@ -34,6 +34,8 @@ export type Connection = SavedRecords & {
   sessions: Snapshot
   sessionRef?: string | undefined
   returnKey?: string | undefined
+  /** Opaque strings for this verified tab's connection, when view.cache is advertised. */
+  viewCache?: Record<string, string>
   capabilities: string[]
 }
 export type SessionLabel = {
@@ -46,6 +48,8 @@ export type Proposal = Destination & { title: string; context: string }
 export type ProjectCall =
   /** Requires connections.change and a user gesture. Orbit owns the picker and replaces the view on change. */
   | [method: 'changeConnection']
+  /** Requires view.cache. Upsert an opaque string, or delete its key with null. */
+  | [method: 'cache', input: { key: string; value: string | null }]
   | [method: 'connect' | 'snapshot' | 'beginContext' | 'close']
   | [method: 'read' | 'contextRead', input: ConnectorRequest]
   | [method: 'save', input: SavedRecords]

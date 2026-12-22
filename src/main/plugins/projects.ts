@@ -11,8 +11,9 @@ import { draftBuilder } from './drafts'
 import type { WebContents } from 'electron'
 import type { ConnectorProfile } from '../../shared/plugins/connector'
 import { projectRecords } from './records'
-import { discover, type Binding, type ProviderAccess } from './connections'
+import { discover, savedConnectionRevision, type Binding, type ProviderAccess } from './connections'
 import { requireApproval } from './repositoryTrust'
+import type { ViewCache, ViewCacheScope } from './viewCache'
 
 export type ProjectHost = {
   db: DatabaseSync
@@ -27,7 +28,7 @@ export type ProjectNavigation = Map<string, Scope & { approvalRevision: string; 
 
 export function projectActivation(host: ProjectHost, source: string, action: SessionRef | null,
   notify: (notice: ProjectNotice) => void, navigation: ProjectNavigation, home: HomePublisher,
-  profile: ConnectorProfile, owner: WebContents, current: () => boolean, providers: ProviderAccess) {
+  profile: ConnectorProfile, owner: WebContents, current: () => boolean, providers: ProviderAccess, viewCache: ViewCache) {
   const { db } = host
   const approvalRevision = requireApproval(db, source)
   const controller = new AbortController()
@@ -43,8 +44,16 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
   let lastCheck = 0
   let busy = 0
   let state: ReturnType<typeof begin> | undefined
+  let cacheScope: ViewCacheScope | undefined
+  let connectionRevision: string | undefined
   function checkApproval() {
-    if (requireApproval(db, source) !== approvalRevision) throw new Error('denied')
+    if (!current()) throw new Error('denied')
+    let revision: string
+    try { revision = requireApproval(db, source) } catch (error) {
+      viewCache.clear(source)
+      throw error
+    }
+    if (revision !== approvalRevision) throw new Error('denied')
   }
   function check() {
     if (signal.aborted) throw new Error('denied')
@@ -90,6 +99,7 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
         const next = await discover(host, providers, source, profile, signal, check, true)
         if (!next) return 'unchanged'
         // Invalidate pending reads before requesting a new sandbox. No connection state crosses views.
+        viewCache.clear(source, { approvalRevision, connectionRevision })
         navigation.delete(source)
         home.revoke()
         controller.abort()
@@ -102,6 +112,7 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
       let identity: Identity
       try {
         if (!binding) {
+          connectionRevision = savedConnectionRevision(db, source)
           const selected = await discover(host, providers, source, profile, signal, check, false)
           if (!selected) throw new Error('cancelled')
           binding = selected
@@ -110,6 +121,10 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
         } else identity = await connector.connect()
       } finally { connecting = false }
       check()
+      connectionRevision = savedConnectionRevision(db, source)
+      if (connectionRevision === undefined) throw new Error('denied')
+      cacheScope = { ...identity, provider: binding.provider, approvalRevision, connectionRevision }
+      const cached = viewCache.connect(source, cacheScope, !action)
       state = begin(identity)
       home.connect({ source, approvalRevision }, { workspaceId: identity.workspaceId, userId: identity.userId }, !!action)
       lastCheck = Date.now()
@@ -119,7 +134,12 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
       navigation.delete(source)
       return { identity, sessions: state.cards.snapshot, sessionRef: state.sessionRef, returnKey,
         ...state.records.current(), provider: binding.provider,
-        capabilities: [...(home.adapter ? ['home.sessionReferences'] : []), ...(!action ? ['connections.change'] : [])] }
+        ...(cached && { viewCache: cached }),
+        capabilities: [...(home.adapter ? ['home.sessionReferences'] : []), ...(!action ? ['connections.change', 'view.cache'] : [])] }
+    }
+    if (method === 'cache') {
+      if (action || !state || !cacheScope || connecting) return false
+      return viewCache.write(source, cacheScope, input)
     }
     if (!state) throw new Error('denied')
     const activation = state
@@ -229,13 +249,19 @@ export function projectActivation(host: ProjectHost, source: string, action: Ses
           if (reason === 'cancelled') throw new Error('cancelled')
           if (reason === 'unavailable') {
             if (method === 'changeConnection') return 'unavailable'
+            // A later sign-in may select the same account after an unlink.
+            if (current()) viewCache.clear(source, { approvalRevision, connectionRevision })
             throw new Error('unavailable')
           }
         }
         if (reason === 'denied' || reason === 'unavailable') {
-          if (!signal.aborted) {
-            home.revoke()
-            notify({source,approvalRevision,kind:'revoked'})
+          if (!signal.aborted && current()) {
+            viewCache.clear(source, { approvalRevision, connectionRevision })
+            // A superseded connection cannot revoke a newer view's publication.
+            if (connectionRevision === undefined || connectionRevision === savedConnectionRevision(db, source)) {
+              home.revoke()
+              notify({source,approvalRevision,kind:'revoked'})
+            }
           }
           controller.abort()
           throw new Error('denied')

@@ -95,8 +95,9 @@ In `plugins/linear/src/orbit/`, see `reader.ts` for bounded reads, `records.ts` 
 
 | Call | Request and result |
 | --- | --- |
-| `connect` | No input. Returns `provider` (`codex` or `claude`), identity, sessions, record revision, book, optional preferences and anchor, and capabilities. A Home action supplies `sessionRef`. A return from a session can supply a one-use `returnKey`. |
+| `connect` | No input. Returns `provider` (`codex` or `claude`), identity, sessions, record revision, book, optional preferences and anchor, and capabilities. A tab with `view.cache` receives `viewCache`. A Home action supplies `sessionRef`. A return from a session can supply a one-use `returnKey`. |
 | `changeConnection` | No input. Call from a user gesture in the tab when `connections.change` is advertised. Orbit owns the chooser. Results are `unchanged`, `unavailable` or `changed`. A change replaces the view. |
+| `cache` | With `view.cache`, pass `{ key, value }` to upsert a serialized string or delete the key with `null`. Returns `true` for an accepted write or delete and `false` for an invalid or oversized entry. |
 | `snapshot` | No input. Returns the current session families with their own revision. Use a family’s `root` for links and labels. Members include individual refs. |
 | `read` | `{ operation, args }` with the unprefixed operation name. Returns only projected fields. Continue a page by adding its one-use token to `args.cursor` on the same query. |
 | `save` | `{ revision, book: { entries }, preferences?, anchor? }` returns the new numeric record revision. See the rules below. |
@@ -111,6 +112,22 @@ In `plugins/linear/src/orbit/`, see `reader.ts` for bounded reads, `records.ts` 
 A trusted click or keydown grants **one** of `open`, `external`, `close` or `beginContext` within 15 seconds.
 Call it promptly. A second action requires another gesture. Dispose subscriptions on close and discard late
 replies. Bound concurrency below the host ceiling of 16 in-flight calls and leave room for user actions.
+
+### Reuse tab data
+
+After a verified tab connection, look for `view.cache` before using the optional `viewCache` dictionary or
+calling `cache`. Older hosts and Home actions omit the capability. The existing Projects grants cover it.
+Use keys of 1–128 ASCII characters, starting with a letter or digit and continuing with letters, digits,
+colons, underscores or hyphens. Orbit reserves prototype property names. Examples include `catalog` and
+`project:<uuid>`.
+
+The host keeps up to 256 entries and 8 MiB of UTF-8 key and value bytes in memory across all plugins, evicting
+the oldest writes as needed. An entry expires 15 minutes after its last write. Reads leave its expiry and
+eviction order alone. Treat every cached entry as optional and validate it before rendering.
+
+Entries are scoped to the plugin source, approval and connection revisions, provider, workspace, user and
+workspace slug. Revocation, connection changes, disable, removal and updates discard the affected cache.
+Writes use no provider reads or gestures. Use a fresh connector read for evidence, trusted URLs and cursors.
 
 ### Save links and preferences
 
