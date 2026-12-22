@@ -2530,6 +2530,10 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
       message('cmsg_fixture_c4', 'person', 8, 'How are the invoices coming along?'),
       message('cmsg_fixture_c5', 'claude', 6, 'The layout is ready for your pick in **Pick the invoice PDF layout**.'),
     ],
+    'chan_fixture_app:cmsg_fixture_3': [
+      message('cmsg_fixture_3', 'person', 12, 'Wire the Stripe webhook.'),
+      message('cmsg_fixture_3a', 'claude', 2, 'The handler is ready. I’m checking duplicate deliveries locally.'),
+    ],
     'chan_fixture_app:cmsg_fixture_1': [
       message('cmsg_fixture_1', 'person', 60, 'Pick a layout for the invoice PDF.'),
       message('cmsg_fixture_1a', 'claude', 40, 'I drafted two layouts: one with the logo on top, one with it in the footer.', [
@@ -2555,6 +2559,15 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
   return {
     ...seed,
     outside: [...(seed.outside ?? []), webhookHere],
+    threads: {
+      ...seed.threads,
+      [webhookHere.id]: {
+        items: [
+          { kind: 'user', id: 'webhook-task', text: 'Wire the Stripe webhook.', at: ago(12) },
+          { kind: 'assistant', id: 'webhook-update', text: 'The webhook handler now ignores duplicate events.', at: ago(2) },
+        ],
+      },
+    },
     claudeProjects,
     claudeProjectConversations,
     claudeProjectArtifacts,
