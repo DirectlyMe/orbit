@@ -1,59 +1,119 @@
-import { useCallback, useRef, useState } from 'react'
-import type { ClaudeProjectConversationRef, ClaudeProjectSessionChange, ClaudeProjectSessionSettings } from '../../shared/claudeProjects'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ClaudeProjectConversationRef, ClaudeProjectSessionChange, ClaudeProjectSessionChangeResult, ClaudeProjectSessionSettings, ClaudeProjectsStatus } from '../../shared/claudeProjects'
 import { errorMessage } from '../../shared/errors'
+import { baseModelId } from '../../shared/models'
 import type { OrbitBridge } from '../../shared/types'
 import { usePollWhileShown } from './usePollWhileShown'
 
-/**
- * The model and effort of the claude.ai session behind a Claude Project's chat or thread: read when the view opens and
- * at the usual pace while it can be seen (one read per open conversation, never per thread in the panel), and changed by
- * a person's pick (`change`) and nothing else. A pick shows at once; claude.ai's answer replaces it, and a failure puts
- * the last value back and rejects with why in one sentence (RunSettings says it). Null until the first read lands.
- */
+/** The selected session and its write access, supplied by the project listing. */
+export const ProjectSessionAccess = createContext<{
+  writable: boolean
+  matches(status: ClaudeProjectsStatus): boolean
+} | null>(null)
+
+const SKIPPED = 'The settings change was skipped because the session could no longer be verified.'
+
+function newScope() {
+  return {
+    known: null as ClaudeProjectSessionSettings | null,
+    pending: new Set<ClaudeProjectSessionChange>(),
+    revision: 0,
+    invalidThrough: 0,
+    tail: Promise.resolve(),
+  }
+}
+
+function confirmed(settings: ClaudeProjectSessionSettings, change: ClaudeProjectSessionChange) {
+  return 'model' in change
+    ? settings.model !== null && baseModelId(settings.model) === baseModelId(change.model)
+    : settings.effort === change.effort
+}
+
+/** Poll the selected session and layer pending picks over the last answer while writes run in click order. */
 export function useSessionSettings(
-  bridge: Required<Pick<OrbitBridge, 'claudeProjects'>>,
+  { claudeProjects }: Required<Pick<OrbitBridge, 'claudeProjects'>>,
   { projectId, threadId }: ClaudeProjectConversationRef,
 ): { settings: ClaudeProjectSessionSettings | null; change(change: ClaudeProjectSessionChange): Promise<void> } {
-  const [settings, setSettings] = useState<ClaudeProjectSessionSettings | null>(null)
-  /** What was last read or answered: what is shown, under the picks still under way. */
-  const known = useRef<ClaudeProjectSessionSettings | null>(null)
-  /** The picks under way, by when they were made: each shows over what is known until its own answer lands. */
-  const pending = useRef(new Map<number, ClaudeProjectSessionChange>())
-  /** Bumped by every pick: a read that started before the newest pick may predate it, so it is dropped. */
-  const generation = useRef(0)
+  const access = useContext(ProjectSessionAccess)
+  const ref = useMemo(() => ({ projectId, threadId }), [projectId, threadId])
+  const scope = useMemo(newScope, [claudeProjects, ref, access])
+  const active = useRef<typeof scope | null>(null)
+  const [shown, setShown] = useState<{ scope: typeof scope; settings: ClaudeProjectSessionSettings | null } | null>(null)
+  useLayoutEffect(() => {
+    active.current = scope
+    return () => { active.current = null }
+  }, [scope])
+
   const show = useCallback(() => {
-    setSettings(known.current && [...pending.current.values()].reduce((s, c) => ({ ...s, ...c }), known.current))
-  }, [])
+    const { known, pending } = scope
+    const settings = known && [...pending].reduce((settings, pick) => ({ ...settings, ...pick }), known)
+    setShown({ scope, settings })
+  }, [scope])
+
   const read = useCallback(async () => {
-    const at = generation.current
-    const read = await bridge.claudeProjects.sessionSettings({ projectId, threadId })
-    if (at !== generation.current) return
-    known.current = read
+    const revision = scope.revision
+    const writing = scope.pending.size > 0
+    const settings = await claudeProjects.sessionSettings(ref)
+    // A poll overlapping any pick can predate its result, including a failed pick's rollback.
+    if (active.current !== scope || writing || revision !== scope.revision) return
+    scope.known = settings
     show()
-  }, [bridge, projectId, threadId, show])
+  }, [claudeProjects, ref, scope, show])
   usePollWhileShown(read)
 
-  // Main runs a session's changes one at a time in the order they arrive.
-  const change = useCallback(
-    async (change: ClaudeProjectSessionChange): Promise<void> => {
-      const gen = ++generation.current
-      pending.current.set(gen, change)
-      show()
+  const change = useCallback(async (pick: ClaudeProjectSessionChange) => {
+    if (active.current !== scope) return
+    if (access && !access.writable) throw new Error('This session is read-only.')
+    const entry = { ...pick }
+    scope.pending.add(entry)
+    const revision = ++scope.revision
+    show()
+
+    const write = async () => {
       try {
-        const result = await bridge.claudeProjects.changeSession({ projectId, threadId }, change)
+        if (active.current !== scope) return
+        if (revision <= scope.invalidThrough) throw new Error(SKIPPED)
+        if (access) {
+          // The listing can change before its next render. Check it again before sending a waiting pick.
+          let status: ClaudeProjectsStatus | undefined
+          try {
+            status = await claudeProjects.status()
+          } catch {
+            // A failed read cannot establish the current binding.
+          }
+          if (active.current !== scope) return
+          if (!status || !access.matches(status)) {
+            scope.invalidThrough = scope.revision
+            throw new Error(SKIPPED)
+          }
+        }
+
+        let result: ClaudeProjectSessionChangeResult
+        try {
+          result = await claudeProjects.changeSession(ref, entry)
+        } catch (err) {
+          if (active.current !== scope) return
+          throw new Error(`Could not confirm the settings change. ${errorMessage(err)}`)
+        }
+        if (active.current !== scope) return
         if (!result.ok) throw new Error(result.error)
-        // Taken, but not read back: the pick stands until the next read.
-        known.current = result.settings ?? (known.current && { ...known.current, ...change })
-      } catch (err) {
-        throw new Error(errorMessage(err))
+        if (!result.settings) {
+          // The bridge accepted the pick. Show it provisionally until the next read supplies actual settings.
+          if (scope.known) scope.known = { ...scope.known, ...entry }
+          throw new Error('The change was accepted with unconfirmed session settings.')
+        }
+        scope.known = result.settings
+        if (!confirmed(result.settings, entry)) throw new Error('The session reported a different setting than the one selected.')
       } finally {
-        // A poll started during the write can still return the old settings.
-        generation.current++
-        pending.current.delete(gen)
-        show()
+        scope.pending.delete(entry)
+        if (active.current === scope) show()
       }
-    },
-    [bridge, projectId, threadId, show],
-  )
-  return { settings, change }
+    }
+
+    const done = scope.tail.then(write)
+    scope.tail = done.catch(() => {})
+    await done
+  }, [access, claudeProjects, ref, scope, show])
+
+  return { settings: shown?.scope === scope ? shown.settings : null, change }
 }
