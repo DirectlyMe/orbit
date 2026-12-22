@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Mail, MailOpen } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { OrbitBridge } from '../../shared/types'
 import { unreadShortcut, directions, shortcut, type HistoryPreferences } from './historyShortcuts'
-import { useNavigationInputs } from './useNavigationInputs'
+import { navigationBlocker, navigationCovered, useNavigationInputs } from './useNavigationInputs'
 import styles from './HistoryButtons.module.css'
 
 interface Props {
@@ -16,16 +16,15 @@ interface Props {
   menu: OrbitBridge['historyMenu']
 }
 
-const blocker = 'dialog[open], [role="dialog"], [role="alertdialog"], [data-record-shortcut]'
-const covered = () => !!document.querySelector(blocker)
-const containsBlocker = (node: Node) => node instanceof Element && (node.matches(blocker) || !!node.querySelector(blocker))
+const containsBlocker = (node: Node) => node instanceof Element &&
+  (node.matches(navigationBlocker) || !!node.querySelector(navigationBlocker))
 
 function useHistoryBlocked() {
-  const [blocked, setBlocked] = useState(covered)
+  const [blocked, setBlocked] = useState(navigationCovered)
   useLayoutEffect(() => {
     let composing = false
     let focused = true
-    const refresh = () => setBlocked(composing || !focused || covered())
+    const refresh = () => setBlocked(composing || !focused || navigationCovered())
     const start = () => { composing = true; refresh() }
     const end = () => { composing = false; refresh() }
     const blur = () => { focused = false; end() }
@@ -63,7 +62,7 @@ export function HistoryButtons({ back, forward, toggle, unread, blocked, prefere
   const canToggle = !inactive && !!toggle
   const commands = useMemo(() => {
     const run = (name: keyof typeof latest.current) => () => {
-      if (!covered()) latest.current[name]?.()
+      if (!navigationCovered()) latest.current[name]?.()
     }
     return {
       back: canBack ? run('back') : null,
@@ -83,7 +82,7 @@ export function HistoryButtons({ back, forward, toggle, unread, blocked, prefere
       const binding = shortcut(e)
       const direction = binding === unreadShortcut ? 'toggle' : directions.find(dir => preferences[dir].includes(binding))
       const action = direction && commands[direction]
-      if (!action || covered()) return
+      if (!action || navigationCovered()) return
       e.preventDefault()
       action()
     }
