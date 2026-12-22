@@ -22,7 +22,7 @@ import { sessionRefKey } from './outside/file'
 import { liveUnder } from './sessionTools/tools'
 import { heldElsewhere, sendInOrbit, startSession, type SessionsDeps } from './sessions'
 import { afterCommit, onRollback, stmt, transaction } from './store/db'
-import { attachManagedAttempt, claimManagedAttempt, dispatchManagedAttempt, managedHistory, settleManagedHandoff } from './store/managedAttempts'
+import { attachManagedAttempt, claimManagedAttempt, dispatchManagedAttempt, managedHistory, managedPortfolioHistory, settleManagedHandoff } from './store/managedAttempts'
 import { getRun, lastEventSeq, listOpenPendingForRun, openDeliveryMessage } from './store/runs'
 import { getSetting } from './store/settings'
 
@@ -210,23 +210,31 @@ export class ManagedRuns {
     return { folder, folderId, schedule: { enabled, time, cadence, days, cron } }
   }
 
-  localSchedules(drafts: AgentDraft[]) {
-    const rows = stmt(this.sessions.db, 'SELECT agent_id, binding FROM managed_runs').all() as { agent_id: string; binding: string }[]
+  listDetails(drafts: AgentDraft[]) {
+    const rows = stmt(this.sessions.db, 'SELECT agent_id, binding FROM managed_runs WHERE agent_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(drafts.map(d => d.id))) as { agent_id: string; binding: string }[]
     const byId = new Map(rows.map((row) => [row.agent_id, row.binding]))
-    const schedules: NonNullable<DraftList['localSchedules']> = {}
+    const localSchedules: NonNullable<DraftList['localSchedules']> = {}
+    const portfolio: NonNullable<DraftList['portfolio']> = {}
     for (const draft of drafts) {
       const raw = byId.get(draft.id)
       if (!raw || draft.definition.schemaVersion !== 2 || draft.imported) continue
-      schedules[draft.id] = null
+      localSchedules[draft.id] = null
+      let b: LocalRun
       try {
-        const b = decode(raw)
-        if (hasManagedSchedule(b) && b.enabledAt !== null && b.folderId && approved(b, draft, draft.definition))
-          schedules[draft.id] = managedTiming({ ...b })
+        b = decode(raw)
       } catch {
         // A damaged binding stays paused in the list. Its editor reports the read error.
+        continue
+      }
+      if (hasManagedSchedule(b) && b.enabledAt !== null && b.folderId && approved(b, draft, draft.definition))
+        localSchedules[draft.id] = managedTiming({ ...b })
+      portfolio[draft.id] = {
+        folder: b.folder, provider: b.provider,
+        history: managedPortfolioHistory(this.sessions.db, draft.id, this.preparing.get(draft.id)),
       }
     }
-    return schedules
+    return { localSchedules, portfolio }
   }
 
   draftSaved(id: string) {
@@ -528,7 +536,7 @@ export class ManagedRuns {
       })
     })
     this.preparing.set(ref.id, attemptId)
-    this.changed({ kind: 'managed' })
+    this.changed({ kind: 'managed', agentId: ref.id })
     try {
       const verify = (dispatch?: boolean) => {
         callerGuard?.(dispatch)
@@ -623,7 +631,7 @@ export class ManagedRuns {
       if (!day) throw err
     } finally {
       this.preparing.delete(ref.id)
-      this.changed({ kind: paused ? 'portable' : 'managed' })
+      this.changed(paused ? { kind: 'portable' } : { kind: 'managed', agentId: ref.id })
     }
   }
 }

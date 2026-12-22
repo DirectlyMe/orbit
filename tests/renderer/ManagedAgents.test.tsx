@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
+import orbitIcon from '../../build/AppIcon.icon/Assets/Vortex.svg'
 import { Agents } from '../../src/renderer/agents/Agents'
-import { ManagedAgents } from '../../src/renderer/agents/ManagedAgents'
 import { REVIEWER, type PortableBridge, type AgentDraft, type DraftList } from '../../src/shared/portableAgents'
 import type { ManagedBridge, ManagedState } from '../../src/shared/managedRuns'
 import type { ChangeEvent } from '../../src/shared/types'
@@ -33,15 +33,12 @@ function mount(managed?: ManagedBridge, onRefresh?: () => Promise<void>) {
     ]),
   }
   const openRun = vi.fn()
-  const onNew = vi.fn()
   const onChange = (cb: (event: ChangeEvent) => void) => {
     listeners.add(cb)
     return () => void listeners.delete(cb)
   }
-  render(onRefresh ? (
-    <Agents bridge={{ portable: api, onChange }} onNew={onNew} standing={null} errors={[]} running={[]} now={0}
-      onRefresh={onRefresh} onOpen={vi.fn()} onGoTo={vi.fn()} />
-  ) : <ManagedAgents api={api} onNew={onNew} openRun={openRun} onChange={onChange} />)
+  render(<Agents bridge={{ portable: api, onChange }} standing={null} errors={[]} running={[]} now={0}
+    onRefresh={onRefresh ?? vi.fn()} onOpen={vi.fn()} onGoTo={({ ref }) => openRun(ref.id)} />)
   return {
     api,
     openRun,
@@ -65,6 +62,10 @@ it('opens a chat draft, sends only on request, clears stale results and keeps th
   expect(section.getByText('0')).toBeInTheDocument()
   await chatDraft()
   expect(section.getByText('1')).toBeInTheDocument()
+  const heading = section.getByRole('heading', { name: 'Orbit Managed' })
+  expect(heading).toBeVisible()
+  expect(heading.parentElement?.querySelector('img')).toHaveAttribute('src', orbitIcon)
+  expect(section.queryByTitle('Managed by Orbit')).toBeNull()
   fireEvent.click(section.getByText(REVIEWER.name))
   expect(api.preview).not.toHaveBeenCalled()
   await click('Test examples')
@@ -86,7 +87,7 @@ it('opens a chat draft, sends only on request, clears stale results and keeps th
 
 it('keeps diff lines separate when editing an imported example', async () => {
   const { api } = mount()
-  await click('Import')
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
   await screen.findByLabelText('Example 1')
   const diff = '@@ login @@\n-validateExpiry()\n+return session'
   fireEvent.change(screen.getByLabelText('Example 1'), { target: { value: diff } })
@@ -102,7 +103,7 @@ it('edits and exports an interview draft without inventing a trigger, host or re
   const { api } = mount()
   const plan = { schemaVersion: 2 as const, name: 'Escalations', instructions: 'Summarize each escalation for me.' }
   vi.mocked(api.importFile).mockResolvedValueOnce(plan)
-  await click('Import')
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
   const input = await screen.findByLabelText('Instructions')
   expect(screen.queryByText('Examples')).toBeNull()
   expect(screen.queryByText('Compare hosts')).toBeNull()
@@ -119,7 +120,7 @@ it('edits and exports an interview draft without inventing a trigger, host or re
 it('preserves unsupported imports for inspection without preview or setup and asks before discarding', async () => {
   const { api } = mount()
   vi.mocked(api.importFile).mockResolvedValueOnce({ ...REVIEWER, continuity: 'persistent' })
-  await click('Import')
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
   await screen.findByText('Compare hosts')
   expect(screen.queryByText('Test examples')).toBeNull()
   await click('Compare hosts')

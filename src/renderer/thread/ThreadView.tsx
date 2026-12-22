@@ -636,8 +636,6 @@ export function ThreadView({ bridge, visit, sessionRef, onOpenJob, onShow, paren
                   },
                 }
               : {}),
-            canDraftSchedule: !!bridge.portable?.managed && data.run?.origin === 'orbit' &&
-              !!data.run.nativeRef && isCliProvider(data.run.provider),
             ...(parent ? { onClear: () => openChild(parent) } : {}),
             ...(shiftTarget && data.run ? { shift: { ...shiftTarget, folder: data.run.folder, sourceRunId: data.run.id } } : {}),
           },

@@ -146,6 +146,9 @@ back; never weaken or delete one to land a branch. Fix the branch, or take the r
 - **Nothing runs for a window no one is looking at.** While the window is hidden the board's lists and the open
   thread read nothing, then catch up once when it shows. Ticket and usage refreshes pause the same way, a hidden
   idle terminal is polled slowly, and the preview port check stops behind another page.
+  Only the affected Agents card updates when turn coverage or usage arrives (`tests/main/hours.test.ts`,
+  `tests/renderer/AgentPortfolio.test.tsx`).
+  The portfolio defers changes while hidden and skips unchanged jobs (`tests/renderer/Agents.test.tsx`).
   The Home sky stops behind another view or a hidden window and draws a still scene for reduced motion
   (`tests/renderer/HomeSky.test.tsx`).
   Workday and hour edits update the ratio without scanning sessions. A time zone change can move the week boundary

@@ -1,5 +1,6 @@
-import type { ManagedBridge, ManagedTiming } from './managedRuns'
+import type { ManagedAttempt, ManagedBridge, ManagedTiming } from './managedRuns'
 import { isRecord, isStrings } from './guards'
+import type { Provider } from './types'
 
 export const MANAGED_AGENTS_LABEL = 'Orbit Managed'
 export const ARCHIVE_AGENT_EFFECT = 'Orbit will hide this agent and delete any schedule. Existing conversations will stay in Orbit.'
@@ -30,10 +31,16 @@ export type DraftList = {
   model: string | null
   /** An enabled local schedule, or null for a paused binding. Unconfigured drafts have no entry. */
   localSchedules?: Record<string, ManagedTiming | null>
+  portfolio?: Record<string, {
+    folder: string
+    provider: Provider
+    history: (ManagedAttempt & { costUsd: number | null; activeMs: number | null })[]
+  }>
 }
 export interface PortableBridge {
   managed?: ManagedBridge
-  list(): Promise<DraftList>
+  /** Omit ids to discover drafts. A run update reads only its known agents. */
+  list(ids?: string[]): Promise<DraftList>
   save(definition: PortableDefinition, previous?: Revision, imported?: true): Promise<AgentDraft>
   history(id: string): Promise<AgentDraft[]>
   archive(previous: Revision): Promise<void>

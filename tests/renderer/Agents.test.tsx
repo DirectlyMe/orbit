@@ -7,6 +7,7 @@ import type { RunningJob } from '../../src/renderer/agents/running'
 import { nextWords } from '../../src/renderer/agents/words'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed, sampleStanding } from '../../src/renderer/fixtures/orbit.fixture'
+import * as jobs from '../../src/shared/jobs'
 import { jobLabel } from '../../src/shared/jobs'
 import { STANDING_REFRESH_AFTER_MS } from '../../src/shared/standing'
 import type { StandingAgent, StandingList } from '../../src/shared/standing'
@@ -65,17 +66,34 @@ const rowNames = (name: string) =>
     .map((li) => li.getAttribute('aria-label'))
 
 describe('Agents', () => {
-  it('shows Scheduled, In the cloud and Running now, each in the order given', () => {
+  it('skips unchanged running jobs when the shell rebuilds its rows for another session', () => {
+    const elapsed = vi.spyOn(jobs, 'formatElapsed')
+    const standing = { agents: [], problems: [] }
+    const view = (label: string, now: number) => <Agents standing={standing} errors={[]} now={now}
+      running={[job({ key: 'a', label }), job({ key: 'b', label: 'Tests' })]}
+      onRefresh={vi.fn()} onOpen={vi.fn()} onGoTo={vi.fn()} />
+    try {
+      const { rerender } = render(view('Review', NOW))
+      expect(elapsed).toHaveBeenCalledTimes(2)
+      rerender(view('Review', NOW + 10))
+      expect(elapsed).toHaveBeenCalledTimes(2)
+      rerender(view('Review changes', NOW + 20))
+      expect(elapsed).toHaveBeenCalledTimes(3)
+      expect(screen.getByText('Review changes')).toBeVisible()
+    } finally { elapsed.mockRestore() }
+  })
+
+  it('shows Provider schedules, In the cloud and Running now, each in the order given', () => {
     renderAgents({
       standing: sampleStanding(NOW),
       running: [job({ key: 'a', label: 'Gate review workflow', kind: 'workflow' }), job({ key: 'b', label: 'codex review', session: 'Harbor: review gate' })],
     })
     expect(screen.getByRole('heading', { name: 'Agents' })).toBeInTheDocument()
-    expect(rowNames('Scheduled')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep'])
+    expect(rowNames('Provider schedules')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep'])
     expect(rowNames('In the cloud')).toEqual(['Fix the flaky retry test', 'Bump the lint config'])
     expect(rowNames('Running now')).toEqual(['Gate review workflow in Orbit: agents tab gate', 'codex review in Harbor: review gate'])
     // Each head counts its rows, as a board column's does.
-    expect(within(region('Scheduled')).getByText('3')).toBeInTheDocument()
+    expect(within(region('Provider schedules')).getByText('3')).toBeInTheDocument()
     expect(within(region('Running now')).getByText('2')).toBeInTheDocument()
   })
 
@@ -89,7 +107,7 @@ describe('Agents', () => {
     expect(card.getByRole('button', { name: 'Open ' + name })).toBeEnabled()
   })
 
-  it('places a row by its source, so a one-time desktop task, which has no schedule, shows under Scheduled', () => {
+  it('places a row by its source, so a one-time desktop task, which has no schedule, shows under Provider schedules', () => {
     const standing: StandingList = {
       agents: [
         agent({ key: 'claude-desktop:once', name: 'Once at five', schedule: null, nextRunAt: '2026-12-04T17:00:00' }),
@@ -98,7 +116,7 @@ describe('Agents', () => {
       problems: [],
     }
     renderAgents({ standing })
-    expect(rowNames('Scheduled')).toEqual(['Once at five'])
+    expect(rowNames('Provider schedules')).toEqual(['Once at five'])
     expect(rowNames('In the cloud')).toEqual(['Cloud task'])
   })
 
@@ -121,7 +139,7 @@ describe('Agents', () => {
       problems: [],
     }
     renderAgents({ standing })
-    const row = (name: string) => within(region('Scheduled')).getByRole('listitem', { name })
+    const row = (name: string) => within(region('Provider schedules')).getByRole('listitem', { name })
     expect(row('Morning brief')).toHaveTextContent('Weekdays 6:30')
     expect(row('Morning brief')).toHaveTextContent('On')
     expect(row('Morning brief')).toHaveTextContent('1h ago')
@@ -149,8 +167,8 @@ describe('Agents', () => {
       problems: [],
     }
     renderAgents({ standing })
-    expect(rowNames('Scheduled')).toEqual(['Waiting one', 'Failed one', 'Fine one'])
-    const waiting = within(region('Scheduled')).getByRole('listitem', { name: 'Waiting one' })
+    expect(rowNames('Provider schedules')).toEqual(['Waiting one', 'Failed one', 'Fine one'])
+    const waiting = within(region('Provider schedules')).getByRole('listitem', { name: 'Waiting one' })
     expect(within(waiting).getByText('Needs you').closest('[data-color]')).toHaveAttribute('data-color', 'warning')
   })
 
@@ -159,7 +177,7 @@ describe('Agents', () => {
     const first = render(
       <Agents standing={cloudOnly} errors={[]} running={[]} now={NOW} onRefresh={vi.fn()} onOpen={vi.fn()} onGoTo={vi.fn()} />,
     )
-    expect(screen.queryByRole('region', { name: 'Scheduled' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Provider schedules' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Running now' })).not.toBeInTheDocument()
     expect(region('In the cloud')).toHaveTextContent('Cloud task')
     // A cloud run has no schedule and no switch: neither cell says anything.
@@ -189,14 +207,14 @@ describe('Agents', () => {
         ],
       },
     })
-    expect(region('Scheduled')).toHaveTextContent("Couldn't read Codex automations: the automations table has no rrule column")
+    expect(region('Provider schedules')).toHaveTextContent("Couldn't read Codex automations: the automations table has no rrule column")
     expect(region('In the cloud')).toHaveTextContent("Couldn't read Codex Cloud: codex cloud list exited 1")
     expect(screen.queryByText('Nothing is scheduled or running.')).not.toBeInTheDocument()
   })
 
   it('unfolds a row’s runs on click, each with its result, and Open only on runs that open', () => {
     const props = renderAgents({ standing: sampleStanding(NOW) })
-    const brief = within(region('Scheduled')).getByRole('listitem', { name: 'Morning brief' })
+    const brief = within(region('Provider schedules')).getByRole('listitem', { name: 'Morning brief' })
     const toggle = within(brief).getByRole('button', { name: 'Runs of Morning brief' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('list', { name: 'Recent runs of Morning brief' })).not.toBeInTheDocument()
@@ -228,7 +246,7 @@ describe('Agents', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Opens fine' }))
     expect(onOpen).toHaveBeenCalledWith('a')
     fireEvent.click(screen.getByRole('button', { name: 'Open Will fail' }))
-    const failed = within(region('Scheduled')).getByRole('listitem', { name: 'Will fail' })
+    const failed = within(region('Provider schedules')).getByRole('listitem', { name: 'Will fail' })
     expect(await within(failed).findByRole('alert')).toHaveTextContent('No link for this routine')
     expect(screen.queryByRole('button', { name: 'Open Opens nothing' })).not.toBeInTheDocument()
     // A row with no runs has nothing to unfold.
@@ -326,15 +344,15 @@ describe('Agents', () => {
       },
     })
     const row = (section: string, name: string) => within(region(section)).getByRole('listitem', { name })
-    expect(row('Scheduled', 'Live task')).toHaveTextContent('Running 12m')
+    expect(row('Provider schedules', 'Live task')).toHaveTextContent('Running 12m')
     // Its run time is when it was last seen, not when it started: no elapsed time to give.
-    expect(row('Scheduled', 'Routine')).toHaveTextContent(/Running(?! \d)/)
-    expect(row('Scheduled', 'Routine')).not.toHaveTextContent('Running 12m')
+    expect(row('Provider schedules', 'Routine')).toHaveTextContent(/Running(?! \d)/)
+    expect(row('Provider schedules', 'Routine')).not.toHaveTextContent('Running 12m')
     expect(row('In the cloud', 'Cloud task')).toHaveTextContent(/Running(?! \d)/)
     expect(row('In the cloud', 'Cloud task')).not.toHaveTextContent('Running 12m')
   })
 
-  it('sorts In the cloud newest first by its last run, whatever main’s order, and leaves Scheduled in main’s', () => {
+  it('sorts In the cloud newest first by its last run, whatever main’s order, and leaves Provider schedules in main’s', () => {
     const cloud = (id: string, min: number | null, state: StandingAgent['state'] = 'done') =>
       agent({
         key: `codex-cloud:${id}`,
@@ -361,7 +379,7 @@ describe('Agents', () => {
       },
     })
     expect(rowNames('In the cloud')).toEqual(['Newest', 'Older', 'Failed long ago', 'Never ran'])
-    expect(rowNames('Scheduled')).toEqual(['Waiting one', 'Fine one'])
+    expect(rowNames('Provider schedules')).toEqual(['Waiting one', 'Fine one'])
   })
 })
 
@@ -556,14 +574,12 @@ describe('the Agents tab in the app', () => {
     fireEvent.change(home, { target: { value: 'Keep this thought' } })
     const agents = async () => fireEvent.click(await screen.findByRole('tab', { name: /^Agents/ }))
     await agents()
-    fireEvent.click(await screen.findByText('New agent'))
+    expect(screen.queryByText('New agent')).toBeNull()
     const question = 'Describe the work you want to hand off'
-    expect(await screen.findByPlaceholderText(question)).toHaveFocus()
+    expect(await screen.findByPlaceholderText(question)).toBeVisible()
     expect(start).not.toHaveBeenCalled()
     expect(screen.queryByText('Draft with AI')).toBeNull()
-    fireEvent.click(screen.getByText('Cancel'))
-    expect(screen.queryByPlaceholderText(question)).toBeNull()
-    fireEvent.click(screen.getByText('New agent'))
+    expect(screen.queryByText('Cancel')).toBeNull()
     const text = 'Help me triage escalations'
     fireEvent.change(await screen.findByPlaceholderText(question), { target: { value: text } })
     fireEvent.click(screen.getByRole('tab', { name: /^Home/ }))
@@ -576,8 +592,8 @@ describe('the Agents tab in the app', () => {
     expect(await screen.findByRole('heading', { name: text })).toBeInTheDocument()
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ text, agentInterview: true, folder: 'scratch' }))
     await agents()
-    expect(await screen.findByText('New agent')).toBeInTheDocument()
-    expect(screen.queryByPlaceholderText(question)).toBeNull()
+    expect(await screen.findByPlaceholderText(question)).toHaveValue('')
+    expect(screen.queryByText('New agent')).toBeNull()
   })
 
   it('opens from its tab with the sample: every section, and Go to session shows that session', async () => {
@@ -586,8 +602,8 @@ describe('the Agents tab in the app', () => {
     render(<App bridge={bridge} />)
     fireEvent.click(await screen.findByRole('tab', { name: /^Agents/ }))
     expect(await screen.findByRole('heading', { name: 'Agents' })).toBeInTheDocument()
-    await waitFor(() => expect(rowNames('Scheduled')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
-    expect(region('Scheduled')).toHaveTextContent("Couldn't read Claude scheduled tasks")
+    await waitFor(() => expect(rowNames('Provider schedules')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
+    expect(region('Provider schedules')).toHaveTextContent("Couldn't read Claude scheduled tasks")
     expect(rowNames('In the cloud')).toEqual(['Fix the flaky retry test', 'Bump the lint config'])
     const running = rowNames('Running now')
     expect(running).toContain('Gate review workflow in Orbit: agents tab gate')
@@ -629,7 +645,7 @@ describe('the Agents tab in the app', () => {
     expect(await screen.findByText('standing store unreadable')).toBeInTheDocument()
     unreadable = false
     fireEvent.click(screen.getByRole('button', { name: 'Refresh agents' }))
-    await waitFor(() => expect(rowNames('Scheduled')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
+    await waitFor(() => expect(rowNames('Provider schedules')).toEqual(['Morning brief', 'Weekly report', 'Dependency sweep']))
     expect(screen.queryByText('standing store unreadable')).not.toBeInTheDocument()
   })
 
@@ -639,7 +655,7 @@ describe('the Agents tab in the app', () => {
     const shifts = vi.spyOn(bridge.shifts, 'state')
     render(<App bridge={bridge} />)
     fireEvent.click(await screen.findByRole('tab', { name: /^Agents/ }))
-    await screen.findByRole('region', { name: 'Scheduled' })
+    await screen.findByRole('region', { name: 'Provider schedules' })
     expect(refresh.mock.calls).toEqual([[false]])
     const scanned = deferred()
     const scan = vi.spyOn(bridge.outside, 'scan').mockReturnValueOnce(scanned.promise)

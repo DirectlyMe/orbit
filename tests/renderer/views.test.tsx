@@ -15,9 +15,9 @@ describe('views', () => {
     expect(viewFromKey('')).toEqual(BOARD)
   })
 
-  it('a view keeps a composer on Home, Tasks, a thread and the Shifts queue, but not on a run’s brief, Agents or Sites', () => {
-    expect([BOARD, FOR_YOU, sessionView({ type: 'run', id: 'r1' }), SHIFTS].map(hasComposer)).toEqual([true, true, true, true])
-    expect([shiftRunView('run-1'), AGENTS, SITES].map(hasComposer)).toEqual([false, false, false])
+  it('a view keeps a composer on Home, Tasks, Agents, a thread and the Shifts queue, but not on a run’s brief or Sites', () => {
+    expect([BOARD, FOR_YOU, sessionView({ type: 'run', id: 'r1' }), SHIFTS, AGENTS].map(hasComposer)).toEqual([true, true, true, true, true])
+    expect([shiftRunView('run-1'), SITES].map(hasComposer)).toEqual([false, false])
   })
 
   it('a stored key that names no view is the board', () => {

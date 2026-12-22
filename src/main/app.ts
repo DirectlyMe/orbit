@@ -772,6 +772,7 @@ function openOrbit(ready: Promise<void>): () => Promise<void> {
   models = modelService
   const hours = createHours({
     db,
+    onCoverage: agentIds => broadcast({ kind: 'managed-coverage', agentIds }),
     discoverOutsideSessions: async () => {
       // Hiding a provider changes the controls, not which recorded work counts.
       const providers = (['claude', 'codex'] as const).filter(agents.installed)

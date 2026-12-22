@@ -7,11 +7,12 @@ import { scanSessionUsage } from '../../../src/main/cost/scan'
 import { runRows, outsideRows } from '../../../src/main/outside/file'
 import { subagentRecords } from '../../../src/main/outside/sources/claude'
 import type { OutsideSession } from '../../../src/main/outside/sources/types'
+import { markTurnsRead, upsertOutsideTurns } from '../../../src/main/store/agentTurns'
 import { costsBySession } from '../../../src/main/store/costs'
 import { openDb } from '../../../src/main/store/db'
 import { upsertExternalSession } from '../../../src/main/store/external'
 import { createRun } from '../../../src/main/store/runs'
-import { scanCandidates, scansOf } from '../../../src/main/store/scans'
+import { scanCandidates, scansOf, type SessionRef } from '../../../src/main/store/scans'
 import { recordSessions, recordSources } from '../outside/fakeSources'
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z')
@@ -96,6 +97,27 @@ describe('scanSessionUsage', () => {
     moved(s, NOW + 1_500)
     expect(await scanSessionUsage(db, recordSources(paths), { now: () => NOW + 2_000 })).toBe(false)
     expect(used(s.nativeRef)).toEqual({ input: 700, output: 70 })
+  })
+
+  it('publishes late coverage once even if the managed turn already supplied its final tokens', async () => {
+    const paths = new Map<string, string>()
+    const s = session({ lastActivityAt: NOW })
+    add(s, message(1, 100, 10), paths)
+    const run = createRun(db, { instruction: 'Tidy it', provider: 'claude', model: 'm', effort: null, permissionProfile: 'auto', folder: root })
+    db.prepare('UPDATE runs SET native_ref = ?, last_event_at = ?, started_at = ? WHERE id = ?').run(s.nativeRef, NOW, NOW - 1000, run.id)
+    db.prepare("INSERT INTO managed_runs (agent_id, binding) VALUES ('a', '{}')").run()
+    db.prepare(`INSERT INTO managed_attempts (id, agent_id, folder, at, trigger, outcome, run_id, after_seq)
+      VALUES ('one', 'a', '/tmp', ?, 'manual', 'completed', ?, 1)`).run(NOW - 1000, run.id)
+    const sources = recordSources(paths)
+    await scanSessionUsage(db, sources, { now: () => NOW + 500 })
+    upsertOutsideTurns(db, 'claude', s.nativeRef, [{ startedAt: NOW - 1000, endedAt: NOW }])
+    markTurnsRead(db, 'claude', s.nativeRef, NOW)
+    const updated: SessionRef[] = []
+    const ref = { provider: 'claude' as const, nativeRef: s.nativeRef }
+    for (const next of [NOW + 1000, NOW + 2000]) {
+      await scanSessionUsage(db, sources, { now: () => next, sessions: [ref], updated })
+    }
+    expect(updated).toEqual([ref])
   })
 
   it('counts a message whose lines straddle two reads once', async () => {

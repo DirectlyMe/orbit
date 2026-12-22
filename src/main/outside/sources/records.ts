@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { errorMessage } from '../../../shared/errors'
 import type { Provider } from '../../../shared/types'
 import type { ReaderState } from '../../cost/parse'
-import { transaction } from '../../store/db'
+import { stmt, transaction } from '../../store/db'
 import {
   forgetScans,
   keepScans,
@@ -345,7 +345,8 @@ export async function scanRecords<T>(db: DatabaseSync, sources: SessionSource[],
         const dropped = forgetScans(db, table, provider, nativeRef, [...listed, ...keep]) - (scanned.has('') ? 1 : 0)
         return scanner.commit(session, finds, { at, dropped })
       })
-      if (committed || costShown(table, scanned, scans)) {
+      if (committed || costShown(table, scanned, scans) ||
+          (table === 'usage_scans' && managedCostChanged(db, session, scanned, scans))) {
         changed = true
         if (table === 'usage_scans') opts.updated?.push(session)
       }
@@ -369,3 +370,22 @@ const readAgain = (scans: Iterable<Scan>): boolean => [...scans].some(leftToRead
  */
 const costShown = (table: ScanTable, before: ReadonlyMap<string, Scan>, after: Scan[]): boolean =>
   table === 'usage_scans' && (before.size === 0 || readAgain(before.values()) !== readAgain(after))
+
+/** A usage pass can already have all the tokens while its conservative timestamp
+ * still falls short of the managed turn. Signal just the pass that crosses it. */
+function managedCostChanged(db: DatabaseSync, session: SessionRef, before: ReadonlyMap<string, Scan>, after: Scan[]) {
+  const through = (scans: Iterable<Scan>) => {
+    let at = Infinity
+    for (const scan of scans) at = Math.min(at, scan.scannedAt)
+    return at
+  }
+  const from = through(before.values())
+  const to = through(after)
+  if (from >= to || !Number.isFinite(to)) return false
+  return !!stmt(db, `SELECT 1 FROM runs r JOIN managed_attempts a ON a.run_id=r.id
+    JOIN agent_turn_reads m ON m.provider=r.provider AND m.native_ref=r.native_ref
+    JOIN agent_turns t ON t.provider=r.provider AND t.native_ref=r.native_ref
+    WHERE r.provider=?1 AND r.native_ref=?2 AND a.after_seq=1 AND a.outcome='completed'
+      AND max(m.activity, t.ended_at)>?3 AND max(m.activity, t.ended_at)<=?4 LIMIT 1`)
+    .get(session.provider, session.nativeRef, from, to)
+}

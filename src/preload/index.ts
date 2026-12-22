@@ -208,7 +208,7 @@ const orbit: OrbitBridge = {
     send: (req) => ipcRenderer.invoke('orbit:tasks:send', req),
   },
   portable: {
-    list: () => ipcRenderer.invoke('orbit:portable:list'),
+    list: (ids) => ipcRenderer.invoke('orbit:portable:list', ids),
     save: (d, previous, imported) => ipcRenderer.invoke('orbit:portable:save', d, previous, imported),
     managed: {
       conversation: (id, requestOnly) => ipcRenderer.invoke('orbit:managed:conversation', id, requestOnly),

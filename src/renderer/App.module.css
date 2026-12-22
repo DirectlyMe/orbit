@@ -105,18 +105,6 @@
   padding: 0 var(--padding-2xl);
 }
 
-.interview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-md);
-  margin-bottom: var(--padding-2xl);
-}
-
-.interview h2 {
-  margin: 0;
-}
-
 .error,
 .notice,
 .checking {

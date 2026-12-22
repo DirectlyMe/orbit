@@ -86,6 +86,7 @@ export async function scanOutsideTurns(deps: {
   now?: number
   log?: (message: string) => void
   onGap?: (session: SessionToScan) => void
+  onCoverage?: ((agentIds: string[]) => void) | undefined
 }): Promise<void> {
   const { db, readHistory } = deps
   const now = deps.now ?? Date.now()
@@ -125,11 +126,22 @@ export async function scanOutsideTurns(deps: {
     }
     pruneAgentTurns(db, horizon)
   })
+  // A usage scan can finish first. Only a fresh managed turn needs this second
+  // signal when the ledger supplies (or invalidates) evidence for its cost.
+  if (deps.onCoverage && read.length) {
+    const refs = read.map(({ session }) => [session.provider, session.nativeRef])
+    const rows = stmt(db, `SELECT DISTINCT a.agent_id AS id FROM json_each(?) s
+      JOIN runs r ON r.provider = json_extract(s.value, '$[0]') AND r.native_ref = json_extract(s.value, '$[1]')
+      JOIN managed_attempts a ON a.run_id = r.id
+      WHERE a.after_seq = 1 AND a.outcome = 'completed'`).all(JSON.stringify(refs))
+    if (rows.length) deps.onCoverage(rows.map(row => String(row['id'])))
+  }
 }
 
 export function createHours(deps: {
   db: DatabaseSync
   discoverOutsideSessions?(): Promise<boolean>
+  onCoverage?: (agentIds: string[]) => void
   readHistory: ReadTurns
   now?: () => number
   log?: (message: string) => void
@@ -147,7 +159,7 @@ export function createHours(deps: {
     try {
       const discovered = (await deps.discoverOutsideSessions?.()) !== false
       await scanOutsideTurns({
-        db, readHistory: deps.readHistory, now, log,
+        db, readHistory: deps.readHistory, now, log, onCoverage: deps.onCoverage,
         onGap: (session) => {
           const row = stmt(db, 'SELECT session_started_at FROM external_sessions WHERE provider = ? AND native_ref = ?')
             .get(session.provider, session.nativeRef)

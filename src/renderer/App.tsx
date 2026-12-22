@@ -7,7 +7,7 @@ import type { ProjectNotice } from '../shared/plugins/projects'
 import { matchesPluginAccess, useHomeReferences } from './plugins/homeReferences'
 import { PluginSurface } from './plugins/PluginSurface'
 import { createSessionExtensions } from './plugins/SessionExtensions'
-import { isProvider, type OrbitBridge, type OutsideRow } from '../shared/types'
+import { isProvider, type ChangeEvent, type OrbitBridge, type OutsideRow } from '../shared/types'
 import { errorMessage } from '../shared/errors'
 import { Board, useBoardOrder, usePreviousFold } from './board/Board'
 import { useHomeSky } from './board/HomeSky'
@@ -26,12 +26,14 @@ import { captureCard, savedLap } from './board/useVictoryLap'
 import { useFamilyDone } from './board/useFamilyDone'
 import { WorktreeConfirm } from './board/WorktreeConfirm'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode, Ref } from 'react'
+import type { CSSProperties, ReactNode, Ref, RefObject } from 'react'
 import { boardCardKey, boardFamilies, childPinKey, groupCardKey, oneRowPerCard, sessionCardKey } from '../shared/board'
 import { familyMembers, familyOf, managedReviewsUnder, rowTitle, sideSessionsUnder } from '../shared/outside'
 import { sectionTodos } from '../shared/todos'
+import { SCHEDULE_KEY } from '../shared/schedule'
+import { joinParagraphs } from '../shared/text'
 import { ForYou } from './foryou/ForYou'
-import { Agents } from './agents/Agents'
+import { Agents, type AgentsProps } from './agents/Agents'
 import { liveRunningAgents, runningNow, shiftWorkers } from './agents/running'
 import { Shifts } from './shifts/Shifts'
 import { defaultShiftFolder, useShiftsState } from './shifts/useShifts'
@@ -42,12 +44,14 @@ import type { SearchTarget } from './search/Search'
 import { NotificationBell } from './NotificationBell'
 import { DelegationControls, useDelegationControls } from './composer/DelegationPicker'
 import { isSettingsSection, SettingsPage, type SettingsSection } from './SettingsPage'
+import { readSchedule, SYSTEM_TZ } from './ScheduleSettings'
 import { useSolarSystemBackground } from './SolarSystemBackgroundSetting'
 import { UpdateBadge } from './UpdateBadge'
 import { SetupPage } from './setup/SetupPage'
 import { setupPage, setupState } from '../shared/agents'
 import { Covered, SetupCovers } from './state/covered'
 import { AgentsProvider, useAgents } from './state/useAgents'
+import { useBridgeRead } from './state/useBridgeRead'
 import { DotProvider } from './state/useDot'
 import { ModelsProvider } from './state/useModels'
 import { OpenRouterProvider } from './state/useOpenRouter'
@@ -62,7 +66,7 @@ import { pinnedTabs } from './tabs/pinnedTabs'
 import { readHomeFolder, readPermission, SessionComposer } from './composer/SessionComposer'
 import type { ComposerMode, ShiftTarget } from './composer/SessionComposer'
 import { sessionKey } from '../shared/thread'
-import { draftFor, moveDraft, newDraft, updateDraft, useDrafts, useDraftValue } from './composer/drafts'
+import { draftFor, moveDraft, newDraft, updateDraft, useDrafts } from './composer/drafts'
 import { useStartingChoice } from './composer/send'
 import type { Draft } from './composer/drafts'
 import { SessionSubagents } from './thread/SubagentsPanel'
@@ -81,6 +85,8 @@ import styles from './App.module.css'
 
 /** The fixture bridge marks itself; checked here so the fixture module stays out of the production bundle. */
 const isFixture = (b: OrbitBridge) => (b as { fixture?: unknown }).fixture === true
+const workScheduleChanged = (event: ChangeEvent) =>
+  event.kind === 'settings' && event.key === SCHEDULE_KEY
 
 export function App({ bridge = window.orbit }: { bridge?: OrbitBridge }) {
   if (!bridge) {
@@ -132,13 +138,14 @@ const HIDDEN: CSSProperties = { visibility: 'hidden' }
 const coverProps = (on: boolean) => (on ? { style: HIDDEN, ...inertWhen(true) } : {})
 
 /**
- * A page that scrolls over a prompt box on its bottom edge, which starts a new session (Home's and Tasks'), each box with
- * its own draft. `dockRef` is the box's dock, for a page that puts text in it and focuses it.
+ * A page that scrolls over a prompt box on its bottom edge. Each box has its own draft.
+ * `dockRef` is the box's dock, for a page that puts text in it and focuses it.
  */
 function StartDock({
   mode,
   draft,
   voice,
+  placeholder = 'Ask Claude, Codex or Gemini to do anything',
   dockRef,
   backdrop,
   children,
@@ -146,14 +153,15 @@ function StartDock({
   mode: ComposerMode
   draft: Draft
   voice: OrbitBridge
+  placeholder?: string
   dockRef?: Ref<HTMLDivElement>
   backdrop?: ReactNode
   children: ReactNode
 }) {
   // Reuse the composer element when only the page changes. The composer still follows its draft and contexts.
   const composer = useMemo(
-    () => <SessionComposer mode={mode} placeholder="Ask Claude, Codex or Gemini to do anything" draft={draft} voice={voice} />,
-    [mode, draft, voice],
+    () => <SessionComposer mode={mode} placeholder={placeholder} draft={draft} voice={voice} />,
+    [mode, placeholder, draft, voice],
   )
   return (
     <div className={styles.boardView}>
@@ -166,34 +174,19 @@ function StartDock({
   )
 }
 
-function AgentInterview({ draft, mode, voice, cancel }: {
-  draft: Draft
-  mode: ComposerMode
-  voice: OrbitBridge
-  cancel(): void
-}) {
-  const dock = useRef<HTMLDivElement>(null)
-  const sending = useDraftValue(draft, 'sending')
-  useEffect(() => {
-    dock.current?.querySelector('textarea')?.focus()
-  }, [])
-  return (
-    <div className={composerStyles.dock} ref={dock}>
-      <div className={styles.measure}>
-        <div className={styles.interview}>
-          <Text as="h2" variant="body-emphasis-sm">What would you like your agent to do?</Text>
-          <Button size="xs" hierarchy="ghost" disabled={sending} onClick={cancel}>Cancel</Button>
-        </div>
-        <SessionComposer
-          mode={mode}
-          voice={voice}
-          placeholder="Describe the work you want to hand off"
-          note="I’ll ask one question at a time and show you the draft before saving it."
-          draft={draft}
-        />
-      </div>
-    </div>
-  )
+function AgentPortfolio({ bridge, ...props }: AgentsProps & { bridge: OrbitBridge }) {
+  const readWorkZone = useCallback(async () => (await readSchedule(bridge.settings)).timeZone, [bridge.settings])
+  const workZone = useBridgeRead(bridge.onChange, readWorkZone, workScheduleChanged) ?? SYSTEM_TZ
+  return <Agents {...props} bridge={bridge} timeZone={workZone} />
+}
+
+function focusDock(dock: RefObject<HTMLDivElement>) {
+  requestAnimationFrame(() => {
+    const box = dock.current?.querySelector('textarea')
+    if (!box) return
+    box.focus()
+    box.setSelectionRange(box.value.length, box.value.length)
+  })
 }
 
 const Tasks = memo(ForYou)
@@ -247,7 +240,12 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
   // Home's unsent message (its text and attached files), kept here so opening a card or another page and coming back
   // finds it in the box.
   const [homeDraft] = useState(newDraft)
-  const [interview, setInterview] = useState<Draft | null>(null)
+  const [agentDraft] = useState(newDraft)
+  const agentDock = useRef<HTMLDivElement>(null)
+  const draftAgent = useCallback((text: string) => {
+    updateDraft(agentDraft, { text: joinParagraphs(agentDraft.text, text) })
+    focusDock(agentDock)
+  }, [agentDraft])
   // The Tasks tab's prompt box's, likewise; a task's play button puts its text here.
   const [tasksDraft] = useState(newDraft)
   const tasksDock = useRef<HTMLDivElement>(null)
@@ -258,12 +256,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
       const before = tasksDraft.text
       const held = before.split(/\n\s*\n/).some((paragraph) => paragraph.trim() === text.trim())
       if (!held) updateDraft(tasksDraft, { text: before.trim() ? `${before.trimEnd()}\n\n${text}` : text })
-      requestAnimationFrame(() => {
-        const box = tasksDock.current?.querySelector('textarea')
-        if (!box) return
-        box.focus()
-        box.setSelectionRange(box.value.length, box.value.length)
-      })
+      focusDock(tasksDock)
     },
     [tasksDraft],
   )
@@ -299,6 +292,14 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     settings: bridge.settings,
     shift: shiftTarget,
   } satisfies ComposerMode), [startSession, folders, chooseFolder, checkFolder, bridge.settings, shiftTarget])
+  const interviewMode = useMemo(() => ({
+    kind: 'start',
+    interview: true,
+    onStart: (input, voice) => startSession({ ...input, agentInterview: true }, voice),
+    folders,
+    chooseFolder,
+    settings: bridge.settings,
+  } satisfies ComposerMode), [startSession, folders, chooseFolder, bridge.settings])
   const forYouCount = useMemo(() => sectionTodos(orbit.todos, today).due.length, [orbit.todos, today])
   // The board tracks outside sessions and the runs Orbit drives side by side, one row per card.
   const boardRows = useMemo(() => oneRowPerCard([...orbit.outside, ...orbit.sessionRows]), [orbit.outside, orbit.sessionRows])
@@ -668,7 +669,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     orbit.opened, orbit.threadWidth, orbit.board, orbit.boardLayout, voiceBar, sessionCrumbs, threadDrafts,
     family, pending, viewedRow, sessionTitle, backToSource, sideCosts, sideReviews, pinKey, pinGroup,
   ])
-  const footer = !hasComposer(view) && !(view.kind === 'agents' && interview)
+  const footer = !hasComposer(view)
   const usageCorner = useMemo(() => <UsageCorner hidden={covered} footer={footer} onSchedule={() => setSettingsSection('schedule')} />, [covered, footer])
 
   // Command K (Control K off the Mac) opens search from anywhere in the window.
@@ -685,7 +686,7 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const searchBar = <SearchButton buttonRef={searchRef} />
+  const searchBar = <SearchButton buttonRef={searchRef} scope={view.kind === 'agents' ? 'agents' : undefined} />
 
   const controls = (
     <>
@@ -897,41 +898,29 @@ function Shell({ bridge }: { bridge: OrbitBridge }) {
                       />
                     </StartDock>
                   ) : view.kind === 'agents' ? (
-                    <div className={styles.boardView}>
-                      <div className={styles.boardScroll}>
-                        <Agents
-                          bridge={bridge}
-                          onNew={interview ? undefined : () => setInterview(newDraft())}
-                          standing={orbit.standing}
-                          errors={orbit.standingErrors}
-                          running={running}
-                          now={now}
-                          onRefresh={refreshAgents}
-                          onOpen={orbit.openStanding}
-                          onGoTo={goToSession}
-                          onViewShift={viewShift}
-                          focus={landingOn('agents')}
-                          onFocused={clearLanding}
-                        />
-                      </div>
-                      {interview && (
-                        <AgentInterview
-                          draft={interview}
-                          voice={bridge}
-                          cancel={() => setInterview(null)}
-                          mode={{
-                            ...startMode,
-                            interview: true,
-                            shift: undefined,
-                            checkFolder: undefined,
-                            onStart: async (input, voice) => {
-                              await orbit.startSession({ ...input, agentInterview: true }, voice)
-                              setInterview(null)
-                            },
-                          }}
-                        />
-                      )}
-                    </div>
+                    <StartDock
+                      key="agents"
+                      mode={interviewMode}
+                      draft={agentDraft}
+                      voice={bridge}
+                      dockRef={agentDock}
+                      placeholder="Describe the work you want to hand off"
+                    >
+                      <AgentPortfolio
+                        bridge={bridge}
+                        onDraft={draftAgent}
+                        standing={orbit.standing}
+                        errors={orbit.standingErrors}
+                        running={running}
+                        now={now}
+                        onRefresh={refreshAgents}
+                        onOpen={orbit.openStanding}
+                        onGoTo={goToSession}
+                        onViewShift={viewShift}
+                        focus={landingOn('agents')}
+                        onFocused={clearLanding}
+                      />
+                    </StartDock>
                   ) : view.kind === 'sites' ? (
                     <Sites
                       sites={orbit.sites}

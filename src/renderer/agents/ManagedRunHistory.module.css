@@ -24,3 +24,14 @@
 .row + .row {
   border-top: 1px solid var(--border-divider);
 }
+
+.history[data-compact=true] { padding: 0; border: none; }
+.history[data-compact=true] .row { min-height: 36px; gap: var(--gap-md); }
+.date {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-md);
+  color: var(--fg-secondary);
+  font-size: var(--type-body-xs-size);
+}
+.date svg { color: var(--fg-tertiary); }

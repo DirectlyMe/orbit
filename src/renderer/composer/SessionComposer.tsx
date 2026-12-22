@@ -116,8 +116,6 @@ export type ComposerMode =
       }
       /** `/clear` is offered, and runs this (a fresh session in the same card). Not offered without it. */
       onClear?(): void
-      /** Offer a managed-agent draft prompt from the Add menu in a started local Orbit session. */
-      canDraftSchedule?: boolean
       /**
        * Add to a shift beside Send (and Stop): the box's words (or, empty, "Continue the work in this session") on the
        * shift model, in the run's folder (absolute), linked to its run. Not offered without it, nor on the dot.

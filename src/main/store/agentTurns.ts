@@ -164,6 +164,53 @@ export function recordWait(db: DatabaseSync, worker: string, source: 'approval' 
   }
 }
 
+// A provider can close a request itself, or Orbit can answer it without receiving a close.
+const TURN_REQUESTS = `SELECT e.at AS start, coalesce(
+    (SELECT c.at FROM events c WHERE c.run_id=e.run_id AND c.type='request.closed'
+      AND c.seq>e.seq AND c.seq<?3 AND json_extract(c.payload,'$.providerRequestId') IS json_extract(e.payload,'$.providerRequestId')
+      ORDER BY c.seq LIMIT 1), p.answered_at) AS end
+  FROM events e LEFT JOIN pending_requests p ON p.run_id=e.run_id
+    AND p.provider_request_id=json_extract(e.payload,'$.providerRequestId') AND p.created_at>=e.at
+  WHERE e.run_id=?1 AND e.type='request.opened' AND e.seq>?2 AND e.seq<?3`
+
+/** A settled managed prompt supplies the dispatch boundary. Read only that prompt's observed turn. */
+export function managedTurn(db: DatabaseSync, runId: string, afterSeq: number, provider: Provider, nativeRef: string) {
+  const turn = stmt(db, `WITH start AS (
+      SELECT s.seq, ${startAt('s')} AS started, json_extract(s.payload,'$.turnId') AS turnId,
+        json_extract(s.payload,'$.replayed') AS replayed
+      FROM events s WHERE s.run_id=?1 AND s.type='turn.started' AND s.seq>?2
+      ORDER BY s.seq LIMIT 1
+    ), finish AS (
+      SELECT e.seq, ${workAt('e')} AS ended, json_extract(e.payload,'$.turnId') AS turnId,
+        json_extract(e.payload,'$.replayed') AS replayed
+      FROM events e WHERE e.run_id=?1 AND e.type='turn.completed' AND e.seq>?2
+      ORDER BY e.seq LIMIT 1
+    )
+    SELECT s.seq AS startSeq, e.seq AS endSeq, s.started AS start, e.ended AS end, s.turnId
+    FROM start s JOIN finish e ON s.seq<e.seq AND s.started<=e.ended
+    WHERE s.replayed IS NULL AND s.started >= (SELECT at FROM events WHERE run_id=?1 AND seq=?2)
+      AND (e.turnId=s.turnId OR (e.turnId IS NULL AND e.replayed IS NULL))
+      AND NOT EXISTS (SELECT 1 FROM events WHERE run_id=?1 AND type='turn.started' AND seq>s.seq AND seq<e.seq)
+      AND NOT EXISTS (SELECT 1 FROM events WHERE run_id=?1 AND type='run.failed' AND seq>?2 AND seq<e.seq)
+      AND NOT EXISTS (SELECT 1 FROM events WHERE run_id=?1 AND type='message' AND seq>?2 AND seq<e.seq
+        AND json_extract(payload,'$.role')='user' AND json_extract(payload,'$.steer') IS NULL
+        AND json_extract(payload,'$.historical') IS NULL)
+      AND (SELECT json_extract(payload,'$.nativeRef') FROM events
+        WHERE run_id=?1 AND type='run.started' AND seq<=e.seq ORDER BY seq DESC LIMIT 1)=?3`)
+    .get(runId, afterSeq, nativeRef) as { startSeq: number; endSeq: number; start: number; end: number; turnId: string | null } | undefined
+  if (!turn) return null
+
+  const worker = sessionCardKey(provider, nativeRef)
+  const waits = indexWaits(stmt(db, `SELECT started_at AS start, ended_at AS end FROM agent_waits
+    WHERE worker=? AND started_at<? AND (ended_at>? OR (ended_at IS NULL AND started_at>=?))`)
+    .all(worker, turn.end, turn.start, turn.start) as unknown as WorkPause[])
+  const pauses = stmt(db, TURN_REQUESTS).all(runId, turn.startSeq, turn.endSeq) as unknown as WorkPause[]
+  if (waits.open.length) pauses.push({ start: waits.open[0]!, end: null })
+  let activeMs = 0
+  active({ ...turn, key: turn.turnId, worker, pauses }, waits.closed, ({ start, end }) => { activeMs += end - start })
+  return { ...turn, activeMs }
+}
+
 /** Only fetch timings and ids. A replay's storage time is never evidence of work while Orbit was closed. */
 function driven(db: DatabaseSync, from: number, to: number, now: number, gap: () => void): Observation[] {
   const sql = `WITH starts AS (
@@ -194,14 +241,7 @@ function driven(db: DatabaseSync, from: number, to: number, now: number, gap: ()
     run_id: string; provider: Provider; ref: string | null; turnId: string | null; start: number
     requested: number; seq: number; bound_seq: number | null; boundary: string | null; active: number; last: number | null; finish: number | null
   }[]
-  // A provider can close a request itself, or Orbit can answer it without receiving a close.
-  const requests = stmt(db, `SELECT e.at AS start, coalesce(
-      (SELECT c.at FROM events c WHERE c.run_id=e.run_id AND c.type='request.closed'
-        AND c.seq>e.seq AND c.seq<?3 AND json_extract(c.payload,'$.providerRequestId') IS json_extract(e.payload,'$.providerRequestId')
-        ORDER BY c.seq LIMIT 1), p.answered_at) AS end
-    FROM events e LEFT JOIN pending_requests p ON p.run_id=e.run_id
-      AND p.provider_request_id=json_extract(e.payload,'$.providerRequestId') AND p.created_at>=e.at
-    WHERE e.run_id=?1 AND e.type='request.opened' AND e.seq>?2 AND e.seq<?3`)
+  const requests = stmt(db, TURN_REQUESTS)
   return rows.map((r) => {
     const last = r.last ?? r.start
     let end = last

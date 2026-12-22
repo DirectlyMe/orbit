@@ -440,6 +440,31 @@ describe('registerIpc before the launch check finishes', () => {
     await expect(bound.draft!(session.id, { ...plan, instructions: 'Bearer ' + 'x'.repeat(20) }, 'plan')).rejects.toThrow()
   })
 
+  it('lists portfolio data only for configured local managed drafts', async () => {
+    const claude = new FakeAdapter('claude')
+    registerIpc(db, supervisor(claude), NO_JOBS, {
+      agents: { ...AGENTS, current: () => everyAgent('unknown') },
+      providerShown: provider => provider === 'claude',
+    })
+    const plan = { schemaVersion: 2, name: 'Release checks', instructions: 'Read the latest release notes.' }
+    const draft = await call('orbit:portable:save', plan) as import('../../src/shared/portableAgents').AgentDraft
+    await call('orbit:portable:save', { ...plan, name: 'Unconfigured checks' })
+    await call('orbit:portable:save', { ...plan, name: 'Imported checks' }, undefined, true)
+    const folder = realpathSync(root)
+    await call('orbit:managed:configure', draft, null, { folder, provider: 'claude', model: DEFAULT_MODEL.claude.model, time: null })
+    await expect(call('orbit:portable:list')).resolves.toMatchObject({
+      drafts: [expect.anything(), expect.anything(), expect.anything()],
+      localSchedules: { [draft.id]: null },
+      portfolio: { [draft.id]: { folder, provider: 'claude', history: [] } },
+    })
+    const list = await call('orbit:portable:list') as import('../../src/shared/portableAgents').DraftList
+    expect(Object.keys(list.portfolio!)).toEqual([draft.id])
+    await expect(call('orbit:portable:list', [draft.id])).resolves.toMatchObject({
+      drafts: [draft], portfolio: list.portfolio,
+    })
+    expect(claude.calls).toEqual([])
+  })
+
   it('registers every channel at once and holds a call that acts until ready resolves', async () => {
     const claude = new FakeAdapter('claude')
     const ready = deferred()

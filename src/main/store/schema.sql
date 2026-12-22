@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS managed_attempts (
   after_seq INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_managed_attempts_agent ON managed_attempts(agent_id);
+CREATE INDEX IF NOT EXISTS idx_managed_attempts_cost ON managed_attempts(run_id) WHERE after_seq = 1 AND outcome = 'completed';
 CREATE INDEX IF NOT EXISTS idx_managed_attempts_pending ON managed_attempts(run_id) WHERE message_seq IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS for_you_session (

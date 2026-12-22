@@ -1,50 +1,11 @@
-.item,
 .editor {
   font-size: var(--type-body-sm-size);
   color: var(--fg-secondary);
 }
 
-.item {
-  composes: card from './Agents.module.css';
-  --agent-color: var(--fg-accent-lilac);
-  background: none;
-  text-align: left;
-  cursor: pointer;
-  min-width: 0;
-}
-
-.item.item {
-  gap: var(--padding-sm);
-}
-
-.item svg,
 .draftTitle > svg {
   flex-shrink: 0;
   color: var(--fg-accent-lilac);
-}
-
-.item svg:last-child {
-  margin-left: auto;
-  color: var(--fg-secondary);
-}
-
-.name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.item:hover .name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.item:focus-visible {
-  outline: var(--border-width-thick) solid var(--border-input-controls-primary-focus);
-  outline-offset: var(--border-width-thick);
-}
-
-section:has(> .editor) {
-  flex-basis: 100%;
 }
 
 .editor {

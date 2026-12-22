@@ -1,11 +1,11 @@
+import { housekeepingSetting } from '../../shared/housekeeping'
 import { latestRead } from '../state/useBridgeRead'
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, HStack, Input, Text, Textarea, VStack } from '@orbit/design-system'
-import { Archive, ChevronRight, FileUp, Plus, GitPullRequest, FileText, ArrowUpRight, Orbit } from 'lucide-react'
+import { Archive, FileText, ArrowUpRight } from 'lucide-react'
 import {
   HOSTS,
-  MANAGED_AGENTS_LABEL,
   ARCHIVE_AGENT_EFFECT,
   REVIEWER,
   hostChecks,
@@ -23,9 +23,7 @@ import { errorMessage } from '../../shared/errors'
 import type { OrbitBridge } from '../../shared/types'
 import { DialogPortal } from '../DialogPortal'
 import dialog from '../dialog.module.css'
-import boardStyles from '../board/Board.module.css'
-import agentsStyles from './Agents.module.css'
-import { ColumnHead } from '../board/status'
+import { visibleReads } from '../state/visibleReads'
 import { useAction } from '../state/useAction'
 import styles from './ManagedAgents.module.css'
 import { cronLabel, managedDaysLabel } from './ManagedScheduleFields'
@@ -34,130 +32,114 @@ import { ManagedRunControls } from './ManagedRunControls'
 type Editing = { definition: PortableDefinition; current?: AgentDraft; imported?: true }
 type Panel = 'edit' | 'history' | 'export' | 'hosts'
 
-const scheduleLabel = (schedule: NonNullable<DraftList['localSchedules']>[string] | undefined) =>
+export const scheduleLabel = (schedule: NonNullable<DraftList['localSchedules']>[string] | undefined) =>
   schedule === undefined ? 'Local draft' : schedule === null ? 'Schedule paused'
     : schedule.cron ? cronLabel(schedule.cron)
     : (schedule.cadence === 'custom' || schedule.cadence === 'weekdays' ? managedDaysLabel(schedule) : 'Daily') + ' at ' + schedule.time
 
-export function ManagedAgents({
-  api,
-  onChange,
-  onNew,
-  openRun,
-  refreshRef,
-}: {
-  api: PortableBridge
-  onChange: OrbitBridge['onChange']
-  onNew: (() => void) | undefined
-  openRun?: (id: string) => void
-  refreshRef?: Ref<() => Promise<void>>
-}) {
+export function useManagedAgents(bridge: Pick<OrbitBridge, 'portable' | 'onChange'> | undefined, openRun: (id: string) => void) {
+  const api = bridge?.portable
+  const onChange = bridge?.onChange
   const [list, setList] = useState<DraftList>({ drafts: [], problems: [], model: null })
   const [editing, setEditing] = useState<Editing | null>(null)
   const { busy, error, run } = useAction()
   const refreshList = useRef<() => Promise<void>>()
   const refreshRun = useRef<() => Promise<void>>(null)
-  useImperativeHandle(refreshRef, () => async () => {
+  const refresh = async () => {
     await Promise.all([refreshList.current?.(), refreshRun.current?.()])
-  }, [])
+  }
   useEffect(() => {
-    const { reread, refresh, dispose } = latestRead(() => api.list(), setList, (err) => {
+    if (!api || !onChange) return
+    const reads = visibleReads()
+    // Until the winning read lands it must include every pending id. A full refresh also
+    // discovers new bindings and dominates any patches requested while it is in flight.
+    let full = true
+    const dirty = new Set<string>()
+    const linked = new Map<string, string>()
+    let configured = new Set<string>()
+    const { reread, refresh, dispose } = latestRead(async () => {
+      const ids = full ? undefined : [...dirty]
+      return { ids, next: ids ? await api.list(ids) : await api.list() }
+    }, ({ ids, next }) => {
+      if (!ids) {
+        linked.clear()
+        configured = new Set(Object.keys(next.portfolio ?? {}))
+      } else {
+        for (const [run, id] of linked) if (dirty.has(id)) linked.delete(run)
+      }
+      for (const [id, agent] of Object.entries(next.portfolio ?? {})) {
+        for (const attempt of agent.history) {
+          if (attempt.runId && (attempt.outcome === 'handed_off' || attempt.outcome === 'completed')) linked.set(attempt.runId, id)
+        }
+      }
+      full = false
+      dirty.clear()
+      if (!ids) setList(next)
+      else setList(prev => ({ ...prev, portfolio: { ...prev.portfolio, ...next.portfolio } }))
+    }, (err) => {
+      full = true
       setList((prev) => ({ ...prev, problems: ["Couldn't read Orbit Managed agents: " + errorMessage(err)] }))
     })
     const off = onChange((event) => {
       if (event.kind === 'portable' && event.archivedId) {
+        configured.delete(event.archivedId)
         setEditing((edit) => edit?.current?.id === event.archivedId ? null : edit)
         setList((prev) => ({ ...prev, drafts: prev.drafts.filter((d) => d.id !== event.archivedId) }))
       }
-      if (event.kind === 'portable' || event.kind === 'settings') void reread()
+      if (event.kind === 'sessions') {
+        if (!linked.size) return
+        const ids = event.runIds ? event.runIds.map(run => linked.get(run)) : [...linked.values()]
+        if (!ids.some(Boolean)) return
+        for (const id of ids) if (id) dirty.add(id)
+      } else if (event.kind === 'managed' && event.agentId) {
+        if (!configured.has(event.agentId)) return
+        dirty.add(event.agentId)
+      } else if (event.kind === 'managed-coverage') {
+        const known = event.agentIds.filter(id => configured.has(id))
+        if (!known.length) return
+        for (const id of known) dirty.add(id)
+      } else if (event.kind === 'portable' || (event.kind === 'settings' && housekeepingSetting(event.key)) ||
+          (event.kind === 'managed' && configured.size)) full = true
+      else return
+      reads.request(reread)
     })
-    refreshList.current = refresh
-    void reread()
+    refreshList.current = () => {
+      full = true
+      return refresh()
+    }
+    reads.request(reread)
     return () => {
+      reads.dispose()
       dispose()
       refreshList.current = undefined
       off()
     }
   }, [api, onChange])
+  const edit = useCallback((draft: AgentDraft) => setEditing({ definition: draft.definition, current: draft }), [])
   const model = list.model
   // The draft and its schedule may both contain unsaved edits. Keep the editor pinned to its base
   // revision and make a change in another window visible without silently replacing either form.
   const current = editing?.current
   const latest = current && list.drafts.find((draft) => draft.id === current.id)
-  return (
-    <section aria-label={MANAGED_AGENTS_LABEL} className={agentsStyles.section}>
-      <ColumnHead
-        className={agentsStyles.columnHead}
-        icon={<Orbit size={14} color="var(--fg-accent-lilac)" aria-hidden />}
-        label={MANAGED_AGENTS_LABEL}
-        count={list.drafts.length}
-        action={
-          !editing &&
-          onNew && (
-            <span className={styles.actions}>
-              <Button hierarchy="primary" startIcon={<Plus />} disabled={busy} onClick={onNew}>
-                New agent
-              </Button>
-              <Button
-                hierarchy="ghost"
-                startIcon={<FileUp />}
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    const d = await api.importFile()
-                    if (d) setEditing({ definition: d, imported: true })
-                  })
-                }
-              >
-                Import
-              </Button>
-            </span>
-          )
-        }
-      />
-      {list.problems.map((p) => (
-        <Text variant="body-sm" role="alert" tone="system-destructive" key={p}>
-          {p}
-        </Text>
-      ))}
-      {!editing && error && (
-        <Text variant="body-sm" role="alert" tone="system-destructive">
-          {error}
-        </Text>
-      )}
-      {current && latest && latest.revision !== current.revision && (
-        <Text variant="body-sm" role="alert" tone="system-destructive">
-          Revision {latest.revision} is available. Close and reopen this agent to load it. Your edits are still here.
-        </Text>
-      )}
-      {editing ? (
+  return {
+    list, refresh, busy,
+    errors: [...list.problems, ...(!editing && error ? [error] : [])],
+    edit,
+    importFile: () => run(async () => {
+      const definition = await api?.importFile()
+      if (definition) setEditing({ definition, imported: true })
+    }),
+    editor: editing && api && onChange && (
+      <section aria-label="Edit agent" key={current?.id}>
+        {current && latest && latest.revision !== current.revision && (
+          <Text variant="body-sm" role="alert" tone="system-destructive">
+            Revision {latest.revision} is available. Close and reopen this agent to load it. Your edits are still here.
+          </Text>
+        )}
         <DraftEditor api={api} model={model} editing={editing} onChange={onChange} openRun={openRun} refreshRun={refreshRun} close={() => setEditing(null)} />
-      ) : (
-        list.drafts.map((d) => (
-          <button
-            type="button"
-            key={d.id}
-            className={styles.item}
-            onClick={() => setEditing({ definition: d.definition, current: d })}
-          >
-            <span className={boardStyles.band}>
-              {d.definition.schemaVersion === 2 ? <FileText size={15} aria-hidden /> : <GitPullRequest size={15} aria-hidden />}
-              <Text variant="body-emphasis-sm" as="span" className={styles.name}>
-                {d.definition.name}
-              </Text>
-              <ChevronRight size={14} aria-hidden />
-            </span>
-            <span className={boardStyles.foot}>
-              {d.definition.schemaVersion === 1 && (
-                <span>{d.definition.on[0].event === REVIEWER.on[0].event ? 'On PR open' : d.definition.on[0].event} · </span>
-              )}
-              <span>{scheduleLabel(list.localSchedules?.[d.id])} · r{d.revision}</span>
-            </span>
-          </button>
-        ))
-      )}
-    </section>
-  )
+      </section>
+    ),
+  }
 }
 
 function DraftEditor({

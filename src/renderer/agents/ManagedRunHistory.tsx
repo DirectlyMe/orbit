@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react'
 import { Button, Text } from '@orbit/design-system'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, CalendarClock, Play } from 'lucide-react'
 import type { ManagedOutcome, ManagedState } from '../../shared/managedRuns'
 import { managedDate } from './ManagedScheduleFields'
 import styles from './ManagedRunHistory.module.css'
 
-const OUTCOME: Record<ManagedOutcome, string> = {
+export const OUTCOME: Record<ManagedOutcome, string> = {
   quiet: 'No new Slack messages',
   filtered: 'No match in Slack',
   starting: 'Starting',
@@ -23,8 +24,9 @@ const LEGACY_OUTCOME: Record<NonNullable<ManagedState['lastAttempt']>, string> =
   interrupted: 'Interrupted',
 }
 
-export function ManagedRunHistory({ state, openRun }: {
+export function ManagedRunHistory({ state, openRun, review }: {
   state: Pick<ManagedState, 'history' | 'timeZone' | 'lastAt' | 'lastAttempt'>
+  review?: (id: string, date: string) => ReactNode
   openRun?: (id: string) => void
 }) {
   if (!state.history.length) {
@@ -39,8 +41,11 @@ export function ManagedRunHistory({ state, openRun }: {
       </section>
     )
   }
+  const compact = review && new Intl.DateTimeFormat(undefined, {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: state.timeZone,
+  })
   return (
-    <section className={styles.history} aria-label="Recent runs">
+    <section className={styles.history} data-compact={!!review} aria-label="Recent runs">
       <Text variant="body-emphasis-sm" as="h3">Recent runs</Text>
       <ul className={styles.list}>
         {state.history.map((attempt) => {
@@ -49,15 +54,20 @@ export function ManagedRunHistory({ state, openRun }: {
           const source = trigger === 'scheduled' ? 'Scheduled' : 'Manual'
           return (
             <li key={id} className={styles.row}>
-              <div>
+              {review ? <span className={styles.date} title={source + ' · ' + OUTCOME[outcome] + ' · ' + date}>
+                {trigger === 'scheduled' ? <CalendarClock size={14} /> : <Play size={13} />}
+                <time dateTime={new Date(at).toISOString()}>{compact?.format(at)}</time>
+                {outcome !== 'completed' && <span>{OUTCOME[outcome]}</span>}
+              </span> : <div>
                 <Text variant="body-sm" tone="primary" as="div">{source} · {OUTCOME[outcome]}</Text>
                 <Text variant="body-sm" tone="secondary" as="div">
                   <time dateTime={new Date(at).toISOString()}>{date}</time>
                 </Text>
-              </div>
-              {runId && openRun && <Button hierarchy="ghost" endIcon={<ArrowUpRight />}
+              </div>}
+              {review?.(id, date)}
+              {runId && openRun && <Button hierarchy="ghost" size={review ? 'xs' : 'sm'} iconOnly={!!review} startIcon={review && <ArrowUpRight />} endIcon={!review && <ArrowUpRight />}
                 aria-label={`Open session for ${source.toLowerCase()} run on ${date}`}
-                onClick={() => openRun(runId)}>Open session</Button>}
+                onClick={() => openRun(runId)}>{review ? null : 'Open session'}</Button>}
             </li>
           )
         })}

@@ -39,8 +39,8 @@ export function hasComposer(view: View): boolean {
     case 'board':
     case 'session':
     case 'for-you':
-      return true
     case 'agents':
+      return true
     case 'sites':
     case 'plugin':
       return false

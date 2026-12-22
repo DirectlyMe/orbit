@@ -619,6 +619,22 @@ describe('background work', () => {
   })
 })
 
+it('signals only managed agents whose cost evidence changed, once per scan', async () => {
+  const run = newRun({ nativeRef: 'managed' })
+  outside('claude', 'managed', at(2, 11), run)
+  outside('claude', 'other', at(2, 10))
+  db.prepare("INSERT INTO managed_runs (agent_id, binding) VALUES ('a', '{}')").run()
+  db.prepare(`INSERT INTO managed_attempts (id, agent_id, folder, at, trigger, outcome, run_id, after_seq)
+    VALUES ('one', 'a', '/tmp', ?, 'manual', 'completed', ?, 1)`).run(at(2, 10), run)
+  const onCoverage = vi.fn()
+  const deps = { db, now: at(2, 12), onCoverage, readHistory: async () => ({ turns: [turn(at(2, 10), at(2, 11))] }) }
+  await scanOutsideTurns(deps)
+  expect(onCoverage).toHaveBeenCalledWith(['a'])
+  touchOutside('other', at(2, 11))
+  await scanOutsideTurns(deps)
+  expect(onCoverage).toHaveBeenCalledTimes(1)
+})
+
 describe('createHours', () => {
   const hours = (over: {
     now: () => number

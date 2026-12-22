@@ -86,7 +86,6 @@ export interface ComposerShellProps extends ShellProps {
   resend?: number
   /** Where the session can take extra folders: the `+` menu's Add folder (PlusMenu, useExtraFolders). None without it. */
   folders?: FolderMenu | undefined
-  canDraftSchedule?: boolean | undefined
   /** False leaves the `+` menu out: a box that takes words only (the Shifts page's add box). */
   attach?: boolean
   /**
@@ -138,7 +137,6 @@ export function ComposerShell({
   resend = 0,
   draft,
   folders,
-  canDraftSchedule,
   attach = true,
   shift,
   label,
@@ -294,11 +292,7 @@ export function ComposerShell({
         <div className={styles.row}>
           <HStack gap="gap-sm" align="center" className={styles.pickers}>
             {attach && <PlusMenu focusBox={() => input.current?.focus()} attachments={attachments} folders={folders}
-              disabled={sending} label={label} draftSchedule={canDraftSchedule && !blocked && !typingShell ? () => {
-                const prompt = 'Draft an Orbit managed agent for this conversation. Ask me what it should do and when if either is unclear.'
-                updateDraft(kept, { text: [kept.text.trimEnd(), prompt].filter(Boolean).join('\n\n') })
-                input.current?.focus()
-              } : undefined} />}
+              disabled={sending} label={label} />}
             {pickers}
           </HStack>
           {/* The row's right end: the session's cost, then voice and Send. It never wraps, and stays

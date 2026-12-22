@@ -15,6 +15,10 @@ import { macOSBlocks } from '../../src/main/folderGrant'
 import { ManagedAgentConversation } from '../../src/main/sessionTools/managedAgents'
 import { openDb, transaction } from '../../src/main/store/db'
 import { RunSupervisor } from '../../src/main/supervisor'
+import { markTurnsRead, recordWait, upsertOutsideTurns } from '../../src/main/store/agentTurns'
+import { addRecordUsage, costOfSession } from '../../src/main/store/costs'
+import { setScan } from '../../src/main/store/scans'
+import { NO_TOKENS } from '../../src/main/cost/types'
 import type { ManagedConfig } from '../../src/shared/managedRuns'
 import { DEFAULT_MODEL, setDiscovered } from '../../src/shared/models'
 import { REVIEWER, type AgentPlan } from '../../src/shared/portableAgents'
@@ -409,7 +413,7 @@ it('allows a pre-execution v2 draft to run only after explicit local approval', 
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   writeFileSync(join(dir, 'definition.json'), JSON.stringify(draft), { mode: 0o600 })
   expect(agents.list().drafts).toEqual([draft])
-  expect(managed.localSchedules([draft])).toEqual({})
+  expect(managed.listDetails([draft]).localSchedules).toEqual({})
   expect(managed.state(draft)).toMatchObject({ canRun: false, binding: null })
   expect(() => managed.schedule(draft, null, true)).toThrow(/settings changed/)
   await expect(managed.runNow(draft, null)).rejects.toThrow(/approve the saved revision/)
@@ -418,7 +422,7 @@ it('allows a pre-execution v2 draft to run only after explicit local approval', 
   expect(provider.calls).toEqual([])
   expect(db.prepare('SELECT agent_id FROM managed_runs').all()).toEqual([])
   managed.configure(draft, null, config)
-  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: null })
+  expect(managed.listDetails([draft]).localSchedules).toEqual({ [draft.id]: null })
   await managed.tick()
   expect(provider.calls).toEqual([])
   await managed.runNow(draft, token(draft))
@@ -433,7 +437,7 @@ it('requires reapproval and a fresh parent if a path-only local binding is upgra
   // Simulate a local binding persisted before directory identity was saved.
   db.prepare("UPDATE managed_runs SET binding = json_remove(binding, '$.folderId') WHERE agent_id = ?").run(draft.id)
   expect(managed.state(draft)).toMatchObject({ binding: { approved: false, enabled: false }, canRun: false, runId: id })
-  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: null })
+  expect(managed.listDetails([draft]).localSchedules).toEqual({ [draft.id]: null })
   clock = local(18, 10)
   await managed.tick()
   expect(provider.callsOf('send')).toHaveLength(0)
@@ -444,7 +448,7 @@ it('requires reapproval and a fresh parent if a path-only local binding is upgra
 
 it('refuses a different directory at the same path during handoff, pauses, and starts a fresh session after reapproval', async () => {
   const draft = approve(true)
-  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: { time: '09:15', cadence: 'daily' } })
+  expect(managed.listDetails([draft]).localSchedules).toEqual({ [draft.id]: { time: '09:15', cadence: 'daily' } })
   await managed.runNow(draft, token(draft))
   const id = managed.state(draft).runId!
   provider.emit(id, { type: 'turn.completed' })
@@ -460,7 +464,7 @@ it('refuses a different directory at the same path during handoff, pauses, and s
   expect(provider.callsOf('resume')).toHaveLength(1)
   expect(provider.callsOf('send')).toHaveLength(0)
   expect(managed.state(draft)).toMatchObject({ binding: { approved: false, enabled: false }, canRun: false, runId: id })
-  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: null })
+  expect(managed.listDetails([draft]).localSchedules).toEqual({ [draft.id]: null })
   await expect(managed.runNow(draft, token(draft))).rejects.toThrow(/project folder changed/)
   expect(() => managed.schedule(draft, token(draft), true)).toThrow(/project folder changed/)
   managed.configure(draft, token(draft), config)
@@ -807,7 +811,7 @@ it('runs on selected local dates, keeps the parent and child, and preserves per-
   managed.configure(draft, null, { ...config, cadence: 'custom', days: [6, 1] }) // Saturday and Monday
   managed.schedule(draft, token(draft), true)
   expect(managed.state(draft)).toMatchObject({ nextAt: local(19, 9, 15), binding: { days: [1, 6] } })
-  expect(managed.localSchedules([draft])).toEqual({ [draft.id]: { time: '09:15', cadence: 'custom', days: [1, 6] } })
+  expect(managed.listDetails([draft]).localSchedules).toEqual({ [draft.id]: { time: '09:15', cadence: 'custom', days: [1, 6] } })
   clock = local(18, 12)
   await managed.tick()
   expect(provider.calls).toEqual([])
@@ -864,6 +868,9 @@ it('keeps a bounded history across reset, isolates MCP history by project and re
   }
   const history = managed.state(draft).history
   expect(history).toHaveLength(10)
+  expect(managed.listDetails([draft]).portfolio[draft.id]?.history).toEqual(
+    history.map(attempt => ({ ...attempt, activeMs: null, costUsd: null })),
+  )
   expect(new Set(history.map(({ id }) => id)).size).toBe(10)
   expect(JSON.parse(chat.call(caller, 'read', ref)).history).toEqual(history)
   expect(JSON.parse(chat.call(caller, 'verify', ref)).history).toEqual(history)
@@ -879,6 +886,72 @@ it('keeps a bounded history across reset, isolates MCP history by project and re
   expect(managed.state(draft).history).toEqual(history)
   managed.archive(draft)
   expect(db.prepare('SELECT id FROM managed_attempts').all()).toEqual([])
+})
+
+it('attributes completed active time to each dispatch and only prices a verified single-turn session', async () => {
+  const draft = approve()
+  const history = () => managed.listDetails([draft]).portfolio[draft.id]!.history
+  const at = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+  try {
+    await managed.runNow(draft, token(draft))
+    const id = managed.state(draft).runId!
+    const ref = getRun(db, id)!.nativeRef!
+    const startedAt = ++clock
+    provider.emit(id, { type: 'turn.started' })
+    clock += 1000
+    recordWait(db, `claude:${ref}`, 'approval', true, clock)
+    clock += 2000
+    recordWait(db, `claude:${ref}`, 'approval', false, clock)
+    clock += 3000
+    provider.emit(id, { type: 'turn.completed' })
+    const prepares = vi.spyOn(db, 'prepare')
+    const accountingReads = () => prepares.mock.calls.filter(([sql]) => /agent_waits|agent_turn_reads|usage_scans/.test(sql))
+    try {
+      expect(managed.state(draft).history[0]?.outcome).toBe('completed')
+      expect(managed.mobileList(10).drafts).toEqual([draft])
+      expect(accountingReads()).toHaveLength(0)
+      expect(history()).toMatchObject([{ outcome: 'completed', activeMs: 4000, costUsd: null }])
+      expect(accountingReads()).toHaveLength(2)
+    } finally {
+      prepares.mockRestore()
+    }
+
+    const pricedModel = 'claude-sonnet-4-6'
+    const path = join(root, 'synthetic-usage.jsonl')
+    setScan(db, 'usage_scans', 'claude', ref, path, 100, clock)
+    addRecordUsage(db, 'claude', ref, path, [{ model: pricedModel, variant: '', tokens: { ...NO_TOKENS, input: 1000 } }])
+    // The cached usage alone cannot rule out work outside Orbit.
+    expect(history()[0]?.costUsd).toBeNull()
+    upsertOutsideTurns(db, 'claude', ref, [{ startedAt, endedAt: clock }])
+    markTurnsRead(db, 'claude', ref, clock)
+    const usd = costOfSession(db, 'claude', ref).get(`claude:${ref}`)!.usd
+    expect(usd).toBeGreaterThan(0)
+    expect(history()[0]?.costUsd).toBe(usd)
+    upsertOutsideTurns(db, 'claude', ref, [{ startedAt: clock, endedAt: clock, turnKey: 'outside-turn' }])
+    expect(history()[0]?.costUsd).toBeNull()
+    db.prepare('DELETE FROM agent_turns WHERE provider = ? AND native_ref = ? AND turn_key = ?').run('claude', ref, 'outside-turn')
+    setScan(db, 'usage_scans', 'claude', ref, path, 100, 0)
+    expect(history()[0]?.costUsd).toBeNull()
+    setScan(db, 'usage_scans', 'claude', ref, path, 100, clock)
+
+    clock += 60_000
+    await managed.runNow(draft, token(draft))
+    expect(history()).toMatchObject([
+      { outcome: 'handed_off', activeMs: null, costUsd: null }, { outcome: 'completed', activeMs: 4000, costUsd: null },
+    ])
+    provider.emit(id, { type: 'turn.started' })
+    clock += 5000
+    provider.emit(id, { type: 'turn.completed' })
+
+    const calls = [...provider.calls]
+    expect(history()).toMatchObject([
+      { runId: id, outcome: 'completed', activeMs: 5000, costUsd: null },
+      { runId: id, outcome: 'completed', activeMs: 4000, costUsd: null },
+    ])
+    expect(provider.calls).toEqual(calls)
+  } finally {
+    at.mockRestore()
+  }
 })
 
 it('keeps a failed handoff failed and counts a completion that arrives before the send resolves', async () => {
@@ -1405,7 +1478,7 @@ it('coalesces cron ticks across sleep, concurrent polls, busy turns, restart and
   config = { ...config, cadence: 'cron', time: null, cron: '*/15 8-17 * * MON-FRI' }
   const draft = approve(true)
   expect(managed.state(draft).nextAt).toBe(local(18, 8, 15))
-  expect(managed.localSchedules([draft])[draft.id]).toMatchObject({ cron: config.cron })
+  expect(managed.listDetails([draft]).localSchedules[draft.id]).toMatchObject({ cron: config.cron })
   clock = local(18, 10, 38)
   await Promise.all([managed.tick(), managed.tick()])
   const id = managed.state(draft).runId!
