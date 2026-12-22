@@ -156,14 +156,20 @@ Open the shift's morning brief to see requests that need you, failed checks and 
 
 ## Read the agent hours ratio
 
-The ratio next to provider usage divides recorded agent hours this week by your scheduled work hours so far. Weeks start Monday at midnight in your schedule’s time zone. If you work Monday through Friday from 9 to 5, Tuesday at 1 p.m. counts 12 scheduled hours. After Friday at 5 p.m., the total stays at 40. If your agents work another eight hours over the weekend, those hours still count toward this week.
+**Agent-to-human ratio = total active agent hours ÷ scheduled human hours for the same period.** An agent hour is one distinct session working for one hour. Human hours represent scheduled capacity. The ratio measures parallel activity and does not measure time saved or productivity.
+
+Count each active session separately, including parents, side sessions and nested sessions. Merge overlapping records of the same session and count a copied turn only once. Exclude idle time and recorded waits for approval, a reply or another session. A waiting parent earns no time while its children continue working. Background work attributed to a session can extend its active time without counting the same minute twice.
+
+For example, a parent and two side sessions working throughout one scheduled hour contribute three agent hours and one human hour (3:1). If the parent waits for the last 30 minutes and both children keep working, the same hour contributes 2.5 agent hours (2.5:1).
+
+Split activity at local Monday midnight. Count agent work around the clock, including lunch, nights and weekends. A Monday–Friday schedule from 8 a.m. to 5 p.m. with a one-hour lunch provides 40 human hours. Use elapsed scheduled hours for the current week and the full schedule for the previous week. With no scheduled time yet, leave the ratio unavailable. Divide the totals before rounding.
+
+Orbit uses your current schedule and time zone for both weeks. It deducts up to an hour of lunch after four hours on shifts longer than eight hours. A 9-to-5 shift counts as eight hours. A 9-to-6 shift also counts as eight hours. The weekly total is capped at 40 scheduled hours.
 
 Before your first scheduled hour, Orbit shows a dash and keeps counting agent work. Hover to see the totals. As soon as scheduled time starts accruing, the ratio includes that earlier work.
 
 Confirm your schedule during setup or in **Settings › Shifts & schedule › Work schedule**. If you haven't saved a schedule or have no work days selected, click the calendar icon beside provider usage to set one. Choose **Use this schedule** to accept the suggested hours.
 
 Hover over the ratio or open **Settings › Shifts & schedule** to compare this week so far with the full previous week. Both use your current schedule. The percentage compares the two ratios when both are available, records are complete and last week’s ratio is above zero.
-
-Each session counts once during its active time, including background work that keeps the session working. Parallel sessions count separately. For example, two sessions working at the same time for one hour count as two agent hours.
 
 Session costs at API prices are estimates. To run Codex on OpenRouter's Auto or Auto Code, add a key in **Settings › Providers** and choose the model in the prompt box. Codex still needs your ChatGPT sign-in. The OpenRouter section shows actual spend for that key.

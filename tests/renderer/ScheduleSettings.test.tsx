@@ -32,6 +32,26 @@ const time = (name: 'Start' | 'End') => group().getByLabelText(name) as HTMLInpu
 const stored = async (bridge: ReturnType<typeof setup>['bridge']) => JSON.parse((await bridge.settings.get(SCHEDULE_KEY)) ?? 'null')
 
 describe('ScheduleSettings', () => {
+  it('counts lunch and holds long weeks as drafts until either hours or days fit', async () => {
+    const schedule = { ...defaultSchedule(), end: '18:00' }
+    const { bridge, hoursGet } = setup({ [SCHEDULE_KEY]: JSON.stringify(schedule) })
+    expect(await group().findByText(/40h per week after a 1-hour lunch/)).toBeInTheDocument()
+    expect(await group().findByText('This week · 60h agent / 40h scheduled')).toBeInTheDocument()
+    const scans = hoursGet.mock.calls.length
+    fireEvent.change(time('End'), { target: { value: '19:00' } })
+    expect(group().getByRole('alert')).toHaveTextContent('40 hours')
+    expect(await stored(bridge)).toEqual(schedule)
+    fireEvent.click(day('Fri'))
+    await waitFor(async () => expect(await stored(bridge)).toEqual({ ...schedule, days: [1, 2, 3, 4], end: '19:00' }))
+    fireEvent.click(day('Fri'))
+    expect(group().getByRole('alert')).toHaveTextContent('40 hours')
+    expect((await stored(bridge)).days).toEqual([1, 2, 3, 4])
+    fireEvent.change(time('End'), { target: { value: '18:00' } })
+    await waitFor(async () => expect(await stored(bridge)).toEqual(schedule))
+    expect(group().queryByRole('alert')).toBeNull()
+    expect(hoursGet.mock.calls.length).toBe(scans)
+  })
+
   it('offers the default schedule without counting it until saved', async () => {
     setup()
     expect(await group().findByRole('button', { name: 'Use this schedule' })).toBeInTheDocument()

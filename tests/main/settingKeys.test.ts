@@ -97,3 +97,14 @@ describe('the setting key registry', () => {
     }
   })
 })
+
+it('checks schedule writes against the weekly limit after lunch, including the day count', () => {
+  const fits = (end: string, days = [1, 2, 3, 4, 5]) =>
+    settingValueFits('schedule', JSON.stringify({ start: '09:00', end, days, timeZone: 'UTC' }))
+  expect(fits('18:00')).toBe(true)
+  expect(fits('18:01')).toBe(false)
+  expect(fits('17:00', [0, 1, 2, 3, 4, 5])).toBe(false)
+  expect(fits('20:00', [1, 2, 3, 4])).toBe(true)
+  expect(fits('17:00', [])).toBe(true)
+  expect(fits('09:00')).toBe(false)
+})

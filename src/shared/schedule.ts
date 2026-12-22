@@ -54,12 +54,33 @@ function scheduleFields(raw: string | null) {
   }
 }
 
-/** Only explicit, valid hours count toward the ratio, never Night shift's fallback. */
-export function configuredSchedule(raw: string | null): WorkSchedule | null {
+const WEEK_LIMIT = 40 * 60
+
+/** Treat up to one hour beyond an eight-hour workday as lunch, after four working hours. */
+export function workMinutes({ start, end, days }: WorkSchedule) {
+  const span = minutesOf(end) - minutesOf(start)
+  const lunch = Math.min(60, Math.max(0, span - 8 * 60))
+  const week = (span - lunch) * new Set(days).size
+  return { lunch, week, overLimit: week > WEEK_LIMIT }
+}
+
+function explicitSchedule(raw: string | null): WorkSchedule | null {
   const v = scheduleFields(raw)
-  if (!v || !isDays(v.days) || !v.days.length || !isTime(v.start) || !isTime(v.end) || !isTimeZone(v.timeZone)) return null
+  if (!v || !isDays(v.days) || !isTime(v.start) || !isTime(v.end) || !isTimeZone(v.timeZone)) return null
   if (minutesOf(v.end) <= minutesOf(v.start)) return null
   return { days: [...new Set(v.days)], start: v.start, end: v.end, timeZone: v.timeZone }
+}
+
+/** An empty week still turns off scheduled hours for Night shift. */
+export function canSaveSchedule(raw: string): boolean {
+  const schedule = explicitSchedule(raw)
+  return !!schedule && !workMinutes(schedule).overLimit
+}
+
+/** Only explicit hours count toward the ratio. Older long schedules are capped by scheduledHours. */
+export function configuredSchedule(raw: string | null): WorkSchedule | null {
+  const schedule = explicitSchedule(raw)
+  return schedule?.days.length ? schedule : null
 }
 
 /**
@@ -186,10 +207,13 @@ export function weekBounds(now: number, timeZone: string) {
 export function scheduledHours(schedule: WorkSchedule, now: number) {
   const { days, start, end, timeZone } = schedule
   const monday = localMonday(now, timeZone)
+  const { lunch } = workMinutes(schedule)
   const elapsed = (day: number) => {
     const from = zonedInstant(day, minutesOf(start), timeZone, 'earlier')
     const to = zonedInstant(day, minutesOf(end), timeZone, 'earlier')
-    return Math.max(0, Math.min(now, to) - from)
+    const elapsedMs = Math.max(0, Math.min(now, to) - from)
+    const lunchMs = Math.min(lunch * MINUTE_MS, Math.max(0, elapsedMs - 4 * 60 * MINUTE_MS))
+    return elapsedMs - lunchMs
   }
   let humanMs = 0
   let previousHumanMs = 0
@@ -198,7 +222,9 @@ export function scheduledHours(schedule: WorkSchedule, now: number) {
     humanMs += elapsed(day)
     previousHumanMs += elapsed(day - 7)
   }
-  return { humanMs, previousHumanMs }
+  // Also bound legacy schedules and weeks with a repeated hour.
+  const limit = WEEK_LIMIT * MINUTE_MS
+  return { humanMs: Math.min(humanMs, limit), previousHumanMs: Math.min(previousHumanMs, limit) }
 }
 
 /** Execution from Monday to asOf and for the entire preceding week in the work time zone. */

@@ -1,3 +1,4 @@
+import { canSaveSchedule, SCHEDULE_KEY } from './schedule'
 import type { Provider } from './types'
 
 /**
@@ -144,6 +145,7 @@ export const isWindowSettingKey = (key: unknown): key is WindowSettingKey => typ
 export function settingValueFits(key: string, value: unknown): value is string {
   const spec = specOf(key)
   if (!spec || typeof value !== 'string') return false
+  if (key === SCHEDULE_KEY) return canSaveSchedule(value)
   switch (spec.shape) {
     case 'on-off':
       return value === 'on' || value === 'off'

@@ -3,6 +3,7 @@ import {
   SCHEDULE_KEY,
   configuredSchedule,
   scheduledHours,
+  workMinutes,
   weekBounds,
   defaultSchedule,
   formatHours,
@@ -39,6 +40,23 @@ describe('defaultSchedule', () => {
 })
 
 describe('work weeks', () => {
+  it('pauses for lunch after four hours without changing the start or counting lunch twice', () => {
+    for (const start of [8, 9]) {
+      const schedule = { ...la, start: '0' + start + ':00', end: (start + 9) + ':00', timeZone: 'UTC' }
+      const monday = at('2026-12-07T00:00Z') + start * HOUR
+      for (const [elapsed, hours] of [[3, 3], [4, 4], [4.5, 4], [5, 4], [5.5, 4.5], [9, 8], [30, 13]] as const) {
+        expect(scheduledHours(schedule, monday + elapsed * HOUR)).toEqual({ humanMs: hours * HOUR, previousHumanMs: 40 * HOUR })
+      }
+      expect(previousWorkdayStart(schedule, monday + 5 * HOUR)).toBe(monday)
+    }
+  })
+
+  it('deducts only the extra half-hour for an 8.5-hour span and caps old schedules in both weeks', () => {
+    expect(workMinutes({ ...la, end: '17:30' })).toEqual({ lunch: 30, week: 2400, overLimit: false })
+    const long = configuredSchedule(JSON.stringify({ ...la, end: '19:00' }))!
+    expect(scheduledHours(long, at('2026-12-13T20:00Z'))).toEqual({ humanMs: 40 * HOUR, previousHumanMs: 40 * HOUR })
+  })
+
   it('accrues only elapsed scheduled time including a partial day and stops on days off', () => {
     const read = (date: string) => scheduledHours(la, at(date))
     expect(read('2026-12-07T16:30Z')).toEqual({ humanMs: 0, previousHumanMs: 40 * HOUR })

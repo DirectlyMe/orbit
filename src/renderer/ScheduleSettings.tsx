@@ -1,6 +1,6 @@
 import { Button, DropdownSelect, Input, Text } from '@orbit/design-system'
 import { useState } from 'react'
-import { defaultSchedule, isTime, minutesOf, parseSchedule, SCHEDULE_KEY } from '../shared/schedule'
+import { defaultSchedule, formatHours, isTime, minutesOf, parseSchedule, SCHEDULE_KEY, workMinutes } from '../shared/schedule'
 import type { WorkSchedule } from '../shared/schedule'
 import type { OrbitBridge } from '../shared/types'
 import { SettingsError } from './HousekeepingPicker'
@@ -26,13 +26,16 @@ const zoneOptions = (current: string) => {
 export const readSchedule = async (settings: Settings): Promise<WorkSchedule> => parseSchedule(await settings.get(SCHEDULE_KEY), SYSTEM_TZ)
 
 /** Why a start and end cannot be saved, or null when they can. */
-const timesProblem = (start: string, end: string) => {
+const timesProblem = ({ start, end }: WorkSchedule) => {
   if (!isTime(start) || !isTime(end)) return 'Enter a start and an end time'
   return minutesOf(end) > minutesOf(start) ? null : 'End must be after start'
 }
 
+const hoursProblem = (schedule: WorkSchedule) => timesProblem(schedule) ??
+  (workMinutes(schedule).overLimit ? 'Choose fewer days or shorter hours to stay within 40 hours a week.' : null)
+
 export function scheduleProblem(schedule: WorkSchedule) {
-  return schedule.days.length ? timesProblem(schedule.start, schedule.end) : 'Choose at least one work day.'
+  return schedule.days.length ? hoursProblem(schedule) : 'Choose at least one work day.'
 }
 
 export function ScheduleFields({ value, onChange, onboarding }: {
@@ -40,6 +43,11 @@ export function ScheduleFields({ value, onChange, onboarding }: {
   onChange(schedule: WorkSchedule): void
   onboarding?: boolean
 }) {
+  const { lunch, week } = workMinutes(value)
+  const breakLength = lunch === 60 ? '1-hour' : `${lunch}-minute`
+  const hint = week > 0
+    ? `${formatHours(week * 60_000)} per week` + (lunch ? ` after a ${breakLength} lunch four hours into each day.` : '. Up to 40 hours a week.')
+    : 'Enter a start and end on the same day.'
   const setTime = (field: 'start' | 'end', time: string) => onChange({ ...value, [field]: time })
   return (
     <>
@@ -51,7 +59,7 @@ export function ScheduleFields({ value, onChange, onboarding }: {
       >
         <DayToggles label="Work days" days={value.days} onChange={(days) => onChange({ ...value, days })} />
       </SettingRow>
-      <SettingRow label="Hours" hint="Enter a start and end on the same day.">
+      <SettingRow label="Hours" hint={hint}>
         <div className={styles.times}>
           <Input type="time" aria-label="Start" className={styles.time} value={value.start} onChange={(e) => setTime('start', e.target.value)} />
           <Text variant="body-sm" tone="tertiary">
@@ -85,7 +93,8 @@ function AgentHours({ hours }: { hours: ScheduledHours }) {
       <Text variant="body-sm" tone="secondary">{previousTotals}</Text>
       {detail && <Text variant="body-sm" tone="secondary">{detail}</Text>}
       <Text variant="body-sm" tone="secondary">
-        Weeks start Monday in your time zone. This week counts scheduled hours so far. Agent hours include nights and days off.
+        Weeks start Monday in your time zone. Each active session counts separately, including side sessions, nights and days off.
+        This week uses scheduled hours so far. Last week uses the full schedule.
       </Text>
     </>
   )
@@ -98,9 +107,10 @@ export function ScheduleSettings({ settings }: { settings: Settings }) {
 
 function ScheduleEditor({ settings, retryRead }: { settings: Settings; retryRead(): void }) {
   const { value: saved, write, error, loaded, saving } = useSettingsChoice(settings, defaultSchedule(SYSTEM_TZ), readSchedule)
-  const [draft, setDraft] = useState<Pick<WorkSchedule, 'start' | 'end'> | null>(null)
+  const [draft, setDraft] = useState<WorkSchedule | null>(null)
   const week = useWeekHours()
-  const problem = draft && timesProblem(draft.start, draft.end)
+  const value = draft ?? saved
+  const problem = hoursProblem(value)
   const unavailable = week && week !== 'unset' && 'retry' in week
   const retry = () => {
     if (!loaded) retryRead()
@@ -109,11 +119,13 @@ function ScheduleEditor({ settings, retryRead }: { settings: Settings; retryRead
 
   const save = (next: WorkSchedule) => write(next, [[SCHEDULE_KEY, JSON.stringify(next)]])
   const edit = (next: WorkSchedule) => {
-    const { start, end } = next
-    if (timesProblem(start, end)) {
-      setDraft({ start, end })
-      // A day or zone change can still be saved while the times are invalid.
-      if (next.days !== saved.days || next.timeZone !== saved.timeZone) save({ ...next, start: saved.start, end: saved.end })
+    if (hoursProblem(next)) {
+      setDraft(next)
+      // While a time field is incomplete, keep independent changes if the saved times still fit.
+      if (timesProblem(next) && (next.days !== saved.days || next.timeZone !== saved.timeZone)) {
+        const independent = { ...saved, days: next.days, timeZone: next.timeZone }
+        if (!hoursProblem(independent)) save(independent)
+      }
       return
     }
     setDraft(null)
@@ -122,11 +134,11 @@ function ScheduleEditor({ settings, retryRead }: { settings: Settings; retryRead
 
   return (
     <div role="group" aria-label="Schedule" className={styles.group}>
-      {loaded && <ScheduleFields value={{ ...saved, ...draft }} onChange={edit} />}
+      {loaded && <ScheduleFields value={value} onChange={edit} />}
       {problem && <SettingsError error={problem} />}
       {week === 'unset' && loaded && (
         <SettingRow label="Agent hours" hint={saved.days.length ? 'Confirm these hours to see your agent hours ratio.' : 'Choose at least one work day to see your agent hours ratio.'}>
-          {!!saved.days.length && <Button hierarchy="primary" disabled={saving || !!draft} onClick={() => save(saved)}>Use this schedule</Button>}
+          {!!saved.days.length && <Button hierarchy="primary" disabled={saving || !!problem} onClick={() => save(saved)}>Use this schedule</Button>}
         </SettingRow>
       )}
       {week && week !== 'unset' && !unavailable && <AgentHours hours={week} />}

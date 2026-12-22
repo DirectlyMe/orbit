@@ -253,6 +253,22 @@ describe('Orbit execution', () => {
     expect(executionMs(db, DAY.from, DAY.to, at(27))).toBe(0)
   })
 
+  it('adds simultaneous side sessions and counts only the time their parent is working', () => {
+    const parent = newRun({ nativeRef: 'leader' })
+    events(parent, ['turn.started', at(9)], ['turn.completed', at(10)])
+    for (const nativeRef of ['one', 'two']) {
+      const child = newRun({ nativeRef, provider: 'codex' })
+      db.prepare("UPDATE runs SET parent_ref='claude:leader' WHERE id=?").run(child)
+      events(child, ['turn.started', at(9), { turnId: nativeRef }], ['turn.completed', at(10)])
+      upsertOutsideTurns(db, 'codex', nativeRef, [{ startedAt: at(9), endedAt: at(10), turnKey: nativeRef }])
+    }
+    expect(executionMs(db, at(9), at(10), at(11))).toBe(3 * HOUR)
+    recordWait(db, 'claude:leader', 'side', true, at(9, 30))
+    recordWait(db, 'claude:leader', 'side', false, at(10))
+    expect(executionMs(db, at(9), at(10), at(11))).toBe(150 * MIN)
+    expect(executionMs(db, at(9, 30), at(10), at(11))).toBe(HOUR)
+  })
+
   it('adds parallel runs up', () => {
     for (const run of [newRun(), newRun({ provider: 'codex' })]) events(run, ['turn.started', at(10)], ['turn.completed', at(11)])
 
@@ -381,7 +397,8 @@ describe('combined execution', () => {
     for (const ref of ['grandchild', 'other']) {
       upsertOutsideTurns(db, 'gemini', ref, [{ startedAt: at(9, 20), endedAt: at(9, 30) }])
     }
-    expect(executionMs(db, at(9), at(10), at(11))).toBe(60 * MIN)
+    // Parent 30 + child 20 + grandchild 10 + unrelated session 10.
+    expect(executionMs(db, at(9), at(10), at(11))).toBe(70 * MIN)
   })
 
   it('keeps an original approval when a fork was read first, with independent work after the fork', () => {

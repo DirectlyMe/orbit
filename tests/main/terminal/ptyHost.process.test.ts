@@ -39,11 +39,14 @@ describe('terminal host (real ptys)', () => {
 
   const setUp = (children?: ReadChildren) => {
     channel = inProcessHost(children)
-    output = new Map()
-    infos = new Map()
+    // A throttled report can arrive after disposal. Keep it in the originating test's maps.
+    const messages = new Map<string, string>()
+    const reports = new Map<string, TerminalInfo[]>()
+    output = messages
+    infos = reports
     manager = new TerminalManager(() => channel, {
-      changed: (key, list) => infos.set(key, list),
-      data: (id, data) => output.set(id, (output.get(id) ?? '') + data),
+      changed: (key, list) => reports.set(key, list),
+      data: (id, data) => messages.set(id, (messages.get(id) ?? '') + data),
     })
     cwd = realpathSync(mkdtempSync(join(tmpdir(), 'orbit-term-')))
   }

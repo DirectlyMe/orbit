@@ -645,6 +645,17 @@ describe('createHours', () => {
     expect(await hours({ now: () => now }).get()).toEqual(totals(now, 13 * HOUR, HOUR))
   })
 
+  it('counts a parent and side session on both sides of Monday and subtracts only the waiting parent', async () => {
+    const parent = newRun({ nativeRef: 'parent' })
+    const child = newRun({ nativeRef: 'side' })
+    db.prepare("UPDATE runs SET parent_ref='claude:parent' WHERE id=?").run(child)
+    for (const run of [parent, child]) events(run, ['turn.started', at(-1, 23)], ['turn.completed', at(0, 2)])
+    recordWait(db, 'claude:parent', 'side', true, at(-1, 23, 45))
+    recordWait(db, 'claude:parent', 'side', false, at(0, 0, 30))
+    const now = at(0, 3)
+    expect(await hours({ now: () => now }).get()).toEqual(totals(now, 210 * MIN, 105 * MIN))
+  })
+
   it('clips at the prior Monday and now, leaving the full previous week fixed as this week grows', async () => {
     let now = at(2, 12)
     events(newRun(), ['turn.started', at(-8, 23)], ['turn.completed', at(-7, 1)])

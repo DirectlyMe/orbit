@@ -1,6 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { sessionCardKey } from '../../shared/board'
-import { DOT_PARENT_REF } from '../../shared/dot'
 import type { WorkPause } from '../providers/types'
 import { ACTIVE_STATUSES, OUTSIDE_STALE_AFTER_MS } from '../../shared/status'
 import type { Provider } from '../../shared/types'
@@ -219,27 +218,6 @@ function driven(db: DatabaseSync, from: number, to: number, now: number, gap: ()
   })
 }
 
-/** Parent links can cross providers and pass through a session with no turns this week. */
-function roots(db: DatabaseSync) {
-  const parents = new Map<string, string>()
-  const links = stmt(db, `SELECT provider || ':' || native_ref AS worker, provider || ':' || parent_ref AS parent
-      FROM external_sessions WHERE parent_ref IS NOT NULL AND parent_ref != ?1
-    UNION ALL SELECT coalesce(provider || ':' || native_ref,'run:' || id), parent_ref FROM runs r
-      WHERE parent_ref IS NOT NULL AND parent_ref != ?1 AND (r.native_ref IS NULL OR r.rowid=(
-        SELECT n.rowid FROM runs n WHERE n.provider=r.provider AND n.native_ref=r.native_ref
-        ORDER BY n.started_at DESC, n.rowid DESC LIMIT 1))`).all(DOT_PARENT_REF) as { worker: string; parent: string }[]
-  for (const { worker, parent } of links) parents.set(worker, parent)
-  return (worker: string) => {
-    const seen = new Set<string>()
-    while (parents.has(worker)) {
-      if (seen.has(worker)) return [...seen].sort()[0]!
-      seen.add(worker)
-      worker = parents.get(worker)!
-    }
-    return worker
-  }
-}
-
 interface Span { start: number; end: number }
 
 /** Closed waits apply across turns. Open ones may be orphaned, so keep their individual
@@ -270,7 +248,7 @@ function firstIndex<T>(items: T[], matches: (item: T) => boolean): number {
   return low
 }
 
-/** Split a worker before combining it with siblings. Nested or simultaneous waits block only once. */
+/** Subtract waits before merging intervals for this worker. Nested or simultaneous waits block only once. */
 function active({ start, end, pauses }: Observation, waits: Span[], add: (span: Span) => void) {
   if (pauses.length > 1) pauses.sort((a, b) => a.start - b.start)
   let i = firstIndex(waits, (w) => w.end > start)
@@ -374,7 +352,6 @@ export function execution(db: DatabaseSync, from: number, to: number, now: numbe
     if (turn.key) byKey.set(turn.key, turn)
     observations.push(turn)
   }
-  const root = roots(db)
   const groups = new Map<string, Span[]>()
   function addOpenWait(open: number[], start: number, pauses: WorkPause[]) {
     const at = open[firstIndex(open, (t) => t >= start)]
@@ -383,12 +360,12 @@ export function execution(db: DatabaseSync, from: number, to: number, now: numbe
   function count(turn: Observation, worker?: string) {
     // The old prune could remove an open wait by its start. Its turn may extend past the cutoff.
     if (turn.start < waitsSince && turn.end > from) gap()
-    const key = root(turn.worker)
-    const spans = groups.get(key) ?? []
+    // A side session earns its own time even while its parent is working.
+    const spans = groups.get(turn.worker) ?? []
     const shared = worker ? waits.get(worker) : undefined
     if (shared) addOpenWait(shared.open, turn.start, turn.pauses)
     active({ ...turn, start: Math.max(from, turn.start), end: Math.min(to, turn.end) }, shared?.closed ?? [], (span) => spans.push(span))
-    groups.set(key, spans)
+    groups.set(turn.worker, spans)
   }
   for (const turn of observations) count(turn, turn.worker)
   const jobs = stmt(db, `SELECT provider || ':' || native_ref AS worker, started_at AS start, ended_at AS end,
