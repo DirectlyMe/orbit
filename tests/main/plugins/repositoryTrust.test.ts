@@ -3,6 +3,7 @@ import { connector } from './sampleConnector'
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { legacyPolicies, localPolicy } from '../../../src/main/plugins/localPolicy'
 import { profilePayload } from '../../../src/main/plugins/profilePayload'
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -75,6 +76,34 @@ afterEach(() => {
 })
 
 describe('locally sealed repository approval', () => {
+  it('requires an explicit access review for new host policy inputs', () => {
+    expect(localPolicy).toBe('orbit-connector-access-v1')
+    expect(legacyPolicies).toHaveLength(2)
+  })
+
+  it.each(legacyPolicies.map((policy, index) => ({ policy, index })))(
+    'restores reviewed legacy host $index across a restart and same-access update only', async ({ policy }) => {
+      trust = createTrust(policy)
+      const { db, store, approved } = await approve()
+      const restarted = createTrust(localPolicy)
+      const update = { ...bundle, digest: 'b'.repeat(64), manifest: { ...bundle.manifest, version: '1.1.0' } }
+      const updated = { ...approved, active: update, previous: bundle }
+      store.save(updated)
+      const replacement = await restarted.restoreApproval(db, updated)
+      expect(replacement).toBeTruthy()
+      expect(restarted.requireApproval(db, source)).toBe(update.digest + ':2')
+      expect(storage.encrypt).toHaveBeenCalledTimes(2)
+      expect(storage.decrypt).toHaveBeenCalledTimes(1)
+
+      const changed = { ...updated, previous: update, active: { ...update, manifest: { ...update.manifest,
+        connector: { ...connector, origin: 'https://another.example.org' } } } }
+      store.save(changed)
+      expect(() => restarted.requireApproval(db, source)).toThrow(/^denied$/)
+      const afterChange = createTrust(localPolicy)
+      await afterChange.restoreApproval(db, changed)
+      expect(() => afterChange.requireApproval(db, source)).toThrow(/^denied$/)
+    })
+
   it('only publishes after a committed save, restores on restart and authorizes verified updates without decrypting on runtime checks', async () => {
     const seal = await trust.sealApproval(bundle)
     expect(seal).toBe(Buffer.from(seal, 'base64').toString('base64'))

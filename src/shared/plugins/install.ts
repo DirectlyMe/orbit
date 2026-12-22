@@ -22,6 +22,10 @@ export const keychainUnavailable = 'Unlock Keychain and try again.'
 export type PluginTrustMode = 'local' | 'signed'
 export type PluginTrustStatus = { status: 'local' | 'signed' | 'required' | 'revoked'; changes: string[] }
 
+export function needsUpdateApproval(trust: PluginTrustStatus | undefined): boolean {
+  return trust?.status === 'required' && !trust.changes.includes(keychainUnavailable)
+}
+
 export type InstalledPlugin = PluginReleaseInfo & {
   trust?: PluginTrustStatus
   enabled: boolean

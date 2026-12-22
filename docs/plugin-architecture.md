@@ -36,7 +36,10 @@ A new integration that fits the contract ships independently, without a host bui
    replay. Never rediscover a provider during Send. Keep managed server verification in the
    [Claude adapter](../src/main/plugins/claudeSession.ts) and service-specific mappings in the plugin manifest.
    Keep argument validation and response projection in the host.
-   Review changes to the [signed policy inputs](../src/main/plugins/profilePayload.ts) for reapproval impact.
+   Signed approvals always bind the exact [policy inputs](../src/main/plugins/profilePayload.ts).
+   Review any change to those inputs before updating the [local policy digest](../src/main/plugins/localPolicy.ts).
+   Keep the local policy version only for equivalent access. For changed authority, advance it and retire
+   incompatible legacy payloads. Verify restoration and rejection in `repositoryTrust.test.ts`.
    [Cards](../src/main/plugins/cards.ts) explicitly selects fields. Reuse the lazy, shared plugin row reader in
    [app.ts](../src/main/app.ts). Patch named changes and preserve the indexed [record](../src/main/plugins/records.ts)
    updates. Never hand a native row to guest code.

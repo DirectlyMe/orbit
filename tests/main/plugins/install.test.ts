@@ -10,6 +10,7 @@ import { pluginKey } from '../../../src/shared/plugins/install'
 import { PROJECT_GRANTS } from '../../../src/shared/plugins/manifest'
 import { publicRef } from '../../../src/main/plugins/cards'
 import { projectRecords } from '../../../src/main/plugins/records'
+import { legacyPolicies, localPolicy } from '../../../src/main/plugins/localPolicy'
 import { createRepositoryTrust } from '../../../src/main/plugins/repositoryTrust'
 import { PluginInstaller } from '../../../src/main/plugins/install'
 import { openDb } from '../../../src/main/store/db'
@@ -487,6 +488,180 @@ describe('connector repository trust in Settings', () => {
     expect((await installer.confirm(owner, preview.token, current))[0]?.trust).toEqual(expected)
     connectorRelease('1.2.0', { grants: ['connectors.write'] })
     await expect(installer.inspect(owner, url('1.2.0'))).rejects.toThrow('Unsupported plugin grants')
+  })
+
+  it('upgrades a prior local decision once and keeps it through a reordered manifest and restarts', async () => {
+    trust = testTrust(legacyPolicies[1]!)
+    restart()
+    await local()
+    const original = row().approval
+    trust = testTrust(localPolicy)
+    restart()
+    expect((await installer.list())[0]?.trust?.status).toBe('local')
+    const migrated = row().approval
+    expect(migrated).not.toEqual(original)
+    expect(encrypt).toHaveBeenCalledTimes(2)
+
+    connectorRelease('1.1.0', { connector: Object.fromEntries(Object.entries(connector).reverse()) })
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    expect(preview.trust?.status).toBe('local')
+    await installer.confirm(owner, preview.token, current)
+    restart()
+    expect((await installer.list())[0]?.trust?.status).toBe('local')
+    expect(row().approval).toEqual(migrated)
+    expect(encrypt).toHaveBeenCalledTimes(2)
+    expect(trust.requireApproval(db!, ID)).toBeTruthy()
+  })
+
+  it('uses the previous release to recover a legacy approval after an earlier key reorder', async () => {
+    trust = testTrust(legacyPolicies[0]!)
+    restart()
+    await local()
+    connectorRelease('1.1.0', { connector: Object.fromEntries(Object.entries(connector).reverse()) })
+    expect((await apply('1.1.0'))[0]?.trust?.status).toBe('required')
+    trust = testTrust(localPolicy)
+    restart()
+    expect((await installer.list())[0]?.trust?.status).toBe('local')
+    expect(trust.requireApproval(db!, ID)).toBeTruthy()
+    expect(encrypt).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps verified access if the migration cannot be saved and retries on restart', async () => {
+    trust = testTrust(legacyPolicies[0]!)
+    restart()
+    await local()
+    const before = row()
+    trust = testTrust(localPolicy)
+    restart()
+    db!.exec("CREATE TEMP TRIGGER reject_upgrade BEFORE UPDATE ON plugin_installations BEGIN SELECT RAISE(ABORT, 'synthetic save failure'); END")
+    expect((await installer.list())[0]?.trust?.status).toBe('local')
+    expect(row()).toEqual(before)
+    expect((await installer.view(ID)).projects).toBe(true)
+    restart()
+    expect((await installer.list())[0]?.trust?.status).toBe('local')
+    expect(row().approval).not.toEqual(before.approval)
+  })
+
+  it('combines an update with local approval and restores it after restart', async () => {
+    fixture.put('1.0.0')
+    await apply('1.0.0')
+    await installer.setEnabled(ID, false, current)
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    expect(preview).toMatchObject({ action: 'update', trust: { status: 'required' } })
+    const updated = { enabled: false, manifest: { version: '1.1.0' }, trust: { status: 'local' } }
+    expect(await installer.confirm(owner, preview.token, current, 'local')).toMatchObject([updated])
+    const approval = row().approval
+    expect(approval).toMatchObject({ kind: 'local' })
+    expect(() => trust.requireApproval(db!, ID)).toThrow('denied')
+
+    restart()
+    expect(await installer.list()).toMatchObject([updated])
+    expect(row().approval).toEqual(approval)
+    await installer.setEnabled(ID, true, current)
+    expect(trust.requireApproval(db!, ID)).toBeTruthy()
+    expect(encrypt).toHaveBeenCalledTimes(1)
+  })
+
+  it('requires independent proof to combine an update with signed approval', async () => {
+    fixture.put('1.0.0')
+    await apply('1.0.0')
+    const before = row()
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    await expect(installer.confirm(owner, preview.token, current, 'signed')).rejects.toThrow('Missing independent proof')
+    expect(row()).toEqual(before)
+
+    signed = true
+    const fresh = await installer.inspect(owner, url('1.1.0'), ID)
+    expect(await installer.confirm(owner, fresh.token, current, 'signed')).toMatchObject([
+      { manifest: { version: '1.1.0' }, trust: { status: 'signed' } },
+    ])
+    expect(row().approval).toEqual({ kind: 'signed' })
+    expect(encrypt).not.toHaveBeenCalled()
+  })
+
+  it('preserves revocation when installing an update with changed connector permissions', async () => {
+    await local()
+    await installer.revokeTrust(ID, current)
+    connectorRelease('1.1.0', { connector: { ...connector, path: 'other' } })
+    signed = true
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    expect(preview.trust?.status).toBe('revoked')
+    await expect(installer.confirm(owner, preview.token, current, 'signed')).rejects.toThrow('approval method')
+    expect((await apply('1.1.0'))[0]).toMatchObject({ manifest: { version: '1.1.0' }, trust: { status: 'revoked' } })
+    expect(row().approval).toEqual({ kind: 'revoked' })
+  })
+
+  it('keeps an update reviewed with locked Keychain eligible for update only', async () => {
+    await local()
+    const approval = row().approval
+    locked = true
+    restart()
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    const unavailable = { status: 'required', changes: ['Unlock Keychain and try again.'] }
+    expect(preview.trust).toEqual(unavailable)
+    signed = true
+    await expect(installer.confirm(owner, preview.token, current, 'signed')).rejects.toThrow('approval method')
+    expect((await apply('1.1.0'))[0]).toMatchObject({ manifest: { version: '1.1.0' }, trust: unavailable })
+    expect(row().approval).toEqual(approval)
+    expect(encrypt).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects combined approval if revocation makes the update review stale during sealing', async () => {
+    await local()
+    connectorRelease('1.1.0', { connector: { ...connector, path: 'other' } })
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    const sealing = deferred()
+    const resume = deferred()
+    encrypt.mockImplementationOnce(async text => {
+      sealing.resolve()
+      await resume.promise
+      return Buffer.from(text)
+    })
+    const confirming = installer.confirm(owner, preview.token, current, 'local')
+    await sealing.promise
+    try {
+      await installer.revokeTrust(ID, current)
+    } finally {
+      resume.resolve()
+    }
+    await expect(confirming).rejects.toThrow('installation changed')
+    expect((await installer.list())[0]).toMatchObject({ manifest: { version: '1.0.0' }, trust: { status: 'revoked' } })
+    expect(decrypt).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects combined approval when the candidate becomes trusted without an installation change', async () => {
+    signed = true
+    const initial = await installer.inspect(owner, url('1.0.0'))
+    await installer.confirm(owner, initial.token, current, 'signed')
+    signed = false
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    expect(preview.trust?.status).toBe('required')
+
+    const otherWindow = {}
+    const updateOnly = await installer.inspect(otherWindow, url('1.1.0'), ID)
+    signed = true
+    await expect(installer.confirm(otherWindow, updateOnly.token, current)).rejects.toThrow('Connector approval changed')
+    await expect(installer.confirm(owner, preview.token, current, 'local')).rejects.toThrow('Connector approval changed')
+    expect(row().active.manifest.version).toBe('1.0.0')
+    expect((await apply('1.1.0'))[0]?.trust?.status).toBe('signed')
+    expect(encrypt).not.toHaveBeenCalled()
+  })
+
+  it('preserves the active release and approval if saving a combined update fails', async () => {
+    await local()
+    connectorRelease('1.1.0', { connector: { ...connector, path: 'other' } })
+    const before = row()
+    const revision = installationRevision(db!, ID)
+    const approvalRevision = trust.requireApproval(db!, ID)
+    changed.mockClear()
+    db!.exec("CREATE TRIGGER reject_save BEFORE UPDATE ON plugin_installations BEGIN SELECT RAISE(ABORT, 'synthetic save failure'); END")
+    const preview = await installer.inspect(owner, url('1.1.0'), ID)
+    await expect(installer.confirm(owner, preview.token, current, 'local')).rejects.toThrow('synthetic save failure')
+    expect(row()).toEqual(before)
+    expect(installationRevision(db!, ID)).toBe(revision)
+    expect(trust.requireApproval(db!, ID)).toBe(approvalRevision)
+    expect(changed).not.toHaveBeenCalled()
+    expect(decrypt).toHaveBeenCalledTimes(1)
   })
 
   it('recovers an outdated installation dormant, then updates it with fresh approval and saved data', async () => {

@@ -175,6 +175,53 @@ describe('connector repository approval', () => {
     await waitFor(() => expect(plugins.remove).toHaveBeenCalledExactlyOnceWith(pluginKey(connector.source), true))
   })
 
+  function updateReview(trust: NonNullable<PluginPreview['trust']>) {
+    const entry = { ...installed, ...connector, trust }
+    const key = pluginKey(entry.source)
+    const { plugins } = setup([entry], { releases: { [key]: { version: '1.1.0', url: version2.url } }, failed: [] })
+    vi.mocked(plugins.inspectRelease).mockResolvedValueOnce({
+      ...entry, manifest: { ...entry.manifest, version: '1.1.0' }, action: 'update', token: 'new-release',
+    })
+    return plugins
+  }
+
+  it.each(['local', 'signed'] as const)('keeps %s approval during a routine update', async status => {
+    const plugins = updateReview({ status, changes: [] })
+    fireEvent.click(await screen.findByRole('button', { name: /Update available/ }))
+    const review = await screen.findByRole('region', { name: 'Release review' })
+    expect(within(review).getByText(/approval carries over/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Trust|Disable/ })).toBeNull()
+    fireEvent.click(within(review).getByRole('button', { name: 'Confirm update' }))
+    expect(plugins.confirm).toHaveBeenCalledExactlyOnceWith('new-release')
+    expect(plugins.reviewInstalled).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Trust and update', 'local'],
+    ['Update with signed approval', 'signed'],
+    ['Update without trusting', undefined],
+  ] as const)('offers %s in one review from a collapsed card', async (label, mode) => {
+    const plugins = updateReview({ status: 'required', changes: ['Orbit connector policy changed.'] })
+    expect(await screen.findByRole('button', { name: 'Trust on this Mac' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /^Sample for Orbit/ })).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByRole('button', { name: /Update available/ }))
+    const review = await screen.findByRole('region', { name: 'Release review' })
+    expect(within(review).getByText(/Read session cards/)).toBeVisible()
+    expect(plugins.confirm).not.toHaveBeenCalled()
+    fireEvent.click(within(review).getByRole('button', { name: label }))
+    expect(plugins.confirm).toHaveBeenCalledExactlyOnceWith('new-release', ...(mode ? [mode] : []))
+    expect(plugins.reviewInstalled).not.toHaveBeenCalled()
+  })
+
+  it('keeps revoked access separate from updating', async () => {
+    const plugins = updateReview({ status: 'revoked', changes: [] })
+    fireEvent.click(await screen.findByRole('button', { name: /Update available/ }))
+    expect(await screen.findByText(/Access stays revoked/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Trust and update' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm update' }))
+    expect(plugins.confirm).toHaveBeenCalledExactlyOnceWith('new-release')
+  })
+
   it('reviews and reapproves an installed plugin, then can revoke it', async () => {
     const entry = { ...installed, ...connector,
       trust: { status: 'required' as const, changes: ['Orbit connector policy changed.'] } }
@@ -197,6 +244,7 @@ describe('connector repository approval', () => {
       trust: { status: 'required' as const, changes: ['Unlock Keychain and try again.'] } }
     const { plugins } = setup([entry])
     fireEvent.click(await screen.findByRole('button', { name: /^Sample for Orbit/ }))
+    expect(screen.getByRole('button', { name: 'Review access' })).toBeVisible()
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(plugins.retryTrust).toHaveBeenCalledExactlyOnceWith(pluginKey(entry.source)))
     expect(plugins.confirm).not.toHaveBeenCalled()

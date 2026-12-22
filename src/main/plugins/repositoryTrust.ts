@@ -3,11 +3,12 @@ import { realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { isRecord } from '../../shared/guards'
+import { canonicalJson, isRecord } from '../../shared/guards'
 import { keychainUnavailable, pluginKey, type PluginTrustStatus } from '../../shared/plugins/install'
 import { matchPluginGrants } from '../../shared/plugins/manifest'
 import { orbitHome } from '../paths'
 import { pluginApprovalRevision, type PluginInstallation, type VerifiedBundle } from '../store/plugins'
+import { legacyPolicies, localPolicy } from './localPolicy'
 import { profilePayload } from './profilePayload'
 import { verifyProfileTrust } from './profileTrust'
 
@@ -55,7 +56,11 @@ function decode(text: string): SealedApproval {
 
 export function createRepositoryTrust({ profileIdentity, policyPayload, verifySigned, storage }: TrustDependencies) {
   const approvals = new WeakMap<DatabaseSync, Map<string, Restored>>()
-  const policy = (bundle: VerifiedBundle) => sha256(payload(policyPayload, bundle))
+  // Object key order is immaterial to the local decision, just as it is to
+  // withRelease. Independently signed and legacy payloads keep their exact bytes.
+  const policy = (bundle: VerifiedBundle) => sha256(policyPayload === localPolicy
+    ? canonicalJson([policyPayload, pluginKey(bundle.source), bundle.manifest.grants, bundle.manifest.connector])
+    : payload(policyPayload, bundle))
   const fingerprint = () => {
     const { uid, path, fileId, birthTime } = profileIdentity()
     return sha256(JSON.stringify([uid, path, fileId, birthTime]))
@@ -76,7 +81,7 @@ export function createRepositoryTrust({ profileIdentity, policyPayload, verifySi
   }
 
   /** Read the committed decision again after Keychain I/O so a concurrent revoke wins. */
-  async function restoreApproval(db: DatabaseSync, row: PluginInstallation): Promise<void> {
+  async function restoreApproval(db: DatabaseSync, row: PluginInstallation): Promise<string | undefined> {
     if (row.approval?.kind !== 'local') return
     const { seal } = row.approval
     if (typeof seal !== 'string' || !seal) return
@@ -100,7 +105,25 @@ export function createRepositoryTrust({ profileIdentity, policyPayload, verifySi
     if (!keychainLocked) {
       try {
         const record = decode(await storage.decrypt(bytes))
-        if (cache.get(seal) === restored && matches()) restored.record = record
+        if (cache.get(seal) !== restored || !matches()) return
+        restored.record = record
+        if (policyPayload !== localPolicy) return
+        const currentPolicy = policy(row.active)
+        if (record.policy === currentPolicy) return
+
+        // Earlier updaters could retain a decision across a key reorder. Use
+        // the original key order only for an identical source and access scope.
+        const matchesLegacy = (bundle: VerifiedBundle) =>
+          legacyPolicies.some(previous => record.policy === sha256(payload(previous, bundle)))
+        if (!matchesLegacy(row.active) && !(row.previous &&
+            policy(row.previous) === currentPolicy && matchesLegacy(row.previous))) return
+
+        // Upgrade only the policy encoding of a verified decision. Preserve the
+        // original profile binding. A failed rewrap can retry on the next start.
+        record.policy = currentPolicy
+        if (localChanges(db, row, seal).length) return
+        const encrypted = await storage.encrypt(JSON.stringify(record))
+        if (encrypted.length && cache.get(seal) === restored && matches()) return encrypted.toString('base64')
         return
       } catch (error) {
         // Electron reports async encryption as available once its encryptor is initialized.
@@ -187,7 +210,7 @@ export const verifySignedApproval = (bundle: VerifiedBundle) =>
 
 export const { approvalStatus, forgetApproval, requireApproval, restoreApproval, sealApproval } = createRepositoryTrust({
   profileIdentity,
-  policyPayload: profilePayload,
+  policyPayload: localPolicy,
   verifySigned: verifySignedApproval,
   storage: {
     available: async () => process.platform === 'darwin' && (await keychain()).isAsyncEncryptionAvailable(),

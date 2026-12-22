@@ -8,8 +8,8 @@ import { DialogPortal } from '../DialogPortal'
 import dialog from '../dialog.module.css'
 import styles from './PluginSettings.module.css'
 
-export function PluginRow({ name, summary, official, action, status, children }: {
-  name: string; summary: string; official: boolean; action: ReactNode; status?: ReactNode; children: ReactNode
+export function PluginRow({ name, summary, official, action, status, actions, children }: {
+  name: string; summary: string; official: boolean; action: ReactNode; status?: ReactNode; actions?: ReactNode; children: ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
   return (
@@ -28,6 +28,7 @@ export function PluginRow({ name, summary, official, action, status, children }:
         </button>
         {action}
       </div>
+      {actions && <div className={styles.actions}>{actions}</div>}
       {expanded && <div className={styles.details}>{children}</div>}
     </section>
   )

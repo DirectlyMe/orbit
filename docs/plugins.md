@@ -78,6 +78,11 @@ On first use Orbit checks the supported providers. It uses the only verified acc
 
 API `0.0.2` replaces the previous connector grant. Update Orbit first, then update the plugin under **Settings → Plugins**, review access and enable it. Orbit keeps incompatible connector installations disabled so the user can update or remove them. Saved pins and links remain scoped to the workspace and user.
 
+An available update leaves the installed plugin running. Confirm an update with unchanged access once.
+When new access is needed, **Trust and update** approves the reviewed release in the same step.
+You can also update without granting access. Updates preserve disabled and revoked states.
+If Keychain is locked, unlock it and choose **Try again** to recover the existing approval.
+
 Approval binds the source, grants and profile to Orbit's policy. Local approval also binds the decision to this Mac and Orbit data directory. A changed profile needs fresh approval. Disabling a plugin closes its view. Removal offers a choice about retaining saved plugin data and leaves conversations intact.
 
 ### Independent signed approvals

@@ -2,7 +2,7 @@ import { hasOutdatedPluginGrants, type PluginSource } from '../../shared/plugins
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { gt } from 'semver'
-import { type InstalledPlugin, type PluginPreview, type PluginTrustMode, type PluginTrustStatus, pluginKey, samePluginSource } from '../../shared/plugins/install'
+import { type InstalledPlugin, type PluginPreview, type PluginTrustMode, type PluginTrustStatus, needsUpdateApproval, pluginKey, samePluginSource } from '../../shared/plugins/install'
 import { serialByKey } from '../serial'
 import { installationRevision, type PluginInstallation, type PluginStore, type VerifiedBundle } from '../store/plugins'
 import { readPluginArchive } from './archive'
@@ -39,8 +39,27 @@ export class PluginInstaller {
 
   ready() {
     return this.recovered ??= recoverInstallations(this.store).then(async () => {
-      for (const row of this.store.list()) await this.trust.restoreApproval(this.store.db, row)
+      for (const row of this.store.list()) await this.restore(row, () => true)
     })
+  }
+
+  private async restore(row: PluginInstallation, current: () => boolean) {
+    if (row.approval?.kind !== 'local') return
+    const id = pluginKey(row.active.source)
+    const prior = this.snapshot(id, row)
+    const seal = await this.trust.restoreApproval(this.store.db, row)
+    this.checkCurrent(current)
+    this.verifySnapshot(id, prior)
+    if (!seal) return
+    const upgraded = { ...row, approval: { kind: 'local' as const, seal } }
+    try {
+      this.save(upgraded, row)
+    } catch {
+      // The transaction rolled back. Keep the verified decision in memory
+      // and retry the migration next startup without blocking other plugins.
+      return
+    }
+    await this.trust.restoreApproval(this.store.db, upgraded)
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -186,14 +205,20 @@ export class PluginInstaller {
       const { bundle, download, prior } = preview
       const { action } = preview.display
       const id = pluginKey(bundle.source)
+      const requiresApproval = !!bundle.manifest.grants && (action === 'install' || action === 'review')
+      const approvesUpdate = mode !== undefined && action === 'update' && !!bundle.manifest.grants
+        && needsUpdateApproval(preview.display.trust)
+      const approves = requiresApproval || approvesUpdate
+      if (approves ? mode !== 'local' && mode !== 'signed' : mode !== undefined) {
+        throw new Error(approves ? 'Choose a connector approval method' : 'Unexpected connector approval method')
+      }
       const verifyReview = () => {
         signal.throwIfAborted()
         if (!current() || !review.current() || preview.expires <= Date.now()) throw new Error('The plugin review expired')
         this.verifySnapshot(id, prior)
-      }
-      const approves = !!bundle.manifest.grants && (action === 'install' || action === 'review')
-      if (approves ? mode !== 'local' && mode !== 'signed' : mode !== undefined) {
-        throw new Error(approves ? 'Choose a connector approval method' : 'Unexpected connector approval method')
+        if (action === 'update' && !isDeepStrictEqual(preview.display.trust, this.displayTrust(bundle, prior.row))) {
+          throw new Error('Connector approval changed. Review the release again')
+        }
       }
       verifyReview()
       const seal = mode === 'local' ? await this.trust.sealApproval(bundle) : undefined
@@ -266,9 +291,7 @@ export class PluginInstaller {
       await verifyStored(this.store, row.active)
       this.checkCurrent(current)
       this.verifySnapshot(id, prior)
-      await this.trust.restoreApproval(this.store.db, row)
-      this.checkCurrent(current)
-      this.verifySnapshot(id, prior)
+      await this.restore(row, current)
       return this.afterChange(row.active.source)
     })
   }
