@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
 import { settingsPlace } from '../../src/shared/navigate'
+import { VoiceDepsProvider } from '../../src/renderer/voice/deps'
+import { fakeDeps } from './voiceFakes'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -88,14 +90,24 @@ describe('orbit:// links in the renderer', () => {
 
   it('a session asked for while Settings covers that same session shows it, closing Settings', async () => {
     const { bridge, fire } = setup('session:run:l1')
-    render(<App bridge={bridge} />)
+    const voice = fakeDeps()
+    render(<VoiceDepsProvider value={voice.deps}><App bridge={bridge} /></VoiceDepsProvider>)
     expect(await screen.findByRole('heading', { name: 'Rename the billing webhook handlers' })).toBeInTheDocument()
     await waitFor(() => expect(bridge.onNavigate).toHaveBeenCalled())
     await fire(settingsPlace('releases'))
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Release notes' })).toHaveAttribute('aria-selected', 'true'))
     await fire('run:l1')
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Release notes' })).toBeNull())
-    expect(screen.getByRole('heading', { name: 'Rename the billing webhook handlers' })).toBeInTheDocument()
+    const thread = screen.getByRole('heading', { name: 'Rename the billing webhook handlers' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }))
+    await screen.findByRole('button', { name: 'Mute' })
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }))
+    expect(await screen.findByRole('tab', { name: 'Release notes' })).toHaveAttribute('aria-selected', 'true')
+    expect(thread).toBeInTheDocument()
+    expect(voice.micStop).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Navigate forward' }))
+    expect(screen.getByRole('heading', { name: 'Rename the billing webhook handlers' })).toBe(thread)
+    expect(screen.getByRole('button', { name: 'Mute' })).toBeVisible()
   })
 
   it("a sending notice's place opens Settings on the page that turns it off; one naming no page opens nothing", async () => {

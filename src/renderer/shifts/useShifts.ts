@@ -5,6 +5,8 @@ import type { AgentChoice, ChangeEvent, OrbitBridge } from '../../shared/types'
 import { useStartingChoice } from '../composer/send'
 import { readHomeFolder } from '../composer/StartComposer'
 import { useBridgeRead } from '../state/useBridgeRead'
+import type { Visit } from '../state/history'
+import { viewFromKey } from '../views'
 import { keep } from '../state/useOrbit'
 
 const shiftsChanged = (e: ChangeEvent) => e.kind === 'shifts'
@@ -36,6 +38,25 @@ export function useShiftRun(bridge: Pick<OrbitBridge, 'onChange' | 'shifts'>, id
 export function useShiftSettings(settings: OrbitBridge['settings'], onChange: OrbitBridge['onChange']): ShiftSettings | null {
   const read = useCallback(async () => parseShiftSettings(await settings.get(SHIFT_SETTINGS_KEY)), [settings])
   return useBridgeRead(onChange, read, shiftSettingsChanged, { same })
+}
+
+/** Briefs can outlive the recent list. Keep names only and drop missing runs on the next Shifts change. */
+export function useShiftHistoryNames(bridge: OrbitBridge, state: ShiftsState | null, entries: Visit[]) {
+  const unlisted = useMemo(() => {
+    const ids = new Set<string>()
+    if (state) for (const entry of entries) {
+      const view = viewFromKey(entry.key)
+      const id = view.kind === 'shifts' ? view.runId : entry.fromShift
+      if (id && !findRun(state, id)) ids.add(id)
+    }
+    return [...ids]
+  }, [entries, state])
+  const read = useCallback(async () => {
+    const runs = await Promise.all(unlisted.map(id => bridge.shifts.run(id).catch(() => null)))
+    return runs.flatMap(run => run ? [{ id: run.id, name: run.name }] : [])
+  }, [bridge, unlisted])
+  const older = useBridgeRead(bridge.onChange, read, shiftsChanged, { same })
+  return (id: string) => findRun(state, id)?.name ?? older?.find(run => run.id === id)?.name
 }
 
 /** A run by its id among the state's running and recent ones; undefined when the state does not hold it. */

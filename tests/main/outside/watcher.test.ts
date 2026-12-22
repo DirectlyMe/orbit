@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { observeFixture } from '../../folderWatchFixture'
+import { watchFixture } from '../../watchFixture'
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -540,7 +540,7 @@ describe('SessionWatcher scanning', () => {
         codexArchived: async () => (calls.archived++, new Set()),
         readHistory: async (provider) => (calls.history.push(provider), null),
         watch: (dir, onChange) => {
-          if (dir.includes('missing')) throw new Error('ENOENT: no such file or directory')
+          if (dir.includes('missing')) throw Object.assign(new Error('No such file or directory'), { code: 'ENOENT' })
           listeners.set(dir, onChange)
           return { close: () => closed.push(dir) }
         },
@@ -628,20 +628,39 @@ describe('SessionWatcher scanning', () => {
       expect(codexListings).toBe(1)
     })
 
-    it('a watch that fails once started (EMFILE) is logged, its provider left to the interval, never thrown', async () => {
+    it('scans only the affected provider after a watch error while the window is visible', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const logs: string[] = []
+      const close = vi.fn()
+      let shown = false
       let fail!: (err: Error) => void
-      const { w } = watchedWatcher({
+      const { w, calls } = watchedWatcher({
         log: (m) => logs.push(m),
-        folders: [{ provider: 'claude', dir: '/records/claude/projects' }],
-        watch: (_dir, _onChange, onError) => {
-          fail = onError
-          return { close: () => {} }
+        shown: () => shown,
+        folders: [FOLDERS[0]!, FOLDERS[2]!],
+        watch: (dir, _onChange, onError) => {
+          if (dir === FOLDERS[0]!.dir) fail = onError
+          return { close }
         },
       })
-      w.watchFolders()
-      fail(new Error('EMFILE: too many open files, watch'))
-      expect(logs).toEqual(['[orbit] watching /records/claude/projects failed; claude sessions update each minute: EMFILE: too many open files, watch'])
+      try {
+        w.watchFolders()
+        fail(new Error('EMFILE: too many open files, watch'))
+        expect(close).toHaveBeenCalledTimes(1)
+        expect(logs).toEqual([expect.stringContaining('scanning claude periodically')])
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(calls.claude).toBe(0)
+        shown = true
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(calls.claude).toBe(1)
+        expect(calls.codex).toBe(0)
+        w.stop()
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(calls.claude).toBe(1)
+      } finally {
+        w.dispose()
+        vi.useRealTimers()
+      }
     })
 
     it('does nothing with no window open, logs a folder it cannot watch, and stops watching on stop', async () => {
@@ -673,11 +692,13 @@ describe('SessionWatcher scanning', () => {
       let tick: (() => void) | undefined
       const delays: number[] = []
       const failures: string[] = []
+      const transcript = join('project', 'session.jsonl')
       let onScanned!: () => void
       const scanned = new Promise<void>((resolve) => { onScanned = resolve })
       const { w } = watcher({
         listClaude: async () => (listings++, []),
         folders: [{ provider: 'claude', dir }],
+        watch: (path, notify) => watchFixture(transcript)(path, () => notify(transcript)),
         log: (message) => failures.push(message),
         onScanned,
         setTimeout: (fn, delay) => {
@@ -689,14 +710,9 @@ describe('SessionWatcher scanning', () => {
       })
       try {
         w.watchFolders()
-        const transcript = join('project', 'session.jsonl')
-        observeFixture(dir, transcript, true)
         writeFileSync(join(dir, transcript), '{}\n', { flush: true })
-        await waitUntil(() => {
-          if (!failures.length) expect(tick).toBeTypeOf('function')
-        })
+        await waitUntil(() => expect(tick).toBeTypeOf('function'))
         expect(failures).toEqual([])
-        expect(tick).toBeTypeOf('function')
         expect(delays.every((delay) => delay === WATCH_DEBOUNCE_MS)).toBe(true)
         expect(listings).toBe(0)
         tick!()

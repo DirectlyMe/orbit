@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { createFixtureBridge, sampleSeed } from '../../src/renderer/fixtures/orbit.fixture'
+import { run } from './helpers'
 
 /**
  * The app opened on a session of the sample board: o15 has no side sessions; o9 started o10 to o12; o13 started o14,
@@ -15,6 +16,18 @@ const crumbs = () => Array.from(nav().querySelectorAll('button, [aria-current]')
 const current = () => nav().querySelector('[aria-current="page"]')?.textContent
 
 describe('the session view’s breadcrumb', () => {
+  it('keeps the open session title and subagents when a run takes over its board card', async () => {
+    const bridge = createFixtureBridge({
+      ...sampleSeed(),
+      runs: [run({ id: 'filed', provider: 'claude', nativeRef: 'fixture-o16' })],
+      settings: { 'agent.preferred': 'claude', 'ui.selected': 'session:outside:o16' },
+    })
+    render(<App bridge={bridge} />)
+    await screen.findByRole('navigation', { name: 'Breadcrumb' })
+    await waitFor(() => expect(current()).toBe('Orbit: agents tab gate'))
+    expect(await screen.findByRole('complementary', { name: 'Subagents' })).toBeVisible()
+  })
+
   it('a session alone shows Home > its name, beside back and forward, and the view has no Back of its own', async () => {
     renderAt('o15')
     await screen.findByRole('navigation', { name: 'Breadcrumb' })
@@ -22,7 +35,16 @@ describe('the session view’s breadcrumb', () => {
     expect(current()).toBe('Orbit: card tools')
     // Right after the back and forward buttons, in the row that holds them.
     const history = screen.getByRole('group', { name: 'Visit history' })
-    expect(history.nextElementSibling!.firstElementChild).toBe(nav())
+    expect(within(history).getAllByRole('button')).toEqual([
+      screen.getByRole('button', { name: 'Navigate back' }),
+      screen.getByRole('button', { name: 'Navigate forward' }),
+    ])
+    const trail = history.nextElementSibling
+    expect(trail?.firstElementChild).toBe(nav())
+    const unread = await screen.findByRole('button', { name: 'Mark as unread' })
+    expect(trail?.nextElementSibling).toBe(unread)
+    fireEvent.click(unread)
+    expect(await screen.findByRole('button', { name: 'Mark as read' })).toBe(unread)
     expect(screen.queryByRole('button', { name: 'Shift' })).toBeNull()
     expect(within(nav()).getAllByRole('button')).toHaveLength(1)
   })

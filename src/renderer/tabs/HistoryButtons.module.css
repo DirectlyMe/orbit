@@ -2,3 +2,24 @@
   display: flex;
   --bg-disabled: transparent;
 }
+
+.bindings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--gap-xs);
+}
+
+.anchor {
+  position: relative;
+  display: flex;
+}
+
+.menu {
+  width: 320px;
+}
+
+.menu [role='menuitem']:focus {
+  outline: 2px solid var(--fg-accent-blue);
+  outline-offset: -2px;
+}

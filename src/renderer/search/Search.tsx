@@ -9,6 +9,7 @@ import {
 import { ArrowUpRight, Bot, ChevronRight, Circle, CircleCheck, Globe, ListTodo, MessageSquare } from 'lucide-react'
 import { forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
+import type { Visit } from '../state/history'
 import { dueLabel } from '../../shared/dates'
 import { errorMessage } from '../../shared/errors'
 import { SECTION_SHOWN, searchLists, type SearchLists } from '../../shared/search'
@@ -34,7 +35,15 @@ export interface SearchTarget {
   provider?: Provider
 }
 
+export interface SearchSnapshot {
+  query: string
+  activeKey: string | null
+  expanded: ReadonlySet<SectionId>
+  scope?: SectionId | null
+}
+
 export interface SearchBarProps extends Partial<SearchLists> {
+  visit?: Visit
   /** Every tracked session (on the board or gone quiet off it), task, site and agent, searched in main. */
   search(query: string, folder?: string): Promise<SearchResults>
   boardRows?: readonly OutsideRow[]
@@ -246,24 +255,33 @@ function useRecentSessions(rows: readonly OutsideRow[] | undefined) {
 }
 
 export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function SearchBar(
-  { search, today, onOpenSession, onLand, boardRows, todos, sites, standing, initialScope, onDismiss },
+  { search, today, onOpenSession, onLand, boardRows, todos, sites, standing, initialScope, onDismiss, visit },
   ref,
 ) {
   // undefined follows the opener's live scope, null explicitly widens to all of Orbit.
-  const [override, setOverride] = useState<SectionId | null>()
+  const [override, setOverride] = useState<SectionId | null | undefined>(visit?.search?.scope)
   const scope = override === undefined ? initialScope : override
   const family = scope && typeof scope === 'object' && 'parent' in scope ? scope : null
   const folder = scope && typeof scope === 'object' && 'folder' in scope ? scope.folder : undefined
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(visit?.search?.query ?? '')
   const [focused, setFocused] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
   // Bumped on each focus, so a query kept in the field is asked again (a session renamed or started since). The
   // answer held from before is then an older asking's: drawn, but no choice until this one answers.
   const [asked, setAsked] = useState(0)
   // The highlighted result by its key, so a list that comes back re-sorted (sessions worked) keeps the same one lit.
-  const [activeKey, setActiveKey] = useState<string | null>(null)
+  const [activeKey, setActiveKey] = useState<string | null>(visit?.search?.activeKey ?? null)
   // The sections whose Show more was chosen, for the text in the field; new text folds them again.
-  const [expanded, setExpanded] = useState<ReadonlySet<SectionId>>(new Set())
+  const [expanded, setExpanded] = useState<ReadonlySet<SectionId>>(visit?.search?.expanded ?? new Set())
+  const [shownVisit, setShownVisit] = useState(visit)
+  if (shownVisit !== visit) {
+    setShownVisit(visit)
+    setOverride(visit?.search?.scope)
+    setQuery(visit?.search?.query ?? '')
+    setActiveKey(visit?.search?.activeKey ?? null)
+    setExpanded(visit?.search?.expanded ?? new Set())
+    setAnswer(null)
+  }
   const listId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const changeScope = (next: SectionId | null) => {
@@ -293,7 +311,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
       current = false
       clearTimeout(timer)
     }
-  }, [query, search, asked, folder, family])
+  }, [query, search, asked, folder, family, visit])
 
   const text = query.trim()
   // The answer for the text in the field, as last asked. An older one (another text, or this text before the field was
@@ -346,6 +364,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
       if (next) setActiveKey(itemKey(next))
       return
     }
+    if (visit) visit.search = { query, activeKey: itemKey(item), expanded, scope: override }
     setQuery('')
     inputRef.current?.blur()
     onDismiss?.(true)

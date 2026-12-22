@@ -1,3 +1,4 @@
+import { useExpansion, useSideFilter, type SideFilter } from './boardVisit'
 import type { SessionExtensions } from '../plugins/SessionExtensions'
 import { Button, HoverTooltip, Input, Tag, Text, useDropdown, VisuallyHidden } from '@orbit/design-system'
 import { ArrowRight, ArrowUpRight, ChevronRight, CornerDownRight, Layers, Pencil } from 'lucide-react'
@@ -264,7 +265,7 @@ const CardView = memo(function CardView({
     onFocus: (event: React.FocusEvent) => { sideFocus.current = event.target as HTMLElement },
     onBlur: () => { sideFocus.current = null },
   }
-  const [filter, setFilter] = useState<SideFilter | null>(null)
+  const [filter, setFilter] = useSideFilter(row.cardKey)
   const sides = family && sideGroups(family.rows, !!waitingOn)
   // A live update can remove the last match. Close the list with its toggle, even if new matches arrive later.
   const visible = filter && sides?.[filter]
@@ -409,6 +410,7 @@ export function WaitingLine({ row, onOpen }: { row: OutsideRow; onOpen(row: Outs
  * A group's members start open. Their status icons stay on the count line while folded.
  */
 export function FoldedRows({
+  expansionKey,
   count,
   label,
   rows,
@@ -419,10 +421,11 @@ export function FoldedRows({
   /** The open list's name. */
   label: string
   rows: { row: OutsideRow; placement: Placement }[]
+  expansionKey: string
   /** The rows (SessionRow). */
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useExpansion('card:' + expansionKey, true)
   return (
     <div className={sideStyles.side}>
       <FoldToggle open={open} onToggle={() => setOpen(!open)} text={count}>
@@ -677,7 +680,6 @@ function SessionMenu({ title, titleButton, row, sessionExtensions, disabled, onO
   return <MoreMenu text={title} label="Session actions" items={items} dropdown={dropdown} />
 }
 
-type SideFilter = 'all' | 'needs_you' | 'working' | 'recent'
 type SideGroups = Record<SideFilter, SessionFamily['children']>
 
 /** Keep board order in each list. A lone waiting child already has a shortcut unless the parent takes priority. */

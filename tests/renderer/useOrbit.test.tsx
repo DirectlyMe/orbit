@@ -169,6 +169,27 @@ describe('useOrbit refresh', () => {
     expect(list).toHaveBeenNthCalledWith(4, undefined)
   })
 
+  it('waits to clear notices when a held reply moves a session underneath restored Settings', async () => {
+    const { bridge } = setup()
+    const clear = vi.spyOn(bridge.sessions, 'clearNotices').mockResolvedValue(undefined)
+    const { result } = renderHook(() => useOrbit(bridge))
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    const outside = { type: 'outside' as const, id: 'o1' }
+    await act(async () => result.current.viewSession(outside))
+    act(() => result.current.openSettings('general'))
+    await act(async () => result.current.viewSession(outside))
+    clear.mockClear()
+    act(() => result.current.targets(-1, () => 'Settings')[0].jump())
+    const ref = { type: 'run' as const, id: 'r1' }
+    await act(async () => result.current.select({ kind: 'session', ref }, null, outside))
+    expect(result.current.layer.settings).toBe('general')
+    expect(result.current.opened).toBe(false)
+    expect(clear).not.toHaveBeenCalled()
+    act(() => result.current.dismissSettings())
+    expect(result.current.opened).toBe(true)
+    expect(clear).toHaveBeenCalledExactlyOnceWith(ref)
+  })
+
   it('only a visit clears alerts, even if a held reply moves the thread to another ref', async () => {
     const { bridge } = setup()
     const clear = vi.spyOn(bridge.sessions, 'clearNotices').mockResolvedValue(undefined)

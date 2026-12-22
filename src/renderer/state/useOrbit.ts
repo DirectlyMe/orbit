@@ -1,5 +1,6 @@
 import { latestRead } from './useBridgeRead'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { defaults, historyKey, readHistory, type HistoryPreferences } from '../tabs/historyShortcuts'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   BoardLayout, NewTodo, OrbitBridge, OutsideRow, SendRequest, TaskGroup, TaskPassRate, Todo, TodoKind, TodoPatch, TodoSuggestion, KeptWorktree, RowRef, WorktreeCleanup,
 } from '../../shared/types'
@@ -14,7 +15,8 @@ import { opensStarted } from '../composer/send'
 import type { NewSession, SessionRef } from '../../shared/thread'
 import { sessionFromKey } from '../../shared/thread'
 import { settingsSectionOf } from '../../shared/navigate'
-import { initialHistory, visit, destination, moveVisits, replaceVisit } from './history'
+import { isSettingsSection } from '../SettingsPage'
+import { initialHistory, visit, destinations, moveVisits, openSection, dismiss, replaceVisit, type Visit } from './history'
 import { BOARD, sessionView, viewFromKey, viewKey } from '../views'
 import type { Layout, NavLabels, ThreadWidth, View, VoiceStart } from '../views'
 import type { VictoryLap } from '../board/useVictoryLap'
@@ -29,6 +31,8 @@ interface ViewIntent {
   voice?: VoiceStart
   victoryLap?: VictoryLap
 }
+
+type SelectionSource = 'visit' | 'replace' | SessionRef | { index: number; entry: Visit }
 
 export const LAYOUT_KEY = 'ui.layout'
 /** The stored layout; anything but 'left' is the top strip. */
@@ -122,23 +126,11 @@ const rowRef = (row: OutsideRow): RowRef => ({ kind: row.kind, id: row.id })
 const grew = (shown: KeptWorktree, now: KeptWorktree): boolean =>
   now.uncommitted > shown.uncommitted || now.unsaved > shown.unsaved || now.running > shown.running
 
-/** What useOrbit tells its caller (the shell) when main asks it to show something (a link, the menu bar). */
-export interface OrbitHooks {
-  /** A session was asked for: it shows over anything covering the view, Settings included. */
-  onSession?(): void
-  /** A Settings page was asked for (Release notes, from the menu bar; the page a sending notice names), by its section. */
-  onSettings?(section: string): void
-}
-
-/**
- * The app's state, read through the bridge: the board's sessions, Tasks, layout and selection. Main's change broadcasts
- * reload the lists they touch.
- */
-
 /** No branch left on a remote: one list, so clearing an empty one changes nothing. */
 const NONE_LEFT: readonly string[] = []
 
-export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
+/** The app's state, read through the bridge and refreshed when main broadcasts changes. */
+export function useOrbit(bridge: OrbitBridge) {
   const [ready, setReady] = useState(false)
   /** Main's launch has finished (bridge.launched): from then on a session's thread can be read. */
   const [launched, setLaunched] = useState(false)
@@ -146,17 +138,21 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   const topLabels = useSettingsChoice<NavLabels>(bridge.settings, 'text', readTopLabels)
   const railLabels = useSettingsChoice<NavLabels>(bridge.settings, 'text', readRailLabels)
   const railWidth = useSettingsChoice<number>(bridge.settings, RAIL_DEFAULT, readRailWidth)
+  const historyInputs = useSettingsChoice(bridge.settings, defaults, readHistory)
   const threadWidth = useSettingsChoice<ThreadWidth>(bridge.settings, 'standard', readThreadWidth)
   /** The stored view key ('board', 'for-you', a session's); see views.ts. */
   const [history, setHistory] = useState(() => initialHistory('board'))
-  const currentVisit = history.entries[history.at]
+  const layer = history.entries[history.at]
+  const currentVisit = layer.page ?? layer
+  const openSettings = useCallback((section: NonNullable<Visit['settings']>) => setHistory(old => openSection(old, section)), [])
+  const dismissSettings = useCallback(() => setHistory(dismiss), [])
   const selectedSetting = currentVisit.key
   const selected = useRef(selectedSetting)
   selected.current = selectedSetting
   /** A one-shot intent carried by the last navigation (with its view's key), until that view consumes it. */
   const [intent, setIntent] = useState<{ key: string; intent: ViewIntent } | null>(null)
   /** The view key Chad last navigated to himself (select); null for the view restored at launch. */
-  const [openedVisit, setOpenedVisit] = useState<{ key: string } | null>(null)
+  const [openedVisit, setOpenedVisit] = useState<{ key: string; deferred?: 'mount' | 'notices' } | null>(null)
   // Kept apart: a successful refresh clears its own error, never an action's.
   const [actionError, setActionError] = useState<string | null>(null)
   const [refreshError, setRefreshError] = useState<string | null>(null)
@@ -489,6 +485,17 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     [sitesRefreshError, sitesReadError, siteLayoutError],
   )
 
+  const clearNotices = useCallback((ref: SessionRef) => {
+    void bridge.sessions.clearNotices(ref).catch((err) => console.warn('[orbit] could not clear session notifications', err))
+  }, [bridge])
+
+  // History can land on Settings over a different session. Wait until that session is actually shown.
+  useLayoutEffect(() => {
+    if (!openedVisit?.deferred || layer.settings || view.kind !== 'session') return
+    setOpenedVisit({ key: currentVisit.key })
+    clearNotices(view.ref)
+  }, [openedVisit, layer.settings, view, currentVisit, clearNotices])
+
   /**
    * Shows a view: the board, Tasks, Agents, Sites or a session's thread. Persists the choice. An intent
    * rides along once (a voice-started session's words); a navigation without one clears any not yet consumed. The view changes
@@ -496,28 +503,35 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
    * board must not look dead meanwhile.
    */
   const select = useCallback(
-    async (next: View, withIntent: ViewIntent | null = null, source: 'visit' | 'replace' | SessionRef | number = 'visit') => {
+    async (next: View, withIntent: ViewIntent | null = null, source: SelectionSource = 'visit', fromShift?: string) => {
       const key = viewKey(next)
-      if (typeof source === 'object') {
+      const moved = typeof source === 'object' && 'type' in source
+      if (moved) {
         const from = viewKey(sessionView(source))
         setHistory((old) => moveVisits(old, from, key))
         if (selected.current !== from) return
       } else {
-        setHistory((old) => {
-          if (typeof source === 'number') return { ...old, at: source }
-          return source === 'replace' ? replaceVisit(old, key) : visit(old, key)
+        setHistory(old => {
+          if (typeof source === 'object') return { ...old, at: source.index }
+          return source === 'replace' ? replaceVisit(old, key) : visit(old, key, fromShift)
         })
       }
+      const deferred = next.kind === 'session' && typeof source === 'object' && 'entry' in source && !!source.entry.settings
+      // Settings over the same session must keep its composer and live voice connection mounted.
+      const sameSession = selected.current === key
       selected.current = key
-      setOpenedVisit({ key })
+      if (moved) {
+        // Filing a held reply changes the key without revealing a covered session.
+        setOpenedVisit(previous => ({ ...previous, key }))
+      } else if (deferred) {
+        setOpenedVisit(previous => ({ key, deferred: sameSession && previous?.deferred !== 'mount' ? 'notices' : 'mount' }))
+      } else setOpenedVisit({ key })
       setIntent(withIntent ? { key, intent: withIntent } : null)
       // Every explicit visit, including a link to the already selected thread. Restores and refreshes leave alerts alone.
-      if (typeof source !== 'object' && next.kind === 'session') {
-        void bridge.sessions.clearNotices(next.ref).catch((err) => console.warn('[orbit] could not clear session notifications', err))
-      }
+      if (!moved && !deferred && next.kind === 'session') clearNotices(next.ref)
       await bridge.settings.set(SELECTED_KEY, key)
     },
-    [bridge],
+    [bridge, clearNotices],
   )
 
 
@@ -534,7 +548,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
       setActionError(errorMessage(err))
     }
   }, [])
-  const viewSession = useCallback((ref: SessionRef) => act(() => select(sessionView(ref))), [act, select])
+  const viewSession = useCallback((ref: SessionRef, fromShift?: string) => act(() => select(sessionView(ref), null, 'visit', fromShift)), [act, select])
   // These go through context to every Markdown message. Board activity must not invalidate the thread.
   const openExternal = useCallback((url: string) => act(() => bridge.openExternal(url)), [act, bridge])
   const openLink = useCallback((href: string, folder: string | null) => act(() => bridge.openLink(href, folder)), [act, bridge])
@@ -554,8 +568,6 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   // selectLatest keeps that to one take per load rather than one per selection change.
   const selectLatest = useRef(select)
   selectLatest.current = select
-  const hooksLatest = useRef(hooks)
-  hooksLatest.current = hooks
   useEffect(() => {
     if (!ready) return
     const take = (): void =>
@@ -564,19 +576,19 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
         if (key === null) return
         const section = settingsSectionOf(key)
         if (section !== null) {
-          hooksLatest.current.onSettings?.(section)
+          if (isSettingsSection(section)) openSettings(section)
+          else console.warn(`[orbit] ignored a link to Settings > ${section}: no such page`)
           return
         }
         const ref = sessionFromKey(key)
         if (ref) {
-          hooksLatest.current.onSession?.()
           await selectLatest.current(sessionView(ref))
         } else console.warn(`[orbit] ignored a link to ${key}: not a session key`)
       })
     const off = bridge.onNavigate(take)
     take()
     return off
-  }, [ready, bridge, act])
+  }, [ready, bridge, act, openSettings])
 
   const consumeIntent = useCallback(() => setIntent(null), [])
 
@@ -656,7 +668,7 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
   return {
     // Ready once the stored layout, labels, rail width and thread width are applied too, so the shell never shows its
     // defaults first.
-    ready: ready && layout.ready && topLabels.ready && railLabels.ready && railWidth.ready && threadWidth.ready,
+    ready: ready && layout.ready && topLabels.ready && railLabels.ready && railWidth.ready && threadWidth.ready && historyInputs.ready,
     /** Main's launch has finished; until then a session's thread is not read. */
     launched,
     /** The view on screen still waits on main's launch, behind the checking line: a session until the launch has finished. */
@@ -689,7 +701,10 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     /** How wide a session's thread opens, until its own toggle says otherwise; a failed save puts the stored one back. */
     threadWidth: threadWidth.value,
     threadWidthError: threadWidth.error,
-    savingNavigation: layout.saving || topLabels.saving || railLabels.saving || threadWidth.saving,
+    historyInputs: historyInputs.value,
+    historyError: historyInputs.error,
+    setHistoryInputs: (next: HistoryPreferences) => historyInputs.write(next, [[historyKey, JSON.stringify(next)]]),
+    savingNavigation: historyInputs.saving || layout.saving || topLabels.saving || railLabels.saving || threadWidth.saving,
     /** What the content area shows. */
     view,
     /** The one-shot intent of the last navigation, while its view shows and until consumeIntent clears it. */
@@ -697,14 +712,17 @@ export function useOrbit(bridge: OrbitBridge, hooks: OrbitHooks = {}) {
     consumeIntent,
     /** Whether Chad navigated to the view on screen himself (a click, a link), not the view restored at launch. */
     openedVisit,
-    opened: openedVisit?.key === viewKey(view),
+    opened: openedVisit?.key === viewKey(view) && !openedVisit.deferred,
     currentVisit,
-    navigate(delta: 1 | -1, pluginAvailable: (key: string) => boolean) {
-      const target = destination(history, delta, (v) => {
-        if (v.kind === 'plugin') return pluginAvailable(v.plugin)
-        return v.kind !== 'session' || (v.ref.type === 'run' ? sessionRows : outside).some((row) => row.id === v.ref.id)
-      })
-      return target ? () => void act(() => select(target.view, null, target.index)) : null
+    layer, openSettings, dismissSettings, entries: history.entries,
+    targets(delta: 1 | -1, label: (view: View, entry: Visit) => string | undefined) {
+      return destinations(history, delta, label).map(target => ({
+        index: target.index, label: target.label,
+        jump: () => {
+          if ((target.entry.page ?? target.entry) === currentVisit) setHistory(old => ({ ...old, at: target.index }))
+          else void act(() => select(target.view, null, target))
+        },
+      }))
     },
     select,
     setLayout: (next: Layout) => layout.write(next, [[LAYOUT_KEY, next]]),

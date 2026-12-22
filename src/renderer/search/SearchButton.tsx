@@ -49,7 +49,7 @@ export function SearchButton({ scope, buttonRef, children }: {
               }}
               onEscapeKeyDown={(e) => { if (e.isComposing) e.preventDefault() }}>
               <Dialog.Title asChild><VisuallyHidden>Search Orbit</VisuallyHidden></Dialog.Title>
-              <SearchBar {...context} ref={input} initialScope={scope} onDismiss={(picked) => {
+              <SearchBar {...context} ref={input} visit={scope ? undefined : context.visit} initialScope={scope} onDismiss={(picked) => {
                 // A result's destination owns focus. Dismissal returns it to the opener.
                 if (picked) previous.current = null
                 setOpen(false)

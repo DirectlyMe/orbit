@@ -1,3 +1,4 @@
+import type { HistoryDirection, HistoryMenuState, HistorySwipe } from './navigate'
 import type { Subagent, SubagentPage } from './subagents'
 import type { PluginSurfaceBridge } from './plugins/surface'
 import type { PluginSettingsBridge } from './plugins/install'
@@ -547,6 +548,10 @@ export interface OrbitBridge {
   portable?: import('./portableAgents').PortableBridge
   /** A packaged copy running from Applications, not from the disk image. */
   readonly inApplications: boolean
+  historyMenu?: {
+    update(state: HistoryMenuState | null): void
+    subscribe(callback: (direction: HistoryDirection) => void): () => void
+  }
   screenshots: {
     hasClipboardImage(): Promise<boolean>
     /** The current clipboard image as PNG. */
@@ -1086,6 +1091,7 @@ export interface OrbitBridge {
    * a Settings page's place (settingsPlace: Release notes from the menu bar, or the page a sending notice names); null when nothing waits. Main holds the newest link until the page takes it, so one that arrives before the page is ready waits.
    */
   pendingNavigate(): Promise<string | null>
+  onHistorySwipe(cb: (direction: HistorySwipe) => void): () => void
   /** Subscribe to orbit:// link arrivals; cb then takes the link with pendingNavigate(). Returns an unsubscribe function. */
   onNavigate(cb: () => void): () => void
 }

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { errorMessage } from '../../shared/errors'
 import { isMissing } from '../fsErrors'
 import { isInside } from '../paths'
+import { poll, watchOrFallback } from '../watchFallback'
 
 /** How often the known holders' pids are checked for an exit, while there are any. */
 export const LIVENESS_CHECK_MS = 2_000
@@ -286,6 +287,8 @@ export class ClaudeLiveness {
   private debounce: ReturnType<typeof setTimeout> | null = null
   private watcher: { close(): void } | null = null
   private started = false
+  private generation = 0
+  private registryError: string | undefined
   private readonly alive: (pid: number) => boolean
   private readonly now: () => number
 
@@ -314,10 +317,13 @@ export class ClaudeLiveness {
    */
   private readHolders(): Promise<Map<string, SessionHolder> | null> {
     if (this.reading) {
-      this.readAgain ??= this.reading.then(() => {
+      const generation = this.generation
+      const again = () => {
+        if (generation !== this.generation) return null
         this.readAgain = null
         return this.readHolders()
-      })
+      }
+      this.readAgain ??= this.reading.then(again, again)
       return this.readAgain
     }
     this.reading = this.readOnce().finally(() => (this.reading = null))
@@ -325,17 +331,26 @@ export class ClaudeLiveness {
   }
 
   private async readOnce(): Promise<Map<string, SessionHolder> | null> {
+    const generation = this.generation
     let records: HolderRecord[]
     try {
       records = await (this.deps.readRegistry ?? readRegistry)(this.deps.registryDir())
-    } catch {
+    } catch (error) {
+      if (this.started && generation === this.generation) {
+        const message = errorMessage(error)
+        if (message !== this.registryError) this.reportRefreshError(error)
+        this.registryError = message
+      }
       return null
     }
+    if (generation !== this.generation) return null
+    this.registryError = undefined
     const key = (r: HolderRecord) => `${r.pid}:${r.procStart ?? ''}`
     const own = this.deps.ownPids?.() ?? new Set<number>()
     const running = records.filter((r) => !own.has(r.pid) && this.alive(r.pid))
     const unchecked = running.filter((r) => r.procStart !== null && !this.verifiedStarts.has(key(r)))
     const starts = unchecked.length ? await (this.deps.procStarts ?? readProcStarts)(unchecked.map((r) => r.pid)) : null
+    if (generation !== this.generation) return null
     const holders = new Map<string, SessionHolder>()
     for (const r of running) {
       let verified = this.verifiedStarts.has(key(r))
@@ -406,28 +421,42 @@ export class ClaudeLiveness {
   start(): void {
     if (this.started) return
     this.started = true
-    const watch = this.deps.watch ?? ((dir, cb) => fsWatch(dir, { persistent: false }, () => cb()))
-    try {
-      this.watcher = watch(this.deps.registryDir(), () => this.changed())
-    } catch {
-      // A registry folder that does not exist yet: the scans' refreshes still read it.
-      this.watcher = null
-    }
+    const dir = this.deps.registryDir()
+    this.watcher = watchOrFallback(
+      (change, fail) => this.deps.watch?.(dir, change) ?? fsWatch(dir, { persistent: false }, change).on('error', fail),
+      () => this.changed(),
+      (_change, error) => {
+        if (this.deps.watch) return
+        if (!isMissing(error)) console.warn(`[liveness] watching ${dir} failed, polling: ${errorMessage(error)}`)
+        return poll(() => this.refreshRegistry(), error => this.reportRefreshError(error), 500)
+      },
+    )
     this.arm()
-    void this.refresh()
+    void this.refreshRegistry().catch(error => this.reportRefreshError(error))
+  }
+
+  private async refreshRegistry(): Promise<void> {
+    await this.readHolders()
+  }
+
+  private reportRefreshError(error: unknown): void {
+    console.warn(`[liveness] refreshing registry failed: ${errorMessage(error)}`)
   }
 
   private changed(): void {
     if (this.debounce) clearTimeout(this.debounce)
     this.debounce = setTimeout(() => {
       this.debounce = null
-      void this.refresh()
+      void this.refreshRegistry().catch(error => this.reportRefreshError(error))
     }, this.deps.debounceMs ?? REGISTRY_DEBOUNCE_MS)
     this.debounce.unref?.()
   }
 
   stop(): void {
     this.started = false
+    this.generation++
+    this.readAgain = null
+    this.registryError = undefined
     this.arm()
     if (this.debounce) clearTimeout(this.debounce)
     this.watcher?.close()
