@@ -31,6 +31,8 @@ import { type OrbitNotification, type Release, type ReleaseNotes, releaseTitle, 
 import { searchFolderPath, searchLists } from '../../shared/search'
 import { FOR_YOU_MODE_KEY, FOR_YOU_PROVIDER_KEY } from '../../shared/foryou'
 import { HOUSEKEEPING_KEY, HOUSEKEEPING_OFF, SUGGESTED_REPLIES_KEY, housekeepingSetting } from '../../shared/housekeeping'
+import type { ProjectListingSource } from '../../shared/projectListing'
+import { limitedProjectReads, watchProjectListing } from './projectListing.fixture'
 import { CLAUDE_PROJECTS_ENABLED_KEY, CLAUDE_PROJECTS_OFF, type ClaudeProject, type ClaudeProjectArtifact, type ClaudeProjectMessage, type ClaudeProjectResolveResult, type ClaudeProjectSendResult, type ClaudeProjectConversationRef, type ClaudeProjectSessionChange, type ClaudeProjectSessionChangeResult, type ClaudeProjectSessionSettings, type ClaudeProjectThreadRef, type ClaudeProjectsStatus, type ClaudeProjectThread } from '../../shared/claudeProjects'
 import { DOT_ENABLED_KEY, dotDisplayName, type DotStatus } from '../../shared/dot'
 import { keyFromPaste, NO_OPENROUTER, type OpenRouterStatus } from '../../shared/openrouter'
@@ -268,6 +270,8 @@ export interface FixtureSeed {
   dot?: DotStatus
   /** Where Claude Projects stand once turned on. */
   claudeProjects?: ClaudeProjectsStatus
+  /** Simulate a 429 on the first billing thread read. */
+  limitedProjectReads?: boolean
   /** Each project's artifacts, newest first, by project id; none: no artifacts. */
   claudeProjectArtifacts?: Record<string, ClaudeProjectArtifact[]>
   /** Each conversation's messages, oldest first, by `projectId` or `projectId:threadId`; none: empty. Read 3 at a time. */
@@ -351,7 +355,7 @@ const nextId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++cou
  * An in-memory bridge with the same behavior the UI relies on: status derived from runs and pending requests, a
  * pending request answered once, a change broadcast after every mutation. With `simulate`, runs reply after a moment.
  */
-export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: boolean } = {}): FixtureBridge {
+export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: boolean; projectReads?: ProjectListingSource } = {}): FixtureBridge {
   let mobile: MobileStatus = { state: seed.mobile ?? 'off', revision: 0 }
   let projectStatus = clone(seed.claudeProjects)
   // The synthetic service holds the next successful result aside until the user retries that project.
@@ -500,6 +504,12 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
   const emit = (e: ChangeEvent) => {
     for (const cb of [...listeners]) cb(e)
   }
+  const enabled = () => settings.get(CLAUDE_PROJECTS_ENABLED_KEY) === 'on'
+  const source = opts.projectReads ?? (seed.limitedProjectReads ? limitedProjectReads(() => projectStatus) : undefined)
+  const listing = source && watchProjectListing(source, enabled, () => projectStatus, (next, accessEnded) => {
+    projectStatus = next
+    emit({ kind: 'claudeProjects', accessEnded })
+  })
   /** A board row with its session's open checks (OutsideRow.checks, oldest first), as main's checksField adds them; none, no field. */
   const withChecks = (row: OutsideRow): OutsideRow => {
     const { checks: _, ...rest } = row
@@ -1082,6 +1092,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     fixture: true,
     setClaudeProjects: (status, failedThreadReads = []) => {
       settings.set(CLAUDE_PROJECTS_ENABLED_KEY, status.state === 'off' ? 'off' : 'on')
+      listing?.reset()
       const previous = projectStatus
       projectStatus = clone(status)
       retryThreads.clear()
@@ -1607,17 +1618,25 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
     claudeProjects: (() => {
       const status = async (): Promise<ClaudeProjectsStatus> =>
         settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on' ? { state: 'off' } : clone(projectStatus ?? { state: 'ready', projects: [], threads: [] })
-      // Watching changes nothing here: nothing is read again on a timer.
+      const requireAccess = ({ projectId, threadId }: ClaudeProjectConversationRef) => {
+        if (!enabled()) throw new Error(CLAUDE_PROJECTS_OFF)
+        const data = projectStatus
+        if ((data?.state !== 'ready' && data?.state !== 'error')
+          || !data.projects.some((p) => p.id === projectId)
+          || (threadId !== null && !data.threads.some((t) => t.projectId === projectId && t.id === threadId))) {
+          throw new Error('This conversation is unavailable.')
+        }
+      }
       // A conversation pages back 3 messages at a time, its cursor the index the page before it ends at.
       const conversation = async (ref: { projectId: string; threadId: string | null }, cursor: string | null) => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        requireAccess(ref)
         const all = projectMessages[ref.threadId ? `${ref.projectId}:${ref.threadId}` : ref.projectId] ?? []
         const end = cursor === null ? all.length : Number(cursor)
         const start = Math.max(0, end - 3)
         return { messages: clone(all.slice(start, end)), earlier: start > 0 ? String(start) : null }
       }
       const artifacts = async (projectId: string) => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        requireAccess({ projectId, threadId: null })
         return clone(seed.claudeProjectArtifacts?.[projectId] ?? [])
       }
       const writable = ({ projectId, threadId }: ClaudeProjectConversationRef) => {
@@ -1648,6 +1667,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
       const resolve = async (ref: ClaudeProjectThreadRef, resolved: boolean): Promise<ClaudeProjectResolveResult> => {
         const thread = writable(ref)?.thread
         if (!thread) return unavailable
+        listing?.invalidate()
         thread.status = resolved ? 'resolved' : 'idle'
         emit({ kind: 'claudeProjects' })
         return { ok: true, notice: resolved ? { text: 'Thread resolved', undoLabel: 'Undo', undoneText: 'Thread reopened' } : { text: 'Thread reopened', undoLabel: 'Undo', undoneText: 'Thread resolved' } }
@@ -1660,7 +1680,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         return sessions.get(key)!
       }
       const sessionSettings = async (ref: ClaudeProjectConversationRef) => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') throw new Error(CLAUDE_PROJECTS_OFF)
+        requireAccess(ref)
         return clone(sessionOf(ref))
       }
       const changeSession = async (ref: ClaudeProjectConversationRef, change: ClaudeProjectSessionChange): Promise<ClaudeProjectSessionChangeResult> => {
@@ -1669,7 +1689,11 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         return { ok: true, settings: clone(sessionOf(ref)) }
       }
       const refresh = async (projectId?: string): Promise<ClaudeProjectsStatus> => {
-        if (settings.get(CLAUDE_PROJECTS_ENABLED_KEY) !== 'on') return status()
+        if (!enabled()) return status()
+        if (listing) {
+          await listing.refresh(projectId)
+          return status()
+        }
         if (projectId && projectStatus?.state === 'ready') {
           const project = projectStatus.projects.find((p) => p.id === projectId)
           if (project?.threadReadFailed) {
@@ -1687,7 +1711,7 @@ export function createFixtureBridge(seed: FixtureSeed = {}, opts: { simulate?: b
         emit({ kind: 'claudeProjects' })
         return status()
       }
-      return { status, refresh, watch: async () => {}, unwatch: async () => {}, conversation, artifacts, send, resolve, sessionSettings, changeSession }
+      return { status, refresh, watch: async () => listing?.watch(), unwatch: async () => listing?.unwatch(), conversation, artifacts, send, resolve, sessionSettings, changeSession }
     })(),
     // Like main: off while the dot is turned off, else the seed's state (none seeded: off).
     dot: (() => {
@@ -2544,9 +2568,10 @@ export function withDotPreview(seed: FixtureSeed, name: string | null, now = Dat
  * Claude Projects' previews over the sample (`?claudeProjects=` in the fixture preview), each turning them on.
  * `ready`: a project whose coordinator has threads in five states (needs input, failed, working, idle, resolved) and a
  * quiet second project. `error` fails the listing. `partial` fails just the billing project's thread read.
+ * `limited` simulates a 30 second rate limit on the first billing thread read.
  */
 export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null, now = Date.now()): FixtureSeed {
-  if (name !== 'ready' && name !== 'error' && name !== 'partial') return seed
+  if (name !== 'ready' && name !== 'error' && name !== 'partial' && name !== 'limited') return seed
   const ago = (min: number) => new Date(now - min * 60_000).toISOString()
   const project = (id: string, name: string, min: number, hasUnread: boolean): ClaudeProject => ({
     id, name, topic: null, archivedAt: null, lastActivityAt: ago(min), hasUnread, coordinatorSessionId: `cse_${id}`,
@@ -2620,6 +2645,7 @@ export function withClaudeProjectsPreview(seed: FixtureSeed, name: string | null
       },
     },
     claudeProjects,
+    limitedProjectReads: name === 'limited',
     claudeProjectConversations,
     claudeProjectArtifacts,
     settings: { ...seed.settings, [CLAUDE_PROJECTS_ENABLED_KEY]: 'on' },
