@@ -144,3 +144,16 @@
 .strip {
   display: contents;
 }
+
+/* A Claude Project: its open conversation, and its side panel beside it (ProjectPanel). */
+.projectView {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+
+.projectConversation {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}

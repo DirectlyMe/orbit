@@ -15,7 +15,7 @@ import { registerLevels } from './theme/levels'
 async function boot() {
   // Fixture data only outside Electron (no preload bridge) and only when asked for; the build drops this branch otherwise.
   if (!window.orbit && import.meta.env.VITE_ORBIT_FIXTURES === '1') {
-    const { createFixtureBridge, sampleSeed, withAgentPreview, withDotPreview, withHandoffPreview, withOpenRouterPreview, withPhonePreview, withShiftsPreview, withTasksPreview } = await import(
+    const { createFixtureBridge, sampleSeed, withClaudeProjectsPreview, withAgentPreview, withDotPreview, withHandoffPreview, withOpenRouterPreview, withPhonePreview, withShiftsPreview, withTasksPreview } = await import(
       './fixtures/orbit.fixture'
     )
     const params = new URLSearchParams(window.location.search)
@@ -42,7 +42,7 @@ async function boot() {
       ),
       params.get('shifts'),
     )
-    window.orbit = createFixtureBridge(seed, { simulate: true })
+    window.orbit = createFixtureBridge(withClaudeProjectsPreview(seed, params.get('claudeProjects')), { simulate: true })
   }
   // The chosen themes go on before the first paint, so a light theme never flashes the default dark.
   registerLevels()
